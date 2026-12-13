@@ -77,7 +77,7 @@ export function IntentPureStatusBar({
                     onClick={() =>
                       onRequestApprovalDecision(purePulseTask, true)
                     }
-                    className="rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+                    className="rounded-full bg-primary px-2.5 py-0.5 text-micro font-semibold text-primary-foreground transition-opacity hover:opacity-90"
                   >
                     批准
                   </button>
@@ -86,7 +86,7 @@ export function IntentPureStatusBar({
                     onClick={() =>
                       onRequestApprovalDecision(purePulseTask, false)
                     }
-                    className="rounded-full border border-breach/35 bg-breach/10 px-2.5 py-0.5 text-[11px] font-semibold text-breach transition-colors hover:bg-breach/20"
+                    className="rounded-full border border-breach/35 bg-breach/10 px-2.5 py-0.5 text-micro font-semibold text-breach transition-colors hover:bg-breach/20"
                   >
                     拒绝
                   </button>
@@ -96,7 +96,7 @@ export function IntentPureStatusBar({
               <button
                 type="button"
                 onClick={() => onOpenTaskSpace(purePulseTask.id)}
-                className="rounded-full border border-warning/35 bg-warning/15 px-2.5 py-0.5 text-[11px] font-semibold text-warning transition-colors hover:bg-warning/25"
+                className="rounded-full border border-warning/35 bg-warning/15 px-2.5 py-0.5 text-micro font-semibold text-warning transition-colors hover:bg-warning/25"
               >
                 查看
               </button>
@@ -114,7 +114,7 @@ export function IntentPureStatusBar({
                 onExitPureMode();
               }
             }}
-            className="rounded-full bg-core/15 px-2.5 py-0.5 text-[11px] font-semibold text-core transition-colors hover:bg-core/25"
+            className="rounded-full bg-core/15 px-2.5 py-0.5 text-micro font-semibold text-core transition-colors hover:bg-core/25"
           >
             查看
           </button>
@@ -144,7 +144,7 @@ export function IntentPureStatusBar({
           type="button"
           data-testid="pure-ephemeral-open-btn"
           onClick={() => onOpenEphemeralResult(ephemeralReadyTask)}
-          className="rounded-full bg-primary px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+          className="rounded-full bg-primary px-2.5 py-0.5 text-micro font-semibold text-primary-foreground transition-opacity hover:opacity-90"
         >
           展开微界面
         </button>

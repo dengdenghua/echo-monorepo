@@ -133,13 +133,35 @@ export function AiNetworkPulse({
     null,
   );
   const [relayStatus, setRelayStatus] = useState<RelayStatus | null>(null);
+  const [shellPosture, setShellPosture] = useState<{
+    runtime: string;
+    nativeShell: boolean;
+    nativeWindowBridge?: boolean;
+    mediaPipeline?: { hwDecodeCapable?: boolean; mpvAvailable?: boolean; ffmpegAvailable?: boolean };
+    hostCpuCount?: number;
+    totalMemGb?: number;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const lastPointerDownRef = useRef<number>(0);
   const hasLoadedBootstrapRef = useRef(false);
 
   useEffect(() => {
-    if (!liveMode || !open) return;
+    if (!open) return;
     let cancelled = false;
+    const loadShellPosture = async () => {
+      try {
+        const posture = await window.echo?.shell?.getCapabilityPosture?.();
+        if (!cancelled && posture) setShellPosture(posture);
+      } catch {
+        /* ignore outside Echo-Shell */
+      }
+    };
+    void loadShellPosture();
+    if (!liveMode) {
+      return () => {
+        cancelled = true;
+      };
+    }
     const loadAutomationReadiness = async () => {
       const [compRes, relayRes] = await Promise.allSettled([
         getComputerStatus(),
@@ -324,8 +346,9 @@ export function AiNetworkPulse({
         // (1280x720 ran its footer under the Dock).
         collisionPadding={{ bottom: AI_NETWORK_PANEL_DOCK_CLEARANCE }}
         portalContainer={portalContainer}
-        className="z-[200] max-h-[min(78vh,620px)] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-2xl shadow-black/20 backdrop-blur-2xl"
+        className="z-[200] flex max-h-[min(78vh,620px)] w-[420px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-border bg-popover/95 p-0 text-popover-foreground shadow-2xl shadow-black/20 backdrop-blur-2xl"
       >
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-3">
         {liveMode ? (
           <>
             <div className="flex items-center justify-between border-b border-border pb-3">
@@ -375,7 +398,7 @@ export function AiNetworkPulse({
                       setOpen(false);
                       onOpenSettings();
                     }}
-                    className="text-[11px] font-medium text-core hover:underline"
+                    className="text-micro font-medium text-core hover:underline"
                   >
                     配置模型
                   </button>
@@ -396,7 +419,7 @@ export function AiNetworkPulse({
                       <span className="truncate font-medium">{engine.label}</span>
                       <span
                         className={cn(
-                          "ml-1 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                          "ml-1 shrink-0 rounded px-1.5 py-0.5 text-micro font-semibold",
                           engine.available
                             ? "bg-core/15 text-core"
                             : "bg-foreground/10 text-muted-foreground",
@@ -433,13 +456,13 @@ export function AiNetworkPulse({
                         <div className="min-w-0">
                           <div className="truncate font-semibold">{agent.name}</div>
                           {agent.description && (
-                            <div className="truncate text-[11px] text-muted-foreground">
+                            <div className="truncate text-micro text-muted-foreground">
                               {agent.description}
                             </div>
                           )}
                         </div>
                       </div>
-                      <span className="shrink-0 rounded bg-core/10 px-1.5 py-0.5 text-[11px] font-medium text-core">
+                      <span className="shrink-0 rounded bg-core/10 px-1.5 py-0.5 text-micro font-medium text-core">
                         就绪
                       </span>
                     </div>
@@ -459,7 +482,7 @@ export function AiNetworkPulse({
               <div className="flex items-center justify-between text-[12px] font-medium text-muted-foreground">
                 <span>浏览器与电脑自动化</span>
                 {boundTargetLabel && (
-                  <span className="max-w-44 truncate rounded-full bg-cyan-500/12 px-2 py-0.5 text-[11px] font-medium text-cyan-600 dark:text-cyan-300">
+                  <span className="max-w-44 truncate rounded-full bg-cyan-500/12 px-2 py-0.5 text-micro font-medium text-cyan-600 dark:text-cyan-300">
                     已绑定 · {boundTargetLabel}
                   </span>
                 )}
@@ -472,7 +495,7 @@ export function AiNetworkPulse({
                   </span>
                   <span
                     className={cn(
-                      "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                      "rounded px-1.5 py-0.5 text-micro font-semibold",
                       computerStatus?.lease?.held
                         ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
                         : computerStatus?.ready ||
@@ -499,7 +522,7 @@ export function AiNetworkPulse({
                   </span>
                   <span
                     className={cn(
-                      "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                      "rounded px-1.5 py-0.5 text-micro font-semibold",
                       relayStatus?.connected
                         ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                         : "bg-foreground/10 text-muted-foreground",
@@ -508,6 +531,28 @@ export function AiNetworkPulse({
                     {relayStatus?.connected ? "在线" : "未连接"}
                   </span>
                 </div>
+              </div>
+              <div
+                className="flex items-center justify-between rounded-lg border border-border bg-foreground/[0.03] px-2.5 py-1.5 text-micro"
+                data-testid="ai-pulse-shell-posture"
+              >
+                <span className="truncate font-medium text-foreground/80">
+                  {shellPosture?.nativeShell
+                    ? `Echo-Shell 原生壳 · 窗口桥${shellPosture.nativeWindowBridge !== false ? "已连接" : "待命"}`
+                    : "Web 空间运行 · Echo-Shell 按需接入"}
+                </span>
+                {shellPosture?.mediaPipeline ? (
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1.5 py-0.5 text-micro font-medium",
+                      shellPosture.mediaPipeline.hwDecodeCapable
+                        ? "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300"
+                        : "bg-foreground/10 text-muted-foreground",
+                    )}
+                  >
+                    {shellPosture.mediaPipeline.hwDecodeCapable ? "硬件解码就绪" : "标准渲染"}
+                  </span>
+                ) : null}
               </div>
               {(onOpenOperatorPip ||
                 onOpenComputerConsole ||
@@ -522,7 +567,7 @@ export function AiNetworkPulse({
                         setOpen(false);
                         onOpenOperatorPip();
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-core/10 hover:text-core"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-micro font-medium transition-colors hover:bg-core/10 hover:text-core"
                     >
                       <PictureInPicture2Icon className="size-3" />
                       实况接管
@@ -536,7 +581,7 @@ export function AiNetworkPulse({
                         setOpen(false);
                         onOpenComputerConsole();
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-core/10 hover:text-core"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-micro font-medium transition-colors hover:bg-core/10 hover:text-core"
                     >
                       <MonitorIcon className="size-3" />
                       电脑控制台
@@ -549,7 +594,7 @@ export function AiNetworkPulse({
                         setOpen(false);
                         onOpenBrowser();
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-core/10 hover:text-core"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-micro font-medium transition-colors hover:bg-core/10 hover:text-core"
                     >
                       <GlobeIcon className="size-3" />
                       AI 浏览器
@@ -563,7 +608,7 @@ export function AiNetworkPulse({
                         setOpen(false);
                         onOpenAutomationSetup();
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-[11px] font-medium transition-colors hover:bg-core/10 hover:text-core"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-foreground/[0.04] px-2 py-1 text-micro font-medium transition-colors hover:bg-core/10 hover:text-core"
                     >
                       <SlidersHorizontalIcon className="size-3" />
                       向导配置
@@ -753,8 +798,9 @@ export function AiNetworkPulse({
           />
         </div>
 
-        {/* 底部功能按钮 */}
-        <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-[12px]">
+        {/* 底部功能按钮（固定可见，不被长内容挤出视野） */}
+        </div>
+        <div className="flex shrink-0 items-center justify-between border-t border-border bg-popover/95 px-4 py-3 text-[12px]">
           <button
             type="button"
             onClick={() => {

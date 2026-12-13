@@ -7,6 +7,7 @@ test.describe("Echo AI 95-point live E2E verification", () => {
     await page.goto("/#/workspace/agents?surface=chat");
     await page.waitForLoadState("domcontentloaded");
 
+    await page.getByRole("tab", { name: /引擎|Engines/ }).click();
     const engineStore = page.getByTestId("engine-store");
     await expect(engineStore).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("模拟炒股")).toHaveCount(0);

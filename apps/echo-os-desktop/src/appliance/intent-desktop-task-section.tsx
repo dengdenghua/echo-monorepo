@@ -125,7 +125,7 @@ export function IntentDesktopTaskSection({
           <div
             data-testid="desktop-task-empty"
             className={cn(
-              "pointer-events-auto mt-1 flex max-w-fit items-center gap-2 rounded-full px-3.5 py-1 text-[11.5px] transition-opacity hover:opacity-100",
+              "pointer-events-auto mt-1 flex max-w-fit items-center gap-2 rounded-full px-3.5 py-1 text-micro transition-opacity hover:opacity-100",
               theme === "theme-white"
                 ? "border border-border/50 bg-white/60 px-4 py-1.5 text-foreground/85 opacity-90 shadow-[0_2px_10px_rgba(12,28,52,0.06)] backdrop-blur-md"
                 : "text-muted-foreground opacity-80",

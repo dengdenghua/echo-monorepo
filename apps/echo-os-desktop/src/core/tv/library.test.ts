@@ -17,6 +17,19 @@ const api = () => ({
     entry.resource_id ?? undefined,
 });
 
+it("skips media index calls when the optional service reports that it is down", async () => {
+  const source = { ...api(), storageStatus: async () => ({ up: false }) };
+  const list = vi.spyOn(files, "listDir").mockResolvedValue({ path: "", entries: [] });
+  try {
+    expect((await loadTVLibrary(undefined, source)).items).toEqual([]);
+    expect(source.listNASFiles).not.toHaveBeenCalled();
+    expect(source.listNASSources).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledWith("");
+  } finally {
+    list.mockRestore();
+  }
+});
+
 it("streams visible appliance videos if the optional Storage gateway is absent", async () => {
   const source = api();
   source.listNASFiles.mockRejectedValue(new NASRequestError("/v1/files", 503));

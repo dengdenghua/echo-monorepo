@@ -16,7 +16,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { ExternalLinkIcon, MoonIcon } from "lucide-react";
+import { ExternalLinkIcon, GlobeIcon, MoonIcon, ShieldCheckIcon, TvIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import {
@@ -81,6 +81,10 @@ export function AppWindow({
   onFocus,
   onClose,
   onMinimize,
+  spaces,
+  currentSpaceId,
+  onMoveToSpace,
+  onHandoffToTV,
 }: {
   win: DesktopWindow;
   index: number;
@@ -95,6 +99,10 @@ export function AppWindow({
   onFocus: () => void;
   onClose: () => void;
   onMinimize: () => void;
+  spaces?: readonly { id: string; name: string }[];
+  currentSpaceId?: string;
+  onMoveToSpace?: (spaceId: string) => void;
+  onHandoffToTV?: () => void;
 }) {
   const [rect, setRect] = useState<Rect>(() => {
     const area = getDesktopWorkAreaSync();
@@ -104,8 +112,8 @@ export function AppWindow({
       !isStaleLandscapeStrip(initialGeometry, win.preferredSize, area) &&
       typeof initialGeometry.x === "number" &&
       typeof initialGeometry.y === "number" &&
-      initialGeometry.w >= MIN_W &&
-      initialGeometry.h >= MIN_H
+      initialGeometry.w >= Math.min(MIN_W, maximizedRect(area).w) &&
+      initialGeometry.h >= Math.min(MIN_H, maximizedRect(area).h)
     ) {
       // 上次会话可能在更大的屏幕上，恢复时先收回当前工作区；非全高平铺窗避让底部 Dock。
       const candidate = {
@@ -137,6 +145,12 @@ export function AppWindow({
   const [phonePip, setPhonePip] = useState(false);
   const beforePhonePip = useRef<WindowGeometry | null>(null);
   const [isSleeping, setIsSleeping] = useState(false);
+  const [proxyEmbed, setProxyEmbed] = useState(Boolean(win.proxyEmbed));
+  const isHttpIframeWindow = !win.content && /^https?:\/\//i.test(win.url);
+  const effectiveIframeSrc =
+    isHttpIframeWindow && proxyEmbed
+      ? `/api/appliance/embed-proxy/fetch?url=${encodeURIComponent(win.url)}`
+      : win.url;
   const [snapZone, setSnapZone] = useState<WindowSnapZone>("none");
   const snapZoneRef = useRef<WindowSnapZone>("none");
   snapZoneRef.current = snapZone;
@@ -297,18 +311,15 @@ export function AppWindow({
           setSnapZone(nextZone);
         }
       } else {
-        const maxW = Math.max(
-          MIN_W,
-          workArea.width - (d.orig.x - workArea.x),
-        );
-        const maxH = Math.max(
-          MIN_H,
-          workArea.height - (d.orig.y - workArea.y),
-        );
+        const bounds = maximizedRect(workArea);
+        const minW = Math.min(MIN_W, bounds.w);
+        const minH = Math.min(MIN_H, bounds.h);
+        const maxW = Math.max(minW, workArea.width - (d.orig.x - workArea.x));
+        const maxH = Math.max(minH, workArea.height - (d.orig.y - workArea.y));
         queueRect({
           ...d.orig,
-          w: Math.max(MIN_W, Math.min(maxW, d.orig.w + dx)),
-          h: Math.max(MIN_H, Math.min(maxH, d.orig.h + dy)),
+          w: Math.max(minW, Math.min(maxW, d.orig.w + dx)),
+          h: Math.max(minH, Math.min(maxH, d.orig.h + dy)),
         });
       }
       updateWindowMotion(
@@ -450,8 +461,8 @@ export function AppWindow({
       ? maximizedRect(area)
       : typeof initialGeometry.x === "number" &&
           typeof initialGeometry.y === "number" &&
-          initialGeometry.w >= MIN_W &&
-          initialGeometry.h >= MIN_H
+          initialGeometry.w >= Math.min(MIN_W, maximizedRect(area).w) &&
+          initialGeometry.h >= Math.min(MIN_H, maximizedRect(area).h)
         ? (() => {
             const candidate = {
               x: initialGeometry.x,
@@ -768,6 +779,9 @@ export function AppWindow({
               onMinimize={handleAnimatedMinimize}
               onToggleMaximize={toggleMaximize}
               onTile={tile}
+              spaces={spaces}
+              currentSpaceId={currentSpaceId}
+              onMoveToSpace={onMoveToSpace}
             />
           </div>
         )}
@@ -786,9 +800,56 @@ export function AppWindow({
               onMinimize={handleAnimatedMinimize}
               onToggleMaximize={toggleMaximize}
               onTile={tile}
+              spaces={spaces}
+              currentSpaceId={currentSpaceId}
+              onMoveToSpace={onMoveToSpace}
             />
             <span className="mac-window-title">{win.title}</span>
             <div className="mac-window-actions flex items-center gap-1.5">
+              {onHandoffToTV && (
+                <button
+                  type="button"
+                  data-testid="window-handoff-tv"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={onHandoffToTV}
+                  title="一碰流转当前窗口任务到客厅 TV"
+                  aria-label="流转到客厅 TV"
+                  className="mac-window-action flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:text-core"
+                >
+                  <TvIcon className="size-3" />
+                  <span className="hidden sm:inline">流转 TV</span>
+                </button>
+              )}
+              {isHttpIframeWindow && (
+                <button
+                  type="button"
+                  data-testid="window-proxy-embed-toggle"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setProxyEmbed((prev) => !prev)}
+                  title={
+                    proxyEmbed
+                      ? "当前经 Echo 同源代理网关嵌入 · 点击切回直连"
+                      : "切换 Echo 同源代理网关嵌入（绕过 X-Frame-Options）"
+                  }
+                  aria-label={proxyEmbed ? "关闭代理窗化" : "开启代理窗化"}
+                  aria-pressed={proxyEmbed}
+                  className={cn(
+                    "mac-window-action flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] transition-colors",
+                    proxyEmbed
+                      ? "bg-emerald-500/20 font-semibold text-emerald-300"
+                      : "text-muted-foreground hover:text-white",
+                  )}
+                >
+                  {proxyEmbed ? (
+                    <ShieldCheckIcon className="size-3" />
+                  ) : (
+                    <GlobeIcon className="size-3" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {proxyEmbed ? "已代理窗化" : "代理窗化"}
+                  </span>
+                </button>
+              )}
               {!win.content && (
                 <button
                   type="button"
@@ -832,7 +893,7 @@ export function AppWindow({
             <>
               <iframe
                 ref={iframeRef}
-                src={win.url}
+                src={effectiveIframeSrc}
                 title={win.title}
                 className={cn(
                   "size-full border-0 transition-opacity duration-300",

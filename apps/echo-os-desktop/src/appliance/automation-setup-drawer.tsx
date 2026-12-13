@@ -240,13 +240,13 @@ export function AutomationSetupDrawer({
         <header className="flex items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-core/12 px-2.5 py-0.5 text-[11px] font-semibold text-core">
+              <span className="inline-flex items-center gap-1 rounded-full bg-core/12 px-2.5 py-0.5 text-micro font-semibold text-core">
                 <SparklesIcon className="size-3" />
                 零配置开箱向导
               </span>
               <span
                 data-testid="setup-readiness-score"
-                className="rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground"
+                className="rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-micro font-medium text-muted-foreground"
               >
                 {readyCount} / 3 项外部能力就绪 · 内置浏览器始终可用
               </span>
@@ -288,7 +288,7 @@ export function AutomationSetupDrawer({
               </div>
               <span
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-semibold",
                   desktopReady
                     ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                     : "bg-amber-500/15 text-amber-600 dark:text-amber-300",
@@ -299,7 +299,7 @@ export function AutomationSetupDrawer({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-2 text-micro">
               <div className="rounded-xl border border-border/60 bg-background/50 px-2.5 py-2">
                 <div className="text-muted-foreground">语义控件树 (UIA)</div>
                 <div className="mt-0.5 font-semibold">
@@ -319,7 +319,7 @@ export function AutomationSetupDrawer({
             </div>
 
             {permissions?.supported && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-background/40 p-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-background/40 p-2.5 text-micro">
                 <span className="font-medium text-muted-foreground">
                   系统权限 ({permissions.platform})：
                 </span>
@@ -369,7 +369,7 @@ export function AutomationSetupDrawer({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-micro text-muted-foreground">
                 高危输入强制走“截图红框预演 → 确认 → 执行”协议
               </span>
               <button
@@ -377,7 +377,7 @@ export function AutomationSetupDrawer({
                 data-testid="setup-test-screen-btn"
                 disabled={testingScreen}
                 onClick={() => void handleVerifyScreen()}
-                className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-foreground/[0.06] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-micro font-medium hover:bg-foreground/[0.06] disabled:opacity-50"
               >
                 {testingScreen ? (
                   <Loader2Icon className="size-3 animate-spin" />
@@ -409,7 +409,7 @@ export function AutomationSetupDrawer({
               <span
                 data-testid="setup-relay-badge"
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-semibold",
                   relayReady
                     ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                     : "bg-cyan-500/15 text-cyan-600 dark:text-cyan-300",
@@ -430,7 +430,7 @@ export function AutomationSetupDrawer({
             </div>
 
             {relayReady ? (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-200">
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-micro text-emerald-700 dark:text-emerald-200">
                 扩展已实时握手
                 {relayStatus?.active_tab?.title
                   ? `，当前聚焦标签页：「${relayStatus.active_tab.title}」`
@@ -438,10 +438,10 @@ export function AutomationSetupDrawer({
               </div>
             ) : (
               <div className="space-y-2">
-                <p className="text-[11px] leading-5 text-muted-foreground">
+                <p className="text-micro leading-5 text-muted-foreground">
                   30 秒完成 Chrome 已登录标签页接入：打开扩展管理页开启「开发者模式」，加载已解压目录后，此处将自动变绿。
                 </p>
-                <div className="rounded-xl border border-border/60 bg-background/50 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                <div className="rounded-xl border border-border/60 bg-background/50 px-2.5 py-1.5 font-mono text-micro text-muted-foreground">
                   <span className="block truncate" title={effectiveExtPath}>
                     {effectiveExtPath}
                   </span>
@@ -451,7 +451,7 @@ export function AutomationSetupDrawer({
                     type="button"
                     data-testid="setup-open-ext-folder"
                     onClick={() => void handleOpenExtensionDir()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-micro font-medium text-primary-foreground transition-opacity hover:opacity-90"
                   >
                     <FolderOpenIcon className="size-3.5" />
                     一键打开扩展目录
@@ -461,7 +461,7 @@ export function AutomationSetupDrawer({
                     onClick={() =>
                       void handleCopy(effectiveExtPath, "扩展目录路径已复制")
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-foreground/[0.06]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-micro font-medium hover:bg-foreground/[0.06]"
                   >
                     <ClipboardCopyIcon className="size-3.5" />
                     复制路径
@@ -474,7 +474,7 @@ export function AutomationSetupDrawer({
                         "已复制 chrome://extensions，请在 Chrome 地址栏粘贴打开",
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-foreground/[0.06]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-micro font-medium hover:bg-foreground/[0.06]"
                   >
                     复制 chrome://extensions
                   </button>
@@ -484,7 +484,7 @@ export function AutomationSetupDrawer({
                       onClose();
                       onOpenBrowser();
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-core hover:bg-core/10"
+                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-micro font-medium text-core hover:bg-core/10"
                   >
                     改用内置 AI 浏览器（零安装）
                   </button>
@@ -500,14 +500,14 @@ export function AutomationSetupDrawer({
                 <ShieldCheckIcon className="size-4 text-core" />
                 <span>3. 隔离环境与默认审批护栏</span>
               </div>
-              <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-micro font-medium text-muted-foreground">
                 {workComputerAvailable
                   ? "Echo 独立电脑可用"
                   : "本机/内置沙箱模式"}
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2 text-micro">
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <LaptopIcon className="size-3.5 text-core" />
                 独立 Linux 隔离工作电脑
@@ -519,7 +519,7 @@ export function AutomationSetupDrawer({
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2 text-micro">
               <span className="font-medium">默认自动化授权策略</span>
               <div className="flex items-center gap-1 rounded-lg bg-foreground/[0.06] p-0.5">
                 <button

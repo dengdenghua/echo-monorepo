@@ -85,7 +85,7 @@ async function injectAuthIntoPage(page: Page, token: string, user: unknown) {
   );
 }
 
-export const test = base.extend({
+export const test = base.extend<{ authedPage: Page }>({
   page: async ({ page }, run) => {
     const issues: string[] = [];
 

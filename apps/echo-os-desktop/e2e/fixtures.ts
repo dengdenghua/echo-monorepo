@@ -137,6 +137,32 @@ export function dock(page: Page): Locator {
   return page.getByRole("navigation", { name: "程序坞" });
 }
 
+/** Wide layouts tuck the Dock below the screen until the pointer reaches it. */
+export async function revealDock(page: Page): Promise<void> {
+  const edge = page.locator("[data-dock-edge-sensor]");
+  if (await edge.isVisible()) {
+    await edge.hover({ position: { x: 2, y: 2 } });
+    await expect(dock(page)).toBeInViewport({ ratio: 0.99 });
+  }
+}
+
+export async function openSystemApp(
+  page: Page,
+  name: "任务空间" | "审批收件箱" | "系统设置",
+): Promise<Locator> {
+  // Task and approval Dock icons are conditional on live work.
+  if (name === "任务空间") return openFromLaunchpad(page, name);
+  await page.getByRole("button", { name: "ECHO 菜单" }).click();
+  await page
+    .locator('[data-menu-root="system"]')
+    .getByRole("button", {
+      name: name === "系统设置" ? "系统设置…" : name,
+      exact: true,
+    })
+    .click();
+  return page.getByRole("dialog", { name, exact: true });
+}
+
 export function lockScreenPassword(page: Page): Locator {
   return page.getByRole("textbox", { name: "密码" });
 }
@@ -160,6 +186,7 @@ export async function openFromLaunchpad(
   page: Page,
   appName: string,
 ): Promise<Locator> {
+  await revealDock(page);
   await dock(page).getByRole("button", { name: "应用库", exact: true }).click();
   const search = page.getByRole("textbox", { name: "搜索应用" });
   await expect(search).toBeVisible();

@@ -456,7 +456,7 @@ export function AppDetailSheet({
                             {volume.access}
                           </span>
                         </div>
-                        <p className="mt-0.5 break-all font-mono text-[10px] text-muted-foreground">
+                        <p className="mt-0.5 break-all font-mono text-micro text-muted-foreground">
                           {volume.name} · {volume.target}
                         </p>
                         {volume.snapshotOnUpdate && (

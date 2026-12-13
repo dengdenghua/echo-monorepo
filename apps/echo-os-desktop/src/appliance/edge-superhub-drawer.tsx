@@ -320,7 +320,7 @@ export function EdgeSuperHubDrawer({
       }}
       onDrop={handleDrop}
       className={cn(
-        "echo-glass-specular fixed right-3 top-1/2 z-[88] flex max-h-[72vh] w-[320px] max-w-[calc(100vw-24px)] -translate-y-1/2 flex-col rounded-3xl border bg-background/86 p-3.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.42)] backdrop-blur-2xl transition-all dark:bg-zinc-950/86",
+        "echo-glass-specular fixed right-3 top-1/2 z-[88] flex max-h-[72vh] w-[356px] max-w-[calc(100vw-24px)] -translate-y-1/2 flex-col rounded-3xl border bg-background/86 p-3.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.42)] backdrop-blur-2xl transition-all dark:bg-zinc-950/86",
         dragOver
           ? "echo-superhub-drag-halo border-amber-400 ring-2 ring-amber-400/50"
           : "border-white/35 dark:border-white/15",
@@ -333,16 +333,16 @@ export function EdgeSuperHubDrawer({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <h2 className="truncate text-[12px] font-semibold text-foreground">
+              <h2 className="whitespace-nowrap text-[12px] font-semibold text-foreground">
                 AI 超级中转站
               </h2>
               {items.length > 0 && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] font-semibold text-amber-600 dark:text-amber-300">
+                <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-micro font-semibold text-amber-600 dark:text-amber-300">
                   {items.length}
                 </span>
               )}
             </div>
-            <p className="truncate text-[10px] text-muted-foreground">
+            <p className="truncate text-micro text-muted-foreground">
               拖入碎片暂存 · 多选打包一键喂 AI
             </p>
           </div>
@@ -367,7 +367,7 @@ export function EdgeSuperHubDrawer({
             data-testid="edge-superhub-upload-btn"
             title="选择图片或文件暂存（支持直接拖入）"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-[10px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
           >
             <PaperclipIcon className="size-3" />
             + 文件
@@ -377,7 +377,7 @@ export function EdgeSuperHubDrawer({
             disabled={busy}
             title="同步本机剪贴板"
             onClick={() => void handleSyncLocal()}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-[10px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
           >
             <ClipboardPasteIcon className="size-3" />
             收入
@@ -407,7 +407,7 @@ export function EdgeSuperHubDrawer({
       </div>
 
       {dragOver && (
-        <div className="mb-2 flex items-center justify-center gap-1.5 rounded-2xl border border-dashed border-amber-400 bg-amber-500/10 py-3 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+        <div className="mb-2 flex items-center justify-center gap-1.5 rounded-2xl border border-dashed border-amber-400 bg-amber-500/10 py-3 text-micro font-medium text-amber-600 dark:text-amber-300">
           <UploadCloudIcon className="size-4" />
           松手即可暂存到 AI 超级中转站
         </div>
@@ -453,7 +453,7 @@ export function EdgeSuperHubDrawer({
                     )}
                   </button>
                   <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                    <div className="mb-1 flex items-center justify-between gap-1 text-micro text-muted-foreground">
                       <span className="inline-flex items-center gap-1 truncate">
                         {isOtp && (
                           <KeyRoundIcon className="size-2.5 text-amber-500" />
@@ -496,7 +496,7 @@ export function EdgeSuperHubDrawer({
                           alt={item.fileName || item.text}
                           className="max-h-24 w-full rounded-xl border border-white/15 object-cover"
                         />
-                        <p className="truncate text-[10px] text-muted-foreground">
+                        <p className="truncate text-micro text-muted-foreground">
                           {item.fileName || item.text}
                           {sizeText ? ` · ${sizeText}` : ""}
                         </p>
@@ -505,18 +505,18 @@ export function EdgeSuperHubDrawer({
                       <div className="flex items-center gap-2 rounded-xl border border-border/50 bg-muted/35 px-2 py-1.5">
                         <FileIcon className="size-4 shrink-0 text-violet-500" />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-[11px] font-medium text-foreground">
+                          <p className="truncate text-micro font-medium text-foreground">
                             {item.fileName || item.text}
                           </p>
                           {sizeText && (
-                            <p className="text-[10px] text-muted-foreground">
+                            <p className="text-micro text-muted-foreground">
                               {sizeText}
                             </p>
                           )}
                         </div>
                       </div>
                     ) : (
-                      <p className="line-clamp-2 break-all text-[11px] leading-relaxed text-foreground">
+                      <p className="line-clamp-2 break-all text-micro leading-relaxed text-foreground">
                         {item.text}
                       </p>
                     )}
@@ -525,7 +525,7 @@ export function EdgeSuperHubDrawer({
                         <a
                           href={`${item.blobUrl}?download=1`}
                           download={item.fileName || "superhub-file"}
-                          className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-0.5 text-[10px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-0.5 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08]"
                         >
                           <DownloadIcon className="size-2.5" />
                           下载
@@ -541,7 +541,7 @@ export function EdgeSuperHubDrawer({
                                 : "已复制",
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-0.5 text-[10px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-0.5 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
                         >
                           <ClipboardCopyIcon className="size-2.5" />
                           {item.otpCode ? `复制 ${item.otpCode}` : "复制"}
@@ -551,7 +551,7 @@ export function EdgeSuperHubDrawer({
                         <button
                           type="button"
                           onClick={() => void handleCastUrl(item)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-500/12 px-2 py-0.5 text-[10px] font-medium text-sky-600 hover:bg-sky-500/20 dark:text-sky-300 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-sky-500/12 px-2 py-0.5 text-micro font-medium text-sky-600 hover:bg-sky-500/20 dark:text-sky-300 cursor-pointer"
                         >
                           <TvIcon className="size-2.5" />
                           甩电视
@@ -560,7 +560,7 @@ export function EdgeSuperHubDrawer({
                       <button
                         type="button"
                         onClick={() => handleRelayOne(item)}
-                        className="ml-auto inline-flex items-center gap-1 rounded-lg bg-primary/12 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/20 cursor-pointer"
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg bg-primary/12 px-2 py-0.5 text-micro font-semibold text-primary hover:bg-primary/20 cursor-pointer"
                       >
                         <SparklesIcon className="size-2.5" />
                         喂 AI
@@ -574,7 +574,7 @@ export function EdgeSuperHubDrawer({
                             type="button"
                             data-testid="superhub-intent-chip"
                             onClick={() => handleIntentChip(chip)}
-                            className="echo-intent-chip-spring inline-flex items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
+                            className="echo-intent-chip-spring inline-flex items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-micro font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
                           >
                             <SparklesIcon className="size-2.5" />
                             {chip.label}
@@ -588,7 +588,7 @@ export function EdgeSuperHubDrawer({
             );
           })
         ) : (
-          <div className="rounded-2xl border border-dashed border-border/70 px-3 py-6 text-center text-[11px] text-muted-foreground">
+          <div className="rounded-2xl border border-dashed border-border/70 px-3 py-6 text-center text-micro text-muted-foreground">
             把网页链接、文字拖到这里，或从手机端推送剪贴板/验证码即可自动汇聚
           </div>
         )}
@@ -599,7 +599,7 @@ export function EdgeSuperHubDrawer({
           data-testid="edge-superhub-batch-bar"
           className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-primary/30 bg-primary/10 px-2.5 py-2"
         >
-          <span className="text-[11px] font-semibold text-primary">
+          <span className="text-micro font-semibold text-primary">
             已选 {selectedItems.length} 条
           </span>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -608,14 +608,14 @@ export function EdgeSuperHubDrawer({
                 <button
                   type="button"
                   onClick={() => handleBatchIntentMode("compare")}
-                  className="echo-intent-chip-spring rounded-xl bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300 cursor-pointer"
+                  className="echo-intent-chip-spring rounded-xl bg-amber-500/15 px-2 py-1 text-micro font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300 cursor-pointer"
                 >
                   对比分析
                 </button>
                 <button
                   type="button"
                   onClick={() => handleBatchIntentMode("archive_nas")}
-                  className="echo-intent-chip-spring rounded-xl bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300 cursor-pointer"
+                  className="echo-intent-chip-spring rounded-xl bg-sky-500/15 px-2 py-1 text-micro font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300 cursor-pointer"
                 >
                   归档 NAS
                 </button>
@@ -624,14 +624,14 @@ export function EdgeSuperHubDrawer({
             <button
               type="button"
               onClick={() => void handleBatchCopy()}
-              className="rounded-xl bg-background/85 px-2.5 py-1 text-[10px] font-medium text-foreground hover:bg-background cursor-pointer"
+              className="rounded-xl bg-background/85 px-2.5 py-1 text-micro font-medium text-foreground hover:bg-background cursor-pointer"
             >
               合并复制
             </button>
             <button
               type="button"
               onClick={handleBatchRelay}
-              className="rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-2.5 py-1 text-[10px] font-semibold text-white shadow-sm hover:opacity-90 cursor-pointer"
+              className="rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-2.5 py-1 text-micro font-semibold text-white shadow-sm hover:opacity-90 cursor-pointer"
             >
               打包交给 AI
             </button>
@@ -653,7 +653,7 @@ export function EdgeSuperHubDrawer({
               void pushText(value);
             }
           }}
-          className="min-w-0 flex-1 rounded-xl border border-border/70 bg-background/75 px-2.5 py-1.5 text-[11px] text-foreground outline-none focus:border-primary"
+          className="min-w-0 flex-1 rounded-xl border border-border/70 bg-background/75 px-2.5 py-1.5 text-micro text-foreground outline-none focus:border-primary"
         />
         <button
           type="button"

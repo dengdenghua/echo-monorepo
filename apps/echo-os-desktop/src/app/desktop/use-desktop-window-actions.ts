@@ -22,7 +22,16 @@ import {
   useSystemAppWindow,
   type SystemAppId,
 } from "@/appliance/system-app-window";
-import { computeWindowPresetGeometry } from "@/appliance/app-window";
+import {
+  computeWindowPresetGeometry,
+  type DesktopWindow,
+} from "@/appliance/app-window";
+import {
+  computeAutoTileGeometries,
+  maximizedRect,
+  MIN_W,
+} from "@/appliance/app-window-geometry";
+import { useTVHandoff } from "./use-tv-handoff";
 import type { WindowSwitcherItem } from "@/appliance/window-switcher-hud";
 import {
   loadAgentWorkspaceConfig,
@@ -33,6 +42,7 @@ import { eventBus } from "@/core/events";
 import type { OfficeLayoutPreset } from "@/appliance/shell/mac-shell-types";
 import type { EchoTaskProjection } from "@/appliance/task-space";
 import { playSystemSound } from "@/appliance/desktop-audio-feedback";
+import { useDesktopSpaces } from "@/appliance/use-desktop-spaces";
 import { buildPhoneMirrorWindow } from "./desktop-lazy-apps";
 
 export function useDesktopWindowActions({
@@ -60,22 +70,60 @@ export function useDesktopWindowActions({
   const {
     windows,
     minimized,
-    focusedWin,
     geometries,
     stack: windowStack,
     openWindow,
     closeWindow,
     minimizeWindow,
-    restoreWindow,
-    focusWindow,
+    restoreWindow: rawRestoreWindow,
+    focusWindow: rawFocusWindow,
     openWorkspace,
     updateWindowGeometry,
   } = useDesktopWorkspaces(useCallback(() => setDesktopMode("workspace"), [setDesktopMode]));
 
-  const hasForegroundWindow = useMemo(
-    () => windows.some((win) => !minimized.has(win.id)),
-    [minimized, windows],
+  const desktopSpaces = useDesktopSpaces(actor);
+
+  useEffect(() => {
+    const ids = windows.map((w) => w.id);
+    for (const id of ids) {
+      if (!desktopSpaces.windowSpaceMap[id]) {
+        desktopSpaces.assignWindowToSpace(id, desktopSpaces.activeSpaceId);
+      }
+    }
+    desktopSpaces.pruneWindowSpaceMap(ids);
+  }, [desktopSpaces, windows]);
+
+  const focusWindow = useCallback(
+    (id: string) => {
+      desktopSpaces.switchSpace(desktopSpaces.spaceForWindow(id));
+      rawFocusWindow(id);
+    },
+    [desktopSpaces, rawFocusWindow],
   );
+
+  const restoreWindow = useCallback(
+    (id: string) => {
+      desktopSpaces.switchSpace(desktopSpaces.spaceForWindow(id));
+      rawRestoreWindow(id);
+    },
+    [desktopSpaces, rawRestoreWindow],
+  );
+
+  // Switching spaces or moving a window doesn't change the global stack.
+  // Pick the frontmost visible window synchronously, including after close
+  // and minimize, so keyboard commands never target a hidden desktop.
+  const visibleWindows = useMemo(
+    () => windows.filter(
+      (win) =>
+        !minimized.has(win.id) &&
+        desktopSpaces.spaceForWindow(win.id) === desktopSpaces.activeSpaceId,
+    ),
+    [desktopSpaces, minimized, windows],
+  );
+  const visibleIds = new Set(visibleWindows.map((win) => win.id));
+  const focusedWin =
+    [...windowStack].reverse().find((id) => visibleIds.has(id)) ?? null;
+  const hasForegroundWindow = visibleWindows.length > 0;
 
   const [taskSpaceFocus, setTaskSpaceFocus] = useState<{
     taskId: string;
@@ -281,7 +329,9 @@ export function useDesktopWindowActions({
 
   const ensureWorkbenchWindow = useCallback(
     (geometry: WindowGeometry) => {
-      const existing = windows.find((entry) => Boolean(entry.workspaceRoute));
+      const existing = windows.find((entry) =>
+        Boolean(entry.workspaceRoute?.startsWith("/workspace/realtime")),
+      );
       if (existing) {
         focusWindow(existing.id);
         updateWindowGeometry(existing.id, geometry);
@@ -313,6 +363,17 @@ export function useDesktopWindowActions({
         ensureWorkbenchWindow(leftGeom);
         openWindow(systemAppWindow("files"), rightGeom);
         toast.info("已切换：调研双栏（工作台 + 文件）");
+        return;
+      }
+      if (preset === "org-collab") {
+        const leftGeom = computeWindowPresetGeometry("left");
+        const rightGeom = computeWindowPresetGeometry("right");
+        ensureWorkbenchWindow(leftGeom);
+        openWorkspace("/workspace/organizations", {
+          title: "组织与云盘",
+          geometry: rightGeom,
+        });
+        toast.info("已切换：企业协作双栏（工作台 + 组织云盘）");
         return;
       }
       if (preset === "phone-collab") {
@@ -348,6 +409,7 @@ export function useDesktopWindowActions({
       closeWindow,
       ensureWorkbenchWindow,
       openWindow,
+      openWorkspace,
       relayContextToWorkbench,
       setDesktopMode,
       setDeviceLinkOpen,
@@ -528,11 +590,10 @@ export function useDesktopWindowActions({
   const pairedSplitWindows = useMemo(() => {
     if (desktopMode !== "workspace") return null;
     const area = getDesktopWorkAreaSync();
-    const candidates = windows
-      .filter((win) => !minimized.has(win.id))
+    const candidates = visibleWindows
       .map((win) => ({ win, geom: geometries?.[win.id] }))
       .filter(
-        (entry): entry is { win: (typeof windows)[number]; geom: WindowGeometry } =>
+        (entry): entry is { win: DesktopWindow; geom: WindowGeometry } =>
           Boolean(entry.geom && !entry.geom.maximized),
       )
       .sort((a, b) => a.geom.x - b.geom.x);
@@ -540,20 +601,96 @@ export function useDesktopWindowActions({
     for (let i = 0; i < candidates.length - 1; i++) {
       const left = candidates[i]!;
       const right = candidates[i + 1]!;
-      const seamGap = Math.abs(right.geom.x - (left.geom.x + left.geom.w));
+      const seamGap = right.geom.x - (left.geom.x + left.geom.w);
       const minH = Math.max(300, area.height * 0.65);
       if (
         left.geom.x <= area.x + 20 &&
+        seamGap >= 0 &&
         seamGap <= 20 &&
         left.geom.h >= minH &&
         right.geom.h >= minH &&
-        left.geom.w + right.geom.w >= area.width - 48
+        left.geom.w + right.geom.w >= area.width - 72
       ) {
         return { left, right };
       }
     }
     return null;
-  }, [desktopMode, geometries, minimized, windows]);
+  }, [desktopMode, geometries, visibleWindows]);
+
+  const pairedSplitRef = useRef<{
+    leftId: string;
+    rightId: string;
+    ratio: number;
+  } | null>(null);
+  pairedSplitRef.current = pairedSplitWindows
+    ? {
+        leftId: pairedSplitWindows.left.win.id,
+        rightId: pairedSplitWindows.right.win.id,
+        ratio:
+          pairedSplitWindows.left.geom.w /
+          Math.max(
+            1,
+            pairedSplitWindows.left.geom.w + pairedSplitWindows.right.geom.w,
+          ),
+      }
+    : null;
+
+  const visibleSplitEligibleRef = useRef(new Set<string>());
+  visibleSplitEligibleRef.current = new Set(
+    visibleWindows
+      .filter((win) => !geometries?.[win.id]?.maximized)
+      .map((win) => win.id),
+  );
+
+  // 视口缩窄（如 1280x800 -> 1024x768）时按比例重排已配对的分屏窗口，
+  // 防止两窗独立 clamp 后相互重叠并丢失分屏分隔条。
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let rafId = 0;
+    const handleResize = () => {
+      const splitSnapshot = pairedSplitRef.current;
+      if (!splitSnapshot) return;
+      cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        if (
+          !visibleSplitEligibleRef.current.has(splitSnapshot.leftId) ||
+          !visibleSplitEligibleRef.current.has(splitSnapshot.rightId)
+        ) {
+          return;
+        }
+        const full = maximizedRect(getDesktopWorkAreaSync());
+        const gap = 8;
+        const availW = Math.max(200, full.w - gap);
+        const minPane = Math.min(MIN_W, Math.floor(availW / 2));
+        const leftW = Math.round(
+          Math.max(
+            minPane,
+            Math.min(availW - minPane, availW * splitSnapshot.ratio),
+          ),
+        );
+        const rightW = Math.max(minPane, availW - leftW);
+        updateWindowGeometry(splitSnapshot.leftId, {
+          x: full.x,
+          y: full.y,
+          w: leftW,
+          h: full.h,
+          maximized: false,
+        });
+        updateWindowGeometry(splitSnapshot.rightId, {
+          x: full.x + leftW + gap,
+          y: full.y,
+          w: rightW,
+          h: full.h,
+          maximized: false,
+        });
+      });
+    };
+    window.addEventListener("resize", handleResize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [updateWindowGeometry]);
 
   const handleSplitDividerPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -636,6 +773,36 @@ export function useDesktopWindowActions({
         ? "文件管理器"
         : focusedWindowTitle;
 
+  const autoTileActiveSpace = useCallback(() => {
+    setDesktopMode("workspace");
+    const activeIds = visibleWindows.map((win) => win.id);
+    if (activeIds.length === 0) {
+      toast.info("当前空间没有可平铺的窗口");
+      return;
+    }
+    const nextGeoms = computeAutoTileGeometries(
+      activeIds,
+      getDesktopWorkAreaSync(),
+    );
+    for (const [id, geom] of Object.entries(nextGeoms)) {
+      updateWindowGeometry(id, geom);
+    }
+    playSystemSound("snap");
+    toast.success(`已智能平铺 ${activeIds.length} 个窗口`);
+  }, [setDesktopMode, updateWindowGeometry, visibleWindows]);
+
+  const sendToTV = useTVHandoff(actor);
+  const handoffWindowToTV = useCallback(
+    (win: DesktopWindow) => {
+      sendToTV({
+        title: win.title,
+        prompt: win.threadId ? null : `请继续处理来自桌面窗口「${win.title}」的任务，给出下一步行动建议。`,
+        threadId: win.threadId ?? null,
+      });
+    },
+    [sendToTV],
+  );
+
   return {
     windows,
     minimized,
@@ -698,5 +865,8 @@ export function useDesktopWindowActions({
     openTaskThread,
     openComputerConsole,
     menuBarActiveApp,
+    desktopSpaces,
+    autoTileActiveSpace,
+    handoffWindowToTV,
   };
 }

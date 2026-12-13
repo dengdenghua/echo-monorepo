@@ -118,9 +118,25 @@ export function useDesktopAppLauncher({
     useState<AccountSecuritySection>("account");
   const [agentSettingsSection, setAgentSettingsSection] =
     useState<OsAgentSettingsSection>("models");
-  const [superDeviceOpen, setSuperDeviceOpen] = useState(false);
+  const [superDeviceOpen, setSuperDeviceOpenRaw] = useState(false);
   const [superDeviceMounted, setSuperDeviceMounted] =
     useState(superDeviceOpen);
+  const setSuperDeviceOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSuperDeviceOpenRaw((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        if (resolved) {
+          setOverlay("controlCenter", false);
+          setOverlay("notifications", false);
+          setOverlay("spotlight", false);
+          setOverlay("liquidGlass", false);
+          setOverlay("launchpad", false);
+        }
+        return resolved;
+      });
+    },
+    [setOverlay],
+  );
   const [pendingAppControl, setPendingAppControl] = useState<{
     operation: "start" | "stop";
     app: ApplianceApp;
@@ -150,6 +166,7 @@ export function useDesktopAppLauncher({
   // useCallback：本函数被窗口快捷键 effect 依赖，且作为 onOpenSpotlight 下传。
   // 记忆化后引用稳定，effect 不会每次渲染都重挂监听，子组件也不会被无谓刷新。
   const openSpotlight = useCallback(() => {
+    setSuperDeviceOpenRaw(false);
     setOverlay("controlCenter", false);
     setOverlay("notifications", false);
     setOverlay("liquidGlass", false);
@@ -158,6 +175,7 @@ export function useDesktopAppLauncher({
   }, [setOverlay]);
 
   const toggleControlCenter = useCallback(() => {
+    setSuperDeviceOpenRaw(false);
     setOverlay("notifications", false);
     setOverlay("spotlight", false);
     setOverlay("liquidGlass", false);
@@ -165,6 +183,7 @@ export function useDesktopAppLauncher({
   }, [setOverlay, toggleOverlay]);
 
   const toggleNotifications = useCallback(() => {
+    setSuperDeviceOpenRaw(false);
     setOverlay("controlCenter", false);
     setOverlay("spotlight", false);
     setOverlay("liquidGlass", false);
@@ -173,6 +192,7 @@ export function useDesktopAppLauncher({
 
   // 打开流光玻璃面板前先收起其他浮层，避免出现多层浮层叠加。
   const openLiquidGlass = useCallback(() => {
+    setSuperDeviceOpenRaw(false);
     setOverlay("controlCenter", false);
     setOverlay("notifications", false);
     setOverlay("spotlight", false);
@@ -186,6 +206,7 @@ export function useDesktopAppLauncher({
         "wallpaper",
         "models",
         "agent",
+        "guardrails",
       ]);
       if (!isDeviceOperator && !personalSections.has(section)) {
         toast.info("家庭成员不能修改设备级设置");

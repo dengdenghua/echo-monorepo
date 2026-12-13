@@ -53,6 +53,9 @@ interface DesktopIntentStageProps {
   suggestionsState: ReturnType<typeof useDesktopSuggestions>;
   approvals: ReturnType<typeof useDesktopApprovals>;
   intentRunner: ReturnType<typeof useDesktopIntentRunner>;
+  onOpenTV?: () => void;
+  onOpenMissionControl?: () => void;
+  onOpenSpotlightWithQuery?: (query: string) => void;
 }
 
 export function DesktopIntentStage({
@@ -74,6 +77,9 @@ export function DesktopIntentStage({
   suggestionsState,
   approvals,
   intentRunner,
+  onOpenTV,
+  onOpenMissionControl,
+  onOpenSpotlightWithQuery,
 }: DesktopIntentStageProps) {
   return (
     <div className="relative z-10 min-h-0 flex-1 pt-[25px]">
@@ -207,6 +213,7 @@ export function DesktopIntentStage({
             <DesktopStartGuide
               identity={userIdentity}
               completedTasks={taskProjection?.counts.completed ?? 0}
+              modelReady={desktopAgents.length > 0}
               onStorage={() => appLauncher.openSystemSettingsSection("sharing")}
               onModel={() => appLauncher.openSystemAgentSettings("models")}
               onPermissions={() =>
@@ -226,6 +233,15 @@ export function DesktopIntentStage({
                 if (app) appLauncher.openApp(app);
               }}
               onApps={appLauncher.openAppStore}
+              onOpenOrgCollab={() =>
+                windowActions.applyOfficeLayoutPreset("org-collab")
+              }
+              onOpenGuardrails={() =>
+                appLauncher.openSystemSettingsSection("guardrails")
+              }
+              onOpenTV={onOpenTV}
+              onOpenMissionControl={onOpenMissionControl}
+              onOpenSpotlightWithQuery={onOpenSpotlightWithQuery}
             />
           </Suspense>
         )}

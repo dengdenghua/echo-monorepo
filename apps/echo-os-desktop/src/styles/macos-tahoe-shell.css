@@ -200,6 +200,20 @@
   padding: 0 9px;
 }
 
+/* Keep the window title and the notification count visible together. */
+@media (max-width: 390px) {
+  .macos-desktop-root .mac-menu-bar.mac-menu-bar[data-theme],
+  .macos-desktop-root[data-liquid-custom] .mac-menu-bar.mac-menu-bar[data-theme] {
+    padding-inline: 4px;
+  }
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-right {
+    gap: 1px;
+  }
+  .macos-desktop-root .mac-menu-bar[data-theme] :is(.mac-menu-button, .mac-clock) {
+    padding-inline: 4px;
+  }
+}
+
 .macos-desktop-root
   .mac-menu-bar[data-theme]
   :is(.mac-menu-logo, .mac-status-icon)
@@ -857,7 +871,7 @@
 
 .macos-desktop-root .mac-window-titlebar {
   height: 52px;
-  grid-template-columns: 112px 1fr 112px;
+  grid-template-columns: minmax(112px, 1fr) auto minmax(112px, 1fr);
   padding: 0 14px 0 16px;
 }
 

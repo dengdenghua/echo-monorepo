@@ -21,11 +21,17 @@ export function ZoomTrafficLight({
   winTitle,
   onToggleMaximize,
   onTile,
+  spaces,
+  currentSpaceId,
+  onMoveToSpace,
 }: {
   maximized: boolean;
   winTitle: string;
   onToggleMaximize: () => void;
   onTile: (mode: WindowTileMode) => void;
+  spaces?: readonly { id: string; name: string }[];
+  currentSpaceId?: string;
+  onMoveToSpace?: (spaceId: string) => void;
 }) {
   const [showTileMenu, setShowTileMenu] = useState(false);
   const hoverTimer = useRef<number | null>(null);
@@ -122,7 +128,29 @@ export function ZoomTrafficLight({
                   onTile(mode);
                   setShowTileMenu(false);
                 }}
-                className="rounded-md border border-border/60 px-1.5 py-1 text-[11px] text-popover-foreground hover:bg-foreground/10 transition-colors"
+                className="rounded-md border border-border/60 px-1.5 py-1 text-micro text-popover-foreground hover:bg-foreground/10 transition-colors"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1 px-1 py-0.5">
+            {(
+              [
+                ["left-70", "主窗 70%"],
+                ["right-30", "辅窗 30%"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`window-tile-${mode}`}
+                onClick={() => {
+                  playSystemSound("snap");
+                  onTile(mode);
+                  setShowTileMenu(false);
+                }}
+                className="rounded-md border border-core/35 bg-core/10 px-1.5 py-1 text-micro font-medium text-core hover:bg-core/20 transition-colors"
               >
                 {label}
               </button>
@@ -162,6 +190,31 @@ export function ZoomTrafficLight({
               </>
             )}
           </button>
+          {spaces && spaces.length > 1 && onMoveToSpace && (
+            <>
+              <div className="my-0.5 border-t border-border" />
+              <div className="px-2 py-0.5 text-micro font-semibold text-muted-foreground select-none">
+                移至虚拟桌面
+              </div>
+              {spaces
+                .filter((sp) => sp.id !== currentSpaceId)
+                .map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    data-testid={`window-move-space-${sp.id}`}
+                    onClick={() => {
+                      playSystemSound("snap");
+                      onMoveToSpace(sp.id);
+                      setShowTileMenu(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-xs text-popover-foreground hover:bg-foreground/10 transition-colors"
+                  >
+                    <span>{sp.name}</span>
+                  </button>
+                ))}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -175,6 +228,9 @@ export function WindowTrafficLights({
   onMinimize,
   onToggleMaximize,
   onTile,
+  spaces,
+  currentSpaceId,
+  onMoveToSpace,
 }: {
   winTitle: string;
   maximized: boolean;
@@ -182,6 +238,9 @@ export function WindowTrafficLights({
   onMinimize: () => void;
   onToggleMaximize: () => void;
   onTile: (mode: WindowTileMode) => void;
+  spaces?: readonly { id: string; name: string }[];
+  currentSpaceId?: string;
+  onMoveToSpace?: (spaceId: string) => void;
 }) {
   return (
     <div className="mac-traffic-lights">
@@ -210,6 +269,9 @@ export function WindowTrafficLights({
         winTitle={winTitle}
         onToggleMaximize={onToggleMaximize}
         onTile={onTile}
+        spaces={spaces}
+        currentSpaceId={currentSpaceId}
+        onMoveToSpace={onMoveToSpace}
       />
     </div>
   );

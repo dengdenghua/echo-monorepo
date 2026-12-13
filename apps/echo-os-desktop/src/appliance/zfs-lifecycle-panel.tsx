@@ -559,7 +559,7 @@ export function ZfsLifecyclePanel({ status }: { status: OmvStatus | null }) {
                   ? `将先以只读且不挂载方式检查 ${pending.plan.desired.name}，恢复导出状态后再按 GUID 正常导入，仅挂载 /data/${pending.plan.desired.name} 树。`
                   : `将为 ${pending.plan.desired.name} 启动普通 checksum scrub；命令立即返回，完成状态随后从 zpool status 读取。`}
           </p>
-          <p className="mt-1 break-all font-mono text-[10px] text-core">
+          <p className="mt-1 break-all font-mono text-micro text-core">
             GUID {pending.plan.desired.poolGuid}
           </p>
           {pending.kind === "replace" && (

@@ -43,7 +43,8 @@ async function fixture(t, handler) {
   return server.address().port;
 }
 test("original defaults are preserved and copied projects get separate listeners", () => {
-  const original = devSettings(tmpdir(), kind, {});
+  // The runner's temp directory may itself be under E:/AGENT.
+  const original = devSettings("/echo-original", kind, {});
   assert.deepEqual(
     original.ports,
     kind === "os"

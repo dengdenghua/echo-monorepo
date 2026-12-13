@@ -4,6 +4,7 @@ import {
   Film,
   HardDrive,
   Image,
+  Laptop,
   Mic,
   MicOff,
   Smartphone,
@@ -19,6 +20,7 @@ import {
   cleanFactDisplayContent,
   dismissCrossScreenHandoff,
   isFamilySharedFact,
+  pushCrossScreenHandoff,
   registerTVVisibleThread,
   useCrossScreenHandoffs,
   useTVVisibleThreads,
@@ -58,6 +60,7 @@ const QUICK_INTENTS = [
   { text: "总结最近新增的家庭照片", icon: Image },
   { text: "检查存储空间与设备健康", icon: HardDrive },
   { text: "帮我找一部适合今晚看的影片", icon: Film },
+  { text: "检索企业云盘最新汇报并提炼要点", icon: Sparkles },
 ] as const;
 
 const ACTIVE_TASK_STATUS_SET = new Set([
@@ -77,6 +80,7 @@ export function TVAgentPanel({
   initialThread = null,
   onThreadChange = () => {},
   onExecuteTVAction,
+  onHandoffToDesktop,
   voiceTtsEnabled = true,
   catalogItems = [],
   isPlaying = false,
@@ -90,6 +94,7 @@ export function TVAgentPanel({
   initialThread?: string | null;
   onThreadChange?: (id: string | null) => void;
   onExecuteTVAction?: (action: TVAction) => Promise<string | null>;
+  onHandoffToDesktop?: (payload: { prompt: string; threadId?: string | null }) => void;
   voiceTtsEnabled?: boolean;
   catalogItems?: CinemaItem[];
   isPlaying?: boolean;
@@ -261,8 +266,10 @@ export function TVAgentPanel({
     allThreadedTasks.length - tvVisibleTasks.length,
   );
   const privacyShieldLabel = privacyShield
-    ? `隐私护盾 · 已保护${hiddenPrivateCount > 0 ? `（已隐藏 ${hiddenPrivateCount} 条桌面私密记录）` : ""}`
-    : "隐私护盾 · 已临时展开全部记录";
+    ? hiddenPrivateCount > 0
+      ? `隐私护盾 · 已隐藏 ${hiddenPrivateCount} 条桌面记录`
+      : "隐私护盾 · 已保护"
+    : "隐私护盾 · 已展开全部";
   const approvalTasks = visibleTasks.filter(
     (t) =>
       t.status === "waiting_approval" || t.displayStatus === "waiting_approval",
@@ -282,7 +289,8 @@ export function TVAgentPanel({
       return;
     }
     if (current && isCatalogEngineReady(current)) return;
-    const fallback = readyCatalogEngines[0];
+    const echoReady = readyCatalogEngines.find((item) => item.id === "echo");
+    const fallback = echoReady ?? readyCatalogEngines[0];
     if (fallback && fallback.id !== engine) {
       setEngine(fallback.id as ExecutionEngine);
       setModel("auto");
@@ -521,6 +529,36 @@ export function TVAgentPanel({
                 onSettings={onSettings}
                 settingsButtonRef={settingsButtonRef}
               />
+              {onHandoffToDesktop && (
+                <div className="tv-agent-action-bar">
+                  <button
+                    type="button"
+                    data-tv-focus
+                    data-testid="tv-handoff-to-desktop"
+                    className="tv-agent-action-chip"
+                    onClick={() => {
+                      const handoffPrompt =
+                        prompt.trim() || "继续处理来自客厅 TV 的对话任务";
+                      pushCrossScreenHandoff(
+                        {
+                          direction: "tv-to-desktop",
+                          title: handoffPrompt.slice(0, 28) || "客厅 TV 接力任务",
+                          prompt: handoffPrompt,
+                          threadId: thread ?? null,
+                        },
+                        actor,
+                      );
+                      onHandoffToDesktop({
+                        prompt: handoffPrompt,
+                        threadId: thread,
+                      });
+                    }}
+                  >
+                    <Laptop aria-hidden="true" />
+                    <span>接力到桌面工作台</span>
+                  </button>
+                </div>
+              )}
               {!hasContextualPrefill ? (
                 <div
                   className="tv-quick-intents"

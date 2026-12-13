@@ -242,7 +242,7 @@ export function MdRaid1Panel() {
                       {device.model || "未知型号"} ·{" "}
                       {formatBytes(device.sizeBytes)}
                     </span>
-                    <span className="mt-1 block break-all font-mono text-[10px] text-muted-foreground">
+                    <span className="mt-1 block break-all font-mono text-micro text-muted-foreground">
                       {identity(device)}
                     </span>
                   </button>
@@ -317,7 +317,7 @@ export function MdRaid1Panel() {
               <p className="mt-2 rounded-xl bg-card/8 px-3 py-2 text-[12px] leading-5 text-warning">
                 阵列创建后仍不能存文件：需要后续创建文件系统并挂载。
               </p>
-              <ul className="mt-3 space-y-1 font-mono text-[11px] text-breach">
+              <ul className="mt-3 space-y-1 font-mono text-micro text-breach">
                 {plan.devices.map((device) => (
                   <li key={device.devicefile}>
                     {device.devicefile} · {formatBytes(device.sizeBytes)} ·{" "}

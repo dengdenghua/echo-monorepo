@@ -67,7 +67,7 @@ export function AmbientContextRack({
               className="size-3.5 shrink-0 text-core dark:text-cyan-300"
               aria-hidden
             />
-            <span className="max-w-[11rem] truncate text-[11.5px] font-medium text-foreground">
+            <span className="max-w-[11rem] truncate text-micro font-medium text-foreground">
               {card.title}
             </span>
             <button
@@ -80,7 +80,7 @@ export function AmbientContextRack({
                 }
                 onExecute(card);
               }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2 py-0.5 text-[11px] font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2 py-0.5 text-micro font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
             >
               {card.category === "rollback" ? (
                 <RotateCcwIcon className="size-3" aria-hidden />

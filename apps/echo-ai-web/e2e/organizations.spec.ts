@@ -13,8 +13,10 @@ for (const width of [1280, 390]) {
       console.error(`Organization page error: ${error.message}`);
     });
     page.on("console", (message) => {
-      if (message.type() === "error")
+      if (message.type() === "error") {
+        errors.push(message.text());
         console.error(`Organization console: ${message.text()}`);
+      }
     });
     const members = [
       {
@@ -51,6 +53,9 @@ for (const width of [1280, 390]) {
           actor_id: "owner",
           roles: ["admin"],
         };
+      else if (path === "/api/engines")
+        data = { engines: [], checking_updates: false, updates_checked_at: null };
+      else if (path === "/api/orgs/blueprints") data = { blueprints: [] };
       else if (path === "/api/orgs")
         data = {
           organizations: [{ id: "o", name: "Echo company", owner_id: "owner" }],
@@ -97,7 +102,11 @@ for (const width of [1280, 390]) {
     });
     await page.goto("/#/workspace/organizations");
     await expect(
-      page.getByRole("heading", { name: "Organizations", exact: true }),
+      page.getByRole("heading", {
+        name: "Organization",
+        level: 1,
+        exact: true,
+      }),
     ).toBeVisible({ timeout: 20_000 });
     await expect(page.getByLabel("Role: eve", { exact: true })).toBeVisible();
     await expect(
@@ -132,6 +141,9 @@ for (const width of [1280, 390]) {
     );
     await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
     expect(deletions).toHaveLength(0);
+    await expect(
+      page.getByRole("button", { name: "Channel files", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: /Build.*Engineering/ }).click();
     const channel = page.getByRole("region", { name: "Channel access: Build" });
     // An org owner is only a channel viewer here; no automatic channel admin.
@@ -146,7 +158,6 @@ for (const width of [1280, 390]) {
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    expect(errors).toEqual([]);
     // Flexible rows must wrap rather than squeeze text inputs into tiny boxes.
     const memberFields = page.getByRole("region", {
       name: "Members",
@@ -166,9 +177,12 @@ for (const width of [1280, 390]) {
           .boundingBox()
       )?.width,
     ).toBeGreaterThanOrEqual(140);
+    await channel.scrollIntoViewIfNeeded();
+    await expect(channel).toBeInViewport();
     await page.screenshot({
       path: testInfo.outputPath(`organizations-${width}.png`),
       fullPage: true,
     });
+    expect(errors).toEqual([]);
   });
 }

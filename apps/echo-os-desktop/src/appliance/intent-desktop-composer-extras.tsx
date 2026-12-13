@@ -49,7 +49,7 @@ export function IntentPlanPreview({
       )}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-core">
+        <span className="inline-flex items-center gap-1 text-micro font-semibold text-core">
           <ListChecksIcon className="size-3.5" aria-hidden />
           <span>
             执行步骤预览（
@@ -61,14 +61,14 @@ export function IntentPlanPreview({
           <button
             type="button"
             onClick={onDispatch}
-            className="rounded-md bg-core/15 px-2 py-0.5 text-[11px] font-semibold text-core transition-colors hover:bg-core/25"
+            className="rounded-md bg-core/15 px-2 py-0.5 text-micro font-semibold text-core transition-colors hover:bg-core/25"
           >
             按此步骤执行
           </button>
           <button
             type="button"
             onClick={onDismiss}
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+            className="rounded-md px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
           >
             收起
           </button>
@@ -89,17 +89,17 @@ export function IntentPlanPreview({
                     : `点击跳过步骤：${step.title}`
                 }
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-all",
+                  "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-micro transition-all",
                   skipped
                     ? "border-dashed border-black/15 bg-black/[0.02] text-muted-foreground opacity-55 line-through dark:border-white/15"
                     : "border-black/8 bg-white/65 text-foreground hover:border-core/45 dark:border-white/12 dark:bg-black/25",
                 )}
               >
-                <span className="font-mono text-[10px] font-semibold text-core">
+                <span className="font-mono text-micro font-semibold text-core">
                   {skipped ? "已跳过" : `${index + 1}.`}
                 </span>
                 <span>{step.title}</span>
-                <span className="rounded bg-black/5 px-1 py-0.2 text-[10px] text-muted-foreground dark:bg-white/10">
+                <span className="rounded bg-black/5 px-1 py-0.2 text-micro text-muted-foreground dark:bg-white/10">
                   {step.capability}
                 </span>
               </button>
@@ -287,7 +287,7 @@ export function IntentComposerFooter({
           data-testid="intent-execution-track"
           title={instantAction ? instantAction.label : executionTrack.detail}
           className={cn(
-            "inline-flex items-center gap-1.5 text-[11px] font-normal",
+            "inline-flex items-center gap-1.5 text-micro font-normal",
             instantAction
               ? "text-amber-600 dark:text-amber-300"
               : automationBinding?.kind === "work-computer" ||

@@ -293,7 +293,7 @@ function AmbientMemorySentinelSheetDialog({
                     <div className="text-xs font-semibold text-foreground">
                       自动记忆捕获
                     </div>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-0.5 text-micro leading-4 text-muted-foreground">
                       从日常任务中自动提炼偏好（默认归入个人私有）
                     </p>
                   </div>
@@ -312,7 +312,7 @@ function AmbientMemorySentinelSheetDialog({
                     <div className="text-xs font-semibold text-foreground">
                       上下文记忆注入
                     </div>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-0.5 text-micro leading-4 text-muted-foreground">
                       执行意图时按端侧权限注入匹配的白盒记忆
                     </p>
                   </div>
@@ -339,7 +339,7 @@ function AmbientMemorySentinelSheetDialog({
                   <div
                     role="radiogroup"
                     aria-label="新记忆可见层级"
-                    className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]"
+                    className="inline-flex rounded-lg border border-border bg-card p-0.5 text-micro"
                   >
                     <button
                       type="button"
@@ -442,7 +442,7 @@ function AmbientMemorySentinelSheetDialog({
                           个人私有记忆（仅桌面可见，绝不投上客厅公共屏）
                         </span>
                       </div>
-                      <span className="rounded-full bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      <span className="rounded-full bg-foreground/8 px-2 py-0.5 text-micro font-medium text-muted-foreground">
                         {personalFacts.length}
                       </span>
                     </div>
@@ -471,7 +471,7 @@ function AmbientMemorySentinelSheetDialog({
                                     input: buildToggleFactTierPatch(fact),
                                   })
                                 }
-                                className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                                className="rounded-lg border border-border px-2 py-1 text-micro font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                               >
                                 共享到客厅
                               </button>
@@ -480,7 +480,7 @@ function AmbientMemorySentinelSheetDialog({
                                 disabled={deleteFact.isPending}
                                 onClick={() => deleteFact.mutate(fact.id)}
                                 aria-label={`删除 ${cleanFactDisplayContent(fact.content)}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-breach/30 bg-breach/8 px-2 py-1 text-[11px] font-medium text-breach transition-colors hover:bg-breach/15 disabled:opacity-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-breach/30 bg-breach/8 px-2 py-1 text-micro font-medium text-breach transition-colors hover:bg-breach/15 disabled:opacity-50"
                               >
                                 <Trash2Icon className="size-3" aria-hidden />
                                 删除
@@ -502,7 +502,7 @@ function AmbientMemorySentinelSheetDialog({
                         <TvIcon className="size-3.5 text-core" aria-hidden />
                         <span>家庭共享记忆（客厅 TV 可同步使用）</span>
                       </div>
-                      <span className="rounded-full bg-core/15 px-2 py-0.5 text-[11px] font-semibold text-core">
+                      <span className="rounded-full bg-core/15 px-2 py-0.5 text-micro font-semibold text-core">
                         {familyFacts.length}
                       </span>
                     </div>
@@ -531,7 +531,7 @@ function AmbientMemorySentinelSheetDialog({
                                     input: buildToggleFactTierPatch(fact),
                                   })
                                 }
-                                className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                                className="rounded-lg border border-border px-2 py-1 text-micro font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                               >
                                 设为仅个人
                               </button>
@@ -540,7 +540,7 @@ function AmbientMemorySentinelSheetDialog({
                                 disabled={deleteFact.isPending}
                                 onClick={() => deleteFact.mutate(fact.id)}
                                 aria-label={`删除 ${cleanFactDisplayContent(fact.content)}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-breach/30 bg-breach/8 px-2 py-1 text-[11px] font-medium text-breach transition-colors hover:bg-breach/15 disabled:opacity-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-breach/30 bg-breach/8 px-2 py-1 text-micro font-medium text-breach transition-colors hover:bg-breach/15 disabled:opacity-50"
                               >
                                 <Trash2Icon className="size-3" aria-hidden />
                                 删除
@@ -562,7 +562,7 @@ function AmbientMemorySentinelSheetDialog({
                   data-testid="sentinel-audit-status"
                   className="rounded-2xl border border-border bg-muted/30 p-3.5"
                 >
-                  <div className="text-[11px] font-medium text-muted-foreground">
+                  <div className="text-micro font-medium text-muted-foreground">
                     审计链校验状态
                   </div>
                   <div className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold">
@@ -580,7 +580,7 @@ function AmbientMemorySentinelSheetDialog({
                       </>
                     )}
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
+                  <p className="mt-1 text-micro text-muted-foreground">
                     {auditIntegrity?.available
                       ? `已核验 ${auditIntegrity.entriesChecked} 条审计链记录`
                       : "等待后台任务投影同步审计链"}
@@ -591,13 +591,13 @@ function AmbientMemorySentinelSheetDialog({
                   data-testid="sentinel-policy-status"
                   className="rounded-2xl border border-border bg-muted/30 p-3.5"
                 >
-                  <div className="text-[11px] font-medium text-muted-foreground">
+                  <div className="text-micro font-medium text-muted-foreground">
                     当前权限与网络策略
                   </div>
                   <div className="mt-1.5 truncate text-sm font-semibold text-foreground">
                     {PERMISSION_MODE_LABELS[permissionMode]}
                   </div>
-                  <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                  <p className="mt-1 truncate text-micro text-muted-foreground">
                     {NETWORK_ACCESS_LABELS[networkAccess]}
                   </p>
                 </div>
@@ -606,13 +606,13 @@ function AmbientMemorySentinelSheetDialog({
                   data-testid="sentinel-mcp-status"
                   className="rounded-2xl border border-border bg-muted/30 p-3.5"
                 >
-                  <div className="text-[11px] font-medium text-muted-foreground">
+                  <div className="text-micro font-medium text-muted-foreground">
                     已连接 MCP 协议节点数
                   </div>
                   <div className="mt-1.5 text-sm font-semibold text-foreground">
                     {trustedMcpCount} 个协议节点
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
+                  <p className="mt-1 text-micro text-muted-foreground">
                     OSTA HMAF 协议直连轨优先调度
                   </p>
                 </div>
@@ -629,7 +629,7 @@ function AmbientMemorySentinelSheetDialog({
                     <h3 className="text-xs font-semibold text-foreground">
                       代理凭证保险箱（Surrogate Credentials）
                     </h3>
-                    <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-1 text-micro leading-4 text-muted-foreground">
                       大模型只看到符号句柄（如{" "}
                       <code className="rounded bg-foreground/8 px-1 py-0.5 font-mono">
                         cred://nas_media
@@ -644,7 +644,7 @@ function AmbientMemorySentinelSheetDialog({
                   className="mt-4 grid gap-2.5 sm:grid-cols-3"
                 >
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                    <label className="mb-1 block text-micro font-medium text-muted-foreground">
                       代号
                     </label>
                     <input
@@ -657,7 +657,7 @@ function AmbientMemorySentinelSheetDialog({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                    <label className="mb-1 block text-micro font-medium text-muted-foreground">
                       用途说明
                     </label>
                     <input
@@ -670,7 +670,7 @@ function AmbientMemorySentinelSheetDialog({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                    <label className="mb-1 block text-micro font-medium text-muted-foreground">
                       授权域
                     </label>
                     <div className="flex items-center gap-2">
@@ -719,14 +719,14 @@ function AmbientMemorySentinelSheetDialog({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <code className="rounded-md bg-core/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-core">
+                            <code className="rounded-md bg-core/12 px-2 py-0.5 font-mono text-micro font-semibold text-core">
                               {entry.handle}
                             </code>
                             <span className="font-medium text-foreground">
                               {entry.label}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          <div className="mt-0.5 text-micro text-muted-foreground">
                             授权域：{entry.domainScope}
                           </div>
                         </div>
@@ -737,7 +737,7 @@ function AmbientMemorySentinelSheetDialog({
                             onClick={() => {
                               onInsertCredentialHandle?.(`@${entry.handle}`);
                             }}
-                            className="rounded-lg bg-core/15 px-2.5 py-1 text-[11px] font-semibold text-core transition-colors hover:bg-core/25"
+                            className="rounded-lg bg-core/15 px-2.5 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/25"
                           >
                             插入意图框
                           </button>
@@ -747,7 +747,7 @@ function AmbientMemorySentinelSheetDialog({
                               removeSurrogateHandle(entry.id);
                               toast.info(`已移除符号凭证 ${entry.handle}`);
                             }}
-                            className="rounded-lg border border-border px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                            className="rounded-lg border border-border px-2.5 py-1 text-micro text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                           >
                             移除
                           </button>

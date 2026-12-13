@@ -9,7 +9,11 @@ import {
   type AutomationTarget,
 } from "@/core/computer/api";
 import { cn } from "@/lib/utils";
-import type { ApprovalConsent } from "./task-approval-consent";
+import {
+  approvalDeadlineReached,
+  approvalDeadlineText,
+  type ApprovalConsent,
+} from "./task-approval-consent";
 import { approvalOperation } from "./task-presentation";
 
 export { approvalOperation };
@@ -113,6 +117,30 @@ export function TaskApprovalDialog({
 }) {
   const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const expiresAt = consent.task.approval?.expiresAt;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!expiresAt) return;
+    const deadline = Date.parse(expiresAt);
+    let timer: number | undefined;
+    const schedule = () => {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(
+          () => {
+            tick((value) => value + 1);
+            schedule();
+          },
+          Math.min(remaining, 30_000),
+        );
+      }
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  const deadlineText = approvalDeadlineText(expiresAt);
+  const elapsed = approvalDeadlineReached(consent.task);
   const [visualPreview, setVisualPreview] =
     useState<ApprovalVisualPreview | null>(null);
   useEffect(() => {
@@ -126,9 +154,9 @@ export function TaskApprovalDialog({
   useEffect(() => {
     // 提交中按钮被禁用会让焦点掉到 body；把焦点留在对话框里，Tab 才不会跑到背后的窗口。
     const dialog = dialogRef.current;
-    if (busy && dialog && !dialog.contains(document.activeElement))
+    if ((busy || elapsed) && dialog && !dialog.contains(document.activeElement))
       dialog.focus();
-  }, [busy]);
+  }, [busy, elapsed]);
 
   const approvalTool = consent.task.approval?.tool;
   const approvalAction = consent.task.approval?.action;
@@ -139,7 +167,7 @@ export function TaskApprovalDialog({
 
   useEffect(() => {
     setVisualPreview(null);
-    if (!isGuiTool || typeof fetch !== "function") return;
+    if (!isGuiTool || elapsed || typeof fetch !== "function") return;
     let cancelled = false;
 
     const loadVisualPreview = async () => {
@@ -159,9 +187,17 @@ export function TaskApprovalDialog({
         if (cancelled) return;
         const activityBody =
           activityResult.status === "fulfilled" ? activityResult.value : null;
-        const pending = activityBody?.pending_actions?.[0];
+        // Activity is device-wide. Never pick the latest of several requests.
+        if (activityBody?.pending_actions?.length !== 1) return;
+        const pending = activityBody.pending_actions[0];
         const pendingAction = pending?.action;
         if (!pendingAction) return;
+        if (
+          approvalAction &&
+          approvalAction !== "ask" &&
+          approvalAction !== pendingAction.action
+        )
+          return;
 
         const target = pendingAction.automation_target ?? null;
         let dataUrl = "";
@@ -172,8 +208,7 @@ export function TaskApprovalDialog({
           if (preview?.ok && typeof preview.data_url === "string") {
             dataUrl = preview.data_url;
           }
-        }
-        if (!dataUrl) {
+        } else {
           const shot = await captureComputerScreen().catch(() => null);
           if (shot?.ok && shot.data_url) {
             dataUrl = shot.data_url;
@@ -227,12 +262,18 @@ export function TaskApprovalDialog({
     return () => {
       cancelled = true;
     };
-  }, [approvalAction, isGuiTool]);
+  }, [
+    approvalAction,
+    consent.task.id,
+    consent.task.approval?.version,
+    elapsed,
+    isGuiTool,
+  ]);
 
   const reason = consent.task.approval?.reason;
   const sentinel = analyzeTaskSentinel(consent.task);
   return (
-    <div className="absolute inset-0 z-30 grid place-items-center bg-slate-950/30 p-5 backdrop-blur-sm">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-scrim/30 px-3 pb-3 pt-8 backdrop-blur-sm sm:px-5 sm:pb-5">
       <section
         ref={dialogRef}
         role="alertdialog"
@@ -240,6 +281,12 @@ export function TaskApprovalDialog({
         aria-label="确认审批决定"
         tabIndex={-1}
         onKeyDown={(event) => {
+          const details = detailsRef.current;
+          if (details && (event.key === "PageDown" || event.key === "PageUp")) {
+            event.preventDefault();
+            details.scrollTop +=
+              (event.key === "PageDown" ? 1 : -1) * details.clientHeight * 0.9;
+          }
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -268,24 +315,32 @@ export function TaskApprovalDialog({
           }
         }}
         className={cn(
-          "w-full rounded-2xl border border-border bg-card p-5 shadow-2xl outline-none",
+          "flex max-h-full w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl outline-none",
           visualPreview ? "max-w-md" : "max-w-sm",
         )}
       >
-        <div className="flex items-start gap-3">
-          <ShieldCheckIcon className="size-8 shrink-0 text-warning" />
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold text-foreground">
-              {consent.approved ? "批准这个操作？" : "拒绝这个操作？"}
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-4">
+          <ShieldCheckIcon className="size-5 shrink-0 text-warning" />
+          <h2 className="text-sm font-semibold text-foreground">
+            {consent.approved ? "批准这个操作？" : "拒绝这个操作？"}
+          </h2>
+        </div>
+        <div
+          ref={detailsRef}
+          role="region"
+          aria-label="审批详情"
+          tabIndex={-1}
+          className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 [overflow-wrap:anywhere]"
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-medium leading-5 text-foreground">
               {consent.task.title}
             </p>
             <p className="text-xs leading-5 text-muted-foreground">
               {approvalOperation(consent.task)}
             </p>
             {reason && (
-              <p className="text-xs leading-5 text-muted-foreground">
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground">
                 {reason}
               </p>
             )}
@@ -294,14 +349,14 @@ export function TaskApprovalDialog({
                 data-testid="approval-visual-preview"
                 className="mt-3 overflow-hidden rounded-xl border border-rose-500/35 bg-slate-950/90"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-2.5 py-1.5 text-[11px] text-slate-200">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 px-2.5 py-1.5 text-micro text-slate-200">
                   <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
                     <CrosshairIcon className="size-3.5 shrink-0 text-rose-400" />
                     <span className="truncate">
                       {visualPreview.targetLabel || "GUI 视觉定位预演"}
                     </span>
                   </span>
-                  <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                  <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-micro font-semibold text-rose-200">
                     {visualPreview.actionName} · {visualPreview.riskLevel}
                   </span>
                 </div>
@@ -339,7 +394,7 @@ export function TaskApprovalDialog({
                   )}
                 </div>
                 {(visualPreview.controlLabel || visualPreview.point) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-2.5 py-1 text-[11px] text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-2.5 py-1 text-micro text-slate-300">
                     {visualPreview.controlLabel && (
                       <span className="truncate">
                         控件：{visualPreview.controlLabel}
@@ -368,29 +423,37 @@ export function TaskApprovalDialog({
                   <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden />
                   <span>{sentinel.badgeLabel}</span>
                 </div>
-                <p className="mt-0.5 text-[11px] leading-4 opacity-90">
+                <p className="mt-0.5 text-micro leading-4 opacity-90">
                   {sentinel.reason}
                 </p>
               </div>
             )}
           </div>
         </div>
-        <div className="mt-5 flex justify-end gap-2">
+        {deadlineText && (
+          <p
+            role={elapsed ? "alert" : undefined}
+            className="shrink-0 px-4 pb-2 text-xs text-warning"
+          >
+            {deadlineText}
+          </p>
+        )}
+        <div className="flex shrink-0 justify-end gap-2 border-t border-border p-3">
           <button
             type="button"
             ref={cancelRef}
             onClick={onCancel}
             disabled={busy}
-            className="rounded-lg border border-border px-3 py-2 text-xs"
+            className="min-h-11 flex-1 rounded-lg border border-border px-3 py-2 text-sm sm:flex-none sm:px-5"
           >
             取消
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || elapsed}
             className={cn(
-              "rounded-lg px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60",
+              "min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60 sm:flex-none sm:px-5",
               // Approve is the view's one monochrome primary action; reject is a breach.
               consent.approved ? "bg-primary" : "bg-breach",
             )}

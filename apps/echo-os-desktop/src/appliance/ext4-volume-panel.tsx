@@ -208,7 +208,7 @@ export function Ext4VolumePanel() {
                   <span className="block text-sm font-semibold text-foreground">
                     {array.devicefile}
                   </span>
-                  <span className="mt-1 block font-mono text-[10px] text-muted-foreground">
+                  <span className="mt-1 block font-mono text-micro text-muted-foreground">
                     {array.uuid}
                   </span>
                 </button>

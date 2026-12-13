@@ -1,8 +1,9 @@
 import {
   defineConfig,
   devices,
-  type ReporterDescription,
+  type PlaywrightTestConfig,
 } from "@playwright/test";
+import { randomBytes } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +11,6 @@ const frontendPort = process.env.FRONTEND_PORT || "13000";
 const backendPort = process.env.GATEWAY_PORT || "18000";
 const backendHost = process.env.GATEWAY_HOST || "127.0.0.1";
 const backendBase = `http://${backendHost}:${backendPort}`;
-const backendConfig = process.env.ECHO_E2E_CONFIG || "config.e2e.yaml";
 const configDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(configDir, "../..");
 const rawE2eStateRoot =
@@ -26,7 +26,7 @@ const pythonBin =
     : "./.venv/bin/python");
 const reuseServers = process.env.ECHO_E2E_REUSE_SERVER === "1";
 const jsonReportPath = process.env.ECHO_E2E_JSON_REPORT;
-const reporter: ReporterDescription | ReporterDescription[] = jsonReportPath
+const reporter: PlaywrightTestConfig["reporter"] = jsonReportPath
   ? [["list"], ["json", { outputFile: jsonReportPath }]]
   : process.env.CI
     ? "github"
@@ -35,6 +35,7 @@ const defaultTestMatch = [
   "full-stack-smoke.spec.ts",
   "stream-output-layout.spec.ts",
   "chat.spec.ts",
+  "assistant-home.spec.ts",
   "regression.spec.ts",
   "workflow-editor.spec.ts",
   "visual-regression.spec.ts",
@@ -43,7 +44,21 @@ const testMatch =
   process.env.ECHO_E2E_TEST_MATCH?.split(",")
     .map((entry) => entry.trim())
     .filter(Boolean) || defaultTestMatch;
+const workspaceSuite = testMatch.length === 1 && testMatch[0] === "workspace-collab.spec.ts";
+if (workspaceSuite && (reuseServers || !["127.0.0.1", "localhost"].includes(backendHost))) {
+  throw new Error("Workspace collaboration requires a fresh loopback backend");
+}
+const backendConfig = workspaceSuite
+  ? "apps/echo-ai-web/e2e/config.workspace.yaml"
+  : process.env.ECHO_E2E_CONFIG || "config.e2e.yaml";
 const backendEnv = {
+  ...(workspaceSuite
+    ? {
+        ECHO_ENV: "development",
+        ECHO_FF_UI_REMOTE_WORKSPACE: "1",
+        ECHO_E2E_JWT_SECRET: randomBytes(48).toString("base64url") + "Az7!",
+      }
+    : {}),
   ECHO_EMBED_URL: "http://127.0.0.1:1/v1",
   ECHO_FF_REGENERATION_ENABLED: "0",
   ECHO_FF_CAMOUFLAGE_ENABLED: "0",
@@ -52,6 +67,9 @@ const backendEnv = {
   ECHO_INTERNAL_GATEWAY_BASE_URL: backendBase,
   ECHO_HOME: e2eStateRoot,
   ECHO_DATA_DIR: e2eDataDir,
+  // A repo-local data directory otherwise falls back to the user's Codex
+  // account store and can take its exclusive control lease during a test.
+  ECHO_CODEX_STATE_DIR: join(e2eStateRoot, "codex"),
   ECHO_CHANNEL_STATE: join(e2eDataDir, "channel_state.json"),
 };
 
@@ -80,7 +98,7 @@ const prepareStateCommand = reuseServers
   ? ""
   : "node apps/echo-ai-web/e2e/prepare-full-stack-state.mjs && ";
 const seedCollaborationCommand =
-  process.env.ECHO_E2E_COLLAB === "1" && !reuseServers
+  process.env.ECHO_E2E_COLLAB === "1" && !reuseServers && !workspaceSuite
     ? `"${pythonBin}" apps/echo-ai-web/e2e/seed-collaboration.py && `
     : "";
 
@@ -108,7 +126,7 @@ export default defineConfig({
   timeout: 45_000,
 
   use: {
-    baseURL: `http://127.0.0.1:${frontendPort}`,
+    baseURL: `http://localhost:${frontendPort}`,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },

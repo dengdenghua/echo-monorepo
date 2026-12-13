@@ -27,11 +27,8 @@ test("isolated HTML renders, interacts, blocks host access and reports late erro
     window.$RefreshReg$ = () => {};
     window.$RefreshSig$ = () => (type) => type;
     window.__vite_plugin_react_preamble_installed__ = true;
-    const {default: React} = await import('/node_modules/.vite/deps/react.js');
-    const {default: {createRoot}} = await import('/node_modules/.vite/deps/react-dom_client.js');
-    const {InlineVisual} = await import('/src/components/workspace/messages/inline-visual.tsx');
-    const {I18nProvider} = await import('/src/core/i18n/context.tsx');
-    const {loadTranslations} = await import('/src/core/i18n/translations.ts');
+    const {React, createRoot, InlineVisual, I18nProvider, loadTranslations, MermaidBlock} =
+      await import('/e2e/fixtures/message-components.ts');
     // InlineVisual reads its copy from the locale, so it needs the provider;
     // the provider prefers the locale cookie over initialLocale.
     document.cookie = 'locale=zh-CN; path=/';
@@ -42,8 +39,6 @@ test("isolated HTML renders, interacts, blocks host access and reports late erro
     })));
     const root = createRoot(document.getElementById('root'));
     window.renderMermaid = async () => {
-      await import('/src/styles/globals.css');
-      const {MermaidBlock} = await import('/src/components/workspace/messages/mermaid-block.tsx');
       const translations = await loadTranslations('zh-CN');
       root.render(React.createElement(I18nProvider, {initialLocale:'zh-CN', initialTranslations:translations}, React.createElement(MermaidBlock, {code:'flowchart LR; A[需求] --> B[实现] --> C[验证]'})));
     };

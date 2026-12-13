@@ -128,7 +128,7 @@ export function IntentModeQuickBar({
         type="button"
         onClick={onToggleMode}
         className={cn(
-          "group inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
+          "group inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-micro font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
           theme === "theme-white"
             ? "border-black/10 bg-white/44 text-foreground/82 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
             : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
@@ -151,7 +151,7 @@ export function IntentModeQuickBar({
               : "收起到纯净态"}
           </span>
         </span>
-        <kbd className="font-mono text-[10.5px] opacity-70">
+        <kbd className="font-mono text-micro opacity-70">
           {modeShortcutLabel}
         </kbd>
       </button>
@@ -162,7 +162,7 @@ export function IntentModeQuickBar({
           onClick={() => onQuickOfficeLayout("coding")}
           title="一键开启工作台与 AI 浏览器双栏办公 (/coding)"
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-micro font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
             theme === "theme-white"
               ? "border-black/10 bg-white/44 text-foreground/82 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
               : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
@@ -242,7 +242,7 @@ export function IntentPureHeader({
         data-testid="desktop-moment-eyebrow"
         title={desktopMoment.hint}
         className={cn(
-          "mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-medium tracking-wide backdrop-blur-md",
+          "mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-micro font-medium tracking-wide backdrop-blur-md",
           theme === "theme-white"
             ? "border-white/82 bg-white/64 text-foreground/88 shadow-[0_2px_10px_rgba(12,28,52,0.08)]"
             : "border-white/16 bg-white/[0.08] text-white/88 shadow-[0_2px_10px_rgba(0,0,0,0.35)]",

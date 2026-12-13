@@ -3,6 +3,7 @@ import {
   expect,
   openFromLaunchpad,
   openWorkbench,
+  revealDock,
   signIn,
   test,
 } from "./fixtures";
@@ -20,7 +21,7 @@ test.describe("工作台 window", () => {
     const agentWindows = page.locator('[data-window-id^="agent-window:"]');
     await expect(agentWindows).toHaveCount(1);
     await expect(
-      workbench.getByRole("heading", { name: /^你好，我是/ }),
+      workbench.getByRole("heading", { name: "新对话", level: 1 }),
     ).toBeVisible();
     await expect(workbench.getByTestId("chat-composer-input")).toHaveValue("");
     await expect(workbench.getByTestId("chat-send-button")).toBeDisabled();
@@ -29,7 +30,7 @@ test.describe("工作台 window", () => {
       /询问审批/,
     );
     await expect(
-      workbench.getByRole("combobox", { name: "模型作用范围" }),
+      workbench.getByTestId("chat-composer").getByRole("button", { name: "echo · 自动" }),
     ).toBeVisible();
 
     // Opening it again focuses the same window instead of stacking copies.
@@ -38,6 +39,7 @@ test.describe("工作台 window", () => {
 
     await workbench.getByRole("button", { name: "最小化工作台" }).click();
     await expect(workbench).toBeHidden();
+    await revealDock(page);
     const restore = dock(page).getByRole("button", {
       name: "工作台 · 点击恢复窗口",
     });
@@ -52,7 +54,7 @@ test.describe("工作台 window", () => {
 
   test("a first task on a fresh device hands off to model setup", async ({
     desktopPage: page,
-  }) => {
+  }, testInfo) => {
     const workbench = await openWorkbench(page);
     const prompt = `整理个人空间里的文件 ${Date.now()}`;
     const input = workbench.getByTestId("chat-composer-input");
@@ -65,14 +67,12 @@ test.describe("工作台 window", () => {
       timeout: 30_000,
     });
     // No model is connected: the turn stops with a hand-off, not a raw error.
+    const setup = conversation.getByTestId("model-setup-actions");
+    await expect(setup).toBeVisible({ timeout: 30_000 });
     await expect(
-      conversation.getByText(
-        /^还没有可用的模型。请在「系统设置 › 模型与用量」/,
-      ),
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(
-      conversation.getByRole("button", { name: "重试" }),
+      setup.getByRole("button", { name: "连接 OpenCode" }),
     ).toBeVisible();
+    await expect(conversation).not.toContainText("ANTHROPIC_API_KEY");
     await expect(
       workbench.getByRole("heading", { name: prompt, level: 1 }),
     ).toBeVisible();
@@ -81,16 +81,17 @@ test.describe("工作台 window", () => {
       workbench.getByRole("link", { name: new RegExp(prompt) }),
     ).toBeVisible();
 
-    await conversation.getByRole("button", { name: "接入模型" }).click();
-    const settings = page.getByRole("dialog", { name: "系统设置" });
-    await expect(settings).toBeVisible();
-    await expect(
-      settings.getByRole("heading", { name: "模型与用量", level: 1 }),
-    ).toBeVisible();
-    await expect(
-      settings.getByRole("button", { name: "接入 API 模型" }),
-    ).toBeVisible();
-    await expect(settings.getByText("还没有配置自定义模型。")).toBeVisible();
+    await setup.getByRole("button", { name: "添加模型" }).click();
+    // The workbench opens its model dialog with the connection form ready.
+    const form = page.getByRole("dialog", { name: "接入 API 模型" });
+    await expect(form).toBeVisible();
+    await expect(form.getByRole("combobox", { name: /提供方/ })).toHaveValue(
+      "openai",
+    );
+    await page.screenshot({
+      path: testInfo.outputPath("os-model-setup.png"),
+      animations: "disabled",
+    });
   });
 
   test("the composer inserts the Plan command as a prefix", async ({

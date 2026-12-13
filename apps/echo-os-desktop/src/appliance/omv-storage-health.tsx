@@ -411,7 +411,7 @@ export function OmvStorageHealth() {
                 >
                   <div className="flex items-start justify-between gap-3">
                     <span className="font-medium">{alert.message}</span>
-                    <span className="shrink-0 font-mono text-[10px] opacity-60">
+                    <span className="shrink-0 font-mono text-micro opacity-60">
                       {alert.resource}
                     </span>
                   </div>

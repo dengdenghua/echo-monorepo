@@ -282,12 +282,12 @@ export function EphemeralResultSurface({
         <header className="flex items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-core/12 px-2.5 py-0.5 text-[11px] font-semibold text-core">
+              <span className="inline-flex items-center gap-1 rounded-full bg-core/12 px-2.5 py-0.5 text-micro font-semibold text-core">
                 <HeaderIcon className="size-3" />
                 瞬态微界面 · {model.kindLabel}
               </span>
               {task.modelName && (
-                <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-muted-foreground">
+                <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-micro text-muted-foreground">
                   {task.modelName}
                 </span>
               )}
@@ -317,7 +317,7 @@ export function EphemeralResultSurface({
 
           {model.kind !== "artifacts" && model.artifacts.length > 0 && (
             <div className="space-y-1.5 border-t border-border/50 pt-3">
-              <div className="text-[11px] font-medium text-muted-foreground">
+              <div className="text-micro font-medium text-muted-foreground">
                 关联产物文件 ({model.artifacts.length})
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -344,7 +344,7 @@ export function EphemeralResultSurface({
               data-testid="ephemeral-quick-actions"
               className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-3"
             >
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-micro font-medium text-muted-foreground">
                 一键直达：
               </span>
               {model.quickActions.map((qa) => (
@@ -391,7 +391,7 @@ export function EphemeralResultSurface({
               disabled={!followUpDraft.trim()}
               onClick={handleRunCustomFollowUp}
               aria-label="发送原位追问"
-              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-micro font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               <SendIcon className="size-3" />
               继续

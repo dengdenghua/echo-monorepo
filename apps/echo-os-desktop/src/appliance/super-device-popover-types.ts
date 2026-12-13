@@ -28,7 +28,7 @@ export type PointerDragState = {
 };
 
 export const SUPER_DEVICE_PILL_CLASS =
-  "inline-flex items-center gap-1 rounded-xl border border-white/25 bg-white/45 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm transition hover:bg-white/75 disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] cursor-pointer";
+  "inline-flex items-center gap-1 rounded-xl border border-white/25 bg-white/45 px-2.5 py-1 text-micro font-medium text-foreground shadow-sm transition hover:bg-white/75 disabled:opacity-45 dark:border-white/10 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] cursor-pointer";
 
 export function formatDeviceTitle(device: LinkedDevice): string {
   return [device.brand, device.model].filter(Boolean).join(" ") || device.id;

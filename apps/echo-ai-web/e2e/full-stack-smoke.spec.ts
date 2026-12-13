@@ -7,7 +7,7 @@ const backendPort = process.env.GATEWAY_PORT || "18000";
 const backendBase = `http://127.0.0.1:${backendPort}`;
 const frontendPort = process.env.FRONTEND_PORT || "13000";
 const e2eDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(e2eDir, "../..");
+const repoRoot = resolve(e2eDir, "../../..");
 const rawE2eStateRoot =
   process.env.ECHO_E2E_STATE_ROOT || "test-results/full-stack-state";
 const e2eStateRoot = isAbsolute(rawE2eStateRoot)
@@ -265,7 +265,9 @@ test.describe("Full-stack golden smoke", () => {
 
       await page.goto(`${origin}/#/workspace/intelligence?surface=chat`);
       await page.waitForLoadState("domcontentloaded");
-      const intelligenceSurface = page.getByTestId("intelligence-panel").or(
+      const intelligenceSurface = page.getByRole("tabpanel", { name: /Agent Tasks|智能体任务|Agent 任务/i }).or(
+        page.getByTestId("intelligence-panel"),
+      ).or(
         page.getByRole("heading", {
           // The workbench app was renamed 订阅 → 自动化 (f4098333).
           name: /订阅暂时不可用|Subscriptions unavailable|安装(?:订阅|自动化)|Install (?:subscriptions|automation)/i,
@@ -388,7 +390,9 @@ test.describe("Full-stack golden smoke", () => {
     await expect(page.getByTestId("chat-composer-input")).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.getByText(marker, { exact: false })).toBeVisible({
+    const userPrompt = page.getByTestId("human-message").filter({ hasText: marker });
+    await expect(userPrompt).toHaveCount(1);
+    await expect(userPrompt).toBeVisible({
       timeout: 20_000,
     });
 

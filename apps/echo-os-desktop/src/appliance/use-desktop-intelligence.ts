@@ -29,6 +29,7 @@ import {
 } from "@/appliance/proactive-ambient-engine";
 import type { EchoTaskProjection } from "@/appliance/task-space";
 import type { CrossScreenHandoff } from "@/core/ambient";
+import { EchoAPIError } from "@/core/api/client";
 import {
   getBrowserRelayStatus,
   subscribeBrowserRelayStatus,
@@ -95,12 +96,25 @@ export function useDesktopIntelligence({
       .catch(() => {
         // Storage inspection is optional in degraded environments.
       });
-    getBrowserRelayStatus()
-      .then((status) => {
-        if (alive) setRelayStatusSnapshot(status);
-      })
-      .catch(() => {
-        // Browser relay is optional when Chromium extension is absent.
+    let unsubscribeRelay: (() => void) | undefined;
+    setRelayStatusSnapshot(null);
+    const onRelay = (status: BrowserRelayStatus) => {
+      if (alive) setRelayStatusSnapshot(status);
+    };
+    // HTTP and WS require the same permission. Don't retry a denied socket
+    // indefinitely, but preserve reconnection on transient network failures.
+    void getBrowserRelayStatus()
+      .then(
+        (status) => {
+          onRelay(status);
+          return true;
+        },
+        (error: unknown) =>
+          !(error instanceof EchoAPIError && [401, 403].includes(error.status)),
+      )
+      .then((allowed) => {
+        if (alive && allowed)
+          unsubscribeRelay = subscribeBrowserRelayStatus(onRelay);
       });
     let authBlocked = false;
     fetchContinuitySnapshotWithStatus()
@@ -120,13 +134,10 @@ export function useDesktopIntelligence({
         })
         .catch(() => {});
     }, 15_000);
-    const unsubscribeRelay = subscribeBrowserRelayStatus((status) => {
-      if (alive) setRelayStatusSnapshot(status);
-    });
     return () => {
       alive = false;
       window.clearInterval(continuityTimer);
-      unsubscribeRelay();
+      unsubscribeRelay?.();
     };
   }, [actor]);
 
@@ -233,7 +244,13 @@ export function useDesktopIntelligence({
   const ambientContextCards = useMemo(() => {
     const exclude = new Set<string>();
     if (proactiveWhisper) exclude.add(proactiveWhisper.id);
-    return selectAmbientContextCards(signalSnapshot, actor, Date.now(), 3, exclude);
+    return selectAmbientContextCards(
+      signalSnapshot,
+      actor,
+      Date.now(),
+      3,
+      exclude,
+    );
   }, [actor, proactiveRevision, proactiveWhisper, signalSnapshot]);
 
   const handleDismissProactiveWhisper = useCallback(

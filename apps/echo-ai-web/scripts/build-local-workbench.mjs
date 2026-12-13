@@ -48,7 +48,7 @@ if (!Object.hasOwn(packages, packageId))
   throw new Error(`Unsupported workbench: ${packageId}`);
 const output = path.resolve(
   frontend,
-  "../extensions/workbench-apps",
+  "../../extensions/workbench-apps",
   packageId,
 );
 // Package metadata is source-controlled; rebuilding assets must not reset
@@ -64,11 +64,19 @@ const loaded = await loadConfigFromFile(
   path.join(frontend, "vite.config.ts"),
 );
 if (!loaded) throw new Error("Missing frontend Vite configuration");
+const layeredAlias = loaded.config.plugins?.find(
+  (plugin) => plugin?.name === "echo-monorepo-layered-alias",
+);
+if (!layeredAlias) throw new Error("Missing shared workbench module resolver");
 const temporary = await mkdtemp(path.join(frontend, ".workbench-build-"));
 try {
   await writeFile(
     path.join(temporary, "index.html"),
-    `<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${manifest.name}</title></head><body><div id="root"></div><script type="module" src="../src/workbenches/entries/${packageId}.tsx"></script></body></html>`,
+    `<!doctype html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${manifest.name}</title></head><body><div id="root"></div><script type="module" src="./entry.ts"></script></body></html>`,
+  );
+  await writeFile(
+    path.join(temporary, "entry.ts"),
+    `import "@/workbenches/entries/${packageId}.tsx";\n`,
   );
   await build({
     configFile: false,
@@ -77,7 +85,7 @@ try {
     publicDir: false,
     define: loaded.config.define,
     resolve: loaded.config.resolve,
-    plugins: [react()],
+    plugins: [layeredAlias, react()],
     css: { postcss: frontend },
     build: { outDir: path.join(output, "dist"), emptyOutDir: true },
   });

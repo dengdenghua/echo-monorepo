@@ -34,6 +34,7 @@ export type MacLiquidGlassIntensity = "weak" | "balanced" | "strong";
 export type OfficeLayoutPreset =
   | "coding"
   | "research"
+  | "org-collab"
   | "phone-collab"
   | "focus";
 

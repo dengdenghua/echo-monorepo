@@ -27,7 +27,9 @@ test.describe("Visual regression · workspace surfaces", () => {
   // These screenshots share the same local thread/backend state. Running the
   // flow serially avoids concurrent hydration requests turning a stable
   // empty screen into a transient skeleton and producing false diffs.
-  test.describe.configure({ mode: "serial" });
+  // Keep a single worker for this file, but still check the other independent
+  // surfaces when one screenshot differs from its baseline.
+  test.describe.configure({ mode: "default" });
 
   test("chat composer surface (new realtime thread)", async ({
     authedPage: page,

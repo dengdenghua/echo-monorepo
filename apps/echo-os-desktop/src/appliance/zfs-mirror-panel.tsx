@@ -267,7 +267,7 @@ export function ZfsMirrorPanel() {
                           {device.model || "未知型号"} ·{" "}
                           {formatBytes(device.sizeBytes)}
                         </span>
-                        <span className="mt-1 block break-all font-mono text-[10px] text-muted-foreground">
+                        <span className="mt-1 block break-all font-mono text-micro text-muted-foreground">
                           {identity(device)}
                         </span>
                       </button>
@@ -339,7 +339,7 @@ export function ZfsMirrorPanel() {
                     {plan.mountpoint}
                     。不会使用强制参数；审批后服务端仍会重新核验磁盘身份和空盘状态。
                   </p>
-                  <ul className="mt-3 space-y-1 font-mono text-[11px] text-breach">
+                  <ul className="mt-3 space-y-1 font-mono text-micro text-breach">
                     {plan.devices.map((device) => (
                       <li key={device.devicefile}>
                         {device.devicefile} · {formatBytes(device.sizeBytes)} ·{" "}

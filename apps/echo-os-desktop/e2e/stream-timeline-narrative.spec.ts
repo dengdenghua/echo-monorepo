@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures";
 /**
  * E2E: realtime workspace shell smoke
  *
- * Prerequisites: backend on :8000 (local-auth allow_any_username), frontend on :3000.
+ * Use the isolated appliance owner session established through the lock screen.
  *
  * 这里只验证登录、路由、输入入口和失败恢复壳层。它不启动模型，也不宣称
  * 覆盖 WebSocket delta、首 token 或流式 Markdown；这些生命周期由 realtime
@@ -11,7 +11,7 @@ import { expect, test } from "./fixtures";
  */
 test.describe("Realtime workspace shell", () => {
   test("authenticated workspace renders chat composer and timeline container", async ({
-    authedPage: page,
+    desktopPage: page,
   }) => {
     await page.goto("/#/workspace/realtime/new?agent=general");
     await page.waitForLoadState("domcontentloaded");
@@ -26,22 +26,20 @@ test.describe("Realtime workspace shell", () => {
   });
 
   test("workspace sidebar and composer remain usable after login", async ({
-    authedPage: page,
+    desktopPage: page,
   }) => {
     await page.goto("/#/workspace/realtime/new");
     await page.waitForLoadState("domcontentloaded");
 
     await expect(page).toHaveURL(/#\/workspace\/realtime\/new/);
-    await expect(
-      page.getByRole("button", { name: /^(新建任务|New task)$/i }),
-    ).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(page.getByTestId("chat-composer-input")).toBeVisible();
+    const create = page.getByRole("button", { name: /^(新对话|New chat)$/i });
+    await expect(create).toBeVisible({ timeout: 15_000 });
+    await create.click();
+    await expect(page.getByTestId("chat-composer-input")).toBeEditable();
   });
 
   test("a missing deep-linked thread settles into a recoverable empty state", async ({
-    authedPage: page,
+    desktopPage: page,
   }) => {
     const missingThreadId = `e2e-missing-${Date.now()}`;
     await page.goto(`/#/workspace/realtime/${missingThreadId}`);

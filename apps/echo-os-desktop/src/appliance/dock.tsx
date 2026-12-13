@@ -435,7 +435,7 @@ export function DockItem({
       {dragOver && onFileDrop ? (
         <span
           data-testid="dock-file-drop-hint"
-          className="pointer-events-none absolute -top-9 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-cyan-300/60 bg-neutral-950/90 px-2.5 py-0.5 text-[11px] font-medium text-cyan-100 shadow-lg backdrop-blur-md"
+          className="pointer-events-none absolute -top-9 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-cyan-300/60 bg-neutral-950/90 px-2.5 py-0.5 text-micro font-medium text-cyan-100 shadow-lg backdrop-blur-md"
         >
           {fileDropLabel ?? `投喂到${title ?? "应用"}`}
         </span>

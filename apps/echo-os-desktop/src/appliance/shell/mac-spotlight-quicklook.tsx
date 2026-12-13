@@ -31,7 +31,7 @@ export function SpotlightQuickLookModal({
           <strong className="block truncate text-xs font-semibold text-foreground">
             {file.name}
           </strong>
-          <span className="block truncate text-[10px] text-muted-foreground">
+          <span className="block truncate text-micro text-muted-foreground">
             {file.path}
           </span>
         </div>
@@ -42,7 +42,7 @@ export function SpotlightQuickLookModal({
               onOpenFile(file.path);
               onCloseSpotlight();
             }}
-            className="rounded-lg bg-core/12 px-2 py-1 text-[11px] font-medium text-core hover:bg-core/20"
+            className="rounded-lg bg-core/12 px-2 py-1 text-micro font-medium text-core hover:bg-core/20"
           >
             打开文件
           </button>
@@ -66,7 +66,7 @@ export function SpotlightQuickLookModal({
           {preview.error || "无法预览该文件"}
         </p>
       ) : preview?.kind === "text" ? (
-        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted/45 p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
+        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted/45 p-2.5 font-mono text-micro leading-relaxed text-foreground">
           {preview.text || "(空文本)"}
         </pre>
       ) : preview?.kind === "image" && preview.dataUrl ? (

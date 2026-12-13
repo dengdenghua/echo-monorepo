@@ -18,6 +18,26 @@ import type {
   QuickConnectSession,
 } from "./cinema-types";
 
+export interface CinemaMediaPipelineCapabilities {
+  mpv_available: boolean;
+  ffmpeg_available: boolean;
+  ffprobe_available: boolean;
+  hw_encoders: string[];
+  recommended_mode: "mpv_hardware" | "ffmpeg_hw_transcode" | "ffmpeg_sw_transcode" | "browser_native";
+  active_encoder: string;
+  webcodecs_supported_hint: boolean;
+}
+
+export async function fetchCinemaPipelineCapabilities(): Promise<CinemaMediaPipelineCapabilities | null> {
+  try {
+    const data = await tvRequest<CinemaMediaPipelineCapabilities>("/api/appliance/cinema/pipeline/capabilities");
+    if (!data || typeof data.recommended_mode !== "string") return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchCinemaCatalog(signal?: AbortSignal): Promise<CinemaCatalog | null> {
   try {
     const data = await tvRequest<CinemaCatalog>("/api/appliance/cinema/catalog", "GET", undefined, signal);

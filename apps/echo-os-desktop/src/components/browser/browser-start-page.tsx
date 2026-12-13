@@ -39,6 +39,7 @@ import { StaticEchoCosmos } from "@/components/browser/StaticEchoCosmos";
 import { resolveBrowserInput } from "@/components/browser/task-browser-start";
 import { describeWeather, useWeather } from "@/components/browser/weather";
 import "@/components/browser/browser-start-page.css";
+import "@/components/workspace/appearance/wallpaper-gallery.css";
 
 const CUSTOM_WALLPAPER_KEY = "echo.browser.start.custom-wallpaper.v1";
 const WALLPAPER_KEY_V2 = "echo.browser.start.wallpaper.v2";

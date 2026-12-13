@@ -112,6 +112,24 @@
   height: 1.05em;
   flex-shrink: 0;
 }
+.echo-tv:has(.tv-home) .tv-header-end .tv-header-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  width: auto;
+  padding: 0 0.85em;
+  border-radius: 999px;
+  border: 1px solid rgba(143, 211, 255, 0.38);
+  background: rgba(143, 211, 255, 0.18);
+  font-size: 0.9em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.echo-tv:has(.tv-home) .tv-header-end .tv-header-profile-pill svg {
+  width: 1.05em;
+  height: 1.05em;
+  flex-shrink: 0;
+}
 .echo-tv:has(.tv-home) .tv-header-end button:is(:focus, :focus-visible) {
   background: #fff;
   color: #16191d;
@@ -225,7 +243,7 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  height: 72.5svh;
+  height: 63svh;
   min-height: 11.5em;
 }
 .tv-top-shelf::after,

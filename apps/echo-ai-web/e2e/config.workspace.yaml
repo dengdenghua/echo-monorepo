@@ -1,0 +1,12 @@
+# Only the disposable, loopback workspace suite selects this configuration.
+planner:
+  type: llm
+  model: mock/planner
+  mock_response: '[{"name":"Review workspace","goal":"Check the workspace","success_criteria":["Workspace checked"]}]'
+local_auth:
+  enabled: true
+  allow_any_username: false
+  allowed_usernames: [owner, bob, e2e-tester]
+  admin_usernames: [owner]
+  default_tenant_id: e2e-workspaces
+  jwt_secret: ${ECHO_E2E_JWT_SECRET}

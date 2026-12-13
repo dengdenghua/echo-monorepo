@@ -357,7 +357,7 @@ function BrowserShell({ active = true }: { active?: boolean }) {
                     source: "browser",
                   });
                 }}
-                className="mr-1 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-background/70 px-2 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                className="mr-1 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-background/70 px-2 text-micro font-medium text-foreground/85 transition-colors hover:bg-background hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                 style={
                   {
                     WebkitAppRegion: "no-drag",

@@ -346,7 +346,7 @@ export function DesktopAutomationTargetPicker({
           )}
         >
           <div className="flex items-center justify-between px-2 py-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
               操控目标绑定
             </span>
             <button
@@ -366,7 +366,7 @@ export function DesktopAutomationTargetPicker({
 
           {/* 1. Echo 独立工作电脑 */}
           <div className="mt-1 px-1">
-            <p className="px-1.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <p className="px-1.5 py-1 text-micro font-medium text-muted-foreground">
               独立隔离电脑（不占个人键鼠）
             </p>
             <button
@@ -390,7 +390,7 @@ export function DesktopAutomationTargetPicker({
                 <span className="block text-[12px] font-semibold">
                   Echo 独立电脑 · Codex 独占工作窗
                 </span>
-                <span className="block text-[11px] text-muted-foreground">
+                <span className="block text-micro text-muted-foreground">
                   独立渲染与浏览环境，随时支持实况接管
                 </span>
               </span>
@@ -404,7 +404,7 @@ export function DesktopAutomationTargetPicker({
 
           {/* 2. Chrome Browser Relay */}
           <div className="px-1">
-            <p className="px-1.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <p className="px-1.5 py-1 text-micro font-medium text-muted-foreground">
               浏览器实时接管 (Chrome Relay)
             </p>
             {browserTarget ? (
@@ -429,7 +429,7 @@ export function DesktopAutomationTargetPicker({
                   <span className="block truncate text-[12px] font-semibold">
                     {browserTarget.title}
                   </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
+                  <span className="block truncate text-micro text-muted-foreground">
                     {browserTarget.url || "Chrome 当前授权标签页"}
                   </span>
                 </span>
@@ -438,7 +438,7 @@ export function DesktopAutomationTargetPicker({
                 )}
               </button>
             ) : (
-              <div className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-micro text-muted-foreground">
                 <span>Chrome 扩展中继未连接</span>
                 {onOpenBrowser && (
                   <button
@@ -447,7 +447,7 @@ export function DesktopAutomationTargetPicker({
                       setOpen(false);
                       onOpenBrowser();
                     }}
-                    className="rounded-lg border border-border/70 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                    className="rounded-lg border border-border/70 px-2 py-0.5 text-micro font-medium text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                   >
                     打开 AI 浏览器
                   </button>
@@ -505,7 +505,7 @@ export function DesktopAutomationTargetPicker({
                     <span className="block truncate text-[12px] font-semibold text-foreground">
                       Echo Chromium 159 原生引擎
                     </span>
-                    <span className="block truncate text-[10px] text-muted-foreground">
+                    <span className="block truncate text-micro text-muted-foreground">
                       {echoBrowserStatus.running
                         ? "Named Pipe 已就绪 · 无 CDP 端口"
                         : "点击一键启动并绑定 TaskSpace"}
@@ -515,7 +515,7 @@ export function DesktopAutomationTargetPicker({
                 {!echoBrowserStatus.running && (
                   <span
                     data-testid="launch-echo-chromium-btn"
-                    className="shrink-0 rounded-md bg-core/15 px-1.5 py-0.5 text-[10px] font-medium text-core"
+                    className="shrink-0 rounded-md bg-core/15 px-1.5 py-0.5 text-micro font-medium text-core"
                   >
                     {launchingEchoBrowser ? "启动中…" : "一键启动"}
                   </span>
@@ -543,12 +543,12 @@ export function DesktopAutomationTargetPicker({
                       });
                       setOpen(false);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11px] hover:bg-core/10"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-micro hover:bg-core/10"
                   >
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                       {tab.title || tab.url || `标签页 ${idx + 1}`}
                     </span>
-                    <span className="shrink-0 text-[10px] text-core">
+                    <span className="shrink-0 text-micro text-core">
                       {tab.active ? "活动" : "绑定"}
                     </span>
                   </button>
@@ -558,7 +558,7 @@ export function DesktopAutomationTargetPicker({
             {echoBrowserStatus?.running && (
               <div
                 data-testid="echo-browser-demo-recorder"
-                className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border/60 bg-background/60 px-2 py-1.5 text-[10px]"
+                className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border/60 bg-background/60 px-2 py-1.5 text-micro"
               >
                 <span className="font-medium text-muted-foreground">
                   {recordingState
@@ -677,7 +677,7 @@ export function DesktopAutomationTargetPicker({
           {/* 3. 本机桌面窗口 + Appshot */}
           <div className="px-1">
             <div className="flex items-center justify-between px-1.5 py-1">
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-micro font-medium text-muted-foreground">
                 本机桌面窗口 (UIA / Quartz)
               </span>
               {onAttachAppshot && (
@@ -686,7 +686,7 @@ export function DesktopAutomationTargetPicker({
                   data-testid="desktop-capture-appshot"
                   disabled={capturingAppshot}
                   onClick={() => void handleCaptureAppshot()}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-core transition-colors hover:bg-core/10 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-micro font-medium text-core transition-colors hover:bg-core/10 disabled:opacity-50"
                 >
                   {capturingAppshot ? (
                     <Loader2Icon className="size-3 animate-spin" />
@@ -727,12 +727,12 @@ export function DesktopAutomationTargetPicker({
                         <span className="flex items-center gap-1.5 text-[12px] font-semibold">
                           <span className="truncate">{target.title}</span>
                           {target.frontmost && (
-                            <span className="shrink-0 rounded bg-core/12 px-1 py-0.2 text-[10px] font-medium text-core">
+                            <span className="shrink-0 rounded bg-core/12 px-1 py-0.2 text-micro font-medium text-core">
                               前台
                             </span>
                           )}
                         </span>
-                        <span className="block truncate text-[11px] text-muted-foreground">
+                        <span className="block truncate text-micro text-muted-foreground">
                           {target.app_name || "桌面窗口"}
                         </span>
                       </span>
@@ -743,7 +743,7 @@ export function DesktopAutomationTargetPicker({
                   );
                 })
               ) : (
-                <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+                <div className="px-2 py-1.5 text-micro text-muted-foreground">
                   {loading
                     ? "正在扫描在线桌面窗口与浏览器…"
                     : "暂未检测到可绑定的本机窗口"}
@@ -752,7 +752,7 @@ export function DesktopAutomationTargetPicker({
             </div>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-border/60 pt-2 px-1 text-[11px]">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-border/60 pt-2 px-1 text-micro">
             <div className="flex items-center gap-1">
               {onOpenLivePip && (
                 <button

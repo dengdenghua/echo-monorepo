@@ -99,7 +99,7 @@ export function ConcurrentOrchestrationStrip({
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+        <div className="flex flex-wrap items-center gap-1.5 text-micro font-medium">
           <span className="font-semibold text-foreground/88">并发编排</span>
           {waitingTasks.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 font-semibold text-warning">
@@ -132,7 +132,7 @@ export function ConcurrentOrchestrationStrip({
               type="button"
               data-testid="orchestration-superhub-btn"
               onClick={onOpenSuperHub}
-              className="inline-flex items-center gap-1 rounded-full border border-core/30 bg-core/10 px-2 py-0.5 text-[11px] font-medium text-core transition hover:bg-core/20"
+              className="inline-flex items-center gap-1 rounded-full border border-core/30 bg-core/10 px-2 py-0.5 text-micro font-medium text-core transition hover:bg-core/20"
             >
               <LayersIcon className="size-3" aria-hidden />
               <span>中转站 {stagedHubCount}</span>
@@ -144,7 +144,7 @@ export function ConcurrentOrchestrationStrip({
               data-testid="orchestration-toggle-btn"
               aria-expanded={expanded}
               onClick={() => setExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-micro font-medium text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
             >
               <span>{expanded ? "收起泳道" : `展开 ${lanes.length} 条泳道`}</span>
               {expanded ? (
@@ -183,10 +183,10 @@ export function ConcurrentOrchestrationStrip({
               >
                 <div className="min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] font-semibold text-muted-foreground">
+                    <span className="truncate text-micro font-semibold text-muted-foreground">
                       {agentLabel(task.agentId)}
                     </span>
-                    <span className="shrink-0 text-[10.5px] font-semibold text-foreground/80">
+                    <span className="shrink-0 text-micro font-semibold text-foreground/80">
                       {status.label}
                       {status.tone === "active" && progress != null
                         ? ` ${progress}%`
@@ -197,7 +197,7 @@ export function ConcurrentOrchestrationStrip({
                     {task.title}
                   </p>
                   {headline && headline.trim() !== task.title.trim() && (
-                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    <p className="mt-0.5 truncate text-micro text-muted-foreground">
                       {headline}
                     </p>
                   )}
@@ -222,14 +222,14 @@ export function ConcurrentOrchestrationStrip({
                       <button
                         type="button"
                         onClick={() => onRequestApprovalDecision(task, true)}
-                        className="rounded-lg bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:opacity-90"
+                        className="rounded-lg bg-primary px-2 py-0.5 text-micro font-semibold text-primary-foreground hover:opacity-90"
                       >
                         批准
                       </button>
                       <button
                         type="button"
                         onClick={() => onRequestApprovalDecision(task, false)}
-                        className="rounded-lg border border-breach/35 bg-breach/10 px-2 py-0.5 text-[11px] font-semibold text-breach hover:bg-breach/20"
+                        className="rounded-lg border border-breach/35 bg-breach/10 px-2 py-0.5 text-micro font-semibold text-breach hover:bg-breach/20"
                       >
                         拒绝
                       </button>
@@ -239,7 +239,7 @@ export function ConcurrentOrchestrationStrip({
                     <button
                       type="button"
                       onClick={() => onOpenTaskSpace(task.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2 py-0.5 text-[11px] font-semibold text-core hover:bg-core/20"
+                      className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2 py-0.5 text-micro font-semibold text-core hover:bg-core/20"
                     >
                       <RotateCcwIcon className="size-3" aria-hidden />
                       <span>改动/回滚</span>
@@ -249,7 +249,7 @@ export function ConcurrentOrchestrationStrip({
                     <button
                       type="button"
                       onClick={() => onOpenTask(task)}
-                      className="rounded-lg border border-border px-2 py-0.5 text-[11px] font-medium text-foreground/85 hover:bg-foreground/[0.06]"
+                      className="rounded-lg border border-border px-2 py-0.5 text-micro font-medium text-foreground/85 hover:bg-foreground/[0.06]"
                     >
                       对话
                     </button>

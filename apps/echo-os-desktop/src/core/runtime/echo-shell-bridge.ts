@@ -33,6 +33,7 @@ const EVENT_CHANNELS = [
   "browser:close-webcontents",
   "desktop:organize-now",
   "desktop:items-changed",
+  "shell:open-spotlight",
   "backend:bootstrap-progress",
   "window:fullscreen-changed",
   "notification:clicked",

@@ -96,6 +96,42 @@ afterEach(() => {
 });
 
 describe("approvals that ran out with the task's time limit", () => {
+  it("puts actionable deadlines first, ahead of undated or expired requests", () => {
+    const pending = (id: string, minutes?: number): EchoTaskProjection => ({
+      ...base,
+      id,
+      title: id,
+      status: "waiting_approval",
+      displayStatus: "waiting_approval",
+      approvalExpired: null,
+      approval: {
+        required: true,
+        version: "a".repeat(64),
+        tool: "write_text_file",
+        action: "ask",
+        reason: null,
+        expiresAt:
+          minutes == null
+            ? null
+            : new Date(NOW + minutes * 60_000).toISOString(),
+      },
+    });
+    renderInbox([
+      base,
+      pending("elapsed", 0),
+      pending("undated"),
+      pending("later", 15),
+      pending("soon", 2),
+    ]);
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["soon", "later", "undated", "elapsed", base.title]);
+    const actions = screen.getAllByRole("button", { name: "批准操作" });
+    expect(actions[0]).toBeEnabled();
+    expect(actions[2]).toBeEnabled();
+    expect(actions[3]).toBeDisabled();
+  });
+
   it("says the approval expired instead of dropping it like a rejection", () => {
     renderInbox([base]);
 

@@ -9,6 +9,7 @@ export type AccountSecuritySection =
   | "storage"
   | "sharing"
   | "audit"
+  | "guardrails"
   | SystemDeviceSettingsSection;
 
 export const LINUX_HARDWARE_SECTIONS = new Set<SystemDeviceSettingsSection>([
@@ -122,6 +123,19 @@ export const SECTION_SEARCH_KEYWORDS: Record<AccountSecuritySection, string[]> =
     storage: ["存储", "磁盘", "smart", "健康", "storage", "disk"],
     sharing: ["共享", "用户", "smb", "nfs", "sharing", "users"],
     audit: ["审计", "证据", "日志", "audit", "evidence"],
+    guardrails: [
+      "权限",
+      "护栏",
+      "代理",
+      "白名单",
+      "沙箱",
+      "态势",
+      "生态",
+      "guardrails",
+      "proxy",
+      "sandbox",
+      "posture",
+    ],
   };
 
 export const AGENT_SUBTAB_KEYWORDS: Partial<
@@ -162,7 +176,7 @@ export function matchesSearch(terms: string[], query: string): boolean {
 }
 
 export const SECURITY_INPUT_CLASS =
-  "h-9 min-w-0 w-full rounded-lg border border-border/90 bg-background/75 px-3 text-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)] outline-none transition placeholder:text-muted-foreground/70 focus:border-[#007AFF]/60 focus:ring-2 focus:ring-[#007AFF]/25 dark:border-white/15 dark:bg-black/30 dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:placeholder:text-white/35";
+  "h-9 min-w-0 w-full rounded-lg border border-border/90 bg-background/75 px-3 text-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)] outline-none transition placeholder:text-muted-foreground focus:border-[#007AFF]/60 focus:ring-2 focus:ring-[#007AFF]/25 dark:border-white/15 dark:bg-black/30 dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)] dark:placeholder:text-white/35";
 
 export const SECURITY_MONO_INPUT_CLASS = `${SECURITY_INPUT_CLASS} font-mono`;
 

@@ -5,6 +5,7 @@ import { PhotosPanel } from "@/appliance/photos-panel";
 import {
   deferred,
   indexJob,
+  indexPolling,
   initialFetch,
   json,
   library,
@@ -512,39 +513,46 @@ describe("PhotosPanel · permissions & race conditions", () => {
   });
 
   it("does not replace an accepted index job with an older refresh status", async () => {
+    // Keep the next polling interval independent of how long the approval UI takes.
+    const tick = indexPolling();
     const oldStatus = deferred<Response>();
+    const accepted = {
+      ...indexJob("running", "new-job"),
+      planId: pendingIndexPlan.planId,
+    };
     let statuses = 0;
     vi.stubGlobal(
       "fetch",
       initialFetch((url) => {
-        if (url.endsWith("/status") && ++statuses === 2)
-          return oldStatus.promise;
+        if (url.endsWith("/status")) {
+          statuses++;
+          if (statuses === 2) return oldStatus.promise;
+          if (statuses > 2)
+            return json({ ...status, job: { ...accepted, state: "paused" } });
+        }
         if (url.endsWith("/plans/index")) return json(pendingIndexPlan);
         if (url.endsWith("/approvals"))
           return json({ approvalToken: "once", expiresIn: 60 });
         if (url.endsWith("/plans/index/apply"))
-          return json({
-            schema: "echo.photos.index-job.v1",
-            job: {
-              ...status.job,
-              state: "running",
-              jobId: "new-job",
-              planId: pendingIndexPlan.planId,
-            },
-          });
+          return json({ schema: "echo.photos.index-job.v1", job: accepted });
         return null;
       }),
     );
     render(<PhotosPanel open onClose={vi.fn()} />);
     await screen.findByRole("button", { name: "查看 海边.jpg" });
     fireEvent.click(screen.getByRole("button", { name: "刷新照片库" }));
-    fireEvent.click(screen.getByRole("button", { name: "更新智能索引" }));
-    await screen.findByRole("alertdialog");
+    expect(statuses).toBe(2);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "更新智能索引" }));
+    });
+    expect(screen.getByRole("alertdialog")).toBeVisible();
     fireEvent.change(screen.getByLabelText("设备管理员密码"), {
       target: { value: "password" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "开始建立" }));
-    await screen.findByRole("button", { name: "后台索引中" });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "开始建立" }));
+    });
+    expect(screen.getByRole("button", { name: "后台索引中" })).toBeDisabled();
     await act(async () =>
       oldStatus.resolve(
         json({
@@ -555,5 +563,11 @@ describe("PhotosPanel · permissions & race conditions", () => {
     );
     expect(screen.getByRole("button", { name: "后台索引中" })).toBeDisabled();
     expect(screen.queryByText(/智能索引组件尚未就绪/)).not.toBeInTheDocument();
+    // A genuinely newer status must still update the accepted job.
+    await act(async () => {
+      tick();
+    });
+    expect(statuses).toBe(3);
+    expect(screen.getByRole("button", { name: "索引已暂停" })).toBeDisabled();
   });
 });

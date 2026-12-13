@@ -435,7 +435,7 @@ export function QuickLookModal({
             </div>
           )}
         </div>
-        <footer className="flex items-center justify-between border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground">
+        <footer className="flex items-center justify-between border-t border-border/60 px-4 py-2 text-micro text-muted-foreground">
           <span>空格 / Esc 关闭 · ↑ / ↓ 切换文件</span>
           <span className="truncate">{entry.path}</span>
         </footer>

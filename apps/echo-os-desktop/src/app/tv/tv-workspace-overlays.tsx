@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import { ArrowLeft, Shield, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
+import { ArrowLeft, Shield, SlidersHorizontal, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
 import { chooseShellMode } from "@/core/router/shell-mode";
 import type { OSComponentId, useOSProfile } from "@/core/appliance/profile";
 import type { CrossScreenHandoff } from "@/core/ambient";
@@ -33,6 +33,7 @@ import {
 import { TVPluginStore, type StoreTab, type TVBuiltinAppItem } from "./plugin-store";
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
 import { TVRemotePairModal } from "./remote-pair-modal";
+import { TVReceiveButton } from "./report-inbox";
 import { TVScreensaver, type TVScreensaverSlide } from "./screensaver";
 import { TVSettings, type TVSettingsSection } from "./settings";
 import { TVConfirm } from "./settings-shared";
@@ -54,29 +55,43 @@ export const TV_NAVIGATION = [
   { id: "search", title: "搜索", icon: Search },
 ] as const;
 
+const PICTURE_PRESET_LABEL: Record<string, string> = {
+  standard: "标准",
+  cinema: "影院",
+  vivid: "鲜艳",
+  warm: "护眼",
+  custom: "自定义",
+};
+
 export function TVWorkspaceHeader({
   section,
   clock,
   profile,
+  picturePreset,
   voiceWakeEnabled,
   voiceMode,
   onNavigate,
   onOpenAppsMarket,
   onOpenSettings,
   onOpenRemotePair,
+  onReceiveReport,
   onToggleVoice,
+  onCyclePicturePreset,
   onOpenDesktopMode,
 }: {
   section: TVSection;
   clock: Date;
   profile?: "owner" | "elder" | "kids";
+  picturePreset?: string;
   voiceWakeEnabled?: boolean;
   voiceMode: string;
   onNavigate: (section: "home" | "library" | "search") => void;
   onOpenAppsMarket: (tab: StoreTab) => void;
   onOpenSettings: (category?: TVSettingsSection, direct?: boolean) => void;
   onOpenRemotePair: () => void;
+  onReceiveReport?: () => void;
   onToggleVoice: () => void;
+  onCyclePicturePreset?: () => void;
   onOpenDesktopMode: () => void;
 }) {
   return (
@@ -128,6 +143,7 @@ export function TVWorkspaceHeader({
             </span>
           </button>
         )}
+        {onReceiveReport && <TVReceiveButton onClick={onReceiveReport} />}
         <button
           type="button"
           data-tv-focus
@@ -166,6 +182,22 @@ export function TVWorkspaceHeader({
           <Monitor />
           <span className="tv-mode-label">切到工作模式</span>
         </button>
+        {onCyclePicturePreset && (
+          <button
+            type="button"
+            data-tv-focus
+            data-testid="tv-header-picture-preset"
+            className="tv-header-profile-pill"
+            aria-label="切换客厅画质模式"
+            title="一键切换客厅画质 / 观影氛围"
+            onClick={onCyclePicturePreset}
+          >
+            <SlidersHorizontal />
+            <span>
+              画质：{PICTURE_PRESET_LABEL[picturePreset || "standard"] ?? "标准"}
+            </span>
+          </button>
+        )}
         <button
           data-tv-focus
           aria-label="控制中心"
@@ -243,6 +275,7 @@ export function TVWorkspaceOverlays({
   openDesktopMode,
   manageSources,
   executeTVAction,
+  onHandoffToDesktop,
   handlePlaybackStateChange,
   onNavigatePath,
   onRefreshCatalog,
@@ -315,6 +348,7 @@ export function TVWorkspaceOverlays({
   openDesktopMode: () => void;
   manageSources: () => void;
   executeTVAction: (action: TVAction) => Promise<string | null>;
+  onHandoffToDesktop?: (payload: { prompt: string; threadId?: string | null }) => void;
   handlePlaybackStateChange: (status: "playing" | "paused" | "ended") => void;
   onNavigatePath: (path: string) => void;
   onRefreshCatalog: () => void;
@@ -463,6 +497,7 @@ export function TVWorkspaceOverlays({
           initialThread={requestedThread}
           onThreadChange={selectThread}
           onExecuteTVAction={executeTVAction}
+          onHandoffToDesktop={onHandoffToDesktop}
           voiceTtsEnabled={preferences.voiceTtsEnabled !== false}
           catalogItems={catalogItems}
           isPlaying={Boolean(media)}
@@ -592,7 +627,7 @@ export function TVWorkspaceOverlays({
           <div className="flex items-center justify-between gap-3">
             <strong className="text-sm font-semibold">{castNotice.title}</strong>
             {castNotice.sourceDevice && (
-              <span className="rounded-full bg-white/12 px-2 py-0.5 text-[11px] text-white/80">
+              <span className="rounded-full bg-white/12 px-2 py-0.5 text-micro text-white/80">
                 {castNotice.sourceDevice}
               </span>
             )}
@@ -638,6 +673,7 @@ export function TVWorkspaceMain({
   onOpenHomeApp,
   onOpenShortcut,
   onAcceptHandoff,
+  onReceiveReport,
   onAskEchoVoice,
   onQuickPicturePreset,
   onReturnToDesktop,
@@ -678,6 +714,7 @@ export function TVWorkspaceMain({
   onOpenHomeApp: (app: TVHomeAction) => void;
   onOpenShortcut: (shortcut: TVShortcutAction) => void;
   onAcceptHandoff: (handoff: CrossScreenHandoff) => void;
+  onReceiveReport?: () => void;
   onAskEchoVoice: () => void;
   onQuickPicturePreset: (presetId: "standard" | "cinema") => void;
   onReturnToDesktop: () => void;
@@ -702,6 +739,7 @@ export function TVWorkspaceMain({
             onOpen={onOpenHomeApp}
             onShortcut={onOpenShortcut}
             onAcceptHandoff={onAcceptHandoff}
+            onReceiveReport={onReceiveReport}
             onAskEcho={onAskEchoVoice}
             activePicturePreset={normalizeTVPicture(preferences.picture).preset}
             onQuickPicturePreset={onQuickPicturePreset}

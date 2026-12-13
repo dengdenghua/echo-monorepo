@@ -22,6 +22,7 @@ import {
   PaletteIcon,
   SearchIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   ShoppingBagIcon,
   SlidersHorizontalIcon,
   SunIcon,
@@ -154,6 +155,7 @@ export function MacMenuBar({
   onOpenBrowser,
   pendingApprovalCount = 0,
   onOpenTaskSpace,
+  onOpenDecisionInbox,
   onOpenMemorySentinel,
 }: {
   activeApp?: string;
@@ -192,6 +194,7 @@ export function MacMenuBar({
   onOpenBrowser?: () => void;
   pendingApprovalCount?: number;
   onOpenTaskSpace?: () => void;
+  onOpenDecisionInbox?: () => void;
   onOpenMemorySentinel?: () => void;
 }) {
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
@@ -482,6 +485,14 @@ export function MacMenuBar({
                 { label: "关于本机", onSelect: () => select(onOpenAbout) },
                 { divider: true },
                 { label: "系统设置…", onSelect: () => select(onOpenSettings) },
+                ...(onOpenDecisionInbox
+                  ? [
+                      {
+                        label: "审批收件箱",
+                        onSelect: () => select(onOpenDecisionInbox),
+                      },
+                    ]
+                  : []),
                 ...(onOpenTV
                   ? [{ label: "大屏模式", onSelect: () => select(onOpenTV) }]
                   : []),
@@ -556,16 +567,22 @@ export function MacMenuBar({
             </div>
           );
         })}
-        {pendingApprovalCount > 0 && onOpenTaskSpace && (
+        {pendingApprovalCount > 0 && (onOpenDecisionInbox || onOpenTaskSpace) && (
           <button
             type="button"
             data-testid="menubar-pending-approvals"
-            onClick={onOpenTaskSpace}
-            className="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-500/30 dark:text-amber-300"
-            title="打开任务空间与待审批队列"
+            onClick={onOpenDecisionInbox ?? onOpenTaskSpace}
+            className="ml-1 inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 text-micro font-semibold tabular-nums text-amber-700 transition hover:bg-amber-500/30 dark:text-amber-300"
+            title={
+              onOpenDecisionInbox ? "打开审批收件箱" : "打开任务空间与待审批队列"
+            }
+            aria-label={`待审批 ${pendingApprovalCount}`}
           >
-            <span className="size-1.5 animate-pulse rounded-full bg-amber-500" />
-            <span>待审批 {pendingApprovalCount}</span>
+            <ShieldCheckIcon className="size-3 shrink-0" aria-hidden />
+            <span>
+              <span className="hidden sm:inline">待审批 </span>
+              {pendingApprovalCount}
+            </span>
           </button>
         )}
       </div>

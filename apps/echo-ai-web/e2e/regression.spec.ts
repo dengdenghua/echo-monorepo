@@ -1,4 +1,4 @@
-import { type APIRequestContext, type Page } from "@playwright/test";
+import { type APIRequestContext } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 /**
@@ -26,37 +26,6 @@ const BACKEND = `http://${backendHost}:${backendPort}`;
 // ═══════════════════════════════════════════════════════════
 // Helpers
 // ═══════════════════════════════════════════════════════════
-
-/**
- * React-controlled inputs in this app don't always pick up
- * Playwright's ``fill()`` event sequence · the chat composer and
- * intel topic box both re-render from state so a value set via the
- * DOM alone leaves React thinking the field is still empty (send
- * button stays disabled, add handler sees "").
- *
- * Fix matches what the hand-rolled JS shim did during the manual
- * browser-regression pass: grab the native ``value`` setter off
- * ``HTMLTextAreaElement.prototype`` / ``HTMLInputElement.prototype``
- * and dispatch an ``input`` event so React's onChange fires.
- */
-async function reactFill(
-  page: Page,
-  selector: string,
-  text: string,
-): Promise<void> {
-  const el = page.locator(selector).filter({ visible: true }).first();
-  await el.waitFor({ state: "visible", timeout: 10_000 });
-  await el.evaluate((node: Element, value: string) => {
-    const proto =
-      node instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    if (!setter) throw new Error("no native value setter");
-    setter.call(node, value);
-    node.dispatchEvent(new Event("input", { bubbles: true }));
-  }, text);
-}
 
 async function deleteSubscriptionsByTopic(
   request: APIRequestContext,
@@ -122,19 +91,13 @@ test.describe("Bug#2 regression · Cost tab reflects real chat cost", () => {
 
     await page.goto("/#/workspace/observability");
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("tab", { name: "Resources and cost" }).click();
+    await page.getByRole("tab", { name: "Usage & Cost" }).click();
 
-    const tokenValue = page
-      .getByTestId("cost-total-tokens")
-      .locator("div")
-      .last();
-    const commitValue = page
-      .getByTestId("cost-commit-count")
-      .locator("div")
-      .last();
+    const tokenValue = page.getByTestId("cost-total-tokens").getByText(/^[\d,]+ tokens$/);
+    const commitValue = page.getByTestId("cost-commit-count").getByText(/^[\d,]+$/);
     await expect
       .poll(async () =>
-        Number((await tokenValue.textContent())?.replaceAll(",", "")),
+        Number((await tokenValue.textContent())?.replace(/,| tokens$/g, "")),
       )
       .toBeGreaterThan(0);
     await expect
@@ -145,7 +108,9 @@ test.describe("Bug#2 regression · Cost tab reflects real chat cost", () => {
 
     const shellText = await page.locator("main section").first().innerText();
     expect(shellText).not.toMatch(/[\u4e00-\u9fff]/);
-    await page.getByRole("tab", { name: "System" }).click();
+    await page.getByRole("tab", { name: "System Health" }).click();
+    await page.getByRole("button", { name: "Open developer diagnostics" }).click();
+    await page.getByTestId("dev-subtab-internals").click();
     const receipts = page
       .getByText("External action receipts", { exact: true })
       .first()
@@ -218,7 +183,7 @@ test.describe("Bug#1 regression · Intelligence subscriptions", () => {
     }
   });
 
-  test("UI exposes the subscription draft or an explicit app-install gate", async ({
+  test("UI creates an intelligence feed or shows an explicit app-install gate", async ({
     page,
   }) => {
     const topic = `e2e-ui-${Date.now()}`;
@@ -230,19 +195,12 @@ test.describe("Bug#1 regression · Intelligence subscriptions", () => {
         // The workbench app was renamed 订阅 → 自动化 (f4098333).
         name: /订阅暂时不可用|Subscriptions? (?:is|are) temporarily unavailable|安装(?:订阅|自动化)|Install (?:subscriptions|automation)/i,
       });
-      const draftInput = page
-        .locator("textarea")
-        .filter({ visible: true })
-        .first();
-      await expect
-        .poll(
-          async () =>
-            (await unavailable.isVisible()) || (await draftInput.isVisible()),
-          {
-            timeout: 20_000,
-          },
-        )
-        .toBe(true);
+      const newAutomation = page.getByRole("button", {
+        name: /新建自动化|New Automation/,
+      });
+      await expect(unavailable.or(newAutomation).first()).toBeVisible({
+        timeout: 20_000,
+      });
       if (await unavailable.isVisible()) {
         await expect(
           page.getByRole("button", {
@@ -254,24 +212,17 @@ test.describe("Bug#1 regression · Intelligence subscriptions", () => {
         ).toBeVisible();
         return;
       }
-      await reactFill(
-        page,
-        "textarea",
-        `Create a temporary subscription named ${topic} for E2E cleanup verification.`,
-      );
+      await newAutomation.click();
       await page
-        .getByRole("button", { name: /生成订阅草案|Generate Draft/ })
+        .getByRole("menuitem", { name: /新建情报订阅|New Intelligence Feed/ })
         .click();
-
-      const createButton = page.getByRole("button", {
-        name: /创建这个订阅|Create Subscription/,
-      });
-      await expect(createButton).toBeVisible({ timeout: 10_000 });
-      await reactFill(page, "input", topic);
-      await createButton.click();
-
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: /任务名称|Task name/ }).fill(topic);
+      await dialog.getByRole("textbox", { name: /主题|^Topic$/ }).fill(topic);
+      await dialog.getByRole("button", { name: /创建任务|Create task/ }).click();
+      await expect(dialog).toBeHidden();
       await expect(
-        page.getByText(/订阅添加成功|Subscription added/i),
+        page.getByText(/自动化任务已创建|Automation task created/i),
       ).toBeVisible({ timeout: 5000 });
 
       const listed = await page.request.get(

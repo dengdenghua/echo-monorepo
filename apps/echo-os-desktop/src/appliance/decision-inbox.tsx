@@ -13,6 +13,7 @@ import {
   APPROVAL_EXPIRED_DETAIL,
   APPROVAL_TASK_INTERRUPTED,
   APPROVAL_UNVERIFIABLE,
+  approvalDeadlineReached,
   approvalDeadlineText,
   approvalDecisionErrorMessage,
   type ApprovalConsent,
@@ -32,6 +33,17 @@ import type {
 } from "./task-space";
 
 const RECENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+function reviewPriority(task: EchoTaskProjection, now: number) {
+  if (
+    !task.approval?.version ||
+    isInterruptedApproval(task) ||
+    approvalDeadlineReached(task, now)
+  )
+    return Number.MAX_SAFE_INTEGER;
+  const deadline = Date.parse(task.approval.expiresAt ?? "");
+  return Number.isFinite(deadline) ? deadline : Number.MAX_SAFE_INTEGER - 1;
+}
 
 /** 近 24 小时内因任务时限失效、且没被移除的审批。 */
 export function recentExpiredApprovals(
@@ -86,7 +98,10 @@ export function DecisionInbox({
       alive.current = false;
     };
   }, []);
-  const waiting = (projection?.tasks ?? []).filter(isDecidableApproval);
+  const now = Date.now();
+  const waiting = (projection?.tasks ?? [])
+    .filter(isDecidableApproval)
+    .sort((a, b) => reviewPriority(a, now) - reviewPriority(b, now));
   const [dismissed, setDismissed] = useState<string[]>(
     readDismissedExpiredApprovals,
   );
@@ -132,6 +147,9 @@ export function DecisionInbox({
     setMessage(null);
     try {
       const version = assertApprovalConsent(consent, projection?.tasks ?? []);
+      if (!projection?.available || error) {
+        throw new Error("无法核对最新审批状态，请刷新后重新确认。");
+      }
       await onDecision(
         consent.task.id,
         consent.approved,
@@ -176,12 +194,12 @@ export function DecisionInbox({
           aria-label="刷新审批"
           onClick={onRefresh}
           disabled={busy}
-          className="rounded-lg p-2"
+          className="grid size-11 place-items-center rounded-lg"
         >
           <RefreshCwIcon className="size-4" />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 [overflow-wrap:anywhere] sm:p-4">
         <p className="mb-4 text-xs text-muted-foreground">
           查看 Agent 当前请求，逐项确认后继续原任务。
         </p>
@@ -215,6 +233,65 @@ export function DecisionInbox({
           </div>
         ) : (
           <ul className="space-y-3">
+            {waiting.map((task) => (
+              <li
+                key={task.id}
+                className="rounded-xl border border-border bg-card p-4"
+              >
+                <h2 className="text-sm font-semibold">{task.title}</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {approvalOperation(task)}
+                </p>
+                <p className="mt-2 line-clamp-3 text-sm">
+                  {task.approval?.reason || "任务需要人工确认"}
+                </p>
+                {approvalDeadlineText(task.approval?.expiresAt) && (
+                  <p className="mt-2 text-xs text-warning">
+                    {approvalDeadlineText(task.approval?.expiresAt)}
+                  </p>
+                )}
+                {!task.approval?.version && (
+                  <p className="mt-2 text-xs text-warning">
+                    {APPROVAL_UNVERIFIABLE}
+                  </p>
+                )}
+                {isInterruptedApproval(task) && (
+                  <p className="mt-2 text-xs text-warning">
+                    {APPROVAL_TASK_INTERRUPTED}
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenTask(task)}
+                    className="mr-auto min-h-11 text-xs text-core"
+                  >
+                    打开原任务
+                  </button>
+                  {[false, true].map((approved) => (
+                    <button
+                      key={String(approved)}
+                      type="button"
+                      disabled={
+                        busy ||
+                        Boolean(error) ||
+                        approvalDeadlineReached(task, now) ||
+                        !task.approval?.version ||
+                        isInterruptedApproval(task)
+                      }
+                      onClick={() => {
+                        setActionError(null);
+                        setMessage(null);
+                        setConsent(captureApprovalConsent(task, approved));
+                      }}
+                      className="min-h-11 rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40"
+                    >
+                      {approved ? "批准操作" : "拒绝操作"}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
             {expired.map((task) => (
               <li
                 key={`expired:${task.id}`}
@@ -242,7 +319,7 @@ export function DecisionInbox({
                   <button
                     type="button"
                     onClick={() => onOpenTask(task)}
-                    className="mr-auto text-xs text-core"
+                    className="mr-auto min-h-11 text-xs text-core"
                   >
                     打开原任务
                   </button>
@@ -250,7 +327,7 @@ export function DecisionInbox({
                     type="button"
                     onClick={() => dismiss(task)}
                     disabled={busy}
-                    className="rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40"
+                    className="min-h-11 rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40"
                   >
                     不再显示
                   </button>
@@ -262,68 +339,11 @@ export function DecisionInbox({
                       title={
                         task.canRerun ? undefined : "任务收尾后可以重新运行"
                       }
-                      className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-40"
+                      className="min-h-11 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-40"
                     >
                       重新运行
                     </button>
                   )}
-                </div>
-              </li>
-            ))}
-            {waiting.map((task) => (
-              <li
-                key={task.id}
-                className="rounded-xl border border-border bg-card p-4"
-              >
-                <h2 className="text-sm font-semibold">{task.title}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {approvalOperation(task)}
-                </p>
-                <p className="mt-2 text-sm">
-                  {task.approval?.reason || "任务需要人工确认"}
-                </p>
-                {approvalDeadlineText(task.approval?.expiresAt) && (
-                  <p className="mt-2 text-xs text-warning">
-                    {approvalDeadlineText(task.approval?.expiresAt)}
-                  </p>
-                )}
-                {!task.approval?.version && (
-                  <p className="mt-2 text-xs text-warning">
-                    {APPROVAL_UNVERIFIABLE}
-                  </p>
-                )}
-                {isInterruptedApproval(task) && (
-                  <p className="mt-2 text-xs text-warning">
-                    {APPROVAL_TASK_INTERRUPTED}
-                  </p>
-                )}
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenTask(task)}
-                    className="mr-auto text-xs text-core"
-                  >
-                    打开原任务
-                  </button>
-                  {[false, true].map((approved) => (
-                    <button
-                      key={String(approved)}
-                      type="button"
-                      disabled={
-                        busy ||
-                        !task.approval?.version ||
-                        isInterruptedApproval(task)
-                      }
-                      onClick={() => {
-                        setActionError(null);
-                        setMessage(null);
-                        setConsent(captureApprovalConsent(task, approved));
-                      }}
-                      className="rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-40"
-                    >
-                      {approved ? "批准操作" : "拒绝操作"}
-                    </button>
-                  ))}
                 </div>
               </li>
             ))}

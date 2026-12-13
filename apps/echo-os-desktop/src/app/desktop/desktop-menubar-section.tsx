@@ -29,6 +29,7 @@ const SuperDevicePopover = lazy(() =>
 
 interface DesktopMenuBarSectionProps {
   navigate: (to: string) => void;
+  isDeviceOperator: boolean;
   desktopMode: DesktopMode;
   setDesktopMode: (mode: DesktopMode) => void;
   focusMode: boolean;
@@ -51,6 +52,7 @@ interface DesktopMenuBarSectionProps {
 
 export function DesktopMenuBarSection({
   navigate,
+  isDeviceOperator,
   desktopMode,
   setDesktopMode,
   focusMode,
@@ -214,6 +216,11 @@ export function DesktopMenuBarSection({
       }}
       pendingApprovalCount={approvals.waitingApprovalCount}
       onOpenTaskSpace={() => windowActions.setTaskSpaceOpen(true)}
+      onOpenDecisionInbox={
+        isDeviceOperator
+          ? () => windowActions.setDecisionInboxOpen(true)
+          : undefined
+      }
       onOpenMemorySentinel={() => suggestionsState.setMemorySentinelOpen(true)}
       centerContent={
         <div className="flex items-center gap-1.5">
@@ -223,6 +230,13 @@ export function DesktopMenuBarSection({
             focusMode={focusMode}
             onToggleFocusMode={toggleFocusMode}
             onApplyLayoutPreset={windowActions.applyOfficeLayoutPreset}
+            onAutoTile={windowActions.autoTileActiveSpace}
+            spaces={windowActions.desktopSpaces.spaces}
+            activeSpaceId={windowActions.desktopSpaces.activeSpaceId}
+            onSelectSpace={windowActions.desktopSpaces.switchSpace}
+            onCreateSpace={() => {
+              windowActions.desktopSpaces.createSpace();
+            }}
           />
           <MacDynamicPill
             activeTaskCount={approvals.activeTaskCount}

@@ -165,7 +165,7 @@ export function LocalDiskView({
                 {item.label}
               </button>
               {index < items.length - 1 && (
-                <ChevronRightIcon className="mx-0.5 size-3 text-muted-foreground/60" />
+                <ChevronRightIcon className="mx-0.5 size-3 text-muted-foreground" />
               )}
             </span>
           ))}

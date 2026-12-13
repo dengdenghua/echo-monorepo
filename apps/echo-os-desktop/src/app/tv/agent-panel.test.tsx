@@ -361,3 +361,23 @@ it("hides generic quick intents for contextual prefill and restores them on clea
   ).toHaveValue("");
   expect(screen.getByRole("group", { name: "快捷指令" })).toBeVisible();
 });
+
+it("triggers TV-to-Desktop handoff with current prompt", async () => {
+  api.profile.mockResolvedValue({ execution_available: true });
+  const onHandoffToDesktop = vi.fn();
+
+  renderWithProviders(
+    <TVAgentPanel
+      initialPrompt="分析 Q4 财报并继续写汇报"
+      onClose={() => {}}
+      onHandoffToDesktop={onHandoffToDesktop}
+    />,
+  );
+
+  const btn = await screen.findByTestId("tv-handoff-to-desktop");
+  fireEvent.click(btn);
+  expect(onHandoffToDesktop).toHaveBeenCalledWith({
+    prompt: "分析 Q4 财报并继续写汇报",
+    threadId: null,
+  });
+});

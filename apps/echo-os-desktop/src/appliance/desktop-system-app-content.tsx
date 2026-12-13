@@ -85,6 +85,7 @@ export interface DesktopSystemAppContentProps {
     onBusyChange: (busy: boolean) => void;
     onClose: () => void;
     onSessionEnded: (message: string) => void;
+    onOpenProxiedWindow?: (url: string, title?: string) => void;
     systemDeviceSettings: AccountPanelProps["systemDeviceSettings"];
   };
   activityMonitor: {
@@ -199,6 +200,7 @@ export function DesktopSystemAppContent({
               settings.onClose();
               openWorkspace(path);
             }}
+            onOpenProxiedWindow={settings.onOpenProxiedWindow}
             systemDeviceSettings={settings.systemDeviceSettings}
             onClose={settings.onClose}
             onSessionEnded={(message) => {

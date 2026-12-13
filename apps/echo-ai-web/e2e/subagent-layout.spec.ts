@@ -43,7 +43,7 @@ for (const width of [320, 400, 640]) {
         bounds.x + bounds.width + 1,
       );
     }
-    for (const label of ["分享到群聊", "私聊", "返回总览"]) {
+    for (const label of ["分享到群聊", "另开私聊", "返回总览"]) {
       const button = panel.getByRole("button", { name: label, exact: true });
       await expect(button).toBeVisible();
       expect((await button.boundingBox())!.height).toBeLessThanOrEqual(36);
@@ -52,7 +52,7 @@ for (const width of [320, 400, 640]) {
     const input = panel.getByRole("textbox");
     expect((await input.boundingBox())!.width).toBeGreaterThan(180);
     await input.fill("继续检查共享文件");
-    await panel.getByRole("button", { name: "私聊", exact: true }).click();
+    await panel.getByRole("button", { name: "另开私聊", exact: true }).click();
     await expect(input).toHaveValue("");
     await page.evaluate(
       (width) => (window as SubagentLayoutWindow).renderPanel(width, true),

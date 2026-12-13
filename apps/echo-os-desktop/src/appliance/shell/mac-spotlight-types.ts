@@ -24,6 +24,7 @@ export interface SpotlightClipboardItem {
   text: string;
   preview: string;
   source?: string;
+  updatedAt?: number;
 }
 
 export interface MacSpotlightWindowItem {
@@ -50,6 +51,20 @@ export interface MacSpotlightAgentItem {
   description?: string | null;
   avatarUrl?: string | null;
   onSelect: () => void;
+}
+
+export interface SpotlightDriveFileItem {
+  org_id: string;
+  org_name: string;
+  drive_id: string;
+  space: "shared" | "department" | "channel";
+  scope_id: string;
+  rel_path: string;
+  file_name: string;
+  snippet: string;
+  match_mode?: "hybrid" | "semantic" | "lexical" | "recent";
+  semantic_score?: number;
+  local_root?: string | null;
 }
 
 export interface MacSpotlightTaskItem {

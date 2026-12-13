@@ -547,7 +547,7 @@ export function BtrfsRaid1Panel() {
                           {device.model || "未知型号"} ·{" "}
                           {formatBytes(device.sizeBytes)}
                         </span>
-                        <span className="mt-1 block break-all font-mono text-[10px] text-muted-foreground">
+                        <span className="mt-1 block break-all font-mono text-micro text-muted-foreground">
                           {identity(device)}
                         </span>
                       </button>
@@ -675,7 +675,7 @@ export function BtrfsRaid1Panel() {
                             {item.survivingMember.devicefile} · 最小安全容量{" "}
                             {formatBytes(item.minimumReplacementBytes)}
                           </span>
-                          <span className="mt-1 block break-all font-mono text-[10px] text-muted-foreground">
+                          <span className="mt-1 block break-all font-mono text-micro text-muted-foreground">
                             {item.filesystem.uuid}
                           </span>
                         </div>
@@ -796,7 +796,7 @@ export function BtrfsRaid1Panel() {
                         <strong className="block text-sm text-foreground">
                           {item.filesystem.mountpoint}
                         </strong>
-                        <span className="mt-1 block font-mono text-[10px] text-muted-foreground">
+                        <span className="mt-1 block font-mono text-micro text-muted-foreground">
                           {item.filesystem.uuid}
                         </span>
                         <span className="mt-1 block text-[12px] text-muted-foreground">

@@ -39,10 +39,10 @@ export function SuperDeviceQuickGuide({
   return (
     <div
       data-testid="super-device-quick-guide"
-      className="mb-2 space-y-1.5 rounded-2xl border border-core/25 bg-core/5 p-2.5 text-[10px] text-foreground"
+      className="mb-2 space-y-1.5 rounded-2xl border border-core/25 bg-core/5 p-2.5 text-micro text-foreground"
     >
       <div className="flex items-center justify-between gap-2">
-        <strong className="text-[11px] font-semibold">
+        <strong className="text-micro font-semibold">
           30秒零配置配对指南
         </strong>
         <button
@@ -52,13 +52,13 @@ export function SuperDeviceQuickGuide({
             onCopyHostUrl();
             toast.success("已复制主机连接地址");
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground transition hover:opacity-90 cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2 py-0.5 text-micro font-semibold text-primary-foreground transition hover:opacity-90 cursor-pointer"
         >
           <ClipboardCopyIcon className="size-3" />
           {copiedHostUrl ? "已复制" : "复制本机地址"}
         </button>
       </div>
-      <div className="truncate rounded-lg border border-border/60 bg-background/80 px-2 py-1 font-mono text-[10px] text-muted-foreground">
+      <div className="truncate rounded-lg border border-border/60 bg-background/80 px-2 py-1 font-mono text-micro text-muted-foreground">
         {hostConnectUrl}
       </div>
       <ol className="grid grid-cols-3 gap-1 text-[9.5px] leading-snug text-muted-foreground">
@@ -152,7 +152,7 @@ export function SuperDeviceContextBar({
             type="button"
             onClick={() => onSelectTab(tabKey)}
             className={cn(
-              "flex-1 rounded-lg py-1 text-[10px] font-semibold transition cursor-pointer",
+              "flex-1 rounded-lg py-1 text-micro font-semibold transition cursor-pointer",
               contextTab === tabKey
                 ? "bg-background text-foreground shadow-xs dark:bg-white/15"
                 : "text-muted-foreground hover:text-foreground",
@@ -167,7 +167,7 @@ export function SuperDeviceContextBar({
         <div>
           {primaryPhone ? (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between px-1 text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between px-1 text-micro text-muted-foreground">
                 <span className="truncate font-semibold text-foreground">
                   {formatDeviceTitle(primaryPhone)}
                 </span>
@@ -193,7 +193,7 @@ export function SuperDeviceContextBar({
                     onClose();
                     onOpenPhoneMirror(primaryPhone);
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl bg-primary/14 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/22 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-primary/14 px-2.5 py-1 text-micro font-semibold text-primary hover:bg-primary/22 disabled:opacity-45 cursor-pointer"
                 >
                   <SmartphoneIcon className="size-3" />
                   镜像操控
@@ -260,7 +260,7 @@ export function SuperDeviceContextBar({
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2 px-1 py-0.5">
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-micro text-muted-foreground">
                 配对手机后可镜像、拖文件、验证码直通
               </span>
               <button
@@ -269,7 +269,7 @@ export function SuperDeviceContextBar({
                   onClose();
                   onOpenDeviceLink("phone-mirror");
                 }}
-                className="shrink-0 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:opacity-90 cursor-pointer"
+                className="shrink-0 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 py-1 text-micro font-semibold text-white shadow-xs hover:opacity-90 cursor-pointer"
               >
                 扫码配对
               </button>
@@ -324,13 +324,13 @@ export function SuperDeviceContextBar({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void onCastUrl();
                 }}
-                className="min-w-0 flex-1 rounded-xl border border-border bg-background/85 px-2.5 py-1 text-[11px] text-foreground outline-none focus:border-primary"
+                className="min-w-0 flex-1 rounded-xl border border-border bg-background/85 px-2.5 py-1 text-micro text-foreground outline-none focus:border-primary"
               />
               <button
                 type="button"
                 disabled={busyAction === "cast-url"}
                 onClick={() => void onCastUrl()}
-                className="shrink-0 rounded-xl bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                className="shrink-0 rounded-xl bg-primary px-2.5 py-1 text-micro font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
               >
                 播放
               </button>
@@ -343,8 +343,8 @@ export function SuperDeviceContextBar({
         <div className="space-y-1.5">
           {latestClipboard ? (
             <>
-              <p className="line-clamp-1 break-all px-1 text-[11px] text-foreground">
-                <span className="mr-1 text-[10px] text-muted-foreground">
+              <p className="line-clamp-1 break-all px-1 text-micro text-foreground">
+                <span className="mr-1 text-micro text-muted-foreground">
                   [{latestClipboard.sourceDevice}]
                 </span>
                 {latestClipboard.text}
@@ -361,7 +361,7 @@ export function SuperDeviceContextBar({
                 <button
                   type="button"
                   onClick={onRelayLatest}
-                  className="inline-flex items-center gap-1 rounded-xl bg-primary/14 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/22 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-primary/14 px-2.5 py-1 text-micro font-semibold text-primary hover:bg-primary/22 cursor-pointer"
                 >
                   <SparklesIcon className="size-3" />
                   带入 AI
@@ -378,7 +378,7 @@ export function SuperDeviceContextBar({
             </>
           ) : (
             <div className="flex items-center justify-between gap-2 px-1 py-0.5">
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-micro text-muted-foreground">
                 中转站暂无内容，右侧边栏可拖放暂存
               </span>
               <button

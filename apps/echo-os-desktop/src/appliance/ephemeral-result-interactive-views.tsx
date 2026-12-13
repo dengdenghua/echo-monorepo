@@ -69,19 +69,19 @@ export function EphemeralDecisionView({
                 </div>
                 <div className="flex items-center gap-1.5">
                   {opt.recommended && (
-                    <span className="rounded-full bg-core/15 px-2 py-0.5 text-[10px] font-semibold text-core">
+                    <span className="rounded-full bg-core/15 px-2 py-0.5 text-micro font-semibold text-core">
                       推荐方案
                     </span>
                   )}
                   {opt.badge && (
-                    <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] text-muted-foreground">
+                    <span className="rounded-full bg-foreground/10 px-2 py-0.5 text-micro text-muted-foreground">
                       {opt.badge}
                     </span>
                   )}
                   {opt.risk && (
                     <span
                       className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                        "rounded-full px-2 py-0.5 text-micro font-semibold",
                         opt.risk === "low"
                           ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                           : opt.risk === "medium"
@@ -104,14 +104,14 @@ export function EphemeralDecisionView({
               {(opt.pros?.length || opt.cons?.length) && (
                 <div className="grid grid-cols-1 gap-2 pt-0.5 sm:grid-cols-2">
                   {opt.pros && opt.pros.length > 0 && (
-                    <ul className="space-y-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">
+                    <ul className="space-y-0.5 text-micro text-emerald-700 dark:text-emerald-300">
                       {opt.pros.map((pro, pIdx) => (
                         <li key={pIdx}>+ {pro}</li>
                       ))}
                     </ul>
                   )}
                   {opt.cons && opt.cons.length > 0 && (
-                    <ul className="space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                    <ul className="space-y-0.5 text-micro text-amber-700 dark:text-amber-300">
                       {opt.cons.map((con, cIdx) => (
                         <li key={cIdx}>- {con}</li>
                       ))}
@@ -125,7 +125,7 @@ export function EphemeralDecisionView({
       </div>
       {selectedOption && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-micro text-muted-foreground">
             选择方案后可一键派发执行
           </span>
           <button
@@ -201,13 +201,13 @@ export function EphemeralMetricsView({
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[11px] font-medium text-muted-foreground">
+                <span className="truncate text-micro font-medium text-muted-foreground">
                   {item.label}
                 </span>
                 {item.delta && (
                   <span
                     className={cn(
-                      "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                      "shrink-0 rounded-full px-1.5 py-0.5 text-micro font-semibold",
                       item.tone === "up"
                         ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
                         : item.tone === "down"
@@ -224,7 +224,7 @@ export function EphemeralMetricsView({
                   {item.value}
                 </span>
                 {item.unit && (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-micro text-muted-foreground">
                     {item.unit}
                   </span>
                 )}
@@ -244,7 +244,7 @@ export function EphemeralMetricsView({
       </div>
       {selectedMetric && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-micro text-muted-foreground">
             点击任意指标卡即可展开下钻归因
           </span>
           <button
@@ -344,7 +344,7 @@ export function EphemeralFormView({
             <div key={field.name} className="space-y-1">
               <label
                 htmlFor={fieldId}
-                className="block text-[11px] font-medium text-muted-foreground"
+                className="block text-micro font-medium text-muted-foreground"
               >
                 {field.label}
                 {field.required && (
@@ -386,7 +386,7 @@ export function EphemeralFormView({
                           : e.target.value,
                     }))
                   }
-                  className="h-9 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-core"
+                  className="h-9 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-xs outline-none placeholder:text-muted-foreground focus:border-core"
                 />
               )}
             </div>
@@ -477,7 +477,7 @@ export function EphemeralTimelineView({
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">{step.title}</span>
-                  <span className="flex items-center gap-1.5 text-[10px]">
+                  <span className="flex items-center gap-1.5 text-micro">
                     {step.time && (
                       <span className="text-muted-foreground">{step.time}</span>
                     )}
@@ -504,7 +504,7 @@ export function EphemeralTimelineView({
                   </span>
                 </span>
                 {step.detail && (
-                  <span className="mt-0.5 block text-[11px] leading-5 text-muted-foreground">
+                  <span className="mt-0.5 block text-micro leading-5 text-muted-foreground">
                     {step.detail}
                   </span>
                 )}

@@ -20,6 +20,8 @@ export type DesktopWindow = {
   preferredSize?: { w: number; h: number };
   /** 内容自带标题栏的高度：系统按钮在其中垂直居中，空白处可拖动窗口。 */
   chromeHeight?: number;
+  /** 是否经 Echo OS 同源安全代理嵌入第三方网页（剥离 X-Frame-Options / frame-ancestors）。 */
+  proxyEmbed?: boolean;
 };
 
 export const MIN_W = 360;
@@ -44,6 +46,8 @@ export type WindowSnapZone =
   | "maximize"
   | "left"
   | "right"
+  | "left-70"
+  | "right-30"
   | "top"
   | "bottom"
   | "top-left"
@@ -62,8 +66,9 @@ export function maximizedRect(area: ScreenWorkArea): Rect {
   return {
     x: area.x + WINDOW_SIDE_INSET,
     y: area.y + WINDOW_TOP_INSET,
-    w: Math.max(MIN_W, area.width - WINDOW_SIDE_INSET - rightInset),
-    h: Math.max(MIN_H, area.height - WINDOW_TOP_INSET - WINDOW_BOTTOM_INSET),
+    // Maximizing should never push the far edge off a small phone screen.
+    w: Math.max(1, area.width - WINDOW_SIDE_INSET - rightInset),
+    h: Math.max(1, area.height - WINDOW_TOP_INSET - WINDOW_BOTTOM_INSET),
   };
 }
 
@@ -80,6 +85,14 @@ export function tiledRect(area: ScreenWorkArea, mode: WindowTileMode): Rect {
       return { x: full.x, y: full.y, w: leftW, h: full.h };
     case "right":
       return { x: full.x + leftW + gap, y: full.y, w: rightW, h: full.h };
+    case "left-70": {
+      const w = Math.round((full.w - gap) * 0.68);
+      return { x: full.x, y: full.y, w, h: full.h };
+    }
+    case "right-30": {
+      const w70 = Math.round((full.w - gap) * 0.68);
+      return { x: full.x + w70 + gap, y: full.y, w: full.w - w70 - gap, h: full.h };
+    }
     case "top":
       return { x: full.x, y: full.y, w: full.w, h: topH };
     case "bottom":
@@ -98,8 +111,8 @@ export function tiledRect(area: ScreenWorkArea, mode: WindowTileMode): Rect {
         h: bottomH,
       };
     case "center": {
-      const w = Math.max(MIN_W, Math.min(full.w, Math.round(full.w * 0.8)));
-      const h = Math.max(MIN_H, Math.min(full.h, Math.round(full.h * 0.82)));
+      const w = Math.min(full.w, Math.max(MIN_W, Math.round(full.w * 0.8)));
+      const h = Math.min(full.h, Math.max(MIN_H, Math.round(full.h * 0.82)));
       return {
         x: Math.round(full.x + (full.w - w) / 2),
         y: Math.round(full.y + (full.h - h) / 2),
@@ -151,6 +164,56 @@ export function computeWindowPresetGeometry(
   return { ...initialRect(0, false, { w: 1020, h: 680 }), maximized: false };
 }
 
+/** 按当前空间窗口数量自动智能平铺（1 最大化、2 对半、3 主左次右上下、4+ 自适应网格）。 */
+export function computeAutoTileGeometries(
+  windowIds: readonly string[],
+  area: ScreenWorkArea,
+): Record<string, WindowGeometry> {
+  const result: Record<string, WindowGeometry> = {};
+  const n = windowIds.length;
+  if (n === 0) return result;
+  if (n === 1) {
+    result[windowIds[0]!] = { ...maximizedRect(area), maximized: true };
+    return result;
+  }
+  const full = maximizedRect(area);
+  const gap = 8;
+  const maxCols = Math.max(1, Math.floor((full.w + gap) / (MIN_W + gap)));
+  const maxRows = Math.max(1, Math.floor((full.h + gap) / (MIN_H + gap)));
+  if (n === 2 && maxCols >= 2) {
+    result[windowIds[0]!] = { ...tiledRect(area, "left"), maximized: false };
+    result[windowIds[1]!] = { ...tiledRect(area, "right"), maximized: false };
+    return result;
+  }
+  if (n === 3 && maxCols >= 2 && maxRows >= 2) {
+    result[windowIds[0]!] = { ...tiledRect(area, "left"), maximized: false };
+    result[windowIds[1]!] = { ...tiledRect(area, "top-right"), maximized: false };
+    result[windowIds[2]!] = { ...tiledRect(area, "bottom-right"), maximized: false };
+    return result;
+  }
+  // If the screen cannot fit every window at its usable minimum, stack
+  // additional windows in existing cells instead of emitting negative sizes.
+  const cols = Math.min(
+    maxCols,
+    Math.max(Math.ceil(Math.sqrt(n)), Math.ceil(n / maxRows)),
+  );
+  const rows = Math.min(maxRows, Math.ceil(n / cols));
+  const cellW = Math.floor((full.w - gap * (cols - 1)) / cols);
+  const cellH = Math.floor((full.h - gap * (rows - 1)) / rows);
+  windowIds.forEach((id, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols) % rows;
+    result[id] = {
+      x: full.x + col * (cellW + gap),
+      y: full.y + row * (cellH + gap),
+      w: col === cols - 1 ? full.w - col * (cellW + gap) : cellW,
+      h: row === rows - 1 ? full.h - row * (cellH + gap) : cellH,
+      maximized: cols === 1 && rows === 1,
+    };
+  });
+  return result;
+}
+
 export function dispatchWindowTile(
   windowId: string,
   mode: WindowPresetMode,
@@ -200,6 +263,16 @@ export function isStaleLandscapeStrip(
 ): boolean {
   if (!geometry || geometry.maximized || !preferredSize) return false;
   if (preferredSize.w <= preferredSize.h) return false;
+  const bounds = maximizedRect(area);
+  const splitModes = ["left", "right", "left-70", "right-30"] as const;
+  const isIntentionalSplitTile =
+    Math.abs(geometry.h - bounds.h) <= 24 &&
+    Math.abs(geometry.y - bounds.y) <= 16 &&
+    splitModes.some((mode) => {
+      const tile = tiledRect(area, mode);
+      return Math.abs(geometry.x - tile.x) <= 16 && Math.abs(geometry.w - tile.w) <= 16;
+    });
+  if (isIntentionalSplitTile) return false;
   if (
     area.width >= 1024 &&
     geometry.w < 540 &&
@@ -207,7 +280,6 @@ export function isStaleLandscapeStrip(
   ) {
     return true;
   }
-  const bounds = maximizedRect(area);
   return Boolean(
     area.width >= 860 &&
       preferredSize.w >= 900 &&

@@ -68,7 +68,7 @@ export function WindowSwitcherHud({
             <LayersIcon className="size-3.5 text-core" aria-hidden />
             <span>窗口快速切换（最近使用）</span>
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-micro text-muted-foreground">
             {items.length} 个窗口
           </span>
         </div>
@@ -98,11 +98,11 @@ export function WindowSwitcherHud({
                       <SwitcherKindIcon kind={item.kind} />
                     </span>
                     {item.minimized ? (
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
                         已最小化
                       </span>
                     ) : item.active ? (
-                      <span className="rounded-full bg-core/15 px-1.5 py-0.5 text-[10px] font-semibold text-core">
+                      <span className="rounded-full bg-core/15 px-1.5 py-0.5 text-micro font-semibold text-core">
                         当前
                       </span>
                     ) : null}
@@ -112,7 +112,7 @@ export function WindowSwitcherHud({
                       {item.title}
                     </p>
                     {item.subtitle && (
-                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      <p className="mt-0.5 truncate text-micro text-muted-foreground">
                         {item.subtitle}
                       </p>
                     )}
@@ -138,7 +138,7 @@ export function WindowSwitcherHud({
           })}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-1 pt-2.5 text-[11px] text-muted-foreground">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 px-1 pt-2.5 text-micro text-muted-foreground">
           <span>Alt+Tab 切换 · 松开 Alt 或按 Enter 聚焦</span>
           <span>Esc 取消</span>
         </div>

@@ -1,17 +1,25 @@
-import { useEffect, useCallback, useState, type ReactNode } from "react";
+import { useEffect, useCallback, useMemo, useState, type ReactNode } from "react";
 import {
   AppWindowIcon,
+  Building2Icon,
+  Columns2Icon,
   LayoutGridIcon,
   LaptopIcon,
   Maximize2Icon,
   PanelLeftIcon,
   PanelRightIcon,
+  PlusIcon,
+  SearchIcon,
+  SparklesIcon,
+  TvIcon,
   XIcon,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { dispatchWindowTile } from "./app-window";
 import { getEchoAppArtwork } from "./echo-app-artworks";
+import type { OfficeLayoutPreset } from "./shell/mac-shell-types";
+import type { DesktopSpace } from "./use-desktop-spaces";
 
 export interface MissionControlWindow {
   id: string;
@@ -28,6 +36,16 @@ export interface MissionControlProps {
   onSelectWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
   onClose: () => void;
+  spaces?: DesktopSpace[];
+  activeSpaceId?: string;
+  windowSpaceMap?: Record<string, string>;
+  onSelectSpace?: (id: string) => void;
+  onCreateSpace?: () => void;
+  onDeleteSpace?: (id: string) => void;
+  onMoveWindowToSpace?: (windowId: string, spaceId: string) => void;
+  onApplyLayoutPreset?: (preset: OfficeLayoutPreset) => void;
+  onAutoTile?: () => void;
+  onHandoffToTV?: (windowId: string) => void;
 }
 
 /** 系统窗口（/system/<app>）对应 Dock 与启动台里的应用身份。 */
@@ -49,6 +67,8 @@ export function missionControlAppId(win: MissionControlWindow): string | null {
   const system = /^\/system\/([^/]+)/.exec(route)?.[1];
   if (system) return SYSTEM_WINDOW_APP_IDS[system] ?? null;
   if (route === "/phone-mirror") return "echo:/phone-mirror";
+  if (route.includes("/workspace/organizations"))
+    return "echo:/workspace/organizations";
   if (route.includes("/workspace/observability"))
     return "echo:/workspace/observability";
   if (route.includes("/workspace/realtime"))
@@ -91,25 +111,46 @@ export function MissionControl({
   onSelectWindow,
   onCloseWindow,
   onClose,
+  spaces,
+  activeSpaceId,
+  windowSpaceMap,
+  onSelectSpace,
+  onCreateSpace,
+  onDeleteSpace,
+  onMoveWindowToSpace,
+  onApplyLayoutPreset,
+  onAutoTile,
+  onHandoffToTV,
 }: MissionControlProps) {
   const [focusedIndex, setFocusedIndex] = useState(0);
 
+  const visibleWindows = useMemo(() => {
+    if (!spaces || spaces.length === 0 || !activeSpaceId) return windows;
+    const validIds = new Set(spaces.map((s) => s.id));
+    const defaultSpaceId = spaces[0]!.id;
+    return windows.filter((w) => {
+      const mapped = windowSpaceMap?.[w.id];
+      const ownerSpace = mapped && validIds.has(mapped) ? mapped : defaultSpaceId;
+      return ownerSpace === activeSpaceId;
+    });
+  }, [activeSpaceId, spaces, windowSpaceMap, windows]);
+
   useEffect(() => {
-    if (!open || windows.length === 0) {
+    if (!open || visibleWindows.length === 0) {
       setFocusedIndex(0);
       return;
     }
     const activeIdx = activeWindowId
-      ? windows.findIndex((win) => win.id === activeWindowId)
+      ? visibleWindows.findIndex((win) => win.id === activeWindowId)
       : -1;
     setFocusedIndex(activeIdx >= 0 ? activeIdx : 0);
-  }, [open, activeWindowId, windows.length]);
+  }, [open, activeWindowId, visibleWindows]);
 
   useEffect(() => {
-    if (windows.length > 0 && focusedIndex >= windows.length) {
-      setFocusedIndex(windows.length - 1);
+    if (visibleWindows.length > 0 && focusedIndex >= visibleWindows.length) {
+      setFocusedIndex(visibleWindows.length - 1);
     }
-  }, [focusedIndex, windows.length]);
+  }, [focusedIndex, visibleWindows.length]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -117,20 +158,20 @@ export function MissionControl({
         onClose();
         return;
       }
-      if (windows.length === 0) return;
+      if (visibleWindows.length === 0) return;
 
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
-        setFocusedIndex((prev) => (prev + 1) % windows.length);
+        setFocusedIndex((prev) => (prev + 1) % visibleWindows.length);
         return;
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
-        setFocusedIndex((prev) => (prev - 1 + windows.length) % windows.length);
+        setFocusedIndex((prev) => (prev - 1 + visibleWindows.length) % visibleWindows.length);
         return;
       }
       if (e.key === "Enter") {
-        const target = windows[focusedIndex] ?? windows[0];
+        const target = visibleWindows[focusedIndex] ?? visibleWindows[0];
         if (target) {
           e.preventDefault();
           onSelectWindow(target.id);
@@ -138,7 +179,7 @@ export function MissionControl({
         return;
       }
       if (e.key === "Backspace" || e.key === "Delete") {
-        const target = windows[focusedIndex];
+        const target = visibleWindows[focusedIndex];
         if (target) {
           e.preventDefault();
           onCloseWindow(target.id);
@@ -152,14 +193,14 @@ export function MissionControl({
         !e.altKey
       ) {
         const idx = Number(e.key) - 1;
-        const target = windows[idx];
+        const target = visibleWindows[idx];
         if (target) {
           e.preventDefault();
           onSelectWindow(target.id);
         }
       }
     },
-    [focusedIndex, onClose, onCloseWindow, onSelectWindow, windows],
+    [focusedIndex, onClose, onCloseWindow, onSelectWindow, visibleWindows],
   );
 
   useEffect(() => {
@@ -189,13 +230,13 @@ export function MissionControl({
           <div>
             <h2 className="text-sm font-semibold">调度中心 · 窗口平铺全览</h2>
             <p className="text-[12px] text-muted-foreground">
-              共 {windows.length} 个活动窗口 · 点击卡片切换窗口
+              当前空间 {visibleWindows.length} 个窗口（共 {windows.length} 个活动窗口）· 点击卡片切换
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="hidden rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground md:inline">
+          <span className="hidden rounded-lg border border-border bg-card px-2.5 py-1 text-micro text-muted-foreground md:inline">
             ←/→ 选择 · 1-9 直达 · Enter 切换
           </span>
           <span className="hidden rounded-lg border border-border bg-card px-2.5 py-1 text-[12px] text-muted-foreground sm:inline">
@@ -213,36 +254,145 @@ export function MissionControl({
         </div>
       </div>
 
+      {/* 虚拟桌面空间管理条 + 快捷分屏预设 */}
+      {spaces && spaces.length > 0 && (
+        <div
+          data-testid="mission-control-spaces-bar"
+          className="mb-2 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-card/75 px-3 py-2 backdrop-blur-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {spaces.map((sp) => {
+              const isCurrent = sp.id === activeSpaceId;
+              const defaultId = spaces[0]!.id;
+              const spCount = windows.filter((w) => {
+                const mapped = windowSpaceMap?.[w.id];
+                const owner =
+                  mapped && spaces.some((s) => s.id === mapped)
+                    ? mapped
+                    : defaultId;
+                return owner === sp.id;
+              }).length;
+              return (
+                <div
+                  key={sp.id}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors",
+                    isCurrent
+                      ? "border-core/60 bg-core/15 text-foreground"
+                      : "border-border/60 bg-background/50 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <button
+                    type="button"
+                    data-testid={`mission-space-${sp.id}`}
+                    onClick={() => onSelectSpace?.(sp.id)}
+                    className="inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{sp.name}</span>
+                    <span className="rounded bg-foreground/10 px-1 py-0 text-micro font-mono">
+                      {spCount}
+                    </span>
+                  </button>
+                  {spaces.length > 1 && sp.id !== defaultId && onDeleteSpace && (
+                    <button
+                      type="button"
+                      aria-label={`删除${sp.name}`}
+                      onClick={() => onDeleteSpace(sp.id)}
+                      className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-breach/15 hover:text-breach"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {onCreateSpace && spaces.length < 6 && (
+              <button
+                type="button"
+                data-testid="mission-space-add"
+                onClick={onCreateSpace}
+                className="inline-flex items-center gap-1 rounded-xl border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-core/50 hover:text-foreground cursor-pointer"
+              >
+                <PlusIcon className="size-3" />
+                <span>新建桌面</span>
+              </button>
+            )}
+          </div>
+
+          {onApplyLayoutPreset && (
+            <div className="flex flex-wrap items-center gap-1">
+              {onAutoTile && (
+                <button
+                  type="button"
+                  data-testid="mission-control-auto-tile"
+                  onClick={() => {
+                    onAutoTile();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/12 px-2 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/20 cursor-pointer"
+                >
+                  <LayoutGridIcon className="size-3" aria-hidden />
+                  <span>一键平铺</span>
+                </button>
+              )}
+              {(
+                [
+                  { id: "coding", label: "编程双栏", icon: Columns2Icon },
+                  { id: "research", label: "调研双栏", icon: SearchIcon },
+                  { id: "org-collab", label: "企业协作", icon: Building2Icon },
+                  { id: "focus", label: "极简专注", icon: SparklesIcon },
+                ] as const
+              ).map(({ id, label, icon: PresetIcon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`mission-preset-${id}`}
+                  onClick={() => {
+                    onApplyLayoutPreset(id);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background/60 px-2 py-1 text-micro font-medium text-muted-foreground transition-colors hover:border-core/40 hover:text-foreground cursor-pointer"
+                >
+                  <PresetIcon className="size-3 text-core" aria-hidden />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 窗口全览平铺矩阵 */}
       <div
         className="flex flex-1 w-full max-w-6xl items-center justify-center p-4 overflow-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {windows.length === 0 ? (
+        {visibleWindows.length === 0 ? (
           <div
             data-testid="mission-control-empty"
             className="flex max-w-md flex-col items-center justify-center rounded-3xl border border-border bg-card p-8 text-center"
           >
             <LaptopIcon className="mb-3 size-12 text-muted-foreground" />
-            <h3 className="text-base font-semibold">当前没有打开的窗口</h3>
+            <h3 className="text-base font-semibold">当前空间没有打开的窗口</h3>
             <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-              在底部 Dock 栏或启动台中点击任意应用即可开启多任务协作。
+              在底部 Dock 栏或启动台中点击任意应用即可在当前虚拟桌面开启多任务协作。
             </p>
           </div>
         ) : (
           <div
             data-testid="mission-control-grid"
             className={cn(
-              "grid gap-6 w-full max-h-[82vh] transition-all",
-              windows.length === 1 && "max-w-xl grid-cols-1",
-              windows.length === 2 && "max-w-3xl grid-cols-1 sm:grid-cols-2",
-              windows.length >= 3 &&
-                windows.length <= 4 &&
+              "grid gap-6 w-full max-h-[78vh] transition-all",
+              visibleWindows.length === 1 && "max-w-xl grid-cols-1",
+              visibleWindows.length === 2 && "max-w-3xl grid-cols-1 sm:grid-cols-2",
+              visibleWindows.length >= 3 &&
+                visibleWindows.length <= 4 &&
                 "max-w-4xl grid-cols-2",
-              windows.length >= 5 && "max-w-5xl grid-cols-2 md:grid-cols-3",
+              visibleWindows.length >= 5 && "max-w-5xl grid-cols-2 md:grid-cols-3",
             )}
           >
-            {windows.map((win, index) => {
+            {visibleWindows.map((win, index) => {
               const isActive = activeWindowId === win.id;
               const isKeyboardFocused = focusedIndex === index;
               return (
@@ -261,14 +411,14 @@ export function MissionControl({
                         : "border-border hover:border-[var(--echo-line-strong)]",
                   )}
                   style={{
-                    height: windows.length <= 2 ? "320px" : "240px",
+                    height: visibleWindows.length <= 2 ? "320px" : "240px",
                   }}
                 >
                   {/* 卡片顶部标题栏：序号 + 应用图标 + 窗口标题 */}
                   <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
                     <div className="flex min-w-0 items-center gap-2">
                       {index < 9 && (
-                        <span className="grid size-4 shrink-0 place-items-center rounded bg-foreground/10 font-mono text-[10px] font-semibold text-muted-foreground">
+                        <span className="grid size-4 shrink-0 place-items-center rounded bg-foreground/10 font-mono text-micro font-semibold text-muted-foreground">
                           {index + 1}
                         </span>
                       )}
@@ -312,32 +462,67 @@ export function MissionControl({
 
                   {/* 快捷分屏栏 */}
                   <div
-                    className="flex items-center justify-center gap-1.5 border-t border-border/60 bg-background/40 px-3 py-1.5 opacity-85 transition-opacity group-hover:opacity-100"
+                    className="flex flex-nowrap items-center justify-between gap-1 border-t border-border/60 bg-background/40 px-2 py-1.5 opacity-90 transition-opacity group-hover:opacity-100"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {(
-                      [
-                        { mode: "left", label: "左半屏", icon: PanelLeftIcon },
-                        { mode: "right", label: "右半屏", icon: PanelRightIcon },
-                        { mode: "maximize", label: "最大化", icon: Maximize2Icon },
-                      ] as const
-                    ).map(({ mode, label, icon: TileIcon }) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        data-testid={`btn-tile-${mode}-${win.id}`}
-                        onClick={(e) => {
+                    <div className="flex min-w-0 items-center gap-0.5">
+                      {(
+                        [
+                          { mode: "left", label: "左半屏", icon: PanelLeftIcon },
+                          { mode: "right", label: "右半屏", icon: PanelRightIcon },
+                          { mode: "maximize", label: "最大化", icon: Maximize2Icon },
+                        ] as const
+                      ).map(({ mode, label, icon: TileIcon }) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          data-testid={`btn-tile-${mode}-${win.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dispatchWindowTile(win.id, mode);
+                            onSelectWindow(win.id);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-core/15 hover:text-core"
+                          title={`将该窗口排列到${label}`}
+                        >
+                          <TileIcon className="size-3 shrink-0" aria-hidden />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                      {onHandoffToTV && (
+                        <button
+                          type="button"
+                          data-testid={`mission-control-handoff-tv-${win.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onHandoffToTV(win.id);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 py-0.5 text-micro font-medium text-muted-foreground transition-colors hover:bg-core/15 hover:text-core"
+                          title="流转该窗口到客厅 TV"
+                        >
+                          <TvIcon className="size-3 shrink-0" aria-hidden />
+                          <span>流转 TV</span>
+                        </button>
+                      )}
+                    </div>
+                    {spaces && spaces.length > 1 && onMoveWindowToSpace && (
+                      <select
+                        aria-label={`移动窗口 ${win.title} 到空间`}
+                        value={windowSpaceMap?.[win.id] ?? activeSpaceId ?? spaces[0]!.id}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
                           e.stopPropagation();
-                          dispatchWindowTile(win.id, mode);
-                          onSelectWindow(win.id);
+                          onMoveWindowToSpace(win.id, e.target.value);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-core/15 hover:text-core"
-                        title={`将该窗口排列到${label}`}
+                        className="ml-0.5 max-w-[82px] shrink-0 truncate rounded-md border border-border/70 bg-background/80 px-1 py-0.5 text-micro text-foreground"
                       >
-                        <TileIcon className="size-3" aria-hidden />
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                        {spaces.map((sp) => (
+                          <option key={sp.id} value={sp.id}>
+                            移至 {sp.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </div>
               );

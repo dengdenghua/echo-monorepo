@@ -28,6 +28,7 @@ async function readBody(request: IncomingMessage): Promise<string> {
 
 export async function startOfflineModel(
   modelId: string,
+  reply = "ok",
 ): Promise<OfflineModel> {
   const requests: OfflineModelRequest[] = [];
   const server = createServer(async (request, response) => {
@@ -73,7 +74,7 @@ export async function startOfflineModel(
           choices: [{ index: 0, delta, finish_reason: finish }],
           ...extra,
         })}\n\n`;
-      response.write(chunk({ role: "assistant", content: "ok" }, null));
+      response.write(chunk({ role: "assistant", content: reply }, null));
       response.write(chunk({}, "stop", { usage }));
       response.end("data: [DONE]\n\n");
       return;
@@ -88,7 +89,7 @@ export async function startOfflineModel(
         choices: [
           {
             index: 0,
-            message: { role: "assistant", content: "ok" },
+            message: { role: "assistant", content: reply },
             finish_reason: "stop",
           },
         ],

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   CORE_LOOP_STARTER_PROMPT,
@@ -6,6 +6,15 @@ import {
   OPEN_DESKTOP_START_GUIDE_EVENT,
   STARTER_TASK_PROMPT,
 } from "./desktop-start-guide";
+
+const demoSeedMocks = vi.hoisted(() => ({
+  seedEnterpriseDemoPack: vi.fn(),
+}));
+
+vi.mock("./demo-seed", () => ({
+  DEMO_ORG_NAME: "Echo 示范工作室",
+  seedEnterpriseDemoPack: demoSeedMocks.seedEnterpriseDemoPack,
+}));
 
 beforeEach(() => localStorage.clear());
 const props = () => ({
@@ -105,4 +114,39 @@ it("allows collapsing the guide card into a compact bookmark pill and restoring 
   // Click bookmark pill to expand again
   fireEvent.click(screen.getByRole("button", { name: "展开新手引导" }));
   expect(screen.getByText("从第一个任务开始")).toBeInTheDocument();
+});
+
+it("supports dual edition switching, live readiness, and 1-click enterprise demo pack -> Spotlight multi-doc RAG", async () => {
+  demoSeedMocks.seedEnterpriseDemoPack.mockResolvedValue({
+    org: { id: "org-demo", name: "Echo 示范工作室", owner_id: "tester" },
+    uploadedCount: 2,
+    fileNames: ["Q4产品路线与预算.md", "企业AI安全与合规白皮书.md"],
+  });
+  const onOpenTV = vi.fn();
+  const onOpenSpotlightWithQuery = vi.fn();
+  const actions = {
+    ...props(),
+    modelReady: true,
+    onOpenTV,
+    onOpenSpotlightWithQuery,
+  };
+
+  render(<DesktopStartGuide {...actions} />);
+  fireEvent.click(screen.getByRole("button", { name: "展开新手引导" }));
+
+  expect(screen.getByTestId("start-guide-readiness")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("start-guide-edition-home"));
+  expect(screen.getByTestId("start-guide-tv-mode")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("start-guide-tv-mode"));
+  expect(onOpenTV).toHaveBeenCalledOnce();
+
+  fireEvent.click(screen.getByTestId("start-guide-edition-enterprise"));
+  fireEvent.click(screen.getByTestId("start-guide-seed-demo"));
+
+  await waitFor(() =>
+    expect(demoSeedMocks.seedEnterpriseDemoPack).toHaveBeenCalledWith("tester"),
+  );
+  const ragBtn = await screen.findByTestId("start-guide-try-multi-rag");
+  fireEvent.click(ragBtn);
+  expect(onOpenSpotlightWithQuery).toHaveBeenCalledWith("预算 安全");
 });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Cpu,
   Library,
   PanelLeftOpen,
   Sparkles,
@@ -9,12 +10,14 @@ import {
 } from "lucide-react";
 import {
   aggregateCinemaItems,
+  fetchCinemaPipelineCapabilities,
   resolveCinemaUrl,
   saveCinemaItemState,
   toggleCinemaPlugin,
   triggerCinemaScrape,
   type AggregatedCinemaEntry,
   type CinemaItem,
+  type CinemaMediaPipelineCapabilities,
   type CinemaPluginCategory,
   type CinemaStreamingChannel,
 } from "@/core/tv/cinema";
@@ -78,6 +81,7 @@ export function TVCinemaView({
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [pipelineCaps, setPipelineCaps] = useState<CinemaMediaPipelineCapabilities | null>(null);
   const [hoveredBackdrop, setHoveredBackdrop] = useState<string | null>(null);
   const [itemOverrides, setItemOverrides] = useState<
     Record<string, { is_favorite?: boolean; completed?: boolean }>
@@ -120,6 +124,18 @@ export function TVCinemaView({
   useEffect(() => {
     setItemOverrides({});
   }, [catalog.items]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCinemaPipelineCapabilities().then((caps) => {
+      if (!cancelled && caps) {
+        setPipelineCaps(caps);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (section === "search") {
@@ -506,6 +522,30 @@ export function TVCinemaView({
             <div className="tv-kids-banner" role="status" data-testid="tv-kids-banner">
               <Sparkles size={15} />
               <span>儿童守护模式已开启 · 已自动过滤非适宜内容与外部自由浏览器</span>
+            </div>
+          )}
+
+          {pipelineCaps && (
+            <div
+              className="mb-3 inline-flex w-fit self-start flex-wrap items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-micro text-white/80 backdrop-blur-sm"
+              role="status"
+              data-testid="tv-cinema-pipeline-posture"
+            >
+              <Cpu size={13} className="text-cyan-300" />
+              <span>
+                {pipelineCaps.recommended_mode === "mpv_hardware"
+                  ? "MPV 原生硬解就绪"
+                  : pipelineCaps.recommended_mode === "ffmpeg_hw_transcode"
+                    ? `FFmpeg 硬件转码 (${pipelineCaps.active_encoder})`
+                    : pipelineCaps.recommended_mode === "ffmpeg_sw_transcode"
+                      ? "FFmpeg 软解兼容"
+                      : "浏览器直出播放器"}
+              </span>
+              {Array.isArray(pipelineCaps.hw_encoders) && pipelineCaps.hw_encoders.length > 0 && (
+                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-micro text-emerald-300">
+                  GPU: {pipelineCaps.hw_encoders.slice(0, 2).join(" / ")}
+                </span>
+              )}
             </div>
           )}
 

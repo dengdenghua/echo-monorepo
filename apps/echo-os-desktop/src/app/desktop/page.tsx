@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useModuleAvailabilitySnapshot } from "@/core/modules/enabled-modules";
 import { useWorkbenchAvailabilitySync } from "@/core/workbench/availability";
 import { authReturnToFromSearch } from "@/core/auth/return-to";
+import { chooseShellMode } from "@/core/router/shell-mode";
 import { normalizeWorkspaceRoute } from "@/core/router/desktop-workspace-route";
 import { useDesktopAuthSession } from "@/appliance/use-desktop-auth-session";
 import { currentActorId } from "@/core/auth/api";
@@ -40,7 +41,11 @@ import {
   shouldShowActivityMonitorApp,
   shouldShowDecisionInboxApp,
 } from "./desktop-apps-registry";
-import { DesktopLoginGate } from "./desktop-login-gate";
+import {
+  DesktopLoginGate,
+  DesktopOwnerLoginGate,
+  usesDesktopOwnerLogin,
+} from "./desktop-login-gate";
 import { useDesktopMode } from "./use-desktop-mode";
 import { useDesktopAgents, useDesktopShellApps } from "./use-desktop-shell-apps";
 import { useDesktopApprovals } from "./use-desktop-approvals";
@@ -152,7 +157,7 @@ function AuthenticatedDesktopShell({
     refresh: refreshTaskProjection,
   } = taskProjectionState;
 
-  const actor = currentActorId();
+  const actor = currentActorId(user);
   const {
     desktopMode,
     setDesktopMode,
@@ -302,8 +307,6 @@ function AuthenticatedDesktopShell({
 
   const shortcuts = useDesktopShortcuts({
     desktopMode,
-    windows: windowActions.windows,
-    minimized: windowActions.minimized,
     focusedWin: windowActions.focusedWin,
     geometries: windowActions.geometries,
     spotlightOpen: overlays.spotlightOpen,
@@ -317,6 +320,13 @@ function AuthenticatedDesktopShell({
     closeWindow: windowActions.closeWindow,
     closeSystemAppRef: windowActions.closeSystemAppRef,
     buildWindowSwitcherItems: windowActions.buildWindowSwitcherItems,
+    onSwitchSpaceByIndex: (idx) => {
+      const target = windowActions.desktopSpaces.spaces[idx];
+      if (target) {
+        windowActions.desktopSpaces.switchSpace(target.id);
+        toast.info(`已切换到 ${target.name}`);
+      }
+    },
   });
 
   const spotlight = useDesktopSpotlight({
@@ -340,7 +350,23 @@ function AuthenticatedDesktopShell({
     handleToggleDesktopTheme,
     desktopAgents,
     taskProjection,
+    spaces: windowActions.desktopSpaces.spaces,
+    onCreateSpace: () => {
+      const created = windowActions.desktopSpaces.createSpace();
+      if (created) toast.info(`已创建 ${created.name}`);
+    },
+    onSwitchSpace: windowActions.desktopSpaces.switchSpace,
+    onOpenGuardrails: () => appLauncher.openSystemSettingsSection("guardrails"),
+    onAutoTile: windowActions.autoTileActiveSpace,
   });
+
+  const { openSpotlight } = appLauncher;
+  useEffect(() => {
+    const onShellOpenSpotlight = window.echo?.on?.("shell:open-spotlight", openSpotlight);
+    return () => {
+      onShellOpenSpotlight?.();
+    };
+  }, [openSpotlight]);
 
   const intentRunner = useDesktopIntentRunner({
     isDeviceOperator,
@@ -390,6 +416,7 @@ function AuthenticatedDesktopShell({
       data-adaptive-accent={adaptiveAccent ? "true" : undefined}
       data-launchpad-open={overlays.launchpadOpen ? "true" : undefined}
       data-dock-autohide="true"
+      data-desktop-authenticated={isAuthenticated ? "true" : undefined}
       data-liquid-intensity={liquidGlassIntensity}
       data-liquid-custom="true"
       data-liquid-tuning={liquidGlassUsesNativeDefaults ? "default" : "custom"}
@@ -455,6 +482,7 @@ function AuthenticatedDesktopShell({
         </Suspense>
         <DesktopMenuBarSection
           navigate={navigate}
+          isDeviceOperator={isDeviceOperator}
           desktopMode={desktopMode}
           setDesktopMode={setDesktopMode}
           focusMode={focusMode}
@@ -496,6 +524,12 @@ function AuthenticatedDesktopShell({
           suggestionsState={suggestionsState}
           approvals={approvals}
           intentRunner={intentRunner}
+          onOpenTV={() => navigate(chooseShellMode("tv"))}
+          onOpenMissionControl={() => shortcuts.setMissionControlOpen(true)}
+          onOpenSpotlightWithQuery={(q) => {
+            spotlight.setQuery(q);
+            appLauncher.openSpotlight();
+          }}
         />
 
         <DesktopOrganizerDrawer organizerState={organizerState} />
@@ -639,7 +673,9 @@ export function DesktopShellPage() {
     );
   }
 
-  if (applianceAuthed === false) {
+  if (usesDesktopOwnerLogin(applianceAuthRequired, authStatus?.enabled)) {
+    if (!isAuthenticated) return <DesktopOwnerLoginGate />;
+  } else if (applianceAuthed === false) {
     return (
       <DesktopLoginGate
         onSuccess={handleLoginSuccess}

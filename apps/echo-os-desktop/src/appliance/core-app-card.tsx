@@ -46,7 +46,7 @@ export function CoreAppCard({
             <h3 className="truncate text-[15px] font-semibold text-foreground">
               {app.name}
             </h3>
-            <span className="shrink-0 rounded-full bg-core/10 px-2 py-0.5 text-[11px] font-medium text-core">
+            <span className="shrink-0 rounded-full bg-core/10 px-2 py-0.5 text-micro font-medium text-core">
               系统内置
             </span>
           </div>

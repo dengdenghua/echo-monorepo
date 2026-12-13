@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 // execution, tenant ACLs and host capabilities run in test_standing_service.
 const packageRoot = pathModule.resolve(
   process.cwd(),
-  "../extensions/workbench-apps/projects",
+  "../../extensions/workbench-apps/projects",
 );
 test.beforeAll(() => {
   test.setTimeout(180_000);
@@ -74,7 +74,9 @@ for (const width of [1280, 390]) {
         return route.fulfill({ path: target });
       }
       let data: unknown = {};
-      if (path === "/api/workbench-packages/projects/manifest") {
+      if (path === "/api/engines") {
+        data = { engines: [] };
+      } else if (path === "/api/workbench-packages/projects/manifest") {
         data = {
           ...JSON.parse(
             await readFile(pathModule.join(packageRoot, "app.json"), "utf8"),

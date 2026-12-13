@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from "react";
-import type { DesktopWindow } from "@/appliance/app-window";
+import { useCallback, useEffect, useLayoutEffect, useState, type MutableRefObject } from "react";
 import { dispatchWindowTile } from "@/appliance/app-window";
 import type { WindowGeometry } from "@/appliance/use-desktop-windows";
 import type { DesktopMode } from "@/appliance/intent-desktop-surface";
@@ -13,8 +12,6 @@ import { playSystemSound } from "@/appliance/desktop-audio-feedback";
 
 export function useDesktopShortcuts({
   desktopMode,
-  windows,
-  minimized,
   focusedWin,
   geometries,
   spotlightOpen,
@@ -28,10 +25,9 @@ export function useDesktopShortcuts({
   closeWindow,
   closeSystemAppRef,
   buildWindowSwitcherItems,
+  onSwitchSpaceByIndex,
 }: {
   desktopMode: DesktopMode;
-  windows: readonly DesktopWindow[];
-  minimized: ReadonlySet<string>;
   focusedWin: string | null;
   geometries: Record<string, WindowGeometry> | undefined;
   spotlightOpen: boolean;
@@ -45,6 +41,7 @@ export function useDesktopShortcuts({
   closeWindow: (id: string) => void;
   closeSystemAppRef: MutableRefObject<(app: SystemAppId) => void>;
   buildWindowSwitcherItems: () => WindowSwitcherItem[];
+  onSwitchSpaceByIndex?: (index: number) => void;
 }) {
   const [missionControlOpen, setMissionControlOpen] = useState(false);
   const [switcherState, setSwitcherState] = useState<{
@@ -114,7 +111,7 @@ export function useDesktopShortcuts({
     };
   }, [restoreWindow, switcherState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onSystemShortcut = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (switcherState.open) {
@@ -210,6 +207,7 @@ export function useDesktopShortcuts({
         !event.ctrlKey &&
         !event.metaKey &&
         !isEditableTarget &&
+        desktopMode === "workspace" &&
         focusedWin
       ) {
         const shiftTileMap: Record<
@@ -233,14 +231,14 @@ export function useDesktopShortcuts({
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        event.code === "Tab" &&
-        windows.length > 0
+        event.code === "Tab"
       ) {
-        event.preventDefault();
         const items = buildWindowSwitcherItems();
         if (items.length > 0) {
-          const initialIndex =
-            items.length > 1 ? (event.shiftKey ? items.length - 1 : 1) : 0;
+          event.preventDefault();
+          const current = items.findIndex((item) => item.active);
+          const start = current < 0 ? (event.shiftKey ? 0 : -1) : current;
+          const initialIndex = (start + (event.shiftKey ? -1 : 1) + items.length) % items.length;
           setSwitcherState({
             open: true,
             items,
@@ -313,9 +311,7 @@ export function useDesktopShortcuts({
           setOverlay("spotlight", false);
           return;
         }
-        const hasCoveringWindow =
-          desktopMode === "workspace" &&
-          windows.some((win) => !minimized.has(win.id));
+        const hasCoveringWindow = desktopMode === "workspace" && !!focusedWin;
         const intentInput = document.querySelector<HTMLElement>(
           '[data-testid="desktop-intent-input"]',
         );
@@ -344,6 +340,21 @@ export function useDesktopShortcuts({
         setMissionControlOpen((prev) => !prev);
         return;
       }
+      if (
+        onSwitchSpaceByIndex &&
+        event.ctrlKey &&
+        event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !isEditableTarget &&
+        /^Digit[1-6]$/.test(event.code)
+      ) {
+        const idx = Number(event.code.slice(5)) - 1;
+        event.preventDefault();
+        onSwitchSpaceByIndex(idx);
+        playSystemSound("snap");
+        return;
+      }
       if (event.key !== "Escape") return;
       setMissionControlOpen(false);
       closeTransient();
@@ -360,14 +371,13 @@ export function useDesktopShortcuts({
     geometries,
     lockScreen,
     minimizeWindow,
-    minimized,
+    onSwitchSpaceByIndex,
     openSpotlight,
     restoreWindow,
     setOverlay,
     spotlightOpen,
     switcherState,
     toggleFocusMode,
-    windows,
   ]);
 
   return {

@@ -12,6 +12,7 @@ import {
 } from "@/core/storage/api";
 import { getBackendBaseURL } from "@/core/config";
 import { listDir } from "@/appliance/files";
+import { tvRequest } from "@/core/tv/api";
 
 const VIDEO_EXTENSIONS = new Set([
   "mp4",
@@ -28,6 +29,14 @@ const VIDEO_EXTENSIONS = new Set([
 export type TVLibraryAsset = NASFileAsset & { provider?: "appliance" };
 export type TVLibrary = { items: TVLibraryAsset[]; partial: boolean };
 const api = { listNASFiles, listNASSources, listNASDirectory, nasResourceId };
+type LibrarySource = typeof api & {
+  storageStatus?: (signal?: AbortSignal) => Promise<{ up: boolean }>;
+};
+const deviceSource: LibrarySource = {
+  ...api,
+  storageStatus: (signal) =>
+    tvRequest("/api/storage/status", "GET", undefined, signal),
+};
 
 export function tvAssetContentURL(asset: TVLibraryAsset): string {
   return asset.provider === "appliance"
@@ -52,31 +61,39 @@ async function applianceDirectory(path: string): Promise<NASDirectoryEntry[]> {
  */
 export async function loadTVLibrary(
   signal?: AbortSignal,
-  source = api,
+  source: LibrarySource = deviceSource,
 ): Promise<TVLibrary> {
   const check = () => {
     if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
   };
   check();
-  let sources: Pick<NASSource, "source_id" | "path" | "recursive">[];
-  let appliance = false;
-  try {
-    const indexed = await source.listNASFiles("video", 100);
-    check();
-    if (indexed.length)
-      return { items: indexed, partial: indexed.length >= 100 };
-    sources = await source.listNASSources();
-  } catch (error) {
-    check();
-    if (
-      !(error instanceof NASRequestError && error.status === 404) &&
-      !isNASConnectivityError(error)
-    )
-      throw error;
+  // A device without the optional index can go straight to its own file API.
+  // An unknown status keeps the normal permissions-checked index request.
+  const status = await source.storageStatus?.(signal).catch(() => undefined);
+  check();
+  let sources: Pick<NASSource, "source_id" | "path" | "recursive">[] = [];
+  let appliance = status?.up === false;
+  if (!appliance) {
+    try {
+      const indexed = await source.listNASFiles("video", 100);
+      check();
+      if (indexed.length)
+        return { items: indexed, partial: indexed.length >= 100 };
+      sources = await source.listNASSources();
+    } catch (error) {
+      check();
+      if (
+        !(error instanceof NASRequestError && error.status === 404) &&
+        !isNASConnectivityError(error)
+      )
+        throw error;
+      appliance = true;
+    }
+  }
+  if (appliance) {
     // The preview and standalone appliance can run without the Storage plugin.
     // Its own directory and Range routes enforce this account's file permissions.
     sources = [{ source_id: "appliance", path: "", recursive: true }];
-    appliance = true;
   }
   check();
   const queue = sources.map((item) => ({

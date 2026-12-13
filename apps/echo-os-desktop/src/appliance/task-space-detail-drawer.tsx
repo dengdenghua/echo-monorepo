@@ -83,7 +83,7 @@ export function TaskDetailDrawer({
               <StatusIcon className="size-3.5" />
               {meta.label}
               <span className="text-muted-foreground">·</span>
-              <span className="font-mono text-[10px] text-muted-foreground">
+              <span className="font-mono text-micro text-muted-foreground">
                 {task.id.slice(0, 8)}
               </span>
             </div>

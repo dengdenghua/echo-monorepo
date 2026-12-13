@@ -238,11 +238,15 @@
   justify-content: flex-end;
 }
 .mac-window-action {
-  display: grid;
-  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  width: auto;
   height: 26px;
-  place-items: center;
   border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: rgba(40, 42, 48, 0.55);
 }
 .mac-window-action:hover {
@@ -1089,9 +1093,26 @@
   .mac-menu-right > :nth-child(3) {
     display: none;
   }
-  .mac-menu-bar {
+  .macos-desktop-root .mac-menu-bar {
     padding-right: 4px;
     padding-left: 5px;
+  }
+  .mac-menu-left {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .mac-menu-left > [data-menu-root]:nth-child(2) {
+    min-width: 0;
+  }
+  .mac-menu-left .mac-menu-button {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mac-menu-right {
+    gap: 0;
   }
   .mac-menu-logo {
     width: 27px;
@@ -2247,6 +2268,14 @@
 
 [data-liquid-surface]:not(.mac-dock) > * {
   z-index: 1;
+}
+
+/* A scaled highlight extends the scrollable width beyond every phone window.
+   The radial gradient already follows the pointer without moving the layer. */
+@media (max-width: 720px) {
+  .macos-desktop-root .mac-window[data-liquid-surface]:not(.mac-dock)::before {
+    transform: none;
+  }
 }
 
 [data-liquid-surface][data-liquid-active="true"]::before {

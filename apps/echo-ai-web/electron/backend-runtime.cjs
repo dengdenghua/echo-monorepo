@@ -547,6 +547,7 @@ const CORE_DEPS = [
   "anthropic>=0.40,<1.0",
   "python-docx>=1.2.0",
   "openpyxl>=3.1.5",
+  "numpy>=2.0,<2.5",
   "python-pptx>=1.0.2",
   "pypdf>=6.21.4",
   "reportlab>=4.4.4",

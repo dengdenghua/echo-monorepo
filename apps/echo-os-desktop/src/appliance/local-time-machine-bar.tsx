@@ -147,7 +147,7 @@ export function LocalTimeMachineBar({
         </span>
         <div className="flex items-center gap-2">
           {statusMsg && (
-            <span data-testid="time-machine-status" className="text-[11px] text-core">
+            <span data-testid="time-machine-status" className="text-micro text-core">
               {statusMsg}
             </span>
           )}
@@ -156,7 +156,7 @@ export function LocalTimeMachineBar({
             data-testid="time-machine-create-btn"
             disabled={busy}
             onClick={() => void handleCreate()}
-            className="inline-flex items-center gap-1 rounded-lg bg-core/15 px-2.5 py-1 text-[11px] font-medium text-core hover:bg-core/25 transition"
+            className="inline-flex items-center gap-1 rounded-lg bg-core/15 px-2.5 py-1 text-micro font-medium text-core hover:bg-core/25 transition"
           >
             <SparklesIcon className="size-3" />
             立即拍摄保护快照
@@ -169,7 +169,7 @@ export function LocalTimeMachineBar({
             <div
               key={snap.id}
               data-testid={`time-machine-item-${snap.id}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 py-1 text-[11px]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2 py-1 text-micro"
             >
               <span className="font-medium text-foreground">{snap.folderName}</span>
               <span className="text-muted-foreground">({snap.fileCount})</span>

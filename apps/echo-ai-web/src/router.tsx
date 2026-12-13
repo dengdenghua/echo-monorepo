@@ -53,6 +53,7 @@ function SettingsRoute() {
 
 const LoginPage = lazy(() => import("@/app/login/page"));
 const RegisterPage = lazy(() => import("@/app/register/page"));
+const ReceiveReportPage = lazy(() => import("@/components/reports/receive-report-page"));
 const AboutPage = lazy(() => import("@/app/about/page"));
 const TermsPage = lazy(() => import("@/app/terms/page"));
 const PrivacyPage = lazy(() => import("@/app/privacy/page"));
@@ -143,6 +144,7 @@ export function AppRouter() {
             <Route path="/share/:token" element={<PublicThreadSharePage />} />
 
             <Route element={<ProtectedRoute />}>
+              <Route path="/receive-report" element={<ReceiveReportPage />} />
               <Route path="/settings" element={<SettingsRoute />} />
               <Route path="/assistant-mobile" element={<AssistantMobileCompanionPage />} />
               <Route path="/desktop" element={<DesktopPage />} />
@@ -168,7 +170,7 @@ export function AppRouter() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
-        <WebCompanionPet brand="Echo AI" />
+        {pathname !== "/receive-report" && <WebCompanionPet brand="Echo AI" />}
       </ElectronTitleBarProvider>
     </ErrorBoundary>
   );

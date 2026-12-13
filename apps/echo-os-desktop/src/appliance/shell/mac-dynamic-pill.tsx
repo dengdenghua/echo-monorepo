@@ -223,7 +223,7 @@ export function MacDynamicPill({
         aria-expanded={hasMissionList ? popoverOpen : undefined}
         onClick={handleTriggerClick}
         className={cn(
-          "mac-dynamic-pill inline-flex h-[20px] items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium transition max-sm:hidden cursor-pointer",
+          "mac-dynamic-pill inline-flex h-[20px] items-center gap-1.5 rounded-full px-2.5 text-micro font-medium transition max-sm:hidden cursor-pointer",
         )}
         title={pill.label}
       >
@@ -247,7 +247,7 @@ export function MacDynamicPill({
           className="mac-menu-dropdown mac-dynamic-pill-popover w-72 left-1/2 -translate-x-1/2 top-[26px] p-2.5"
         >
           <div className="mb-1.5 flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold text-foreground/90">
+            <span className="text-micro font-semibold text-foreground/90">
               AI 协同任务 · {liveTasks.length}
             </span>
             {onOpenTaskSpace && (
@@ -257,7 +257,7 @@ export function MacDynamicPill({
                   setPopoverOpen(false);
                   onOpenTaskSpace();
                 }}
-                className="text-[11px] font-medium text-core hover:underline cursor-pointer"
+                className="text-micro font-medium text-core hover:underline cursor-pointer"
               >
                 任务空间 →
               </button>
@@ -275,7 +275,7 @@ export function MacDynamicPill({
                     <div className="truncate text-[12px] font-medium text-foreground">
                       {task.title}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <div className="mt-0.5 flex items-center gap-1.5 text-micro text-muted-foreground">
                       <span>{task.statusLabel}</span>
                       {task.agentName && <span>· {task.agentName}</span>}
                     </div>
@@ -287,7 +287,7 @@ export function MacDynamicPill({
                       setPopoverOpen(false);
                       onOpenTask?.(task.id);
                     }}
-                    className="shrink-0 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-background cursor-pointer"
+                    className="shrink-0 rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 text-micro font-medium text-foreground hover:bg-background cursor-pointer"
                   >
                     查看
                   </button>
@@ -301,7 +301,7 @@ export function MacDynamicPill({
                         setPopoverOpen(false);
                         onApproveTask(task.id, "reject");
                       }}
-                      className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-500 hover:bg-rose-500/20 cursor-pointer"
+                      className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-micro font-medium text-rose-500 hover:bg-rose-500/20 cursor-pointer"
                     >
                       拒绝
                     </button>
@@ -312,7 +312,7 @@ export function MacDynamicPill({
                         setPopoverOpen(false);
                         onApproveTask(task.id, "approve");
                       }}
-                      className="rounded-md bg-core px-2 py-0.5 text-[10px] font-semibold text-white hover:opacity-90 cursor-pointer"
+                      className="rounded-md bg-core px-2 py-0.5 text-micro font-semibold text-white hover:opacity-90 cursor-pointer"
                     >
                       批准
                     </button>

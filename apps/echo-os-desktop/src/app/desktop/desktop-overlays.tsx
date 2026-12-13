@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { PictureInPicture2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { findWorkbenchApp } from "@/core/workbench/apps";
+import { formatDriveReferenceMention } from "@/core/organizations/drive-mention";
 import { workbenchRoute } from "@/core/router/desktop-workspace-route";
 import type { DesktopMode } from "@/appliance/intent-desktop-surface";
 import type { useDesktopAppearance } from "@/appliance/use-desktop-appearance";
@@ -167,6 +168,48 @@ export function DesktopOverlays({
             onClose={() => overlays.setOverlay("spotlight", false)}
             onSubmit={spotlight.submit}
             onExecuteInstantAction={intentRunner.executeInstantDesktopAction}
+            onRelayClipboardItem={(clip) => {
+              windowActions.relayContextToWorkbench({
+                title: "剪贴板上下文",
+                prompt: clip.text,
+              });
+            }}
+            onSelectDriveFile={(item) => {
+              const refTag = formatDriveReferenceMention(
+                {
+                  org_id: item.org_id,
+                  drive_id: item.drive_id,
+                  space: item.space,
+                  scope_id: item.scope_id,
+                  path: item.rel_path,
+                },
+                item.file_name,
+              );
+              windowActions.relayContextToWorkbench({
+                title: item.file_name,
+                prompt: `请读取并分析企业云盘文件 ${refTag} 「${item.rel_path}」，提炼核心要点与可执行建议。${item.snippet ? `\n相关摘要：${item.snippet}` : ""}`,
+              });
+            }}
+            onSelectAllDriveFiles={(items) => {
+              const tags = items
+                .map((item) =>
+                  formatDriveReferenceMention(
+                    {
+                      org_id: item.org_id,
+                      drive_id: item.drive_id,
+                      space: item.space,
+                      scope_id: item.scope_id,
+                      path: item.rel_path,
+                    },
+                    item.file_name,
+                  ),
+                )
+                .join("、");
+              windowActions.relayContextToWorkbench({
+                title: `多文档联合分析（${items.length} 份）`,
+                prompt: `请跨文档综合分析以下企业云盘资料：${tags}，梳理核心要点、数据对照与下一步行动方案。`,
+              });
+            }}
             onDispatchIntent={(prompt) => {
               void intentRunner.dispatchDesktopIntent(prompt);
             }}
@@ -218,6 +261,28 @@ export function DesktopOverlays({
             open={shortcuts.missionControlOpen}
             windows={[...windowActions.windows]}
             activeWindowId={windowActions.focusedWin}
+            spaces={windowActions.desktopSpaces.spaces}
+            activeSpaceId={windowActions.desktopSpaces.activeSpaceId}
+            windowSpaceMap={windowActions.desktopSpaces.windowSpaceMap}
+            onSelectSpace={windowActions.desktopSpaces.switchSpace}
+            onCreateSpace={() => {
+              const created = windowActions.desktopSpaces.createSpace();
+              if (created) toast.info(`已创建 ${created.name}`);
+            }}
+            onDeleteSpace={windowActions.desktopSpaces.deleteSpace}
+            onMoveWindowToSpace={(winId, spaceId) => {
+              windowActions.desktopSpaces.moveWindowToSpace(winId, spaceId);
+              playSystemSound("snap");
+            }}
+            onApplyLayoutPreset={windowActions.applyOfficeLayoutPreset}
+            onAutoTile={windowActions.autoTileActiveSpace}
+            onHandoffToTV={(winId) => {
+              const target = windowActions.windows.find((w) => w.id === winId);
+              if (target) {
+                windowActions.handoffWindowToTV(target);
+                shortcuts.setMissionControlOpen(false);
+              }
+            }}
             onSelectWindow={(id) => {
               playSystemSound("snap");
               windowActions.focusWindow(id);

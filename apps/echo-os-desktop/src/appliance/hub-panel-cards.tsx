@@ -284,7 +284,7 @@ export function AgentAssetCard({
             {stateBadge && (
               <span
                 className={cn(
-                  "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  "shrink-0 rounded-full px-2 py-0.5 text-micro font-medium",
                   stateBadge.tone,
                 )}
               >
@@ -292,7 +292,7 @@ export function AgentAssetCard({
               </span>
             )}
             {presentation && (
-              <span className="shrink-0 rounded-full bg-resonance/10 px-2 py-0.5 text-[11px] font-medium text-resonance">
+              <span className="shrink-0 rounded-full bg-resonance/10 px-2 py-0.5 text-micro font-medium text-resonance">
                 {APP_PRESENTATION_LABELS[presentation]}
               </span>
             )}
@@ -305,7 +305,7 @@ export function AgentAssetCard({
       <p className="mt-2.5 line-clamp-2 text-[12px] leading-5 text-muted-foreground">
         {asset.description}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-micro font-medium">
         <span
           title={
             asset.publisherVerified && asset.verifiedPublisher

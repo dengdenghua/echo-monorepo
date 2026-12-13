@@ -201,7 +201,7 @@ export function SuperDeviceHandoffBanner({
             {incoming.sourceDevice || "移动设备"} ·{" "}
             {isOtp ? "验证码直通" : "跨端接力"}
           </span>
-          <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-px text-[10px] font-medium text-primary">
+          <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-px text-micro font-medium text-primary">
             {isOtp ? "验证码" : isImage ? "图片" : isFile ? "文件" : isUrl ? "链接" : "文本"}
           </span>
         </div>
@@ -217,7 +217,7 @@ export function SuperDeviceHandoffBanner({
 
       {otpCode && (
         <div className="mt-2 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5">
-          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+          <span className="text-micro font-medium text-amber-700 dark:text-amber-300">
             识别验证码
           </span>
           <span
@@ -236,18 +236,18 @@ export function SuperDeviceHandoffBanner({
             alt={incoming.fileName || incoming.text}
             className="max-h-28 w-full rounded-xl border border-border/50 object-cover"
           />
-          <p className="flex items-center gap-1 truncate text-[10px] text-muted-foreground">
+          <p className="flex items-center gap-1 truncate text-micro text-muted-foreground">
             <ImageIcon className="size-3 text-sky-500" />
             {incoming.fileName || incoming.text}
           </p>
         </div>
       ) : isFile ? (
-        <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1.5 text-[11px] text-foreground">
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1.5 text-micro text-foreground">
           <FileIcon className="size-3.5 shrink-0 text-violet-500" />
           <span className="truncate">{incoming.fileName || incoming.text}</span>
         </div>
       ) : (
-        <p className="mt-2 line-clamp-2 break-all rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1.5 text-[11px] text-foreground">
+        <p className="mt-2 line-clamp-2 break-all rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1.5 text-micro text-foreground">
           {incoming.text}
         </p>
       )}
@@ -257,7 +257,7 @@ export function SuperDeviceHandoffBanner({
           <a
             href={`${incoming.blobUrl}?download=1`}
             download={incoming.fileName || "superhub-file"}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08]"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2.5 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08]"
           >
             <DownloadIcon className="size-3" />
             保存文件
@@ -268,7 +268,7 @@ export function SuperDeviceHandoffBanner({
             onClick={() =>
               void handleCopy(otpCode, `已复制验证码 ${otpCode}`)
             }
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-micro font-semibold text-white hover:opacity-90 cursor-pointer"
           >
             <ClipboardCopyIcon className="size-3" />
             一键复制验证码 {otpCode}
@@ -277,7 +277,7 @@ export function SuperDeviceHandoffBanner({
           <button
             type="button"
             onClick={() => void handleCopy(incoming.text, "已复制到本机剪贴板")}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2.5 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
           >
             <ClipboardCopyIcon className="size-3" />
             复制
@@ -288,7 +288,7 @@ export function SuperDeviceHandoffBanner({
             type="button"
             disabled={busy}
             onClick={() => void handleCastTV()}
-            className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-600 hover:bg-sky-500/25 disabled:opacity-45 dark:text-sky-400 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-micro font-semibold text-sky-600 hover:bg-sky-500/25 disabled:opacity-45 dark:text-sky-400 cursor-pointer"
           >
             <TvIcon className="size-3" />
             甩电视
@@ -297,7 +297,7 @@ export function SuperDeviceHandoffBanner({
         <button
           type="button"
           onClick={handleRelayAI}
-          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 cursor-pointer"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-micro font-semibold text-primary-foreground hover:opacity-90 cursor-pointer"
         >
           <SparklesIcon className="size-3" />
           交给 AI

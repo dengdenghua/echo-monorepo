@@ -508,13 +508,19 @@ it("takes one paused frame at the resume point for the shelf and the recent card
       screen.getByRole("button", { name: "影视库", exact: true }).focus(),
     );
     await screen.findByRole("heading", { name: "湖面" });
-    const videos = create.mock.results
-      .map((result) => result.value)
-      .filter(
-        (node): node is HTMLVideoElement =>
-          node instanceof HTMLVideoElement &&
-          node.src.endsWith("/files/lake/content"),
-      );
+    // The heading commits before useTVVideoStills starts its passive effect.
+    // The decoder is detached, so the heading alone cannot signal readiness.
+    const videos = await waitFor(() => {
+      const decoders = create.mock.results
+        .map((result) => result.value)
+        .filter(
+          (node): node is HTMLVideoElement =>
+            node instanceof HTMLVideoElement &&
+            node.src.endsWith("/files/lake/content"),
+        );
+      expect(decoders).not.toHaveLength(0);
+      return decoders;
+    });
     expect(videos).toHaveLength(1);
     const video = videos[0]!;
     expect(video.isConnected).toBe(false);

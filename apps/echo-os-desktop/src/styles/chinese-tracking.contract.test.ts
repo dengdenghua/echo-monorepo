@@ -51,7 +51,6 @@ const LATIN_ONLY: Record<string, number> = {
   "../../packages/web-shared/src/components/workspace/file-tree.tsx": 1,
   "../../packages/web-shared/src/components/workspace/intelligence-panel.tsx": 1,
   "../../packages/web-shared/src/components/workspace/live-tool-timeline.tsx": 1,
-  "../../packages/web-shared/src/components/workspace/mention-autocomplete.tsx": 1,
   "../../packages/web-shared/src/components/workspace/messages/message-output-summary.tsx": 1,
   "../../packages/web-shared/src/components/workspace/messages/parallel-subtasks-grid.tsx": 1,
   "../../packages/web-shared/src/components/workspace/run-review-panel.tsx": 5,

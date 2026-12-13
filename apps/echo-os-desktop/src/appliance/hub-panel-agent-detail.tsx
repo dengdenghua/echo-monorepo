@@ -106,7 +106,7 @@ export function AgentAssetDetailSheet({
               <p className="font-medium text-foreground">{trustLabel}</p>
               <p>{compatibilityLabel}</p>
               {target.hostApi && (
-                <p className="font-mono text-[11px] text-muted-foreground">
+                <p className="font-mono text-micro text-muted-foreground">
                   Agent {target.hostApi}
                 </p>
               )}

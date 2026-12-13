@@ -8,6 +8,7 @@ import {
   expectApiFailure,
   lockScreenPassword,
   ownerPassword,
+  revealDock,
   signIn,
   test,
 } from "./fixtures";
@@ -21,9 +22,9 @@ const backendPort = process.env.GATEWAY_PORT || "18000";
 const backendBase = `http://127.0.0.1:${backendPort}`;
 const frontendPort = process.env.FRONTEND_PORT || "13000";
 const e2eDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(e2eDir, "../..");
+const repoRoot = resolve(e2eDir, "../../..");
 const rawE2eStateRoot =
-  process.env.ECHO_E2E_STATE_ROOT || "test-results/full-stack-state";
+  process.env.ECHO_E2E_STATE_ROOT || "test-results/os-full-stack-state";
 const e2eStateRoot = isAbsolute(rawE2eStateRoot)
   ? resolve(rawE2eStateRoot)
   : resolve(repoRoot, rawE2eStateRoot);
@@ -124,7 +125,9 @@ test.describe("Full-stack golden smoke", () => {
       .map((agent) => agent.name)
       .filter((name): name is string => Boolean(name))
       .sort();
-    expect(agentNames).toContain("general");
+    expect(agentNames).toEqual(
+      expect.arrayContaining(["echo", "eve", "kane", "leon", "luna", "noah", "raven", "shion", "zero"]),
+    );
 
     // The other loopback origin proxies to the same backend once it carries
     // its own owner session.
@@ -173,7 +176,8 @@ test.describe("Full-stack golden smoke", () => {
     await page.getByRole("button", { name: "进入桌面" }).click();
     await expect(desktop(page)).toBeVisible({ timeout: 30_000 });
     await expect(dock(page)).toBeVisible();
-    for (const app of ["应用库", "任务空间", "审批收件箱", "系统设置"]) {
+    await revealDock(page);
+    for (const app of ["文件", "应用库", "工作台", "系统设置"]) {
       await expect(
         dock(page).getByRole("button", { name: app, exact: true }),
       ).toBeVisible();

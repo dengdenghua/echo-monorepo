@@ -6,7 +6,9 @@ import {
   Columns2Icon,
   EyeIcon,
   FileTextIcon,
+  HardDriveIcon,
   ListChecksIcon,
+  SendIcon,
   SparklesIcon,
   ZapIcon,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import type {
   MacSpotlightTaskItem,
   MacSpotlightWindowItem,
   SpotlightClipboardItem,
+  SpotlightDriveFileItem,
   SpotlightLocalFileItem,
 } from "./mac-spotlight-types";
 import type { SpotlightEvalResult } from "./spotlight-evaluator";
@@ -84,6 +87,7 @@ export function SpotlightResultsList({
   matchedAgents,
   filteredApps,
   localFiles,
+  driveFiles = [],
   matchedClipboard,
   matchedTasks,
   showAgentFallback,
@@ -96,8 +100,12 @@ export function SpotlightResultsList({
   onSubmit,
   onClose,
   onRestoreClipboardEntry,
+  onRelayClipboardEntry,
   onOpenLocalFile,
   onOpenQuickLook,
+  onOpenDriveQuickLook,
+  onSelectDriveFile,
+  onSelectAllDriveFiles,
   onDispatchIntent,
 }: {
   needle: string;
@@ -109,6 +117,7 @@ export function SpotlightResultsList({
   matchedAgents: MacSpotlightAgentItem[];
   filteredApps: MacShellApp[];
   localFiles: SpotlightLocalFileItem[];
+  driveFiles?: SpotlightDriveFileItem[];
   matchedClipboard: SpotlightClipboardItem[];
   matchedTasks: MacSpotlightTaskItem[];
   showAgentFallback: boolean;
@@ -121,8 +130,12 @@ export function SpotlightResultsList({
   onSubmit: () => void;
   onClose: () => void;
   onRestoreClipboardEntry: (text: string) => void;
+  onRelayClipboardEntry?: (item: SpotlightClipboardItem) => void;
   onOpenLocalFile: (targetPath: string) => void;
   onOpenQuickLook: (file: SpotlightLocalFileItem) => Promise<void>;
+  onOpenDriveQuickLook?: (item: SpotlightDriveFileItem) => Promise<void>;
+  onSelectDriveFile?: (item: SpotlightDriveFileItem) => void;
+  onSelectAllDriveFiles?: (items: SpotlightDriveFileItem[]) => void;
   onDispatchIntent?: (prompt: string) => void | Promise<unknown>;
 }) {
   return (
@@ -388,13 +401,13 @@ export function SpotlightResultsList({
             const idx = indexByKey.get(key) ?? -1;
             const isSelected = idx === clampedActiveIndex;
             return (
-              <div key={key} className="flex items-center gap-1">
+              <div key={key} className="flex min-w-0 items-center gap-1">
                 <button
                   ref={isSelected ? activeItemRef : undefined}
                   type="button"
                   data-testid={`spotlight-file-${file.name}`}
                   className={cn(
-                    "mac-spotlight-result flex-1",
+                    "mac-spotlight-result min-w-0 w-auto flex-1",
                     isSelected && "is-selected",
                   )}
                   onMouseEnter={() => {
@@ -445,43 +458,150 @@ export function SpotlightResultsList({
         </>
       )}
 
-      {matchedClipboard.length > 0 && (
+      {driveFiles.length > 0 && (
         <>
-          <p className="mac-spotlight-heading">剪贴板历史</p>
+          <div className="flex items-center justify-between gap-2 pr-1">
+            <p className="mac-spotlight-heading">企业云盘 · 语义检索</p>
+            {driveFiles.length >= 2 && onSelectAllDriveFiles && (
+              <button
+                type="button"
+                data-testid="spotlight-drive-multi-rag"
+                onClick={() => {
+                  onSelectAllDriveFiles(driveFiles);
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/12 px-2 py-0.5 text-micro font-medium text-indigo-500 transition hover:bg-indigo-500/20"
+              >
+                <SparklesIcon className="size-3" aria-hidden />
+                <span>多文档联合问答（{driveFiles.length} 份）</span>
+              </button>
+            )}
+          </div>
+          {driveFiles.map((item) => {
+            const key = `drive:${item.org_id}:${item.space}:${item.scope_id}:${item.rel_path}`;
+            const idx = indexByKey.get(key) ?? -1;
+            const isSelected = idx === clampedActiveIndex;
+            const scorePct =
+              typeof item.semantic_score === "number" && item.semantic_score > 0
+                ? Math.min(99, Math.round(item.semantic_score * 100))
+                : 0;
+            const modeLabel =
+              item.match_mode === "semantic"
+                ? `语义命中${scorePct ? ` · ${scorePct}%` : ""}`
+                : item.match_mode === "hybrid"
+                  ? `混合 RAG${scorePct ? ` · ${scorePct}%` : ""}`
+                  : scorePct
+                    ? `企业云盘 · ${scorePct}%`
+                    : "企业云盘";
+            return (
+              <div key={key} className="flex min-w-0 items-center gap-1">
+                <button
+                  ref={isSelected ? activeItemRef : undefined}
+                  type="button"
+                  data-testid={`spotlight-drive-${item.file_name}`}
+                  className={cn(
+                    "mac-spotlight-result min-w-0 w-auto flex-1",
+                    isSelected && "is-selected",
+                  )}
+                  onMouseEnter={() => {
+                    if (idx >= 0) onSetActiveIndex(idx);
+                  }}
+                  onClick={() => {
+                    onSelectDriveFile?.(item);
+                    onClose();
+                  }}
+                >
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-indigo-400/35 bg-indigo-500/12 text-indigo-500">
+                    <HardDriveIcon className="size-5" aria-hidden />
+                  </span>
+                  <span>
+                    <strong>{item.file_name}</strong>
+                    <small>
+                      {[item.org_name, item.rel_path, item.snippet]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </span>
+                  <span className="mac-result-kind">{modeLabel}</span>
+                </button>
+                {onOpenDriveQuickLook && (
+                  <button
+                    type="button"
+                    data-testid={`spotlight-drive-preview-${item.file_name}`}
+                    aria-label={`快速预览企业云盘 ${item.file_name}`}
+                    title="QuickLook 快速预览 (Shift+Space)"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void onOpenDriveQuickLook(item);
+                    }}
+                    className="grid size-9 shrink-0 place-items-center rounded-xl border border-border/60 bg-background/60 text-muted-foreground transition hover:bg-core/12 hover:text-core"
+                  >
+                    <EyeIcon className="size-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {matchedClipboard.length > 0 && (
+        <div data-testid="spotlight-clipboard-section">
+          <p className="mac-spotlight-heading">系统与超级剪贴板</p>
           {matchedClipboard.map((clip) => {
             const key = `clip:${clip.id}`;
             const idx = indexByKey.get(key) ?? -1;
             const isSelected = idx === clampedActiveIndex;
+            const sourceLabel =
+              clip.source === "cross-device" ? "跨端总线" : "Echo-Shell";
             return (
-              <button
-                ref={isSelected ? activeItemRef : undefined}
-                key={key}
-                type="button"
-                data-testid={`spotlight-clip-${clip.id}`}
-                className={cn(
-                  "mac-spotlight-result",
-                  isSelected && "is-selected",
+              <div key={key} className="flex min-w-0 items-center gap-1.5">
+                <button
+                  ref={isSelected ? activeItemRef : undefined}
+                  type="button"
+                  data-testid={`spotlight-clip-${clip.id}`}
+                  className={cn(
+                    "mac-spotlight-result min-w-0 w-auto flex-1",
+                    isSelected && "is-selected",
+                  )}
+                  onMouseEnter={() => {
+                    if (idx >= 0) onSetActiveIndex(idx);
+                  }}
+                  onClick={() => {
+                    onRestoreClipboardEntry(clip.text);
+                    onClose();
+                  }}
+                >
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-core/25 bg-core/10 text-core">
+                    <ClipboardIcon className="size-5" aria-hidden />
+                  </span>
+                  <span>
+                    <strong>{clip.preview}</strong>
+                    <small>点击复制 · {sourceLabel}</small>
+                  </span>
+                  <span className="mac-result-kind">{sourceLabel}</span>
+                </button>
+                {onRelayClipboardEntry && (
+                  <button
+                    type="button"
+                    data-testid={`spotlight-clip-relay-${clip.id}`}
+                    aria-label={`发送剪贴板内容到 Echo 工作台`}
+                    title="带入工作台输入框"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onRelayClipboardEntry(clip);
+                      onClose();
+                    }}
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-core/30 bg-core/10 px-2.5 text-xs font-medium text-core transition hover:bg-core/20"
+                  >
+                    <SendIcon className="size-3.5" />
+                    发给 Echo
+                  </button>
                 )}
-                onMouseEnter={() => {
-                  if (idx >= 0) onSetActiveIndex(idx);
-                }}
-                onClick={() => {
-                  onRestoreClipboardEntry(clip.text);
-                  onClose();
-                }}
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-core/25 bg-core/10 text-core">
-                  <ClipboardIcon className="size-5" aria-hidden />
-                </span>
-                <span>
-                  <strong>{clip.preview}</strong>
-                  <small>点击重新复制到剪贴板</small>
-                </span>
-                <span className="mac-result-kind">剪贴板</span>
-              </button>
+              </div>
             );
           })}
-        </>
+        </div>
       )}
 
       {matchedTasks.length > 0 && (

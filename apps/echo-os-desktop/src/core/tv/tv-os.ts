@@ -1,4 +1,5 @@
 import { authHeaders } from "@/core/auth/api";
+import { getBackendBaseURL } from "@/core/config";
 import { tvRequest } from "@/core/tv/api";
 import type { CinemaItem } from "@/core/tv/cinema";
 import type { TVAmbienceMode, TVProfileId } from "@/core/tv/preferences";
@@ -238,7 +239,7 @@ export async function listHomeAssistantEntities(body?: {
 }
 
 export async function dispatchTVCommand(
-  type: string,
+  type: TVAction["type"],
   payload: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; command: { seq: number; id: string; type: string; payload: Record<string, unknown> } }> {
   return tvRequest("/api/appliance/tv-os/command", "POST", { type, payload });
@@ -258,7 +259,7 @@ export async function subscribeTVOSEvents(
   onEvent: (eventName: string, data: Record<string, unknown>) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch("/api/appliance/tv-os/events", {
+  const response = await fetch(`${getBackendBaseURL()}/api/appliance/tv-os/events`, {
     method: "GET",
     headers: {
       ...authHeaders(),
@@ -698,6 +699,10 @@ export function validateTVActionObject(candidate: unknown): TVAction | null {
   const record = candidate as Record<string, unknown>;
   if (typeof record.type !== "string" || !ALLOWED_ACTION_TYPES.has(record.type)) {
     return null;
+  }
+  if (record.type === "remote.agent_prompt" || record.type === "remote.text") {
+    const text = typeof record.text === "string" ? record.text.trim() : "";
+    return text ? { type: record.type, text } : null;
   }
   if (record.type === "cast.media_url") {
     const url = typeof record.url === "string" ? record.url.trim() : "";

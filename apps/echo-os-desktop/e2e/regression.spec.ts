@@ -155,7 +155,10 @@ test.describe("Bug#5 regression · /about free of async-RSC warnings", () => {
     page.on("pageerror", (err) => warnings.push(err.message));
 
     await page.goto("/#/about");
-    await expect(page.getByRole("banner")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("navigation").getByRole("link", { name: "文档" })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByRole("main").getByRole("link", { name: "开始使用" }).first()).toBeVisible();
     await page.waitForLoadState("networkidle");
     // Give React warnings a beat to surface during hydration
     await page.waitForTimeout(1500);

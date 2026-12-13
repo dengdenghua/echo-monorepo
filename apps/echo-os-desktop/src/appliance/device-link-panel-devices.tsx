@@ -299,7 +299,7 @@ export function DevicesSection({
         <div className="flex flex-wrap items-center gap-2.5">
           <span
             data-testid="desktop-runtime-badge"
-            className="inline-flex items-center gap-1.5 rounded-full bg-core/12 px-2.5 py-1 text-[11px] font-semibold text-core ring-1 ring-core/25"
+            className="inline-flex items-center gap-1.5 rounded-full bg-core/12 px-2.5 py-1 text-micro font-semibold text-core ring-1 ring-core/25"
           >
             <LaptopIcon className="size-3.5" />
             {runtimeLabel}
@@ -316,7 +316,7 @@ export function DevicesSection({
               disabled={togglingBrowser}
               onClick={() => void onToggleEchoBrowser()}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+                "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-micro font-medium ring-1 transition",
                 echoBrowserStatus.running
                   ? "bg-core/15 text-core ring-core/35 hover:bg-core/20"
                   : "bg-card text-foreground ring-border hover:bg-accent",
@@ -335,7 +335,7 @@ export function DevicesSection({
                 data-testid="lan-kvm-toggle-btn"
                 onClick={() => void onToggleLanKvm()}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-micro font-medium ring-1 transition",
                   kvmState.serverRunning
                     ? "bg-core/15 text-core ring-core/35"
                     : "bg-card text-foreground ring-border hover:bg-accent",
@@ -349,7 +349,7 @@ export function DevicesSection({
                 type="button"
                 data-testid="lan-kvm-pair-open-btn"
                 onClick={onToggleShowKvmPairing}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-[11px] font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-micro font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
               >
                 <QrCodeIcon className="size-3.5 text-core" />
                 {kvmState.peer
@@ -363,7 +363,7 @@ export function DevicesSection({
             data-testid="toggle-auto-clipboard-btn"
             onClick={() => void onToggleAutoClipSync()}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ring-1 transition",
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-micro font-medium ring-1 transition",
               autoClipSync
                 ? "bg-core/15 text-core ring-core/35"
                 : "bg-card text-foreground ring-border hover:bg-accent",
@@ -375,7 +375,7 @@ export function DevicesSection({
             type="button"
             data-testid="push-universal-clipboard-btn"
             onClick={() => void onPushUniversalClipboard()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-[11px] font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-micro font-medium text-foreground ring-1 ring-border transition hover:bg-accent"
           >
             <ClipboardIcon className="size-3.5 text-core" />
             推送本机剪贴板
@@ -386,7 +386,7 @@ export function DevicesSection({
             onClick={() =>
               window.dispatchEvent(new CustomEvent(OPEN_EDGE_SUPERHUB_EVENT))
             }
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground shadow-sm transition hover:opacity-95"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-micro font-semibold text-primary-foreground shadow-sm transition hover:opacity-95"
           >
             <SparklesIcon className="size-3.5" />
             打开 SuperHub 隔空接收站
@@ -402,7 +402,7 @@ export function DevicesSection({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <strong className="text-[13px] font-semibold">本机被控接收端</strong>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-micro text-muted-foreground">
                 已接收事件 {kvmState.receivedCount ?? 0}
               </span>
             </div>
@@ -411,7 +411,7 @@ export function DevicesSection({
                 <div className="shrink-0 rounded-lg bg-white p-1.5">
                   <QRCodeSVG value={kvmState.pairingUri} size={76} />
                 </div>
-                <div className="min-w-0 flex-1 space-y-1 text-[11px]">
+                <div className="min-w-0 flex-1 space-y-1 text-micro">
                   <p className="truncate font-mono text-foreground">
                     {kvmState.localAddresses?.[0] || "127.0.0.1"}:
                     {kvmState.serverPort}
@@ -449,7 +449,7 @@ export function DevicesSection({
                 控制另一台电脑（对端）
               </strong>
               {kvmState.peer && (
-                <span className="rounded-full bg-core/12 px-2 py-0.5 text-[10px] font-semibold text-core">
+                <span className="rounded-full bg-core/12 px-2 py-0.5 text-micro font-semibold text-core">
                   已配对 {kvmState.peer.host}:{kvmState.peer.port}
                 </span>
               )}
@@ -459,7 +459,7 @@ export function DevicesSection({
               onChange={(e) => onParsePairingUriInput(e.target.value)}
               placeholder="粘贴 echo-kvm://192.168.x.x:端口?token=..."
               aria-label="对端配对 URI"
-              className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[11px] outline-none focus:border-core"
+              className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-micro outline-none focus:border-core"
             />
             <div className="grid grid-cols-3 gap-1.5">
               <input
@@ -467,21 +467,21 @@ export function DevicesSection({
                 onChange={(e) => onSetKvmPeerHost(e.target.value)}
                 placeholder="局域网 IP"
                 aria-label="对端 IP"
-                className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                className="h-7 rounded-lg border border-border bg-background px-2 text-micro outline-none focus:border-core"
               />
               <input
                 value={kvmPeerPort}
                 onChange={(e) => onSetKvmPeerPort(e.target.value)}
                 placeholder="端口"
                 aria-label="对端端口"
-                className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                className="h-7 rounded-lg border border-border bg-background px-2 text-micro outline-none focus:border-core"
               />
               <input
                 value={kvmPeerToken}
                 onChange={(e) => onSetKvmPeerToken(e.target.value)}
                 placeholder="配对 Token"
                 aria-label="对端 Token"
-                className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none focus:border-core"
+                className="h-7 rounded-lg border border-border bg-background px-2 text-micro outline-none focus:border-core"
               />
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -489,7 +489,7 @@ export function DevicesSection({
                 type="button"
                 data-testid="lan-kvm-connect-peer-btn"
                 onClick={() => void onConnectKvmPeer()}
-                className="inline-flex h-7 items-center rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:opacity-95"
+                className="inline-flex h-7 items-center rounded-lg bg-primary px-2.5 text-micro font-semibold text-primary-foreground hover:opacity-95"
               >
                 连接对端
               </button>
@@ -497,7 +497,7 @@ export function DevicesSection({
                 type="button"
                 data-testid="lan-kvm-ping-peer-btn"
                 onClick={() => void onPingKvmPeer()}
-                className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-[11px] font-medium hover:bg-accent"
+                className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-2.5 text-micro font-medium hover:bg-accent"
               >
                 测试连通
               </button>
@@ -506,13 +506,13 @@ export function DevicesSection({
                   type="button"
                   data-testid="lan-kvm-disconnect-peer-btn"
                   onClick={() => void onDisconnectKvmPeer()}
-                  className="inline-flex h-7 items-center rounded-lg bg-breach/12 px-2.5 text-[11px] font-medium text-breach hover:bg-breach/20"
+                  className="inline-flex h-7 items-center rounded-lg bg-breach/12 px-2.5 text-micro font-medium text-breach hover:bg-breach/20"
                 >
                   断开对端
                 </button>
               )}
               {kvmPingResult && (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-micro text-muted-foreground">
                   {kvmPingResult}
                 </span>
               )}

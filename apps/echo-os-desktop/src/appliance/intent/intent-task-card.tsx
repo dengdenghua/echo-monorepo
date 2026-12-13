@@ -109,7 +109,7 @@ export function IntentTaskCard({
           {sentinel.level === "tainted" && (
             <span
               title={sentinel.reason}
-              className="inline-flex items-center gap-1 rounded-full border border-breach/35 bg-breach/10 px-2 py-0.5 text-[11px] font-semibold text-breach"
+              className="inline-flex items-center gap-1 rounded-full border border-breach/35 bg-breach/10 px-2 py-0.5 text-micro font-semibold text-breach"
             >
               <ShieldAlertIcon className="size-3 shrink-0" aria-hidden />
               Sentinel 污点守卫
@@ -244,7 +244,7 @@ export function IntentTaskCard({
         {recentTrace.length > 0 && (
           <div
             data-testid={`task-card-trace-${task.id}`}
-            className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground"
+            className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground"
           >
             <HistoryIcon className="size-3 shrink-0 text-core/80" aria-hidden />
             {recentTrace.map((entry) => (
@@ -256,7 +256,7 @@ export function IntentTaskCard({
                 <span className="truncate font-medium text-foreground/85">
                   {entry.capabilityId || entry.action}
                 </span>
-                <span className="shrink-0 text-[10px] opacity-75">
+                <span className="shrink-0 text-micro opacity-75">
                   {entry.outcome}
                 </span>
               </span>
@@ -309,7 +309,7 @@ export function IntentTaskCard({
               type="button"
               data-testid="open-ephemeral-result"
               onClick={() => onOpenEphemeralResult(task)}
-              className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2.5 py-1 text-[11px] font-semibold text-core transition-colors hover:bg-core/20"
+              className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2.5 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/20"
             >
               <SparklesIcon className="size-3" aria-hidden />
               微界面

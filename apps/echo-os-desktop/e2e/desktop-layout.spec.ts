@@ -4,7 +4,9 @@ import {
   dock,
   expect,
   lockScreenPassword,
+  openSystemApp,
   openWorkbench,
+  revealDock,
   signIn,
   test,
 } from "./fixtures";
@@ -97,6 +99,7 @@ for (const size of [
       const menu = await box(page.getByRole("button", { name: "ECHO 菜单" }));
       expect(menu.top).toBeGreaterThanOrEqual(0);
       expect(menu.bottom).toBeLessThanOrEqual(32);
+      await revealDock(page);
       const dockBox = await box(dock(page));
       expectInside(dockBox, viewport, "Dock");
       // The Dock is centred along the bottom edge.
@@ -123,7 +126,7 @@ for (const size of [
       );
       expectInside(
         await box(
-          workbench.getByRole("button", { name: "新建任务", exact: true }),
+          workbench.getByRole("button", { name: "新对话", exact: true }),
         ),
         windowBox,
         "sidebar",
@@ -135,11 +138,8 @@ for (const size of [
       desktopPage: page,
     }) => {
       const viewport = await viewportBox(page);
-      for (const app of ["任务空间", "审批收件箱", "系统设置"]) {
-        await dock(page)
-          .getByRole("button", { name: app, exact: true })
-          .click();
-        const appWindow = page.getByRole("dialog", { name: app });
+      for (const app of ["任务空间", "审批收件箱", "系统设置"] as const) {
+        const appWindow = await openSystemApp(page, app);
         await expect(appWindow).toBeVisible();
         expectInside(await box(appWindow), viewport, `${app} window`);
         const close = appWindow.getByRole("button", { name: `关闭${app}` });
@@ -158,7 +158,7 @@ test.describe("Desktop layout at 1024×720", () => {
   }) => {
     const workbench = await openWorkbench(page);
     await workbench.getByRole("button", { name: "打开右侧窗口" }).click();
-    const drawer = page.getByRole("dialog", { name: "Agent 工作台" });
+    const drawer = page.getByRole("dialog", { name: "智能体工作台" });
     await expect(drawer).toBeVisible();
     await expect(drawer).toHaveAttribute(
       "data-secondary-panel-presentation",

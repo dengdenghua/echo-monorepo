@@ -2,16 +2,18 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { I18nProvider } from "../../src/core/i18n/context";
-import { zhCN } from "../../src/core/i18n/locales";
-import { SubagentProcessView } from "../../src/components/workspace/agent-workbench-panel/subagent-process-view";
-import "../../src/styles/globals.css";
+import { agentsQueryKey } from "@/core/agents/hooks";
+import { I18nProvider } from "@/core/i18n/context";
+import { zhCN } from "@/core/i18n/locales";
+import { SubagentProcessView } from "@/components/workspace/agent-workbench-panel/subagent-process-view";
+import "@/styles/globals.css";
 
 document.cookie = "locale=zh-CN; path=/";
 const root = createRoot(document.getElementById("root")!);
 const client = new QueryClient({
-  defaultOptions: { queries: { retry: false } },
+  defaultOptions: { queries: { retry: false, staleTime: Infinity } },
 });
+client.setQueryData(agentsQueryKey(), [{ name: "kane", display_name: "Kane" }]);
 const longPath =
   "workspace/" + "collaboration-module/".repeat(10) + "report.ts";
 
@@ -34,6 +36,7 @@ export function renderPanel(width: number, running = false) {
             <SubagentProcessView
               agent={{
                 id: "layout-agent",
+                profileId: "kane",
                 name: "planner",
                 codename: "工程架构规划与协作验证专家",
                 label: "01",

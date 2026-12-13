@@ -451,7 +451,7 @@ export function MacControlCenter({
                   event.preventDefault();
                   setSinksOpen((v) => !v);
                 }}
-                className="inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] opacity-80 hover:bg-foreground/10"
+                className="inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-0.5 text-micro opacity-80 hover:bg-foreground/10"
                 title="切换音频输出设备"
               >
                 <SpeakerIcon className="size-3 shrink-0" />
@@ -493,7 +493,7 @@ export function MacControlCenter({
                   data-testid={`control-center-audio-sink-${sink.id}`}
                   onClick={() => void selectSink(sink.id)}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11px] transition",
+                    "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-micro transition",
                     sink.isDefault
                       ? "bg-core/15 font-medium text-core"
                       : "hover:bg-foreground/10",
@@ -520,7 +520,7 @@ export function MacControlCenter({
               typeof systemControls.battery.percentage === "number" && (
                 <span
                   data-testid="control-center-battery"
-                  className="inline-flex items-center gap-0.5 text-[11px] opacity-80"
+                  className="inline-flex items-center gap-0.5 text-micro opacity-80"
                 >
                   {systemControls.battery.state === "charging" ? (
                     <BatteryChargingIcon className="size-3.5" />
@@ -766,7 +766,7 @@ export function MacNotificationCenter({
                         onClose();
                         item.onAction?.();
                       }}
-                      className="inline-flex items-center rounded-lg border border-border/60 bg-foreground/[0.06] px-2.5 py-1 text-[11px] font-medium transition hover:bg-foreground/[0.12] cursor-pointer"
+                      className="inline-flex items-center rounded-lg border border-border/60 bg-foreground/[0.06] px-2.5 py-1 text-micro font-medium transition hover:bg-foreground/[0.12] cursor-pointer"
                     >
                       {item.actionLabel}
                     </button>

@@ -36,6 +36,7 @@ import {
 } from "./home-shelf";
 import { pointTile, resetTilt, setFocusLight } from "./home-tilt";
 import { timeLabel } from "./player";
+import { TVReceiveButton } from "./report-inbox";
 import { TVTileArt } from "./tile-art";
 import { useTVVideoStills } from "./video-still";
 
@@ -49,6 +50,7 @@ export function TVHome({
   onOpen,
   onShortcut,
   onAcceptHandoff,
+  onReceiveReport,
   onAskEcho,
   activePicturePreset,
   onQuickPicturePreset,
@@ -65,6 +67,7 @@ export function TVHome({
   onOpen: (app: TVHomeAction) => void;
   onShortcut: (app: TVShortcutAction) => void;
   onAcceptHandoff?: (handoff: CrossScreenHandoff) => void;
+  onReceiveReport?: () => void;
   onAskEcho?: () => void;
   activePicturePreset?: TVPicturePreset;
   onQuickPicturePreset?: (preset: "standard" | "cinema") => void;
@@ -742,6 +745,9 @@ export function TVHome({
                     onOpenEcho={() => onOpen("echo")}
                     onQuickPicturePreset={onQuickPicturePreset}
                   />
+                  {onReceiveReport && (
+                    <TVReceiveButton preview onClick={onReceiveReport} />
+                  )}
                 </div>
               )}
             </div>

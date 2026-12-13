@@ -404,14 +404,14 @@ export function RemoteAccessSection({
                 手机端轻量入口 & WebDAV 无感相册同步
               </strong>
               {remote?.mode === "native" && (
-                <span className="rounded-full bg-core/15 px-2 py-0.5 text-[10px] font-semibold text-core">
+                <span className="rounded-full bg-core/15 px-2 py-0.5 text-micro font-semibold text-core">
                   原生系统网关
                 </span>
               )}
             </div>
             <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
-                <span className="truncate font-mono text-[11px] text-foreground">
+                <span className="truncate font-mono text-micro text-foreground">
                   手机 PWA: {`${remote.endpoint.replace(/\/+$/, "")}/#/mobile`}
                 </span>
                 <button
@@ -422,7 +422,7 @@ export function RemoteAccessSection({
                       `${remote.endpoint?.replace(/\/+$/, "")}/#/mobile`,
                     )
                   }
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-micro font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
                 >
                   {remoteCopiedKey === "pwa" ? (
                     <CheckIcon className="size-3 text-core" />
@@ -433,7 +433,7 @@ export function RemoteAccessSection({
                 </button>
               </div>
               <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
-                <span className="truncate font-mono text-[11px] text-foreground">
+                <span className="truncate font-mono text-micro text-foreground">
                   WebDAV: {`${remote.endpoint.replace(/\/+$/, "")}/webdav`}
                 </span>
                 <button
@@ -444,7 +444,7 @@ export function RemoteAccessSection({
                       `${remote.endpoint?.replace(/\/+$/, "")}/webdav`,
                     )
                   }
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-micro font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
                 >
                   {remoteCopiedKey === "webdav" ? (
                     <CheckIcon className="size-3 text-core" />
@@ -474,7 +474,7 @@ export function RemoteAccessSection({
           </p>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
-              <code className="truncate text-[11px] text-foreground">
+              <code className="truncate text-micro text-foreground">
                 sudo echo-remote-gateway init-wireguard --endpoint &lt;域名:51820&gt; --client-name phone --qr
               </code>
               <button
@@ -485,13 +485,13 @@ export function RemoteAccessSection({
                     "sudo echo-remote-gateway init-wireguard --endpoint <域名:51820> --client-name phone --qr",
                   )
                 }
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-micro font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
               >
                 {remoteCopiedKey === "cmd-wg" ? "已复制" : "复制 WireGuard"}
               </button>
             </div>
             <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-1.5">
-              <code className="truncate text-[11px] text-foreground">
+              <code className="truncate text-micro text-foreground">
                 sudo echo-remote-gateway enable-tailscale --hostname &lt;主机名&gt;.ts.net
               </code>
               <button
@@ -502,7 +502,7 @@ export function RemoteAccessSection({
                     "sudo echo-remote-gateway enable-tailscale --hostname <主机名>.ts.net",
                   )
                 }
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-[11px] font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-background px-2 py-1 text-micro font-medium text-foreground ring-1 ring-border hover:bg-muted cursor-pointer"
               >
                 {remoteCopiedKey === "cmd-ts" ? "已复制" : "复制 Tailscale"}
               </button>

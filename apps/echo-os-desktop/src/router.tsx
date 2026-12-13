@@ -18,6 +18,7 @@ import { preferredShellRoute } from "@/core/router/shell-mode";
 import { sharesWorkspaceTitlebar } from "@/core/workspace/window-chrome";
 import { readCachedDefaultShellMode } from "@/core/appliance/profile";
 
+const ReceiveReportPage = lazy(() => import("@/components/reports/receive-report-page"));
 const AboutPage = lazy(() => import("@/app/about/page"));
 const TermsPage = lazy(() => import("@/app/terms/page"));
 const PrivacyPage = lazy(() => import("@/app/privacy/page"));
@@ -109,7 +110,7 @@ export function PageLoading() {
             className="animate-pulse"
           />
         </svg>
-        <span className="font-mono text-[10px] font-medium tracking-[0.24em] text-[var(--startup-muted,#9aa3ae)]">
+        <span className="font-mono text-micro font-medium tracking-[0.24em] text-[var(--startup-muted,#9aa3ae)]">
           ECHO OS
         </span>
         {isSlow ? (
@@ -183,6 +184,7 @@ export function AppRouter() {
             <Route path="/desktop" element={<DesktopPage />} />
 
             <Route element={<ProtectedRoute />}>
+              <Route path="/receive-report" element={<ReceiveReportPage />} />
               <Route path="/tv" element={<TVPage />} />
               <Route
                 path="/settings"

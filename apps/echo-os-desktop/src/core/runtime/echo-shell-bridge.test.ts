@@ -130,6 +130,15 @@ describe("echo-shell-bridge", () => {
     unsub();
     expect(listeners.get("app:deep-link")?.size).toBe(0);
 
+    let opened = 0;
+    const off = echo.on("shell:open-spotlight", () => { opened += 1; });
+    for (const fn of listeners.get("shell:open-spotlight") ?? []) {
+      fn({ sender: win.echoIPC });
+    }
+    expect(opened).toBe(1);
+    off();
+    expect(listeners.get("shell:open-spotlight")?.size).toBe(0);
+
     expect(() => echo.on("unknown:channel", () => {})).toThrow(
       /unknown event channel/,
     );

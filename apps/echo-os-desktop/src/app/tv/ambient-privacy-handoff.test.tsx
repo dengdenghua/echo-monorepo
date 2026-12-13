@@ -160,7 +160,7 @@ describe("OSTA × Muse Living-Room TV privacy shield, dual-tier memory, voice & 
 
     const shield = within(dialog).getByTestId("tv-privacy-shield");
     expect(shield).toHaveTextContent(
-      "隐私护盾 · 已保护（已隐藏 2 条桌面私密记录）",
+      "隐私护盾 · 已隐藏 2 条桌面记录",
     );
 
     // Open history list: private records remain hidden behind an explicit notice.
@@ -179,7 +179,7 @@ describe("OSTA × Muse Living-Room TV privacy shield, dual-tier memory, voice & 
       within(dialog).getByRole("button", { name: "临时查看全部记录" }),
     );
     expect(within(dialog).getByTestId("tv-privacy-shield")).toHaveTextContent(
-      "隐私护盾 · 已临时展开全部记录",
+      "隐私护盾 · 已展开全部",
     );
     expect(
       within(dialog.querySelector(".tv-history-list") as HTMLElement).getByText(

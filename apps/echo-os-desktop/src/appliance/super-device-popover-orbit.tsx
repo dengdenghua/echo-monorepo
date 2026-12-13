@@ -245,7 +245,7 @@ export function SuperDeviceOrbitStage({
         )}
       >
         <MonitorSmartphoneIcon className="size-5 text-sky-300" />
-        <span className="mt-0.5 text-[10px] font-bold tracking-wide">
+        <span className="mt-0.5 text-micro font-bold tracking-wide">
           ECHO OS
         </span>
       </div>
@@ -287,7 +287,7 @@ export function SuperDeviceOrbitStage({
         >
           <SparklesIcon className="size-5" />
         </span>
-        <span className="text-[10px] font-semibold text-foreground drop-shadow-xs">
+        <span className="text-micro font-semibold text-foreground drop-shadow-xs">
           ECHO AI
         </span>
       </button>
@@ -321,7 +321,7 @@ export function SuperDeviceOrbitStage({
         >
           <TvIcon className="size-5" />
         </span>
-        <span className="text-[10px] font-semibold text-foreground drop-shadow-xs">
+        <span className="text-micro font-semibold text-foreground drop-shadow-xs">
           客厅电视
         </span>
       </button>
@@ -414,7 +414,7 @@ export function SuperDeviceOrbitStage({
               )}
             />
           </span>
-          <span className="max-w-full truncate text-[10px] font-semibold text-foreground">
+          <span className="max-w-full truncate text-micro font-semibold text-foreground">
             {formatDeviceTitle(primaryPhone)}
           </span>
         </button>
@@ -427,7 +427,7 @@ export function SuperDeviceOrbitStage({
           <span className="grid size-[50px] place-items-center rounded-full border border-dashed border-emerald-500/50 bg-emerald-500/10 text-emerald-600 backdrop-blur-md transition hover:bg-emerald-500/20 dark:text-emerald-300">
             <SmartphoneIcon className="size-4" />
           </span>
-          <span className="text-[10px] font-medium text-foreground">
+          <span className="text-micro font-medium text-foreground">
             + 配对手机
           </span>
         </button>
@@ -474,7 +474,7 @@ export function SuperDeviceOrbitStage({
             </span>
           )}
         </span>
-        <span className="text-[10px] font-semibold text-foreground">中转站</span>
+        <span className="text-micro font-semibold text-foreground">中转站</span>
       </button>
 
       {/* 顶部中央外圈：附近无感发现设备胶囊 */}
@@ -502,7 +502,7 @@ export function SuperDeviceOrbitStage({
 
       <p
         data-testid="super-device-orbit-hint"
-        className="pointer-events-none absolute inset-x-3 bottom-1.5 z-10 truncate text-center text-[10px] text-muted-foreground"
+        className="pointer-events-none absolute inset-x-3 bottom-1.5 z-10 truncate text-center text-micro text-muted-foreground"
       >
         {orbitHint}
       </p>

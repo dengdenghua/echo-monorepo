@@ -358,14 +358,14 @@ export function UniversalEdgeControl() {
           <SmartphoneIcon className="size-3.5 text-sky-500" />
           键鼠已穿越至 {phoneName}
         </span>
-        <span className="hidden text-[11px] text-muted-foreground sm:inline">
+        <span className="hidden text-micro text-muted-foreground sm:inline">
           · Esc 切回桌面 · Alt+← 返回 · Alt+H 主页 · Ctrl+V 粘贴
         </span>
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
             onClick={() => void sendControl({ action: "back" })}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-[11px] hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-micro hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
           >
             <ArrowLeftIcon className="size-3" />
             返回
@@ -373,7 +373,7 @@ export function UniversalEdgeControl() {
           <button
             type="button"
             onClick={() => void sendControl({ action: "home" })}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-[11px] hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-micro hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
           >
             <CircleIcon className="size-3" />
             主页
@@ -381,7 +381,7 @@ export function UniversalEdgeControl() {
           <button
             type="button"
             onClick={() => void sendControl({ action: "recents" })}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-[11px] hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-micro hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
           >
             <SquareIcon className="size-3" />
             最近
@@ -390,7 +390,7 @@ export function UniversalEdgeControl() {
             type="button"
             disabled={busySnap}
             onClick={() => void handleSnapToHub()}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-600 hover:bg-amber-500/25 dark:text-amber-300 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-micro font-medium text-amber-600 hover:bg-amber-500/25 dark:text-amber-300 cursor-pointer"
           >
             <CameraIcon className="size-3" />
             抓屏入中转站
@@ -403,7 +403,7 @@ export function UniversalEdgeControl() {
                 edge: prev.edge === "left" ? "right" : "left",
               }))
             }
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-[11px] hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.06] px-2 py-1 text-micro hover:bg-black/[0.1] dark:bg-white/10 cursor-pointer"
           >
             {prefs.edge === "left" ? "左侧触发" : "右侧触发"}
           </button>
@@ -413,7 +413,7 @@ export function UniversalEdgeControl() {
               playSystemSound("snap");
               setEngaged(false);
             }}
-            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-300 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-micro font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-300 cursor-pointer"
           >
             <XIcon className="size-3" />
             切回桌面
@@ -505,7 +505,7 @@ export function UniversalEdgeControl() {
           <br />
           直接打字可输入手机当前焦点输入框
         </p>
-        <span className="inline-flex items-center gap-1 rounded-full bg-black/35 px-3 py-1 text-[11px] text-white/85">
+        <span className="inline-flex items-center gap-1 rounded-full bg-black/35 px-3 py-1 text-micro text-white/85">
           <KeyboardIcon className="size-3" />
           按 Esc 随时回到 ECHO OS 桌面
         </span>

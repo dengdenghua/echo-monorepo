@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useTVHandoff } from "./use-tv-handoff";
 import {
   DEFAULT_INTENT_SUGGESTIONS,
   type IntentSuggestion,
@@ -14,7 +14,6 @@ import {
 import { useDeviceDirectory } from "@/appliance/device-directory";
 import {
   dismissCrossScreenHandoff,
-  pushCrossScreenHandoff,
   useCrossScreenHandoffs,
 } from "@/core/ambient";
 import { loadMCPConfig } from "@/core/mcp/api";
@@ -97,21 +96,13 @@ export function useDesktopSuggestions({
   const [memorySentinelOpen, setMemorySentinelOpen] = useState(false);
   const intentInsertTextRef = useRef<((snippet: string) => void) | null>(null);
 
+  const sendToTV = useTVHandoff(actor);
   const handleHandoffTaskToTV = useCallback(
     (task: EchoTaskProjection) => {
       if (!task.threadId) return;
-      pushCrossScreenHandoff(
-        {
-          direction: "desktop-to-tv",
-          threadId: task.threadId,
-          title: task.title,
-          summary: task.summary,
-        },
-        actor,
-      );
-      toast.success("已投送到客厅大屏，切到娱乐模式即可继续");
+      sendToTV({ threadId: task.threadId, title: task.title, summary: task.summary });
     },
-    [actor],
+    [sendToTV],
   );
 
   const handleDismissTvHandoff = useCallback(

@@ -48,7 +48,7 @@ export function ProactiveAmbientWhisper({
         title={`${whisper.eyebrow} · ${whisper.title} — ${whisper.detail}`}
       >
         <span className="flex size-2 shrink-0 rounded-full bg-cyan-400 animate-pulse" />
-        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-core/10 px-2 py-0.5 text-[10.5px] font-medium text-cyan-700 sm:inline-flex dark:text-cyan-300">
+        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-core/10 px-2 py-0.5 text-micro font-medium text-cyan-700 sm:inline-flex dark:text-cyan-300">
           <SparklesIcon className="size-3 shrink-0" aria-hidden />
           <span>{whisper.eyebrow}</span>
         </span>
@@ -56,7 +56,7 @@ export function ProactiveAmbientWhisper({
           {whisper.title}
         </span>
         {whisper.detail && (
-          <span className="hidden min-w-0 truncate text-[11px] text-muted-foreground md:inline">
+          <span className="hidden min-w-0 truncate text-micro text-muted-foreground md:inline">
             · {whisper.detail}
           </span>
         )}
@@ -67,7 +67,7 @@ export function ProactiveAmbientWhisper({
           type="button"
           data-testid="proactive-whisper-execute"
           onClick={() => onExecute(whisper)}
-          className="inline-flex items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2.5 py-1 text-[11px] font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
+          className="inline-flex items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2.5 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
         >
           <ZapIcon className="size-3" aria-hidden />
           <span>{whisper.actionLabel}</span>
@@ -76,7 +76,7 @@ export function ProactiveAmbientWhisper({
           type="button"
           data-testid="proactive-whisper-edit"
           onClick={() => onEdit(whisper)}
-          className="inline-flex items-center gap-1 rounded-full border border-border/80 px-2 py-1 text-[11px] font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.06]"
+          className="inline-flex items-center gap-1 rounded-full border border-border/80 px-2 py-1 text-micro font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.06]"
         >
           <PencilLineIcon className="size-3" aria-hidden />
           <span>微调</span>

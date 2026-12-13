@@ -259,6 +259,82 @@ describe("Decision inbox", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/重新/);
     },
   );
+  it.each([
+    {
+      reason: "operation changed without a version change",
+      current: {
+        ...task,
+        approval: { ...task.approval!, tool: "files.delete" },
+      },
+      message: /重新确认/,
+    },
+    {
+      reason: "approval was withdrawn by policy",
+      current: { ...task, approval: { ...task.approval!, required: false } },
+      message: /重新确认/,
+    },
+    {
+      reason: "the new projection shows an expired lease",
+      current: {
+        ...task,
+        leaseHealth: {
+          state: "expired",
+          recoveryNeeded: true,
+          canTakeover: true,
+          canResume: false,
+          recommendedAction: "takeover_for_approval",
+          reason: "expired",
+        },
+      },
+      message: /任务已中断/,
+    },
+    {
+      reason: "the remote task has reached its deadline",
+      current: {
+        ...task,
+        approval: { ...task.approval!, expiresAt: new Date(0).toISOString() },
+      },
+      message: /审批已经结束/,
+    },
+  ])(
+    "revalidates before submitting when $reason",
+    async ({ current, message }) => {
+      const user = userEvent.setup();
+      const callbacks = props();
+      const { rerender } = render(<DecisionInbox {...callbacks} />);
+      await user.click(screen.getByRole("button", { name: "批准操作" }));
+      rerender(
+        <DecisionInbox
+          {...callbacks}
+          projection={{ ...projection, tasks: [current] }}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "确认" }));
+      expect(callbacks.onDecision).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+    },
+  );
+
+  it("withholds an in-flight decision if polling failed and allows a fresh review after reconnect", async () => {
+    const user = userEvent.setup();
+    const callbacks = props();
+    const { rerender } = render(<DecisionInbox {...callbacks} />);
+    await user.click(screen.getByRole("button", { name: "拒绝操作" }));
+    rerender(<DecisionInbox {...callbacks} error="断网" />);
+    await user.click(screen.getByRole("button", { name: "确认" }));
+    expect(callbacks.onDecision).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/无法核对/);
+    expect(screen.getByRole("button", { name: "拒绝操作" })).toBeDisabled();
+    rerender(<DecisionInbox {...callbacks} />);
+    await user.click(screen.getByRole("button", { name: "拒绝操作" }));
+    await user.click(screen.getByRole("button", { name: "确认" }));
+    expect(callbacks.onDecision).toHaveBeenCalledExactlyOnceWith(
+      task.id,
+      false,
+      "设备管理员从审批收件箱拒绝任务操作",
+      task.approval!.version,
+    );
+  });
   it("shows a readable empty state and disables unversioned approvals", () => {
     const callbacks = props();
     const { rerender } = render(

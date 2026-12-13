@@ -67,7 +67,7 @@
     "e2e:full:mobile": "cross-env ECHO_E2E_TEST_MATCH=mobile-smoke.spec.ts playwright test --config playwright.full.config.ts --project chromium",
     "e2e:headed": "playwright test --headed",
     "e2e:ui": "playwright test --ui",
-    "generate-types": "openapi-typescript ../../docs/openapi-snapshot.json -o src/core/api/openapi-types.ts",
+    "generate-types": "openapi-typescript ../../docs/openapi-snapshot.json -o ../../packages/web-shared/src/core/api/openapi-types.ts",
     "test:visual": "playwright test e2e/visual-regression.spec.ts --project=chromium",
     "test:visual:update": "playwright test e2e/visual-regression.spec.ts --project=chromium --update-snapshots",
     "e2e:desktop": "playwright test --config playwright.electron.config.ts"

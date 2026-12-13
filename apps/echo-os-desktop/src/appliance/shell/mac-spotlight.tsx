@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SearchIcon } from "lucide-react";
+import { toast } from "sonner";
 
+import { fetchCrossDeviceClipboard } from "@/appliance/super-device-clipboard";
 import {
   resolveInstantDesktopAction,
   type InstantDesktopAction,
 } from "@/appliance/intent-actions";
+import {
+  previewOrgDriveFile,
+  searchAllOrgDriveFiles,
+} from "@/core/organizations/api";
+import { formatDriveReferenceMention } from "@/core/organizations/drive-mention";
 import { SpotlightQuickLookModal } from "./mac-spotlight-quicklook";
 import { SpotlightResultsList } from "./mac-spotlight-results";
 import type {
@@ -13,6 +20,7 @@ import type {
   MacSpotlightTaskItem,
   MacSpotlightWindowItem,
   SpotlightClipboardItem,
+  SpotlightDriveFileItem,
   SpotlightFilePreview,
   SpotlightLocalFileItem,
 } from "./mac-spotlight-types";
@@ -39,6 +47,9 @@ export function MacSpotlight({
   onSubmit,
   onExecuteInstantAction,
   onDispatchIntent,
+  onSelectDriveFile,
+  onSelectAllDriveFiles,
+  onRelayClipboardItem,
 }: {
   open: boolean;
   query: string;
@@ -52,12 +63,16 @@ export function MacSpotlight({
   onSubmit: () => void;
   onExecuteInstantAction?: (action: InstantDesktopAction) => boolean | void;
   onDispatchIntent?: (prompt: string) => void | Promise<unknown>;
+  onSelectDriveFile?: (item: SpotlightDriveFileItem) => void;
+  onSelectAllDriveFiles?: (items: SpotlightDriveFileItem[]) => void;
+  onRelayClipboardItem?: (item: SpotlightClipboardItem) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const trimmedQuery = query.trim();
   const needle = trimmedQuery.toLowerCase();
   const [localFiles, setLocalFiles] = useState<SpotlightLocalFileItem[]>([]);
+  const [driveFiles, setDriveFiles] = useState<SpotlightDriveFileItem[]>([]);
   const [clipHistory, setClipHistory] = useState<SpotlightClipboardItem[]>([]);
   const [quickLookFile, setQuickLookFile] =
     useState<SpotlightLocalFileItem | null>(null);
@@ -129,14 +144,46 @@ export function MacSpotlight({
         };
       }
     ).echo;
-    if (!echo?.clipboard?.getHistory) return;
     let cancelled = false;
-    void echo.clipboard
-      .getHistory()
-      .then((items) => {
-        if (!cancelled && Array.isArray(items)) setClipHistory(items);
-      })
-      .catch(() => {});
+    void Promise.allSettled([
+      echo?.clipboard?.getHistory ? echo.clipboard.getHistory() : Promise.resolve([]),
+      fetchCrossDeviceClipboard().catch(() => null),
+    ]).then(([nativeRes, busRes]) => {
+      if (cancelled) return;
+      const merged: SpotlightClipboardItem[] = [];
+      const seenText = new Set<string>();
+      const pushUnique = (item: SpotlightClipboardItem) => {
+        const norm = item.text.trim();
+        if (!norm || seenText.has(norm)) return;
+        seenText.add(norm);
+        merged.push(item);
+      };
+      if (nativeRes.status === "fulfilled" && Array.isArray(nativeRes.value)) {
+        for (const entry of nativeRes.value) {
+          pushUnique({
+            id: entry.id,
+            text: entry.text,
+            preview: entry.preview || entry.text.slice(0, 120),
+            source: entry.source || "echo-shell",
+            updatedAt: entry.updatedAt,
+          });
+        }
+      }
+      if (busRes.status === "fulfilled" && busRes.value && Array.isArray(busRes.value.items)) {
+        for (const entry of busRes.value.items) {
+          const text = String(entry.text || entry.fileName || "").trim();
+          if (!text) continue;
+          pushUnique({
+            id: `bus-${entry.id}`,
+            text,
+            preview: text.replace(/\s+/g, " ").slice(0, 120),
+            source: "cross-device",
+            updatedAt: entry.updatedAt,
+          });
+        }
+      }
+      setClipHistory(merged.slice(0, 6));
+    });
     return () => {
       cancelled = true;
     };
@@ -230,7 +277,9 @@ export function MacSpotlight({
       .slice(0, 5);
   }, [needle, recentTasks]);
   const matchedClipboard = useMemo(() => {
-    if (!needle) return clipHistory.slice(0, 3);
+    if (!needle || needle === "剪贴板" || needle === "clipboard" || needle === "cb") {
+      return clipHistory.slice(0, 4);
+    }
     return clipHistory
       .filter((item) => item.text.toLowerCase().includes(needle))
       .slice(0, 4);
@@ -258,13 +307,88 @@ export function MacSpotlight({
     ).echo;
     void echo?.clipboard?.writeText?.(text);
     void navigator.clipboard?.writeText?.(text).catch(() => {});
+    toast.success("已复制到剪贴板");
   };
+
+  const openDriveQuickLook = async (item: SpotlightDriveFileItem) => {
+    setQuickLookFile({
+      name: item.file_name,
+      path: `${item.org_name || "企业云盘"} / ${item.rel_path}`,
+    });
+    setQuickLookPreview(null);
+    setQuickLookLoading(true);
+    try {
+      const res = await previewOrgDriveFile(item.org_id, {
+        drive_id: item.drive_id,
+        space: item.space,
+        scope_id: item.scope_id,
+        path: item.rel_path,
+      });
+      setQuickLookPreview({
+        ok: true,
+        kind: res.kind === "text" ? "text" : "meta",
+        name: res.name,
+        path: res.path,
+        sizeBytes: res.size,
+        text: res.content,
+        truncated: res.truncated,
+      });
+    } catch (err) {
+      setQuickLookPreview({
+        ok: false,
+        error: err instanceof Error ? err.message : "预览读取失败",
+      });
+    } finally {
+      setQuickLookLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open || trimmedQuery.length < 2) {
+      setDriveFiles([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchAllOrgDriveFiles(
+        { q: trimmedQuery, mode: "hybrid", limit: 6 },
+        controller.signal,
+      )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          const hits = Array.isArray(res?.hits) ? res.hits : [];
+          setDriveFiles(
+            hits.map((h) => ({
+              org_id: h.org_id || "",
+              org_name: h.org_name || "",
+              drive_id: h.drive_id || "builtin",
+              space: h.space,
+              scope_id: h.scope_id || "",
+              rel_path: h.rel_path,
+              file_name: h.file_name,
+              snippet: h.snippet || "",
+              match_mode: h.match_mode,
+              semantic_score: h.semantic_score,
+              local_root: h.local_root,
+            })),
+          );
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setDriveFiles([]);
+        });
+    }, 140);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [open, trimmedQuery]);
 
   const navigableEntries = useMemo(() => {
     const entries: Array<{
       key: string;
       run: () => void;
       previewFile?: SpotlightLocalFileItem;
+      previewDriveFile?: SpotlightDriveFileItem;
     }> = [];
     if (instantAction) {
       entries.push({
@@ -303,6 +427,31 @@ export function MacSpotlight({
         previewFile: file,
       });
     }
+    for (const dfile of driveFiles) {
+      entries.push({
+        key: `drive:${dfile.org_id}:${dfile.space}:${dfile.scope_id}:${dfile.rel_path}`,
+        run: () => {
+          if (onSelectDriveFile) {
+            onSelectDriveFile(dfile);
+          } else {
+            const refTag = formatDriveReferenceMention(
+              {
+                org_id: dfile.org_id,
+                drive_id: dfile.drive_id,
+                space: dfile.space,
+                scope_id: dfile.scope_id,
+                path: dfile.rel_path,
+              },
+              dfile.file_name,
+            );
+            void onDispatchIntent?.(
+              `请读取并分析企业云盘文件 ${refTag} 「${dfile.rel_path}」，提炼核心要点与可执行建议。`,
+            );
+          }
+        },
+        previewDriveFile: dfile,
+      });
+    }
     for (const clip of matchedClipboard) {
       entries.push({
         key: `clip:${clip.id}`,
@@ -323,6 +472,7 @@ export function MacSpotlight({
     return entries;
   }, [
     calcResult,
+    driveFiles,
     filtered,
     instantAction,
     localFiles,
@@ -333,6 +483,7 @@ export function MacSpotlight({
     matchedWindows,
     onDispatchIntent,
     onExecuteInstantAction,
+    onSelectDriveFile,
     onSubmit,
     showAgentFallback,
     trimmedQuery,
@@ -420,6 +571,11 @@ export function MacSpotlight({
                   void openQuickLook(activeEntry.previewFile);
                   return;
                 }
+                if (activeEntry?.previewDriveFile) {
+                  event.preventDefault();
+                  void openDriveQuickLook(activeEntry.previewDriveFile);
+                  return;
+                }
               }
               if (event.key === "ArrowDown") {
                 if (navigableEntries.length === 0) return;
@@ -467,6 +623,7 @@ export function MacSpotlight({
           matchedAgents={matchedAgents}
           filteredApps={filtered}
           localFiles={localFiles}
+          driveFiles={driveFiles}
           matchedClipboard={matchedClipboard}
           matchedTasks={matchedTasks}
           showAgentFallback={showAgentFallback}
@@ -479,8 +636,52 @@ export function MacSpotlight({
           onSubmit={onSubmit}
           onClose={onClose}
           onRestoreClipboardEntry={restoreClipboardEntry}
+          onRelayClipboardEntry={onRelayClipboardItem}
           onOpenLocalFile={openLocalFile}
           onOpenQuickLook={openQuickLook}
+          onOpenDriveQuickLook={openDriveQuickLook}
+          onSelectDriveFile={(item) => {
+            if (onSelectDriveFile) {
+              onSelectDriveFile(item);
+            } else {
+              const refTag = formatDriveReferenceMention(
+                {
+                  org_id: item.org_id,
+                  drive_id: item.drive_id,
+                  space: item.space,
+                  scope_id: item.scope_id,
+                  path: item.rel_path,
+                },
+                item.file_name,
+              );
+              void onDispatchIntent?.(
+                `请读取并分析企业云盘文件 ${refTag} 「${item.rel_path}」，提炼核心要点与可执行建议。`,
+              );
+            }
+          }}
+          onSelectAllDriveFiles={(items) => {
+            if (onSelectAllDriveFiles) {
+              onSelectAllDriveFiles(items);
+              return;
+            }
+            const tags = items
+              .map((item) =>
+                formatDriveReferenceMention(
+                  {
+                    org_id: item.org_id,
+                    drive_id: item.drive_id,
+                    space: item.space,
+                    scope_id: item.scope_id,
+                    path: item.rel_path,
+                  },
+                  item.file_name,
+                ),
+              )
+              .join("、");
+            void onDispatchIntent?.(
+              `请跨文档综合分析以下企业云盘资料：${tags}，提取共性结论、冲突点与可执行建议。`,
+            );
+          }}
           onDispatchIntent={onDispatchIntent}
         />
 

@@ -23,6 +23,15 @@ export const APPROVAL_EXPIRED_DETAIL =
 export const APPROVAL_NO_LONGER_PENDING =
   "这个审批已经结束：任务可能已超时，或已在别处处理。请刷新后查看任务状态。";
 
+/** Legacy requests omit the deadline. Every decision is still version-bound. */
+export function approvalDeadlineReached(
+  task: EchoTaskProjection,
+  now = Date.now(),
+) {
+  const expiresAt = task.approval?.expiresAt;
+  return Boolean(expiresAt && Date.parse(expiresAt) <= now);
+}
+
 /** 审批因任务时限而失效（不是你的拒绝），只对已经离开等待状态的任务成立。 */
 export function isExpiredApproval(task: EchoTaskProjection) {
   return task.status !== "waiting_approval" && Boolean(task.approvalExpired);
@@ -140,10 +149,24 @@ export function assertApprovalConsent(
   const version = consent.task.approval?.version;
   if (
     !version ||
-    current?.status !== "waiting_approval" ||
-    current.approval?.version !== version
+    !current ||
+    !isDecidableApproval(current) ||
+    current.approval?.version !== version ||
+    current.approval.tool !== consent.task.approval?.tool ||
+    current.approval.action !== consent.task.approval?.action ||
+    current.approval.reason !== consent.task.approval?.reason
   ) {
     throw new Error("审批内容已变化或无法核验，请刷新后重新确认");
+  }
+  if (isInterruptedApproval(current)) {
+    throw new Error(APPROVAL_TASK_INTERRUPTED);
+  }
+  // A remote projection can lag behind the deadline while a dialog is open.
+  if (
+    approvalDeadlineReached(current) ||
+    approvalDeadlineReached(consent.task)
+  ) {
+    throw new Error(APPROVAL_NO_LONGER_PENDING);
   }
   return version;
 }

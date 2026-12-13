@@ -100,7 +100,7 @@ export function IntentDesktopSuggestions({
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "rounded-full px-1.5 py-0.2 text-[10px] font-semibold",
+                    "rounded-full px-1.5 py-0.2 text-micro font-semibold",
                     example.source === "pinned"
                       ? "bg-violet-500/15 text-violet-700 dark:text-violet-200"
                       : "bg-core/15 text-core",
@@ -115,7 +115,7 @@ export function IntentDesktopSuggestions({
               onClick={() => onDispatchExample(example)}
               aria-label={`立即执行 ${example.label}`}
               title={`直接交给 Agent 执行：${example.label}`}
-              className="inline-flex items-center border-l border-black/10 px-2 py-1 text-[11px] font-semibold text-core transition-colors hover:bg-core/15 dark:border-white/14"
+              className="inline-flex items-center border-l border-black/10 px-2 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/15 dark:border-white/14"
             >
               <ZapIcon className="size-3" aria-hidden />
             </button>

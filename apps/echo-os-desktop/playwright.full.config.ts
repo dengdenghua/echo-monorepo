@@ -1,10 +1,10 @@
 import {
   defineConfig,
   devices,
-  type ReporterDescription,
+  type PlaywrightTestConfig,
 } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const frontendPort = process.env.FRONTEND_PORT || "13000";
@@ -16,9 +16,9 @@ const frontendOrigins = [
   `http://127.0.0.1:${frontendPort}`,
 ];
 const configDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(configDir, "..");
+const repoRoot = resolve(configDir, "../..");
 const rawE2eStateRoot =
-  process.env.ECHO_E2E_STATE_ROOT || "test-results/full-stack-state";
+  process.env.ECHO_E2E_STATE_ROOT || "test-results/os-full-stack-state";
 const e2eStateRoot = isAbsolute(rawE2eStateRoot)
   ? resolve(rawE2eStateRoot)
   : resolve(repoRoot, rawE2eStateRoot);
@@ -39,7 +39,7 @@ if (!process.env.ECHO_E2E_OWNER_PASSWORD && !reuseServers) {
 }
 const ownerPassword = process.env.ECHO_E2E_OWNER_PASSWORD || "";
 const jsonReportPath = process.env.ECHO_E2E_JSON_REPORT;
-const reporter: ReporterDescription | ReporterDescription[] = jsonReportPath
+const reporter: PlaywrightTestConfig["reporter"] = jsonReportPath
   ? [["list"], ["json", { outputFile: jsonReportPath }]]
   : process.env.CI
     ? "github"
@@ -50,17 +50,33 @@ const defaultTestMatch = [
   "desktop-apps.spec.ts",
   "regression.spec.ts",
   "desktop-layout.spec.ts",
+  "tv-navigation.spec.ts",
 ];
 const testMatch =
   process.env.ECHO_E2E_TEST_MATCH?.split(",")
     .map((entry) => entry.trim())
     .filter(Boolean) || defaultTestMatch;
+const workspaceSuite = testMatch.length === 1 && testMatch[0] === "workspace-collab.spec.ts";
+if (workspaceSuite) {
+  if (reuseServers || !["127.0.0.1", "localhost"].includes(backendHost)) {
+    throw new Error("Workspace collaboration requires a fresh loopback backend");
+  }
+  process.env.ECHO_E2E_MEMBER_PASSWORD ??= `e2e-member-${randomBytes(18).toString("base64url")}`;
+}
 // Keep environment injection out of the shell command. The previous
 // `KEY=value command` form worked on POSIX only, so Windows could not start
 // the full-stack lane at all. Playwright passes this map to both child
 // processes without invoking a shell-specific assignment syntax.
-const backendProcessEnv: NodeJS.ProcessEnv = {
+const backendProcessEnv: Record<string, string> = {
   ...process.env,
+  ...(workspaceSuite ? { ECHO_FF_UI_REMOTE_WORKSPACE: "1" } : {}),
+  PYTHONUTF8: "1",
+  PYTHONPATH: [
+    join(repoRoot, "packages/echo-appliance"),
+    join(repoRoot, "packages/echo-runtime"),
+    process.env.PYTHONPATH,
+  ].filter(Boolean).join(delimiter),
+  FRONTEND_PORT: frontendPort,
   ECHO_FF_REGENERATION_ENABLED: "0",
   ECHO_FF_CAMOUFLAGE_ENABLED: "0",
   ECHO_FF_UI_AMBIENT_SUGGESTIONS: "0",
@@ -79,6 +95,11 @@ const backendProcessEnv: NodeJS.ProcessEnv = {
   // without the Codex App Server.
   ECHO_CODEX_EXECUTABLE: join(e2eStateRoot, "no-codex-runtime", "codex"),
   ECHO_CODEX_SOURCE_HOME: join(e2eStateRoot, "codex-source-home"),
+  ECHO_ENGINES_STRICT: "1",
+  ANTHROPIC_API_KEY: "",
+  ANTHROPIC_AUTH_TOKEN: "",
+  ECHO_ENGINES_DIR: join(e2eStateRoot, "engines"),
+  ECHO_CODEBUDDY_BIN: join(e2eStateRoot, "no-codebuddy-runtime", "codebuddy"),
   // Appliance mode, exactly as the NAS image boots it: the entrypoint
   // provisions the owner from this password and enables local auth.
   ECHO_ADMIN_PASSWORD: ownerPassword,
@@ -114,7 +135,10 @@ if (!reuseServers && !e2eStateRootIsDisposable) {
 // directory after the backend has already opened.
 const prepareStateCommand = reuseServers
   ? ""
-  : "node frontend/e2e/prepare-full-stack-state.mjs && ";
+  : "node apps/echo-os-desktop/e2e/prepare-full-stack-state.mjs && ";
+const seedWorkspaceCommand = workspaceSuite
+  ? `"${pythonBin}" apps/echo-os-desktop/e2e/seed-workspace.py && `
+  : "";
 
 /**
  * Full-stack Playwright configuration.
@@ -140,6 +164,7 @@ export default defineConfig({
     // The SPA moves loopback visits to the canonical localhost origin, where
     // its session cookie lives; start there so API helpers share the cookie.
     baseURL: `http://localhost:${frontendPort}`,
+    channel: process.env.ECHO_E2E_BROWSER_CHANNEL || undefined,
     // A device owner's ECHO OS speaks Chinese. The desktop shell is
     // Chinese-only, and the workbench follows the browser locale.
     locale: "zh-CN",
@@ -156,7 +181,7 @@ export default defineConfig({
 
   webServer: [
     {
-      command: `${prepareStateCommand}${pythonBin} scripts/e2e_appliance_backend.py --config config.e2e.yaml --host ${backendHost} --port ${backendPort}`,
+      command: `${prepareStateCommand}${seedWorkspaceCommand}"${pythonBin}" -m appliance.entrypoint serve --config apps/echo-os-desktop/e2e/config.e2e.yaml --host ${backendHost} --port ${backendPort}`,
       url: `${backendBase}/readyz`,
       cwd: repoRoot,
       env: backendProcessEnv,
@@ -164,7 +189,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: `pnpm exec vite --host 0.0.0.0 --port ${frontendPort} --strictPort`,
+      command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${frontendPort} --strictPort`,
+      cwd: configDir,
       url: `http://127.0.0.1:${frontendPort}`,
       reuseExistingServer: reuseServers,
       env: {

@@ -9,6 +9,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
 import { chooseShellMode } from "@/core/router/shell-mode";
+import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { useOSProfile, type OSComponentId } from "@/core/appliance/profile";
 import { readDesktopWallpaperUrl } from "@/appliance/use-desktop-appearance";
 import {
@@ -48,6 +49,7 @@ import type { CinemaFilter } from "./cinema-view";
 import type { StoreTab } from "./plugin-store";
 import { bindRemoteInput } from "./remote-input";
 import { useTVFocus } from "./use-tv-focus";
+import { TVReportInbox } from "./report-inbox";
 import { useTVCompanion } from "./use-tv-companion";
 import type { TVHomeAction, TVShortcutAction } from "./home";
 import type { TVSettingsSection } from "./settings";
@@ -128,6 +130,7 @@ function TVWorkspace({ actor }: { actor: string }) {
 
   const [controls, setControls] = useState(false);
   const [remotePairOpen, setRemotePairOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [phoneCast, setPhoneCast] = useState<PhoneCastState | null>(null);
   const [castPrivacy, setCastPrivacy] = useState<CastPrivacyState | null>(null);
   const [castNotice, setCastNotice] = useState<CastNoticeState | null>(null);
@@ -168,7 +171,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     "desktop" | "computer" | "plugins"
   >("desktop");
 
-  const homeCovered =
+  const otherOverlay =
     agent ||
     controls ||
     remotePairOpen ||
@@ -178,6 +181,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     Boolean(media || photoSelection) ||
     (computer && !computerMinimized) ||
     Boolean(pendingComponent);
+  const homeCovered = otherOverlay || reportOpen;
 
   useTVCompanion(root, section === "home" && !homeCovered);
 
@@ -187,6 +191,13 @@ function TVWorkspace({ actor }: { actor: string }) {
   const [appsInitialTab, setAppsInitialTab] = useState<StoreTab>("featured");
   const [appsTabSeq, setAppsTabSeq] = useState(0);
   const [preferences, setPreferences] = useState(readTVPreferences);
+  const allowReports =
+    Boolean(actor) && section === "home" && preferences.profile !== "kids" &&
+    !phoneCast && !castPrivacy?.active && !otherOverlay;
+  const receiveReport = allowReports ? () => setReportOpen(true) : undefined;
+  useEffect(() => {
+    if (!allowReports) setReportOpen(false);
+  }, [allowReports]);
   const [agentPrompt, setAgentPrompt] = useState("");
   const [agentFrame, setAgentFrame] = useState<TVCapturedFrame | null>(null);
   const agentFrameRef = useRef<TVCapturedFrame | null>(null);
@@ -318,6 +329,7 @@ function TVWorkspace({ actor }: { actor: string }) {
       setGlobalParentGate(null);
       setGlobalParentError("");
     } else if (screensaverVisible) setScreensaverVisible(false);
+    else if (reportOpen) setReportOpen(false);
     else if (remotePairOpen) setRemotePairOpen(false);
     else if (pendingComponent) setPendingComponent(null);
     else if (agent) closeAgent();
@@ -341,6 +353,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   }, [
     globalParentGate,
     screensaverVisible,
+    reportOpen,
     remotePairOpen,
     pendingComponent,
     agent,
@@ -362,6 +375,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   const goHome = useRef(() => {});
   useLayoutEffect(() => {
     goHome.current = () => {
+      setReportOpen(false);
       if (media && localURL.current) {
         URL.revokeObjectURL(localURL.current);
         localURL.current = null;
@@ -526,12 +540,38 @@ function TVWorkspace({ actor }: { actor: string }) {
       };
       saveTVPreferences(next);
       setPreferences(next);
-      void triggerTVScene(presetId === "cinema" ? "cinema" : "normal").catch(
-        () => {},
-      );
+      if (next.ambience === "cinema") {
+        void triggerTVScene("cinema").catch(() => {});
+      }
     },
     [],
   );
+
+  const handleCyclePicturePreset = useCallback(() => {
+    const order = ["standard", "cinema", "warm"] as const;
+    const current = readTVPreferences();
+    const curIdx = order.indexOf(
+      (current.picture?.preset ?? "standard") as (typeof order)[number],
+    );
+    const nextId = order[(curIdx + 1) % order.length]!;
+    const preset = TV_PICTURE_PRESETS.find((item) => item.id === nextId);
+    if (!preset) return;
+    const next = {
+      ...current,
+      picture: preset.settings,
+      ambience:
+        nextId === "cinema"
+          ? ("cinema" as const)
+          : nextId === "warm"
+            ? ("night" as const)
+            : ("normal" as const),
+    };
+    saveTVPreferences(next);
+    setPreferences(next);
+    if (next.ambience === "cinema" || next.ambience === "night") {
+      void triggerTVScene(next.ambience).catch(() => {});
+    }
+  }, []);
 
   const executeTVAction = useTVActionExecutor({
     actor,
@@ -584,7 +624,8 @@ function TVWorkspace({ actor }: { actor: string }) {
     setHasParentPin,
     setVoiceRuntime,
     media,
-    homeCovered,
+    // An unattended report should still time out into the screen saver.
+    homeCovered: otherOverlay,
     screensaverVisible,
     setScreensaverVisible,
     playbackStatus,
@@ -755,6 +796,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           section={section}
           clock={clock}
           profile={preferences.profile}
+          picturePreset={preferences.picture?.preset}
           voiceWakeEnabled={preferences.voiceWakeEnabled}
           voiceMode={voiceAssistant.mode}
           onNavigate={(nextSection) => {
@@ -767,7 +809,9 @@ function TVWorkspace({ actor }: { actor: string }) {
           onOpenAppsMarket={openAppsMarket}
           onOpenSettings={openSettings}
           onOpenRemotePair={() => setRemotePairOpen(true)}
+          onReceiveReport={receiveReport}
           onToggleVoice={voiceAssistant.togglePushToTalk}
+          onCyclePicturePreset={handleCyclePicturePreset}
           onOpenDesktopMode={openDesktopMode}
         />
         <TVWorkspaceMain
@@ -799,6 +843,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           onOpenHomeApp={openHomeApp}
           onOpenShortcut={openShortcut}
           onAcceptHandoff={acceptDesktopHandoff}
+          onReceiveReport={receiveReport}
           onAskEchoVoice={voiceAssistant.togglePushToTalk}
           onQuickPicturePreset={handleQuickPicturePreset}
           onReturnToDesktop={() => navigate(-1)}
@@ -816,6 +861,9 @@ function TVWorkspace({ actor }: { actor: string }) {
           }}
         />
       </div>
+      {reportOpen && allowReports && (
+        <TVReportInbox onClose={() => setReportOpen(false)} />
+      )}
       <TVWorkspaceOverlays
         actor={actor}
         osProfile={osProfile}
@@ -879,6 +927,20 @@ function TVWorkspace({ actor }: { actor: string }) {
         openSettings={openSettings}
         openAppsMarket={openAppsMarket}
         openDesktopMode={openDesktopMode}
+        onHandoffToDesktop={({ prompt, threadId }) => {
+          closeAgent();
+          if (!osProfile.isInstalled("desktop-env")) {
+            setPendingComponentIntent("desktop");
+            setPendingComponent("desktop-env");
+            return;
+          }
+          navigate(
+            taskWorkspaceRoute({
+              prompt: prompt || undefined,
+              threadId: threadId || undefined,
+            }),
+          );
+        }}
         manageSources={manageSources}
         executeTVAction={executeTVAction}
         handlePlaybackStateChange={handlePlaybackStateChange}

@@ -68,6 +68,8 @@ export function DesktopWindowLayer({
     focusedWin,
     windowStack,
     geometries,
+    desktopSpaces,
+    handoffWindowToTV,
     updateWindowGeometry,
     focusWindow,
     closeWindow,
@@ -119,6 +121,15 @@ export function DesktopWindowLayer({
         onSessionEnded: (message) => {
           onSignedOut();
           toast.success(message);
+        },
+        onOpenProxiedWindow: (url, title) => {
+          setAccountSecurityOpen(false);
+          windowActions.openWindow({
+            id: `proxied-app:${Date.now().toString(36)}`,
+            title: title || "代理应用",
+            url,
+            proxyEmbed: true,
+          });
         },
         systemDeviceSettings: {
           controls: systemControlsState.systemControls,
@@ -273,9 +284,11 @@ export function DesktopWindowLayer({
           : "pointer-events-none scale-100 opacity-100 [&>*]:pointer-events-auto",
       )}
     >
-      {/* 最小化只隐藏不卸载：iframe 不重载，Agent 窗口保留当前会话和路由。 */}
+      {/* 最小化或非当前虚拟桌面空间的窗口只隐藏不卸载：iframe 不重载，Agent 窗口保留当前会话和路由。 */}
       {windows.map((win, i) => {
         const systemApp = systemAppForWindow(win.id);
+        const inActiveSpace =
+          desktopSpaces.spaceForWindow(win.id) === desktopSpaces.activeSpaceId;
         return (
           <AppWindow
             key={win.id}
@@ -292,8 +305,8 @@ export function DesktopWindowLayer({
                 : win
             }
             index={i}
-            focused={focusedWin === win.id}
-            hidden={minimized.has(win.id)}
+            focused={focusedWin === win.id && inActiveSpace}
+            hidden={!inActiveSpace || minimized.has(win.id)}
             stackOrder={windowStack.indexOf(win.id)}
             initialGeometry={geometries?.[win.id]}
             onGeometryChange={(geom) => updateWindowGeometry(win.id, geom)}
@@ -302,6 +315,13 @@ export function DesktopWindowLayer({
               systemApp ? closeSystemApp(systemApp) : closeWindow(win.id)
             }
             onMinimize={() => minimizeWindow(win.id)}
+            spaces={desktopSpaces.spaces}
+            currentSpaceId={desktopSpaces.spaceForWindow(win.id)}
+            onMoveToSpace={(spaceId) => {
+              desktopSpaces.moveWindowToSpace(win.id, spaceId);
+              playSystemSound("snap");
+            }}
+            onHandoffToTV={() => handoffWindowToTV(win)}
           />
         );
       })}

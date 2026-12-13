@@ -1,0 +1,7 @@
+# Boot an appliance without a configured model. The shared mock planner
+# answers chat prompts and would conceal the real first-run setup path.
+planner:
+  type: llm
+  model: unconfigured
+local_auth:
+  enabled: true

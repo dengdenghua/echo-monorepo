@@ -5,6 +5,7 @@ import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import type { DesktopMode, DesktopTheme } from "@/appliance/intent-desktop-surface";
 import type { DesktopOverlayKey } from "@/appliance/use-desktop-overlays";
 import type { OfficeLayoutPreset } from "@/appliance/shell/mac-shell-types";
+import type { DesktopSpace } from "@/appliance/use-desktop-spaces";
 import type {
   MacSpotlightAgentItem,
   MacSpotlightCommandItem,
@@ -163,6 +164,11 @@ export function useDesktopSpotlight({
   handleToggleDesktopTheme,
   desktopAgents,
   taskProjection,
+  spaces,
+  onCreateSpace,
+  onSwitchSpace,
+  onOpenGuardrails,
+  onAutoTile,
 }: {
   visibleDesktopApps: readonly DesktopApp[];
   windows: readonly DesktopWindow[];
@@ -184,6 +190,11 @@ export function useDesktopSpotlight({
   handleToggleDesktopTheme: () => void;
   desktopAgents: readonly DesktopAgentSummary[];
   taskProjection: EchoTaskProjectionResponse | null;
+  spaces?: readonly DesktopSpace[];
+  onCreateSpace?: () => void;
+  onSwitchSpace?: (spaceId: string) => void;
+  onOpenGuardrails?: () => void;
+  onAutoTile?: () => void;
 }) {
   const [query, setQuery] = useState("");
 
@@ -249,6 +260,33 @@ export function useDesktopSpotlight({
         onRun: () => applyOfficeLayoutPreset("research"),
       },
       {
+        id: "preset-org-collab",
+        label: "企业协作双栏（工作台 + 组织云盘）",
+        subtitle: "左侧 AI 工作台、右侧企业组织与混合 RAG 云盘",
+        keywords: "org drive collab 企业 协作 组织 云盘 审计",
+        onRun: () => applyOfficeLayoutPreset("org-collab"),
+      },
+      ...(onCreateSpace
+        ? [
+            {
+              id: "space-new",
+              label: "新建虚拟桌面空间",
+              subtitle: "创建一个新的独立多窗口工作空间",
+              keywords: "space desktop virtual 新建 虚拟桌面 空间",
+              onRun: onCreateSpace,
+            },
+          ]
+        : []),
+      ...((spaces && spaces.length > 1 && onSwitchSpace
+        ? spaces.map((sp) => ({
+            id: `space-switch-${sp.id}`,
+            label: `切换到 ${sp.name}`,
+            subtitle: "切换虚拟桌面多窗口工作区",
+            keywords: `space switch 切换 ${sp.name}`,
+            onRun: () => onSwitchSpace(sp.id),
+          }))
+        : []) as MacSpotlightCommandItem[]),
+      {
         id: "preset-phone-collab",
         label: "手机协同双栏（工作台 + 手机）",
         subtitle: "左侧 AI 工作台、右侧手机镜像与文件拖拽协同",
@@ -312,6 +350,36 @@ export function useDesktopSpotlight({
         onRun: openFinder,
       },
       {
+        id: "open-start-guide",
+        label: "3 分钟开箱场景向导 & 样例体验包",
+        subtitle: "切换企业/家庭模式，一键生成云盘样例文档体验语义检索",
+        keywords: "start guide onboarding demo seed 新手引导 开箱 样例",
+        onRun: () =>
+          window.dispatchEvent(new Event("echo:open-desktop-start-guide")),
+      },
+      ...(onOpenGuardrails
+        ? [
+            {
+              id: "open-guardrails",
+              label: "系统权限与生态护栏",
+              subtitle: "管理 Echo-Shell 态势、同源代理网关与企业沙箱白名单",
+              keywords: "guardrails proxy sandbox 权限 护栏 代理 白名单 沙箱",
+              onRun: onOpenGuardrails,
+            },
+          ]
+        : []),
+      ...(onAutoTile
+        ? [
+            {
+              id: "auto-tile-space",
+              label: "智能平铺当前桌面窗口",
+              subtitle: "按当前虚拟空间活跃窗口数量自动布局并避让 Dock",
+              keywords: "tile layout auto snap 平铺 自动 布局 分屏",
+              onRun: onAutoTile,
+            },
+          ]
+        : []),
+      {
         id: "toggle-theme",
         label:
           desktopTheme === "theme-white"
@@ -332,7 +400,12 @@ export function useDesktopSpotlight({
     openApp,
     openBrowser,
     openFinder,
+    onAutoTile,
+    onCreateSpace,
+    onOpenGuardrails,
+    onSwitchSpace,
     setDesktopMode,
+    spaces,
     toggleFocusMode,
   ]);
 

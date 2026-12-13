@@ -83,6 +83,7 @@ export function AccountSecurityMobileNav({
             <option value="audit">审计与证据</option>
           </>
         ) : null}
+        <option value="guardrails">权限与生态护栏</option>
       </select>
       {!inWindow && (
         <button
@@ -160,7 +161,8 @@ export function AccountSecuritySidebar({
   const systemGroupVisible =
     isSectionVisible("notificationsLock") ||
     isSectionVisible("general") ||
-    isSectionVisible("audit");
+    isSectionVisible("audit") ||
+    isSectionVisible("guardrails");
 
   const visibleAdminCoreSections =
     personalGroupVisible ||
@@ -232,7 +234,7 @@ export function AccountSecuritySidebar({
 
       {personalGroupVisible ? (
         <div className="pt-2">
-          <p className="px-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/75">
+          <p className="px-3 pb-1 text-micro font-medium tracking-wide text-muted-foreground">
             个人与外观
           </p>
           {isSectionVisible("account") ? (
@@ -263,7 +265,7 @@ export function AccountSecuritySidebar({
 
       {aiGroupVisible ? (
         <div className="mt-2 border-t border-border/70 pt-2">
-          <p className="px-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/75">
+          <p className="px-3 pb-1 text-micro font-medium tracking-wide text-muted-foreground">
             AI 能力
           </p>
           {isSectionVisible("models") ? (
@@ -315,7 +317,7 @@ export function AccountSecuritySidebar({
 
       {storageDeviceGroupVisible ? (
         <div className="mt-2 border-t border-border/70 pt-2">
-          <p className="px-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/75">
+          <p className="px-3 pb-1 text-micro font-medium tracking-wide text-muted-foreground">
             设备与存储
           </p>
           {isSectionVisible("storage") ? (
@@ -360,7 +362,7 @@ export function AccountSecuritySidebar({
 
       {systemGroupVisible ? (
         <div className="mt-2 border-t border-border/70 pt-2">
-          <p className="px-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/75">
+          <p className="px-3 pb-1 text-micro font-medium tracking-wide text-muted-foreground">
             系统
           </p>
           {isSectionVisible("notificationsLock") &&
@@ -400,6 +402,22 @@ export function AccountSecuritySidebar({
             >
               <FileClockIcon className="size-4" />
               审计与证据
+            </button>
+          ) : null}
+          {isSectionVisible("guardrails") ? (
+            <button
+              type="button"
+              data-testid="settings-nav-guardrails"
+              onClick={() => onSelectSection("guardrails")}
+              className={navButtonClass(
+                section === "guardrails",
+                !isSectionVisible("notificationsLock") &&
+                  !isSectionVisible("general") &&
+                  !isSectionVisible("audit"),
+              )}
+            >
+              <ShieldCheckIcon className="size-4" />
+              权限与生态护栏
             </button>
           ) : null}
         </div>

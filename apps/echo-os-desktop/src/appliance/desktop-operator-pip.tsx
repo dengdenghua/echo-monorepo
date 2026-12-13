@@ -428,7 +428,7 @@ export function DesktopOperatorPip({
               {targetLabel ? `实况 · ${targetLabel}` : "实况操作监控"}
             </div>
             {activeTaskTitle && (
-              <div className="truncate text-[10px] text-muted-foreground">
+              <div className="truncate text-micro text-muted-foreground">
                 {activeTaskTitle}
               </div>
             )}
@@ -479,7 +479,7 @@ export function DesktopOperatorPip({
         )}
 
         {/* 角落真实状态徽章 */}
-        <div className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
+        <div className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-0.5 text-micro font-medium text-white backdrop-blur-md">
           <span
             className={cn(
               "size-1.5 rounded-full",
@@ -521,7 +521,7 @@ export function DesktopOperatorPip({
           {timelineItems.map((item) => (
             <div
               key={item.id}
-              className="flex items-center justify-between gap-2 text-[11px]"
+              className="flex items-center justify-between gap-2 text-micro"
             >
               <span className="truncate font-medium text-foreground/90">
                 {item.summary}
@@ -613,7 +613,7 @@ export function DesktopOperatorPip({
             <button
               type="button"
               onClick={onReleaseBinding}
-              className="rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+              className="rounded-lg px-2 py-1 text-micro text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
             >
               解绑
             </button>
@@ -621,7 +621,7 @@ export function DesktopOperatorPip({
           <button
             type="button"
             onClick={onOpenComputerConsole}
-            className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            className="rounded-lg border border-border px-2 py-1 text-micro font-medium hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             控制台
           </button>

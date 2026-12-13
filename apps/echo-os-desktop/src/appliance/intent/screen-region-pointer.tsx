@@ -286,7 +286,7 @@ export function ScreenRegionPointerOverlay({
             <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-core">
               <CrosshairIcon className="size-3.5 shrink-0" aria-hidden />
               <span className="truncate">{capture.appHint}</span>
-              <span className="shrink-0 text-[10px] font-normal text-muted-foreground">
+              <span className="shrink-0 text-micro font-normal text-muted-foreground">
                 {Math.round(capture.rect.width)}×{Math.round(capture.rect.height)}
               </span>
             </div>
@@ -300,7 +300,7 @@ export function ScreenRegionPointerOverlay({
             </button>
           </div>
 
-          <p className="mt-1.5 line-clamp-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-2.5 py-1.5 text-[11px] leading-4 text-muted-foreground">
+          <p className="mt-1.5 line-clamp-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-2.5 py-1.5 text-micro leading-4 text-muted-foreground">
             {capture.textSnippet || "已锁定所选屏幕坐标区域，可直接输入指令处理"}
           </p>
 
@@ -313,7 +313,7 @@ export function ScreenRegionPointerOverlay({
                   `请提取并总结这个屏幕区域（${capture.appHint}）的核心信息并给出待办建议`,
                 )
               }
-              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-micro font-semibold text-primary-foreground transition-opacity hover:opacity-90"
             >
               <SparklesIcon className="size-3" aria-hidden />
               总结此区域
@@ -326,7 +326,7 @@ export function ScreenRegionPointerOverlay({
                   onOpenEphemeralPreview(capture);
                   onClose();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2.5 py-1 text-[11px] font-semibold text-core hover:bg-core/20"
+                className="inline-flex items-center gap-1 rounded-lg border border-core/35 bg-core/10 px-2.5 py-1 text-micro font-semibold text-core hover:bg-core/20"
               >
                 瞬态拆解视图
               </button>
@@ -339,7 +339,7 @@ export function ScreenRegionPointerOverlay({
                   onStageToSuperHub(capture);
                   onClose();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-foreground/[0.06]"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-micro font-medium hover:bg-foreground/[0.06]"
               >
                 <LayersIcon className="size-3" aria-hidden />
                 放入中转站
@@ -368,7 +368,7 @@ export function ScreenRegionPointerOverlay({
               data-testid="region-prompt-submit"
               disabled={!promptDraft.trim()}
               onClick={() => handleSendPrompt()}
-              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground disabled:opacity-45"
+              className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 text-micro font-semibold text-primary-foreground disabled:opacity-45"
             >
               <SendIcon className="size-3" />
               发送

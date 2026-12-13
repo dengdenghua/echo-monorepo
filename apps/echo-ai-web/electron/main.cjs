@@ -2289,6 +2289,12 @@ function createMainWindow() {
     win.webContents.send("window:fullscreen-changed", { fullScreen: false });
   });
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === "workbuddy://home" && isTrustedMainWindowURL(win.webContents.getURL(), useBuiltRenderer)) {
+      shell.openExternal("workbuddy://home").catch((error) => {
+        console.warn("[echo] unable to open WorkBuddy:", error.message);
+      });
+      return { action: "deny" };
+    }
     if (
       frameName === "echo-mcp-oauth" &&
       mcpOAuthDeepLink.isSafeOAuthAuthorizeURL(url)

@@ -220,7 +220,7 @@ export function IntentDesktopComposer({
               <button
                 type="button"
                 onClick={onOpenOperatorPip}
-                className="inline-flex items-center gap-1 rounded-md bg-cyan-500/15 px-2 py-0.5 text-[11px] font-medium text-cyan-800 transition-colors hover:bg-cyan-500/25 dark:text-cyan-100"
+                className="inline-flex items-center gap-1 rounded-md bg-cyan-500/15 px-2 py-0.5 text-micro font-medium text-cyan-800 transition-colors hover:bg-cyan-500/25 dark:text-cyan-100"
               >
                 <PictureInPicture2Icon className="size-3" />
                 实况画面
@@ -240,7 +240,7 @@ export function IntentDesktopComposer({
         </div>
       )}
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-2.5 lg:flex-nowrap">
         <SparklesIcon className="size-5 shrink-0 text-core" />
         <input
           ref={inputRef}
@@ -252,7 +252,7 @@ export function IntentDesktopComposer({
           onPaste={onInputPaste}
           placeholder={`输入意图，告诉 ${selectedAgent?.name ?? "Echo"} 你想完成什么…`}
           aria-label="输入意图"
-          className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-muted-foreground"
+          className="min-w-0 flex-1 basis-[calc(100%-2rem)] bg-transparent py-2 text-base text-ellipsis outline-none placeholder:text-muted-foreground lg:basis-0"
         />
         {intentInput.trim().length >= 2 && !instantAction && (
           <button
@@ -285,9 +285,11 @@ export function IntentDesktopComposer({
             type="button"
             onClick={() => onSubmitIntent("draft")}
             className="shrink-0 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground"
+            aria-label="在工作台中编辑"
             title="先在工作台里修改，再自己发送 (Shift+Enter)"
           >
-            在工作台中编辑
+            <span className="sm:hidden">编辑</span>
+            <span className="hidden sm:inline">在工作台中编辑</span>
           </button>
         )}
         <button
@@ -355,7 +357,7 @@ export function IntentDesktopComposer({
           onClick={() => onSubmitIntent()}
           disabled={!canSubmitIntent}
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
+            "ml-auto flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200 lg:ml-0",
             canSubmitIntent
               ? "bg-primary text-primary-foreground shadow-md shadow-black/20 hover:scale-105 active:scale-95"
               : "cursor-not-allowed bg-foreground/10 text-muted-foreground opacity-40",
@@ -379,7 +381,7 @@ export function IntentDesktopComposer({
           className="mt-2.5 flex flex-wrap items-center gap-1.5"
           aria-label="快捷办公指令"
         >
-          <span className="text-[11px] font-medium text-muted-foreground">
+          <span className="text-micro font-medium text-muted-foreground">
             办公指令
           </span>
           {matchingSlashCommands.map((item) => (
@@ -396,7 +398,7 @@ export function IntentDesktopComposer({
                   : "border-white/14 bg-white/[0.06] text-foreground hover:bg-cyan-400/15 hover:border-cyan-400/35",
               )}
             >
-              <kbd className="font-mono text-[11px] font-semibold text-core">
+              <kbd className="font-mono text-micro font-semibold text-core">
                 {item.command}
               </kbd>
               <span>{item.label}</span>
@@ -416,7 +418,7 @@ export function IntentDesktopComposer({
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-micro font-semibold text-amber-600 dark:text-amber-300">
               <ZapIcon className="size-3" aria-hidden />
               <span>瞬时直达 · 本地直连</span>
             </span>
@@ -437,7 +439,7 @@ export function IntentDesktopComposer({
             className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground shadow-sm transition-transform hover:scale-[1.02] active:scale-[0.98]"
           >
             <span>立即执行</span>
-            <kbd className="font-mono text-[10px] opacity-80">
+            <kbd className="font-mono text-micro opacity-80">
               {instantAction.hint}
             </kbd>
           </button>
@@ -450,7 +452,7 @@ export function IntentDesktopComposer({
           className="mt-2.5 flex flex-wrap items-center gap-1.5"
           aria-label="网页链接快捷动作"
         >
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1 text-micro font-medium text-muted-foreground">
             <GlobeIcon className="size-3 text-core" aria-hidden />
             <span>链接快捷意图</span>
           </span>
@@ -510,7 +512,7 @@ export function IntentDesktopComposer({
                 voice.setDuplex(next);
               }}
               className={cn(
-                "rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                "rounded-md border px-2 py-0.5 text-micro font-semibold transition-colors",
                 duplexVoiceEnabled
                   ? "border-emerald-500/45 bg-emerald-500/20 text-emerald-700 dark:text-emerald-200"
                   : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
@@ -522,7 +524,7 @@ export function IntentDesktopComposer({
               type="button"
               data-testid="intent-voice-interrupt-btn"
               onClick={() => voice.interrupt()}
-              className="rounded-md border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-500/20 dark:text-red-300"
+              className="rounded-md border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-micro font-semibold text-red-600 hover:bg-red-500/20 dark:text-red-300"
             >
               打断 / 停止
             </button>
@@ -536,13 +538,13 @@ export function IntentDesktopComposer({
           className="mt-2 flex flex-wrap items-center gap-1.5"
           aria-label="实时上下文图谱节点"
         >
-          <span className="text-[11px] font-medium text-muted-foreground">
+          <span className="text-micro font-medium text-muted-foreground">
             实时上下文
           </span>
           {contextNodes.slice(0, 3).map((node) => (
             <span
               key={node.id}
-              className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-core/25 bg-core/8 py-0.5 pl-2 pr-1 text-[11px] text-foreground"
+              className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border border-core/25 bg-core/8 py-0.5 pl-2 pr-1 text-micro text-foreground"
             >
               <button
                 type="button"
@@ -596,7 +598,7 @@ export function IntentDesktopComposer({
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {item.file.name}
                 </span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">
+                <span className="shrink-0 text-micro text-muted-foreground">
                   {formatAttachmentSize(item.file.size)}
                 </span>
                 <button
@@ -616,7 +618,7 @@ export function IntentDesktopComposer({
               className="flex flex-wrap items-center gap-1.5"
               aria-label="免打字文件意图建议"
             >
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex items-center gap-1 text-micro font-medium text-muted-foreground">
                 <SparklesIcon className="size-3 text-core" aria-hidden />
                 <span>猜你想做</span>
               </span>

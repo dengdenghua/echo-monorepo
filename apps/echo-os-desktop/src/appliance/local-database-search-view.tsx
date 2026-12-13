@@ -115,7 +115,7 @@ export function SearchResultsView({
                     })
                   }
                   className={cn(
-                    "grid size-5 shrink-0 place-items-center rounded border text-[11px] transition-colors",
+                    "grid size-5 shrink-0 place-items-center rounded border text-micro transition-colors",
                     selectedPaths.has(nasResourceSelectionKey(hit))
                       ? "border-foreground bg-foreground text-background"
                       : "border-border bg-card hover:border-foreground/50",
@@ -131,7 +131,7 @@ export function SearchResultsView({
                   <div className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
                     {hit.snippet}
                   </div>
-                  <div className="mt-1 truncate text-xs text-muted-foreground/75">
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
                     {hit.path}
                   </div>
                 </div>

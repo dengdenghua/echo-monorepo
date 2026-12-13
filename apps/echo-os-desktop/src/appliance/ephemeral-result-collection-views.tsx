@@ -121,7 +121,7 @@ export function EphemeralComparisonView({
         </table>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-micro text-muted-foreground">
           点击任意行选定最优方案，或勾选多行批量处理
         </span>
         <div className="flex items-center gap-2">
@@ -195,7 +195,7 @@ export function EphemeralChecklistView({
       {model.intro && (
         <p className="text-xs leading-5 text-muted-foreground">{model.intro}</p>
       )}
-      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between text-micro text-muted-foreground">
         <span>
           已勾选 {checkedItems.length} / {model.items.length} 项（可点击筛选处理范围）
         </span>
@@ -324,7 +324,7 @@ export function EphemeralArtifactsView({
                   <span className="block truncate font-semibold">
                     {art.name}
                   </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
+                  <span className="block truncate text-micro text-muted-foreground">
                     {art.relativePath} · {formatSize(art.size)}
                   </span>
                 </span>
@@ -335,7 +335,7 @@ export function EphemeralArtifactsView({
                   onOpenWorkbench(task, art.resourceId);
                   onClose();
                 }}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium hover:bg-foreground/[0.06]"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-micro font-medium hover:bg-foreground/[0.06]"
               >
                 <ExternalLinkIcon className="size-3" />
                 打开

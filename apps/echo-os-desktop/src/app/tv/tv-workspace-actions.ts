@@ -9,15 +9,13 @@ import {
 } from "react";
 import {
   createParentMathChallenge,
-  pollPendingTVCommands,
-  subscribeTVOSEvents,
   triggerTVScene,
   updateTVProfile,
-  validateTVActionObject,
   type TVAction,
   type TVAutomationConfig,
   type TVCapturedFrame,
 } from "@/core/tv/tv-os";
+import { startTVCommandChannel } from "@/core/tv/command-channel";
 import { triggerCinemaScrape, type CinemaItem } from "@/core/tv/cinema";
 import type { TVLibraryAsset } from "@/core/tv/library";
 import { readTVPreferences, saveTVPreferences, type TVPreferences } from "@/core/tv/preferences";
@@ -139,7 +137,6 @@ export function useTVActionExecutor(deps: TVActionExecutorDeps) {
     setAutomations,
   } = deps;
 
-  const lastCommandSeqRef = useRef(0);
 
   const executeTVAction = useCallback(
     async (action: TVAction): Promise<string | null> => {
@@ -505,70 +502,10 @@ export function useTVActionExecutor(deps: TVActionExecutorDeps) {
   const executeActionRef = useRef(executeTVAction);
   executeActionRef.current = executeTVAction;
 
-  useEffect(() => {
-    let alive = true;
-    let sseConnected = false;
-    const sseController = new AbortController();
-
-    const applyIncomingCmd = (cmd: {
-      seq?: number;
-      type?: string;
-      payload?: Record<string, unknown>;
-    }) => {
-      if (typeof cmd.seq === "number") {
-        lastCommandSeqRef.current = Math.max(lastCommandSeqRef.current, cmd.seq);
-      }
-      const valid = validateTVActionObject({
-        type: cmd.type,
-        ...(cmd.payload ?? {}),
-      });
-      if (valid) {
-        void executeActionRef.current(valid);
-      }
-    };
-
-    if (typeof fetch === "function") {
-      void subscribeTVOSEvents((eventName, data) => {
-        if (!alive) return;
-        sseConnected = true;
-        if (eventName === "command" && data.command && typeof data.command === "object") {
-          applyIncomingCmd(data.command as { seq?: number; type?: string; payload?: Record<string, unknown> });
-        } else if (eventName === "automations.updated" && data.automations) {
-          setAutomations(data.automations as TVAutomationConfig);
-        }
-      }, sseController.signal)
-        .catch(() => {
-          sseConnected = false;
-        })
-        .finally(() => {
-          sseConnected = false;
-        });
-    }
-
-    const timer = window.setInterval(() => {
-      if (sseConnected) return;
-      void pollPendingTVCommands(lastCommandSeqRef.current)
-        .then((res) => {
-          if (typeof res?.latest_seq === "number") {
-            lastCommandSeqRef.current = Math.max(
-              lastCommandSeqRef.current,
-              res.latest_seq,
-            );
-          }
-          for (const cmd of res?.commands ?? []) {
-            applyIncomingCmd(cmd);
-          }
-        })
-        .catch(() => {
-          // Command polling fails silently when offline/unauthenticated.
-        });
-    }, 2500);
-    return () => {
-      alive = false;
-      sseController.abort();
-      window.clearInterval(timer);
-    };
-  }, [actor, setAutomations]);
+  useEffect(
+    () => startTVCommandChannel(actor, (action) => void executeActionRef.current(action), setAutomations),
+    [actor, setAutomations],
+  );
 
   return executeTVAction;
 }

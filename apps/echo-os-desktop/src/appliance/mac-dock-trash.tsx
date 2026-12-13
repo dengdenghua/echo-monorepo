@@ -44,7 +44,7 @@ export const MacDockTrash = memo(function MacDockTrash({
       {/* 有内容时显示数量 */}
       {itemCount > 0 && (
         <span
-          className="absolute -top-1 -right-1 z-10 grid min-w-4 h-4 place-items-center rounded-full border border-border bg-foreground px-1 text-[10px] font-semibold leading-none text-background shadow-sm pointer-events-none"
+          className="absolute -top-1 -right-1 z-10 grid min-w-4 h-4 place-items-center rounded-full border border-border bg-foreground px-1 text-micro font-semibold leading-none text-background shadow-sm pointer-events-none"
           aria-hidden="true"
         >
           {Math.min(itemCount, 99)}

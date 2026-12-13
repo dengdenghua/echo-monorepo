@@ -1,5 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, CompassIcon } from "lucide-react";
+import {
+  Building2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CompassIcon,
+  DatabaseIcon,
+  ShieldCheckIcon,
+  SparklesIcon,
+  TvIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { seedEnterpriseDemoPack, type DemoSeedResult } from "./demo-seed";
+import {
+  fetchGuardrailsPosture,
+  type GuardrailsPostureResponse,
+} from "./security-guardrails";
+import { cn } from "@/lib/utils";
 
 type Phase = "new" | "started" | "done" | "review";
 export const OPEN_DESKTOP_START_GUIDE_EVENT = "echo:open-desktop-start-guide";
@@ -12,6 +29,7 @@ export const CORE_LOOP_STARTER_PROMPT =
 export function DesktopStartGuide({
   identity,
   completedTasks,
+  modelReady,
   onStorage,
   onModel,
   onPermissions,
@@ -19,10 +37,16 @@ export function DesktopStartGuide({
   onResults,
   onDatabase,
   onApps,
+  onOpenOrgCollab,
+  onOpenGuardrails,
+  onOpenTV,
+  onOpenMissionControl,
+  onOpenSpotlightWithQuery,
   children,
 }: {
   identity: string;
   completedTasks: number;
+  modelReady?: boolean;
   onStorage: () => void;
   onModel: () => void;
   onPermissions: () => void;
@@ -30,6 +54,11 @@ export function DesktopStartGuide({
   onResults: () => void;
   onDatabase: () => void;
   onApps: () => void;
+  onOpenOrgCollab?: () => void;
+  onOpenGuardrails?: () => void;
+  onOpenTV?: () => void;
+  onOpenMissionControl?: () => void;
+  onOpenSpotlightWithQuery?: (query: string) => void;
   children?: ReactNode;
 }) {
   return (
@@ -38,6 +67,7 @@ export function DesktopStartGuide({
       {...{
         identity,
         completedTasks,
+        modelReady,
         onStorage,
         onModel,
         onPermissions,
@@ -45,6 +75,11 @@ export function DesktopStartGuide({
         onResults,
         onDatabase,
         onApps,
+        onOpenOrgCollab,
+        onOpenGuardrails,
+        onOpenTV,
+        onOpenMissionControl,
+        onOpenSpotlightWithQuery,
         children,
       }}
     />
@@ -53,7 +88,35 @@ export function DesktopStartGuide({
 
 function Guide(props: Parameters<typeof DesktopStartGuide>[0]) {
   const key = `echo:desktop-start.v2:${props.identity}`;
+  const editionKey = `echo:desktop-edition.v1:${props.identity}`;
   const [collapsed, setCollapsed] = useState(true);
+  const [edition, setEdition] = useState<"enterprise" | "home">(() => {
+    try {
+      const saved = localStorage.getItem(editionKey);
+      return saved === "home" ? "home" : "enterprise";
+    } catch {
+      return "enterprise";
+    }
+  });
+  const [posture, setPosture] = useState<GuardrailsPostureResponse | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [seedResult, setSeedResult] = useState<DemoSeedResult | null>(null);
+  const selectEdition = (next: "enterprise" | "home") => {
+    setEdition(next);
+    try {
+      localStorage.setItem(editionKey, next);
+    } catch {
+      /* Ignore storage quota limits. */
+    }
+  };
+  useEffect(() => {
+    if (collapsed) return;
+    const controller = new AbortController();
+    void fetchGuardrailsPosture(controller.signal)
+      .then((res) => setPosture(res))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [collapsed]);
   const [phase, setPhase] = useState<Phase>(() => {
     try {
       const value = localStorage.getItem(key);
@@ -171,7 +234,7 @@ function Guide(props: Parameters<typeof DesktopStartGuide>[0]) {
     >
       <section
         aria-label="开始使用 Echo"
-        className="rounded-2xl border border-border bg-background/95 p-4 text-foreground shadow-lg"
+        className="w-[296px] max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-background/95 p-4 text-foreground shadow-lg"
       >
         <div
           onPointerDown={handleGuideDragStart}
@@ -196,6 +259,157 @@ function Guide(props: Parameters<typeof DesktopStartGuide>[0]) {
             ? "在任务面板查看完成结果。本地数据库管理文件，应用中心可以把常用应用添加到侧栏。"
             : "依次确认数据目录、模型连接和执行权限，再准备一个工作计划模板。每一步只打开设置；任务内容只会填入输入框，由你确认发送。"}
         </p>
+        <div
+          data-testid="start-guide-readiness"
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/40 px-2.5 py-1.5 text-micro"
+        >
+          <span className="font-medium text-foreground/85">
+            开箱就绪：
+            {(props.modelReady ? 1 : 0) + (posture ? 1 : 0) + (finished || seedResult ? 1 : 0)}/3
+          </span>
+          <span className="font-mono text-muted-foreground">
+            {posture ? `护栏 ${posture.score.toFixed(1)} · ${posture.grade}` : "安全护栏待检测"}
+          </span>
+        </div>
+        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-muted/35 p-1 text-micro">
+          <button
+            type="button"
+            data-testid="start-guide-edition-enterprise"
+            aria-pressed={edition === "enterprise"}
+            onClick={() => selectEdition("enterprise")}
+            className={cn(
+              "inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 font-medium transition-colors",
+              edition === "enterprise"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Building2Icon className="size-3 text-core" />
+            <span>企业私有 AI</span>
+          </button>
+          <button
+            type="button"
+            data-testid="start-guide-edition-home"
+            aria-pressed={edition === "home"}
+            onClick={() => selectEdition("home")}
+            className={cn(
+              "inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 font-medium transition-colors",
+              edition === "home"
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <TvIcon className="size-3 text-core" />
+            <span>家庭私有云 & TV</span>
+          </button>
+        </div>
+        {edition === "enterprise" ? (
+          <div className="mt-2.5 flex flex-col gap-1.5 rounded-xl border border-core/25 bg-core/5 p-2.5 text-xs">
+            <button
+              type="button"
+              data-testid="start-guide-seed-demo"
+              disabled={seeding}
+              onClick={() => {
+                if (seeding) return;
+                setSeeding(true);
+                void seedEnterpriseDemoPack(props.identity)
+                  .then((res) => {
+                    setSeedResult(res);
+                    toast.success(
+                      `已向「${res.org.name}」写入 ${res.uploadedCount} 份样例文档`,
+                    );
+                  })
+                  .catch((err) => {
+                    toast.error(
+                      err instanceof Error ? err.message : "生成样例企业云盘失败",
+                    );
+                  })
+                  .finally(() => setSeeding(false));
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-core px-3 py-1.5 font-medium text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
+            >
+              <DatabaseIcon className="size-3.5" />
+              <span>
+                {seeding
+                  ? "正在写入示范云盘…"
+                  : seedResult
+                    ? `已生成「${seedResult.org.name}」2 份文档`
+                    : "一键生成企业云盘样例包（2 份文档）"}
+              </span>
+            </button>
+            {seedResult && props.onOpenSpotlightWithQuery && (
+              <button
+                type="button"
+                data-testid="start-guide-try-multi-rag"
+                onClick={() => props.onOpenSpotlightWithQuery?.("预算 安全")}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-400/40 bg-indigo-500/12 px-3 py-1.5 font-medium text-indigo-500 transition hover:bg-indigo-500/20"
+              >
+                <SparklesIcon className="size-3.5" />
+                <span>在 Spotlight 体验多文档语义问答</span>
+              </button>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              {props.onOpenOrgCollab && (
+                <button
+                  type="button"
+                  data-testid="start-guide-org-collab"
+                  onClick={props.onOpenOrgCollab}
+                  className="rounded-lg border border-border/80 bg-background/80 px-2 py-1.5 text-micro font-medium hover:bg-background"
+                >
+                  企业协作双栏
+                </button>
+              )}
+              {props.onOpenGuardrails && (
+                <button
+                  type="button"
+                  data-testid="start-guide-guardrails"
+                  onClick={props.onOpenGuardrails}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-border/80 bg-background/80 px-2 py-1.5 text-micro font-medium hover:bg-background"
+                >
+                  <ShieldCheckIcon className="size-3 text-core" />
+                  <span>权限与生态护栏</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="mt-2.5 flex flex-col gap-1.5 rounded-xl border border-core/25 bg-core/5 p-2.5 text-xs">
+            {props.onOpenTV && (
+              <button
+                type="button"
+                data-testid="start-guide-tv-mode"
+                onClick={props.onOpenTV}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-core px-3 py-1.5 font-medium text-white shadow-sm transition hover:opacity-95"
+              >
+                <TvIcon className="size-3.5" />
+                <span>进入客厅 TV 影院模式</span>
+              </button>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
+              {props.onOpenMissionControl && (
+                <button
+                  type="button"
+                  data-testid="start-guide-mission-control"
+                  onClick={props.onOpenMissionControl}
+                  className="rounded-lg border border-border/80 bg-background/80 px-2 py-1.5 text-micro font-medium hover:bg-background"
+                >
+                  调度中心与智能平铺
+                </button>
+              )}
+              {props.onOpenGuardrails && (
+                <button
+                  type="button"
+                  data-testid="start-guide-guardrails"
+                  onClick={props.onOpenGuardrails}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-border/80 bg-background/80 px-2 py-1.5 text-micro font-medium hover:bg-background"
+                >
+                  <ShieldCheckIcon className="size-3 text-core" />
+                  <span>精选应用代理窗化</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="mt-3 flex flex-col gap-2 text-xs">
           {finished ? (
             <>

@@ -159,7 +159,7 @@ it("opens a desktop resume link at the matching authorized movie", async () => {
   });
   const player = await screen.findByRole("dialog", { name: "播放：潮汐.mp4" });
   const movie = player.querySelector("video")!;
-  expect(movie.src).toContain("/files/two/content");
+  await waitFor(() => expect(movie.src).toContain("/files/two/content"));
   Object.defineProperty(movie, "duration", { value: 100, configurable: true });
   fireEvent.loadedMetadata(movie);
   expect(movie.currentTime).toBe(17);

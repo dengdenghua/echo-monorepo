@@ -72,7 +72,7 @@ export function PhoneMirrorHeader({
           手机协同
           {selected && (
             <span
-              className="ml-2 font-mono text-[10px] font-normal text-muted-foreground"
+              className="ml-2 font-mono text-micro font-normal text-muted-foreground"
               title={selected}
             >
               {selected.slice(-6)}
@@ -221,7 +221,7 @@ export function PhoneMirrorStage({
             <div
               role="group"
               aria-label="画面刷新档位"
-              className="inline-flex items-center rounded-lg border border-border bg-card p-0.5 text-[11px]"
+              className="inline-flex items-center rounded-lg border border-border bg-card p-0.5 text-micro"
             >
               {(
                 [
@@ -253,7 +253,7 @@ export function PhoneMirrorStage({
               <div
                 role="group"
                 aria-label="实时码率档位"
-                className="inline-flex items-center rounded-lg border border-border bg-card p-0.5 text-[11px]"
+                className="inline-flex items-center rounded-lg border border-border bg-card p-0.5 text-micro"
               >
                 {(
                   [
@@ -281,7 +281,7 @@ export function PhoneMirrorStage({
                 type="button"
                 aria-label={liveAudioMuted ? "开启手机音频" : "静音手机音频"}
                 onClick={onToggleAudioMuted}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-0.5 text-[11px] text-foreground hover:bg-muted"
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-0.5 text-micro text-foreground hover:bg-muted"
               >
                 {liveAudioMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
                 <span>{liveAudioMuted ? "已静音" : "声音开"}</span>
@@ -427,7 +427,7 @@ export function PhoneMirrorStage({
         data-testid="phone-app-launcher"
         className="flex flex-wrap items-center justify-center gap-1"
       >
-        <span className="mr-1 text-[10px] text-muted-foreground">
+        <span className="mr-1 text-micro text-muted-foreground">
           应用直达
         </span>
         {QUICK_PHONE_APPS.map((app) => (
@@ -438,7 +438,7 @@ export function PhoneMirrorStage({
             onClick={() =>
               void onControl({ action: "open_app", package: app.pkg })
             }
-            className="rounded-lg border border-border/70 bg-card/80 px-2 py-0.5 text-[10px] font-medium text-foreground transition hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+            className="rounded-lg border border-border/70 bg-card/80 px-2 py-0.5 text-micro font-medium text-foreground transition hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
           >
             {app.label}
           </button>

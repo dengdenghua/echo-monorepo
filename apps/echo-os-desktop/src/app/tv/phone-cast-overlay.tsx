@@ -252,7 +252,7 @@ export function TVPhoneCastOverlay({
           />
           <Smartphone size={14} className="shrink-0 text-sky-400" />
           <span className="truncate">{deviceName || "手机投屏"}</span>
-          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-300">
+          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-px text-micro font-medium text-emerald-300">
             {liveReady ? `${liveStats.fps || 60}Hz 音画` : "实时投屏"}
           </span>
         </span>
@@ -351,14 +351,14 @@ export function TVPhoneCastOverlay({
                 ? `已自动隐藏敏感应用${remotePrivacyApp ? `（${remotePrivacyApp}）` : ""}`
                 : "隐私保护已开启"}
             </p>
-            <p className="text-[10px] text-white/70">
+            <p className="text-micro text-white/70">
               消息与支付仅手机可见（按 P 恢复）
             </p>
           </div>
         )}
       </div>
 
-      <p className="mt-2 text-center text-[10px] text-white/55">
+      <p className="mt-2 text-center text-micro text-white/55">
         OK 全屏/画中画 · M 静音 · P 隐私遮罩 · Esc/返回 关闭投屏
       </p>
     </aside>

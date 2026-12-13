@@ -150,6 +150,7 @@ describe("Echo desktop shell · menu bar & control center", () => {  it("toggles
   it("exposes native menu-bar actions", async () => {
     const user = userEvent.setup();
     const onOpenAbout = vi.fn();
+    const onOpenDecisionInbox = vi.fn();
 
     render(
       <MacMenuBar
@@ -161,6 +162,7 @@ describe("Echo desktop shell · menu bar & control center", () => {  it("toggles
         onToggleNotifications={vi.fn()}
         onToggleLiquidGlass={vi.fn()}
         onOpenAbout={onOpenAbout}
+        onOpenDecisionInbox={onOpenDecisionInbox}
         onOpenFiles={vi.fn()}
         onOpenSettings={vi.fn()}
         appStoreAvailable={false}
@@ -182,6 +184,15 @@ describe("Echo desktop shell · menu bar & control center", () => {  it("toggles
     await user.click(screen.getByRole("button", { name: "关于本机" }));
 
     expect(onOpenAbout).toHaveBeenCalledOnce();
+
+    // A quiet desktop has no approval icon in the Dock.
+    await user.click(screen.getByLabelText("ECHO 菜单"));
+    await user.click(screen.getByRole("button", { name: "审批收件箱" }));
+    expect(onOpenDecisionInbox).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("ECHO 菜单")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("opens Control Center from the Wi-Fi and battery status items", async () => {

@@ -14,11 +14,8 @@ test("legacy optical specifications remain a native form after narration", async
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>type=>type;
       window.__vite_plugin_react_preamble_installed__=true;
-      const {default:React}=await import('/node_modules/.vite/deps/react.js');
-      const {default:{createRoot}}=await import('/node_modules/.vite/deps/react-dom_client.js');
-      const {NativeUIMessages}=await import('/src/components/workspace/messages/native-ui.tsx');
-      const {ThreadMetaContext,ThreadMessagesContext}=await import('/src/components/workspace/messages/context.tsx');
-      await import('/src/styles/globals.css');
+      const {React, createRoot, NativeUIMessages, ThreadMetaContext, ThreadMessagesContext} =
+        await import('/e2e/fixtures/message-components.ts');
       const questions=[{title:'镜头类型/用途',options:['成像','投影','准直/扩束','照明聚光'],multiple:false},{title:'工作波段',options:['白光（可见光）','近红外','单波长','宽光谱'],multiple:false},{title:'关键性能目标',options:['焦距 + 视场 + 画幅','F 数 / MTF','尺寸约束','参考型号对标'],multiple:false}];
       const messages=[{id:'ask',type:'ai',content:'',tool_calls:[{id:'ask-tool',name:'ask_user_question',args:{output:JSON.stringify({ok:true,type:'clarification_questionnaire',title:'确认镜头规格',questions})}}]},{id:'final',type:'ai',content:'问卷已发出，确认后继续。'}];
       window.sent=[];window.addEventListener('echo:quick-reply',event=>{window.sent.push(event.detail);event.preventDefault();});
@@ -55,11 +52,8 @@ test("native cards stream safely, submit once and adapt to a narrow screen", asy
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>type=>type;
       window.__vite_plugin_react_preamble_installed__=true;
-      const {default: React}=await import('/node_modules/.vite/deps/react.js');
-      const {default: {createRoot}}=await import('/node_modules/.vite/deps/react-dom_client.js');
-      const {NativeUIMessages}=await import('/src/components/workspace/messages/native-ui.tsx');
-      const {ThreadMetaContext,ThreadMessagesContext,ThreadValuesContext}=await import('/src/components/workspace/messages/context.tsx');
-      await import('/src/styles/globals.css');
+      const {React, createRoot, NativeUIMessages, ThreadMetaContext, ThreadMessagesContext, ThreadValuesContext} =
+        await import('/e2e/fixtures/message-components.ts');
       const root=createRoot(document.getElementById('root'));
       const uiDocument={version:1,title:'Echo · 项目启动',blocks:[
         {id:'intro',type:'text',text:'先比较工作方式，再补充两项需求。确认后继续制定实施计划。'},

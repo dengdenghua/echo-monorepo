@@ -14,6 +14,7 @@ async function person(
   username: string,
 ): Promise<Person> {
   const context = await browser.newContext({ baseURL });
+  context.setDefaultTimeout(15_000);
   const login = await context.request.post("/api/auth/local/login", {
     data: { username },
   });
@@ -142,18 +143,18 @@ test("message reactions, pins, comments, replies and reconnect stay shared", asy
     await expect(memberRow).toContainText(text);
     await memberRow.hover();
     await memberRow
-      .getByRole("button", { name: "添加消息回应", exact: true })
+      .getByRole("button", { name: "Add reaction", exact: true })
       .click();
     const reactionResponse = bob.page.waitForResponse(
       (r) => r.url().endsWith("/reactions") && r.request().method() === "POST",
     );
     await memberRow
-      .getByRole("button", { name: "用 👍 回应", exact: true })
+      .getByRole("button", { name: "React with 👍", exact: true })
       .click();
     const reaction = await reactionResponse;
     expect(reaction.ok(), await reaction.text()).toBeTruthy();
     await expect(
-      memberRow.getByRole("button", { name: "👍 1 人回应" }),
+      memberRow.getByRole("button", { name: "👍 1 reaction" }),
     ).toBeVisible();
     const sharedReactions = await alice.context.request.get(
       `/api/collab/${threadId}/reactions`,
@@ -163,14 +164,14 @@ test("message reactions, pins, comments, replies and reconnect stay shared", asy
       contentType: "application/json",
     });
     await expect(
-      ownerRow.getByRole("button", { name: "👍 1 人回应" }),
+      ownerRow.getByRole("button", { name: "👍 1 reaction" }),
     ).toBeVisible();
     await ownerRow.hover();
     await ownerRow
-      .getByRole("button", { name: "置顶消息", exact: true })
+      .getByRole("button", { name: "Pin message", exact: true })
       .click();
     await expect(
-      memberRow.getByRole("button", { name: "取消置顶消息", exact: true }),
+      memberRow.getByRole("button", { name: "Unpin message", exact: true }),
     ).toBeAttached();
     await memberRow
       .getByRole("button", { name: "Add comment", exact: true })
@@ -182,11 +183,11 @@ test("message reactions, pins, comments, replies and reconnect stay shared", asy
       .getByRole("button", { name: "Comment", exact: true })
       .click();
     await ownerRow
-      .getByRole("button", { name: "查看 1 条批注", exact: true })
+      .getByRole("button", { name: "View 1 comment", exact: true })
       .click();
     await expect(ownerRow).toContainText("Bob verified the checklist");
     await memberRow
-      .getByRole("button", { name: "回复消息", exact: true })
+      .getByRole("button", { name: "Reply to message", exact: true })
       .click();
     await expect(bob.page.getByTestId("chat-composer-input")).toHaveValue(
       new RegExp(text),
@@ -205,7 +206,7 @@ test("message reactions, pins, comments, replies and reconnect stay shared", asy
       }),
     ).toBeVisible();
     await expect(
-      memberRow.getByRole("button", { name: "👍 1 人回应" }),
+      memberRow.getByRole("button", { name: "👍 1 reaction" }),
     ).toBeVisible();
     await bob.page.screenshot({
       path: info.outputPath("shared-message-actions.png"),
@@ -247,7 +248,7 @@ test("viewer can read but cannot submit or manage the group", async ({
     await expect(viewer.page.getByRole("button", { name: "Invite people", exact: true })).toHaveCount(0);
     await viewer.page.keyboard.press("Escape");
     await expect(
-      viewer.page.getByRole("button", { name: "添加消息回应", exact: true }),
+      viewer.page.getByRole("button", { name: "Add reaction", exact: true }),
     ).toBeDisabled();
     await expect(
       viewer.page.getByRole("button", { name: "Add comment", exact: true }),
@@ -330,26 +331,47 @@ test("project membership approval survives applicant refresh", async ({
     await expect(decision).toContainText("Bob reviewer");
     await decision.hover();
     await decision
-      .getByRole("button", { name: "消息项目操作", exact: true })
+      .getByRole("button", { name: "Project actions for message", exact: true })
       .click();
-    const savedDecision = alice.page.waitForResponse(
-      (r) =>
-        r.request().method() === "POST" && r.url().endsWith("/project-actions"),
-    );
-    await alice.page.getByRole("menuitem", { name: "记录为项目决策" }).click();
-    const result = await savedDecision;
+    const recordDecision = alice.page.getByRole("menuitem", { name: "Record as project decision" });
+    await expect(recordDecision).toBeVisible();
+    const mirrorPosts: string[] = [];
+    alice.page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith("/room-message")) {
+        mirrorPosts.push(request.url());
+      }
+    });
+    const [result] = await Promise.all([
+      alice.page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().endsWith("/project-actions"),
+      ),
+      recordDecision.click(),
+    ]);
     expect(result.ok(), await result.text()).toBeTruthy();
+    expect(mirrorPosts).toEqual([]);
     const receipt = await result.json();
     expect(receipt.projection_pending).toBe(false);
     await alice.page.reload();
     const savedProject = await alice.context.request.get(`/api/projects/by-thread/${threadId}`);
     expect(savedProject.ok()).toBeTruthy();
-    expect((await savedProject.json()).decisions).toEqual(expect.arrayContaining([
+    const decisions = (await savedProject.json()).decisions;
+    expect(decisions.filter((item: { decision: string }) =>
+      item.decision === "The team approved the launch checklist"
+    )).toHaveLength(1);
+    expect(decisions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: receipt.target.id,
         decision: "The team approved the launch checklist",
       }),
     ]));
+    const decisionCard = bob.page.getByTestId("cowork-system-card").filter({
+      hasText: "The team approved the launch checklist",
+    });
+    await expect(decisionCard).toContainText("Project decision recorded");
+    await expect(decisionCard).not.toContainText("已记录项目决策");
+    await bob.page.reload();
+    await expect(decisionCard).toHaveCount(1);
+    await expect(decisionCard).toContainText("Project decision recorded");
     await bob.page.screenshot({
       path: info.outputPath("approved-project-member.png"),
       fullPage: true,
@@ -377,7 +399,7 @@ test("AI roster changes are staged, cancelable and durable", async ({
       .filter({ hasText: "Kane" });
     await expect(choice).toBeVisible();
     await choice.click();
-    await alice.page.getByRole("button", { name: "取消", exact: true }).click();
+    await alice.page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
       alice.page.locator("button[data-capability-kind]"),
     ).toHaveCount(0);
@@ -390,7 +412,7 @@ test("AI roster changes are staged, cancelable and durable", async ({
         r.url().endsWith(`/api/cowork/${threadId}/roster`),
     );
     await alice.page
-      .getByRole("button", { name: /^(创建群聊|确认成员)$/ })
+      .getByRole("button", { name: /^(Create group chat|Confirm members)$/ })
       .click();
     expect((await saved).ok()).toBeTruthy();
     await alice.page.reload();
@@ -429,22 +451,25 @@ test("simultaneous typed messages and reactions survive reconnect for both membe
         await expect(messageRow(page, text)).toHaveCount(1, { timeout: 20_000 });
       }
     }
-    const target = messages[1]!;
-    const rows = pages.map(page => messageRow(page, target));
-    await Promise.all(rows.map(async row => {
-      await row.hover();
-      await row.getByRole("button", { name: "添加消息回应" }).click();
-    }));
-    await Promise.all(rows.map(row => row.getByRole("button", { name: "用 👍 回应" }).click()));
-    for (const row of rows) {
-      await expect(row.getByRole("button", { name: "👍 2 人回应" })).toBeVisible();
+    // Simultaneous sends can land in either order. Exercise both turns so
+    // the historical turn's paint containment cannot hide the action row.
+    for (const target of messages) {
+      const rows = pages.map(page => messageRow(page, target));
+      await Promise.all(rows.map(async row => {
+        await row.hover();
+        await row.getByRole("button", { name: "Add reaction" }).click();
+      }));
+      await Promise.all(rows.map(row => row.getByRole("button", { name: "React with 👍" }).click()));
+      for (const row of rows) {
+        await expect(row.getByRole("button", { name: "👍 2 reactions" })).toBeVisible();
+      }
     }
     await Promise.all(pages.map(page => page.reload()));
     for (const page of pages) {
       for (const text of messages) {
         await expect(messageRow(page, text)).toHaveCount(1);
+        await expect(messageRow(page, text).getByRole("button", { name: "👍 2 reactions" })).toBeVisible();
       }
-      await expect(messageRow(page, target).getByRole("button", { name: "👍 2 人回应" })).toBeVisible();
     }
   } finally {
     await Promise.all([alice.context.close(), bob.context.close()]);

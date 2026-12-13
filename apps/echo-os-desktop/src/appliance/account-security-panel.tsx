@@ -32,6 +32,7 @@ import { OWNER_PASSWORD_MIN_CHARACTERS } from "@/appliance/owner-setup";
 import { HighRiskApprovalDialog } from "@/appliance/high-risk-approval-dialog";
 import { OmvStorageHealth } from "@/appliance/omv-storage-health";
 import { OmvSharingPanel } from "@/appliance/omv-sharing-panel";
+import { SecurityGuardrailsPanel } from "@/appliance/security-guardrails-panel";
 import {
   SYSTEM_DEVICE_SETTINGS_ITEMS,
   SystemDeviceSettings,
@@ -58,6 +59,7 @@ export function AccountSecurityPanel({
   userDisplayName,
   userRoleLabel,
   onNavigateWorkspace,
+  onOpenProxiedWindow,
 }: {
   open: boolean;
   onClose: () => void;
@@ -70,6 +72,7 @@ export function AccountSecurityPanel({
   userDisplayName?: string;
   userRoleLabel?: string;
   onNavigateWorkspace?: (path: string) => void;
+  onOpenProxiedWindow?: (url: string, title?: string) => void;
 }) {
   const currentPasswordId = useId();
   const inWindow = useInSystemAppWindow();
@@ -491,6 +494,11 @@ export function AccountSecurityPanel({
           <OmvSharingPanel />
         ) : section === "audit" ? (
           <AuditEvidencePanel />
+        ) : section === "guardrails" ? (
+          <SecurityGuardrailsPanel
+            isDeviceOperator={isDeviceOperator}
+            onOpenProxiedWindow={onOpenProxiedWindow}
+          />
         ) : (
           <AccountSecurityCredentialsSection
             currentPasswordId={currentPasswordId}

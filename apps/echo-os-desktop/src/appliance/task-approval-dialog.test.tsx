@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskApprovalDialog } from "./task-approval-dialog";
 import type { EchoTaskProjection } from "./task-space";
@@ -86,7 +86,60 @@ describe("TaskApprovalDialog", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
+
+  it("blocks a request at its precise deadline while review is still open", () => {
+    vi.useFakeTimers();
+    render(
+      <TaskApprovalDialog
+        consent={buildConsent({
+          tool: "files",
+          action: "list",
+          expiresAt: new Date(Date.now() + 3200).toISOString(),
+        })}
+        busy={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const confirm = screen.getByRole("button", { name: "确认" });
+    act(() => vi.advanceTimersByTime(3199));
+    expect(confirm).toBeEnabled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("已到任务时限");
+    expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
+  });
+
+  it.each(
+    [
+      [{ action: { action: "click" } }, { action: { action: "click" } }],
+      [{ action: { action: "type" } }],
+    ].map((actions) => ({ actions })),
+  )(
+    "does not capture a screen for ambiguous or unrelated device actions",
+    async ({ actions }) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ pending_actions: actions })),
+      );
+      await act(async () => {
+        render(
+          <TaskApprovalDialog
+            consent={buildConsent()}
+            busy={false}
+            onCancel={vi.fn()}
+            onConfirm={vi.fn()}
+          />,
+        );
+      });
+      expect(getComputerStatus).toHaveBeenCalledOnce();
+      expect(captureComputerScreen).not.toHaveBeenCalled();
+      expect(captureComputerWindowPreview).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("approval-visual-preview")).toBeNull();
+    },
+  );
 
   it("renders standard non-GUI approval without visual preview", () => {
     render(
@@ -102,34 +155,35 @@ describe("TaskApprovalDialog", () => {
   });
 
   it("renders visual red-box grounding preview and target reticle for pending GUI actions", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          pending_actions: [
-            {
-              action: {
-                action: "click",
-                x: 500,
-                y: 250,
-                matched_control: {
-                  name: "提交订单",
-                  control_type: "Button",
-                  rect: { left: 450, top: 220, right: 550, bottom: 280 },
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            pending_actions: [
+              {
+                action: {
+                  action: "click",
+                  x: 500,
+                  y: 250,
+                  matched_control: {
+                    name: "提交订单",
+                    control_type: "Button",
+                    rect: { left: 450, top: 220, right: 550, bottom: 280 },
+                  },
+                  automation_target: {
+                    kind: "desktop_window",
+                    source: "computer",
+                    id: "win32:100:2",
+                    title: "订单 ERP",
+                    app_name: "ERP.exe",
+                  },
                 },
-                automation_target: {
-                  kind: "desktop_window",
-                  source: "computer",
-                  id: "win32:100:2",
-                  title: "订单 ERP",
-                  app_name: "ERP.exe",
-                },
+                risk: { level: "medium", reason: "clicks submit button" },
               },
-              risk: { level: "medium", reason: "clicks submit button" },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
     );
     vi.stubGlobal("fetch", fetchMock);
 

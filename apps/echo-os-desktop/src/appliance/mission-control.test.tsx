@@ -38,7 +38,7 @@ describe("MissionControl Component", () => {
     expect(screen.getByTestId("mission-control-overlay")).toBeInTheDocument();
     expect(screen.getByText("调度中心 · 窗口平铺全览")).toBeInTheDocument();
     expect(
-      screen.getByText("共 3 个活动窗口 · 点击卡片切换窗口"),
+      screen.getByText("当前空间 3 个窗口（共 3 个活动窗口）· 点击卡片切换"),
     ).toBeInTheDocument();
     expect(screen.getAllByText("文件管理器").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("手机镜像").length).toBeGreaterThanOrEqual(1);
@@ -138,7 +138,25 @@ describe("MissionControl Component", () => {
     );
 
     expect(screen.getByTestId("mission-control-empty")).toBeInTheDocument();
-    expect(screen.getByText("当前没有打开的窗口")).toBeInTheDocument();
+    expect(screen.getByText("当前空间没有打开的窗口")).toBeInTheDocument();
+  });
+
+  it("distinguishes an empty space from an empty desktop", () => {
+    render(
+      <MissionControl
+        open
+        windows={mockWindows}
+        spaces={[{ id: "work", name: "工作" }, { id: "focus", name: "专注" }]}
+        activeSpaceId="focus"
+        windowSpaceMap={{ "win-1": "work", "win-2": "work", "win-3": "work" }}
+        onSelectWindow={vi.fn()}
+        onCloseWindow={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/当前空间 0 个窗口（共 3 个活动窗口）/)).toBeVisible();
+    expect(screen.getByTestId("mission-control-empty")).toBeVisible();
+    expect(screen.queryByText("当前活跃")).not.toBeInTheDocument();
   });
 
   it("supports arrow-key navigation, digit hotkeys, and card split-tiling", () => {

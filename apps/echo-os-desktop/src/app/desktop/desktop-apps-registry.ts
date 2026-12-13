@@ -1,5 +1,6 @@
 import {
   AppWindowIcon,
+  Building2Icon,
   DatabaseIcon,
   FolderIcon,
   GlobeIcon,
@@ -81,6 +82,14 @@ export const DESKTOP_APPS: DesktopApp[] = [
     route: "/workspace/knowledge",
     icon: FolderIcon,
     color: "linear-gradient(145deg, #ffd65d, #e58a18)",
+    windowed: true,
+  },
+  {
+    name: "组织与云盘",
+    subtitle: "组织架构、企业云盘与审计",
+    route: "/workspace/organizations",
+    icon: Building2Icon,
+    color: "linear-gradient(145deg, #6366f1, #3730a3)",
     windowed: true,
   },
   {
@@ -347,6 +356,7 @@ export function buildOrderedDesktopShellApps({
     "echo:/photos",
     "echo:/tv",
     "echo:/workspace/knowledge",
+    "echo:/workspace/organizations",
     "echo:/hub",
     "echo:/device-link",
     "echo:/storage-center",
@@ -363,6 +373,7 @@ export function buildOrderedDesktopShellApps({
     ...pickDesktop("/photos"),
     ...pickDesktop("/tv"),
     ...pickDesktop("/workspace/knowledge"),
+    ...pickDesktop("/workspace/organizations"),
     ...pickDesktop("/hub"),
     ...workbenchApps,
     tasksApp,

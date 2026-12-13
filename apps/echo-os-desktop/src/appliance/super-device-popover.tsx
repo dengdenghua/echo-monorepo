@@ -495,7 +495,7 @@ export function SuperDevicePopover({
                 <h2 className="text-[12px] font-semibold leading-tight text-foreground">
                   超级终端
                 </h2>
-                <p className="text-[10px] leading-tight text-muted-foreground">
+                <p className="text-micro leading-tight text-muted-foreground">
                   {onlinePhones.length} 台手机在线 · 客厅大屏就绪
                 </p>
               </div>
@@ -506,7 +506,7 @@ export function SuperDevicePopover({
                 data-testid="super-device-quick-guide-toggle"
                 aria-expanded={quickGuideOpen}
                 className={cn(
-                  "whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer",
+                  "whitespace-nowrap rounded-lg border px-2 py-0.5 text-micro font-medium transition cursor-pointer",
                   quickGuideOpen
                     ? "border-core/40 bg-core/15 text-core"
                     : "border-border/60 bg-background/60 text-foreground hover:bg-background",
@@ -517,7 +517,7 @@ export function SuperDevicePopover({
               </button>
               <button
                 type="button"
-                className="whitespace-nowrap rounded-lg border border-border/60 bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground hover:bg-background cursor-pointer"
+                className="whitespace-nowrap rounded-lg border border-border/60 bg-background/60 px-2 py-0.5 text-micro font-medium text-foreground hover:bg-background cursor-pointer"
                 onClick={() => {
                   setOpen(false);
                   onOpenDeviceLink("devices");
