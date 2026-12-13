@@ -2,14 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDestination, copyEchoSdk, desktopApp, hasFile, shellIdentity } from "./package-common.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MONOREPO_ROOT = path.resolve(__dirname, "..");
 const WORKSPACE_ROOT = path.resolve(MONOREPO_ROOT, "..");
 
 function resolveEchoSdkDir() {
+  if (process.env.ECHO_SDK_PATH) return path.dirname(path.resolve(process.env.ECHO_SDK_PATH));
   const candidates = [
-    process.env.ECHO_SDK_PATH ? path.dirname(path.resolve(process.env.ECHO_SDK_PATH)) : null,
     path.join(WORKSPACE_ROOT, "echo-chromium", "packages", "echo-sdk"),
     path.join(MONOREPO_ROOT, "echo-sdk"),
   ].filter(Boolean);
@@ -17,6 +18,7 @@ function resolveEchoSdkDir() {
 }
 
 function resolveDarwinRuntimeDir(arch) {
+  if (process.env.ECHO_SHELL_EXE) return path.dirname(path.resolve(process.env.ECHO_SHELL_EXE));
   const candidates = [
     path.join(WORKSPACE_ROOT, "echo-chromium", "dist", `echo-runtime-darwin-${arch}`),
     path.join(MONOREPO_ROOT, "dist", `echo-runtime-darwin-${arch}`),
@@ -25,8 +27,7 @@ function resolveDarwinRuntimeDir(arch) {
   return (
     candidates.find(
       (dir) =>
-        fs.existsSync(path.join(dir, "echo_shell")) ||
-        fs.existsSync(path.join(dir, "EchoShell.app")),
+        hasFile(path.join(dir, "echo_shell")),
     ) || null
   );
 }
@@ -35,16 +36,15 @@ function collectInventory(arch, appKind = "os") {
   const isAi = appKind === "ai";
   const runtimeDir = resolveDarwinRuntimeDir(arch);
   const sdkDir = resolveEchoSdkDir();
-  const distDir = isAi
-    ? path.join(MONOREPO_ROOT, "apps", "echo-ai-web", "dist")
-    : path.join(MONOREPO_ROOT, "apps", "echo-os-desktop", "dist");
+  const distDir = path.resolve(process.env.ECHO_APP_DIST ||
+    path.join(MONOREPO_ROOT, "apps", isAi ? "echo-ai-web" : "echo-os-desktop", "dist"));
   const hostMjs = path.join(MONOREPO_ROOT, "packages", "electron-shared", "echo-shell-host.mjs");
 
   const checks = {
-    echoShellExecutable: Boolean(runtimeDir),
-    echoSdk: Boolean(sdkDir && fs.existsSync(path.join(sdkDir, "index.mjs"))),
-    appDist: fs.existsSync(path.join(distDir, "index.html")),
-    echoShellHost: fs.existsSync(hostMjs),
+    echoShellExecutable: Boolean(runtimeDir && hasFile(path.join(runtimeDir, "echo_shell"))),
+    echoSdk: Boolean(sdkDir && hasFile(path.join(sdkDir, "index.mjs"))),
+    appDist: hasFile(path.join(distDir, "index.html")),
+    echoShellHost: hasFile(hostMjs),
   };
 
   return {
@@ -53,7 +53,7 @@ function collectInventory(arch, appKind = "os") {
     platform: "darwin",
     arch,
     app: appKind,
-    runtimeVersion: "v0.3.0",
+    version: desktopApp(appKind).version,
     checks,
     paths: {
       runtimeDir,
@@ -124,13 +124,13 @@ function packageMacosBundle(outDir, inventory, { allowSkeleton = false } = {}) {
   const macosDir = path.join(contentsDir, "MacOS");
   const resourcesDir = path.join(contentsDir, "Resources");
 
-  fs.rmSync(bundleDir, { recursive: true, force: true });
+  checkDestination(resourcesDir, { app: inventory.app, platform: "darwin", arch: inventory.arch, zeroElectron: true });
   fs.mkdirSync(macosDir, { recursive: true });
   fs.mkdirSync(path.join(resourcesDir, "runtime"), { recursive: true });
 
-  fs.cpSync(inventory.paths.echoSdkDir, path.join(resourcesDir, "echo-sdk"), { recursive: true, force: true });
+  const sdk = copyEchoSdk(inventory.paths.echoSdkDir, path.join(resourcesDir, "echo-sdk"));
   fs.cpSync(inventory.paths.appDist, path.join(resourcesDir, "app-dist"), { recursive: true, force: true });
-  for (const name of ["echo-shell-host.mjs", "echo-shell-launcher.cjs", "backend-process.cjs"]) {
+  for (const name of ["echo-shell-host.mjs", "echo-shell-launcher.cjs", "backend-process.cjs", "desktop-assets.cjs"]) {
     fs.copyFileSync(
       path.join(MONOREPO_ROOT, "packages", "electron-shared", name),
       path.join(resourcesDir, "runtime", name),
@@ -162,7 +162,7 @@ const devUrl = urlArg ? urlArg.slice("--url=".length) : "";
 
 const res = await launchEchoShellApp({
   appName: ${JSON.stringify(appDisplayName)},
-  appVersion: "0.3.0",
+  appVersion: ${JSON.stringify(inventory.version)},
   distDir: path.join(__dirname, "app-dist"),
   devUrl,
   smoke,
@@ -192,7 +192,7 @@ exec node "$RES_DIR/${entryName}" "$@"
       bundleId: isAi ? "ai.echo.web" : "com.echo.os.desktop",
       bundleName: appDisplayName,
       executableName: launcherName,
-      version: "0.3.0",
+      version: inventory.version,
     }),
     "utf8",
   );
@@ -202,10 +202,11 @@ exec node "$RES_DIR/${entryName}" "$@"
   } catch {}
 
   const manifest = {
+    ...sdk,
     name: isAi ? "echo-ai-desktop" : "echo-os-desktop",
     app: inventory.app,
-    version: "0.3.0",
-    runtimeVersion: "v0.3.0",
+    version: inventory.version,
+    ...(inventory.paths.runtimeDir ? shellIdentity(path.join(resourcesDir, "echo-runtime", "echo_shell")) : {}),
     zeroElectron: true,
     platform: "darwin",
     arch: inventory.arch,
@@ -233,6 +234,9 @@ const explicitArches = archArg ? [archArg === "x64" ? "x64" : "arm64"] : ["arm64
 const appEq = args.find((a) => a.startsWith("--app="))?.slice("--app=".length);
 const appIdx = args.indexOf("--app");
 const rawApp = appEq ?? (appIdx !== -1 ? args[appIdx + 1] : "os");
+if (!["os", "ai", "both"].includes(rawApp) || (archArg && !["x64", "arm64"].includes(archArg))) {
+  throw new Error("Invalid macOS package target");
+}
 const explicitApps = rawApp === "both" ? ["os", "ai"] : [rawApp === "ai" ? "ai" : "os"];
 
 if (checkOnly) {
@@ -242,9 +246,10 @@ if (checkOnly) {
       inventories.push(collectInventory(arch, appKind));
     }
   }
-  console.log(JSON.stringify({ zeroElectron: true, platform: "darwin", inventories }, null, 2));
-  process.exit(0);
-}
+  const ok = inventories.every((item) => item.ok);
+  console.log(JSON.stringify({ ok, zeroElectron: true, platform: "darwin", inventories }, null, 2));
+  process.exitCode = ok ? 0 : 1;
+} else {
 
 const bundles = [];
 for (const appKind of explicitApps) {
@@ -259,3 +264,4 @@ for (const appKind of explicitApps) {
 }
 
 console.log(JSON.stringify({ ok: bundles.every((b) => b.ok), bundles }, null, 2));
+}

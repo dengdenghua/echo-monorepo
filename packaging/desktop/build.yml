@@ -67,7 +67,7 @@ extraResources:
       - "**/*"
   - from: ../../packaging/desktop/config.desktop.yaml
     to: config.desktop.yaml
-  - from: ../../agents
+  - from: ../../packages/echo-runtime/agents
     to: agents
     filter:
       - "**/*"

@@ -1,0 +1,7 @@
+# Loopback-only Playwright fixture. Each run uses its own disposable data directory.
+planner:
+  type: llm
+  model: mock/planner
+  mock_response: '[{"name":"Review the request","goal":"Verify the offline workflow","success_criteria":["Workflow completed"]}]'
+local_auth:
+  enabled: false

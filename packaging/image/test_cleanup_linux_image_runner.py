@@ -219,6 +219,33 @@ class LinuxImageRunnerCleanupTests(unittest.TestCase):
 
     def test_both_privileged_workflows_end_with_the_always_cleanup_step(self) -> None:
         repository = MODULE_PATH.parents[2]
+        workflows = (
+            ".github/workflows/os-image.yml",
+            ".github/workflows/ab-update-smoke.yml",
+        )
+        if (
+            (repository / "pnpm-workspace.yaml").is_file()
+            and (repository / "packages/echo-appliance").is_dir()
+            and not any((repository / path).exists() for path in workflows)
+        ):
+            # The workspace carries the host hook, while the standalone image
+            # workflows below also install a container-side finalizer.
+            image = MODULE_PATH.parent
+            installer = (image / "configure-linux-image-runner-host.sh").read_text(encoding="utf-8")
+            hooks = (image / "configure-linux-image-runner-hooks.sh").read_text(encoding="utf-8")
+            hook = (image / "runner-host/echo-os-image-runner-job-hook.sh").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('"$IMAGE_DIR/cleanup-linux-image-runner.py"', installer)
+            self.assertIn("/usr/local/libexec/echo-os-image-runner-cleanup.py", installer)
+            self.assertIn('"$IMAGE_DIR/runner-host/echo-os-image-runner-job-hook.sh"', installer)
+            self.assertIn("HOOK=/usr/local/libexec/echo-os-image-runner-job-hook.sh", hooks)
+            self.assertRegex(hooks, r'(?m)^\s*"ACTIONS_RUNNER_HOOK_JOB_COMPLETED=\$HOOK" \\$')
+            self.assertIn("CLEANUP=/usr/local/libexec/echo-os-image-runner-cleanup.py", hook)
+            self.assertIn('/usr/bin/python3 "$CLEANUP"', hook)
+            self.assertIn('--workspace "$GITHUB_WORKSPACE"', hook)
+            self.assertTrue(hook.rstrip().endswith('--scratch "$RUNNER_TEMP"'))
+            return
         suffix = '''
       - name: Remove generated bundle and whole-disk temporaries
         if: always()
@@ -226,10 +253,7 @@ class LinuxImageRunnerCleanupTests(unittest.TestCase):
           python3 packaging/image/cleanup-linux-image-runner.py
           --workspace "$GITHUB_WORKSPACE"
           --scratch "$RUNNER_TEMP"'''.strip("\n")
-        for relative in (
-            ".github/workflows/os-image.yml",
-            ".github/workflows/ab-update-smoke.yml",
-        ):
+        for relative in workflows:
             with self.subTest(workflow=relative):
                 text = (repository / relative).read_text(encoding="utf-8").rstrip()
                 self.assertEqual(text.count(suffix), 1)

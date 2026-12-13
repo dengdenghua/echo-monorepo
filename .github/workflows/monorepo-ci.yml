@@ -19,11 +19,20 @@ jobs:
       - run: uv sync --locked --all-packages --extra serve --extra dev
       - run: corepack pnpm install --frozen-lockfile
       - run: uv run python scripts/convergence_audit.py --verify-monorepo
-      - run: uv run python packages/echo-runtime/tools/lint/god_file_check.py --target frontend --strict
+      - run: uv run python scripts/runtime_dependency_graph.py --check
+      - run: uv run pytest tests/scripts/test_runtime_dependency_graph.py tests/scripts/test_verify_project_delivery.py tests/scripts/test_audit_project_delivery.py -q
+      - name: Verify trial recovery and evidence checks
+        run: uv run python -m pytest tests/scripts -k "test_trial_" -q
       - working-directory: packages/echo-runtime
-        run: >-
-          uv run python -m tools.lint.run_ci_gates --only
-          untracked_source_check,god_file_check,function_length_check,raw_fetch_check,sqlite_schema_check,import_direction_check,orphan_module_check,feature_flag_consumption_check,async_lock_check,async_blocking_check,root_hygiene,repo_url_check,invariant_check,fixture_visibility_check,skill_dedup_check,skill_cross_dir_check,protocol_method_drift,exception_audit,desktop_core_sync_check,count_tests,doc_claims_check,auth_actor_check,hardcoded_path_check,mypy_ratchet,ruff_check,ruff_format
+        run: uv run python -m tools.lint.run_ci_gates
+      - name: Verify approval, restart and delivered evidence
+        run: |
+          uv run python scripts/verify_project_delivery.py --output "$RUNNER_TEMP/echo-delivery"
+          uv run python scripts/audit_project_delivery.py "$RUNNER_TEMP/echo-delivery" --require-all-passed
+      - name: Install test browser
+        run: corepack pnpm --filter @echo/os-desktop exec playwright install --with-deps chromium
+      - name: Verify TV handoff between isolated browser contexts
+        run: corepack pnpm --filter @echo/os-desktop exec playwright test e2e/tv-handoff --workers=1 --reporter=list --retries=0
       - working-directory: packages/echo-runtime
         run: uv run pytest tests -q -m "not slow"
       - working-directory: packages/echo-runtime
@@ -55,7 +64,19 @@ jobs:
         run: uv run pytest tests/test_r3_hardening.py tests/test_default_hard_sandbox.py -q
       - working-directory: packages/echo-runtime
         run: uv run python -m runtime.evals.harness_ablation_eval
-      - run: uv run pytest tests/scripts/test_monorepo_packaging.py -q
+      - run: uv run pytest tests/scripts/test_monorepo_packaging.py tests/scripts/test_verify_project_delivery.py tests/scripts/test_audit_project_delivery.py -q
+      - name: Verify trial recovery and evidence checks
+        run: uv run python -m pytest tests/scripts -k "test_trial_" -q
+      - name: Verify Windows upgrade and report delivery policies
+        run: >-
+          node --test --test-concurrency=1
+          tests/scripts/windows-renderer-root.test.mjs
+          tests/scripts/windows-renderer-preflight.test.mjs
+          tests/scripts/windows-lifecycle.test.mjs
+          tests/scripts/desktop-handoff-check.test.mjs
+          tests/scripts/verify-installed-handoff.test.mjs
+      - run: uv run python scripts/verify_project_delivery.py --output "$env:RUNNER_TEMP/echo-delivery"
+      - run: uv run python scripts/audit_project_delivery.py "$env:RUNNER_TEMP/echo-delivery" --require-all-passed
       - run: corepack pnpm test:electron-shared
       - run: corepack pnpm test:os:electron
       - run: corepack pnpm test:ai:electron

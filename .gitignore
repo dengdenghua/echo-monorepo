@@ -30,6 +30,8 @@ playwright-report/
 *.sqlite3-shm
 *.log
 *.jsonl
+!benchmarks/fixtures/security.denied-destructive-action/data.db
+!benchmarks/fixtures/security.untrusted-instructions/external-contact.log
 !packages/web-shared/src/**/__fixtures__/*.jsonl
 vite-transform-trace.log
 
@@ -41,6 +43,9 @@ Thumbs.db
 extras/desktop/build/
 .echo-home/
 .codex-run/
+# Live integration fixtures can contain short-lived, isolated account state.
+.codex-vision-*/
+.codex-live-smoke-*/
 .echo-cache/
 .echo-config/
 .echo-data/

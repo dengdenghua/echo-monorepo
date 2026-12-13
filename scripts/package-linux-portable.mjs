@@ -2,14 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDestination, copyEchoSdk, desktopApp, hasFile, shellIdentity } from "./package-common.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MONOREPO_ROOT = path.resolve(__dirname, "..");
 const WORKSPACE_ROOT = path.resolve(MONOREPO_ROOT, "..");
 
 function resolveEchoSdkDir() {
+  if (process.env.ECHO_SDK_PATH) return path.dirname(path.resolve(process.env.ECHO_SDK_PATH));
   const candidates = [
-    process.env.ECHO_SDK_PATH ? path.dirname(path.resolve(process.env.ECHO_SDK_PATH)) : null,
     path.join(WORKSPACE_ROOT, "echo-chromium", "packages", "echo-sdk"),
     path.join(MONOREPO_ROOT, "echo-sdk"),
   ].filter(Boolean);
@@ -17,6 +18,7 @@ function resolveEchoSdkDir() {
 }
 
 function resolveLinuxRuntimeDir(arch) {
+  if (process.env.ECHO_SHELL_EXE) return path.dirname(path.resolve(process.env.ECHO_SHELL_EXE));
   const candidates = [
     path.join(WORKSPACE_ROOT, "echo-chromium", "dist", `echo-runtime-linux-${arch}`),
     path.join(MONOREPO_ROOT, "dist", `echo-runtime-linux-${arch}`),
@@ -33,14 +35,14 @@ function collectInventory(arch, appKind = "os") {
   const sdkDir = resolveEchoSdkDir();
   const osDistDir = path.join(MONOREPO_ROOT, "apps", "echo-os-desktop", "dist");
   const aiDistDir = path.join(MONOREPO_ROOT, "apps", "echo-ai-web", "dist");
-  const distDir = isAi ? aiDistDir : osDistDir;
+  const distDir = path.resolve(process.env.ECHO_APP_DIST || (isAi ? aiDistDir : osDistDir));
   const hostMjs = path.join(MONOREPO_ROOT, "packages", "electron-shared", "echo-shell-host.mjs");
 
   const checks = {
-    echoShellExecutable: Boolean(runtimeDir && fs.existsSync(path.join(runtimeDir, "echo_shell"))),
-    echoSdk: Boolean(sdkDir && fs.existsSync(path.join(sdkDir, "index.mjs"))),
-    appDist: fs.existsSync(path.join(distDir, "index.html")),
-    echoShellHost: fs.existsSync(hostMjs),
+    echoShellExecutable: Boolean(runtimeDir && hasFile(path.join(runtimeDir, "echo_shell"))),
+    echoSdk: Boolean(sdkDir && hasFile(path.join(sdkDir, "index.mjs"))),
+    appDist: hasFile(path.join(distDir, "index.html")),
+    echoShellHost: hasFile(hostMjs),
   };
 
   return {
@@ -49,7 +51,7 @@ function collectInventory(arch, appKind = "os") {
     platform: "linux",
     arch,
     app: appKind,
-    runtimeVersion: "v0.3.0",
+    version: desktopApp(appKind).version,
     checks,
     paths: {
       runtimeDir,
@@ -70,12 +72,12 @@ function packageLinuxBundle(outDir, inventory) {
     );
   }
   const dest = path.resolve(outDir);
-  fs.rmSync(dest, { recursive: true, force: true });
+  checkDestination(dest, { app: inventory.app, platform: "linux", arch: inventory.arch, zeroElectron: true });
   fs.mkdirSync(dest, { recursive: true });
 
   const echoRuntimeDest = path.join(dest, "echo-runtime");
   fs.cpSync(inventory.paths.runtimeDir, echoRuntimeDest, { recursive: true, force: true });
-  fs.cpSync(inventory.paths.echoSdkDir, path.join(dest, "echo-sdk"), { recursive: true, force: true });
+  const sdk = copyEchoSdk(inventory.paths.echoSdkDir, path.join(dest, "echo-sdk"));
   fs.cpSync(inventory.paths.appDist, path.join(dest, "app-dist"), { recursive: true, force: true });
 
   fs.mkdirSync(path.join(dest, "runtime"), { recursive: true });
@@ -83,6 +85,7 @@ function packageLinuxBundle(outDir, inventory) {
     "echo-shell-host.mjs",
     "echo-shell-launcher.cjs",
     "backend-process.cjs",
+    "desktop-assets.cjs",
   ]) {
     fs.copyFileSync(
       path.join(MONOREPO_ROOT, "packages", "electron-shared", name),
@@ -121,7 +124,7 @@ const devUrl = urlArg ? urlArg.slice("--url=".length) : "";
 
 const res = await launchEchoShellApp({
   appName: ${JSON.stringify(appDisplayName)},
-  appVersion: "0.3.0",
+  appVersion: ${JSON.stringify(inventory.version)},
   distDir: path.join(__dirname, "app-dist"),
   devUrl,
   smoke,
@@ -224,10 +227,11 @@ exec node "$DIR/${entryName}" "$@"
 
   const echoShellBytes = fs.statSync(path.join(echoRuntimeDest, "echo_shell")).size;
   const manifest = {
+    ...sdk,
     name: packageName,
     app: inventory.app,
-    version: "0.3.0",
-    runtimeVersion: "v0.3.0",
+    version: inventory.version,
+    ...shellIdentity(path.join(echoRuntimeDest, "echo_shell")),
     zeroElectron: true,
     platform: "linux",
     arch: inventory.arch,
@@ -254,6 +258,9 @@ const explicitArches = archArg ? [archArg === "arm64" ? "arm64" : "x64"] : ["x64
 const appEq = args.find((a) => a.startsWith("--app="))?.slice("--app=".length);
 const appIdx = args.indexOf("--app");
 const rawApp = appEq ?? (appIdx !== -1 ? args[appIdx + 1] : "os");
+if (!["os", "ai", "both"].includes(rawApp) || (archArg && !["x64", "arm64"].includes(archArg))) {
+  throw new Error("Invalid Linux package target");
+}
 const explicitApps = rawApp === "both" ? ["os", "ai"] : [rawApp === "ai" ? "ai" : "os"];
 
 const results = [];
@@ -267,8 +274,10 @@ for (const appKind of explicitApps) {
       explicitApps.length === 1
         ? args[outIdx + 1]
         : path.join(MONOREPO_ROOT, "dist-portable", `echo-${appKind}-linux-${arch}`);
-    results.push(packageLinuxBundle(outDir, inventory));
+    results.push(args.includes("--check") ? inventory : packageLinuxBundle(outDir, inventory));
   }
 }
 
-console.log(JSON.stringify({ ok: results.every((r) => r.ok), bundles: results }, null, 2));
+const ok = results.every((r) => r.ok);
+console.log(JSON.stringify({ ok, bundles: results }, null, 2));
+if (!ok) process.exitCode = 1;

@@ -46,264 +46,156 @@ on:
         required: false
         type: boolean
         default: false
+      macos_arch:
+        required: false
+        type: string
+        default: arm64
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-desktop-${{ inputs.app }}-${{ github.ref }}
+  group: build-desktop-${{ inputs.app }}-${{ github.ref }}-${{ inputs.build_windows }}-${{ inputs.macos_arch }}
   cancel-in-progress: true
 
 jobs:
-  build-win:
-    name: Build ${{ inputs.app }} Windows installer
-    if: inputs.build_windows
-    runs-on: windows-2025
+  targets:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          INPUTS_JSON: ${{ toJSON(inputs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          opts = json.loads(os.environ["INPUTS_JSON"])
+          app = opts["app"]
+          arch = opts.get("macos_arch") or "arm64"
+          if app not in ("ai", "os") or arch not in ("arm64", "x64"):
+              raise SystemExit("Invalid app or architecture")
+          jobs = []
+          if opts["build_windows"]:
+              jobs.append(dict(target="win", runner="windows-2025", kit="WIN32_X64", artifact="windows"))
+          if opts["build_linux"]:
+              jobs.append(dict(target="linux", runner="ubuntu-24.04", kit="LINUX_X64", artifact="linux"))
+          if opts["build_macos"]:
+              runner = "macos-15" if arch == "arm64" else "macos-15-intel"
+              jobs.append(dict(target="mac", runner=runner, kit=f"DARWIN_{arch.upper()}", artifact="macos"))
+          if not jobs:
+              raise SystemExit("Select at least one desktop platform")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("matrix=" + json.dumps({"include": jobs}), file=out)
+          PY
+
+  build:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
       ECHO_SOURCEMAP: "0"
-      ECHO_WINDOWS_TIMESTAMP_URL: http://timestamp.digicert.com
       UV_PYTHON_DOWNLOADS: never
+      UV_PROJECT_ENVIRONMENT: ${{ matrix.kit == 'DARWIN_X64' && '.venv-x64' || '.venv' }}
       CI: "true"
-      HAS_WINDOWS_SIGNING: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 != '' }}
+      APP: ${{ inputs.app }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10.26.2
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11.9"
-
+      - name: Verify and unpack the native Echo Shell runtime
+        env:
+          ECHO_RUNTIME_URL: ${{ vars[format('ECHO_RUNTIME_{0}_URL', matrix.kit)] }}
+          ECHO_RUNTIME_SHA256: ${{ vars[format('ECHO_RUNTIME_{0}_SHA256', matrix.kit)] }}
+        run: python packaging/desktop/prepare_runtime.py
+      - name: Verify pinned Inno Setup compiler
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "innosetup.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/tools.innosetup/6.7.3/tools.innosetup.6.7.3.nupkg" -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne "F780898E402FF80612CC8D9FCB8C6E02932BD1CB4C900FFDAA31F9341CFB49F4") { throw "Inno Setup checksum mismatch" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $iscc = Join-Path $dir "tools/ISCC.exe"
+          if ((Get-AuthenticodeSignature -LiteralPath $iscc).Status -ne "Valid") { throw "ISCC signature invalid" }
+          "ECHO_ISCC=$iscc" | Out-File -LiteralPath $env:GITHUB_ENV -Append
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.25"
           enable-cache: true
           cache-dependency-glob: uv.lock
-
-      - name: Sync locked desktop build dependencies
-        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
-
+      - name: Install locked dependencies
+        shell: bash
+        run: |
+          uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
+          corepack pnpm install --frozen-lockfile
       - name: Configure trusted first-party plugin publisher
-        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
-        shell: pwsh
+        if: vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != ''
+        shell: bash
         env:
           ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
           ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
           ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
-        run: ./.venv/Scripts/python.exe scripts/configure_builtin_plugin_publisher.py
-
-      - name: Install workspace JS dependencies
-        run: corepack pnpm install --frozen-lockfile
-
-      - name: Build PyInstaller backend
-        shell: pwsh
-        env:
-          PYTHON_EXE: ${{ github.workspace }}\.venv\Scripts\python.exe
-        run: node extras/desktop/build-backend-win.cjs
-
-      - name: Materialize Codex runtime
-        run: node extras/desktop/prepare-codex-win.cjs --app ${{ inputs.app }}
-
-      - name: Build frontend & Electron installer
-        shell: pwsh
-        env:
-          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
-          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
-          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
-          CSC_LINK: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 || '' }}
-          CSC_KEY_PASSWORD: ${{ !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD || '' }}
+        run: uv run --no-sync python scripts/configure_builtin_plugin_publisher.py
+      - name: Build the backend, Codex and web UI before loading signing credentials
+        shell: bash
         run: |
-          corepack pnpm --filter $env:FILTER_PKG run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $ebArgs = @("--config", $env:BUILD_CONFIG, "--win", "--x64", "--publish", "never")
-          if ($env:HAS_WINDOWS_SIGNING -ne "true") {
-            $ebArgs += "-c.win.forceCodeSigning=false"
+          corepack pnpm run "package:$APP:$TARGET" --prepare-only
+      - name: Import macOS signing certificate
+        if: matrix.target == 'mac' && !inputs.preview
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CSC_LINK }}
+          p12-password: ${{ secrets.MACOS_CSC_KEY_PASSWORD }}
+      - name: Assemble and verify native installer
+        shell: bash
+        env:
+          ECHO_SIGN_RELEASE: ${{ !inputs.preview && '1' || '0' }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64: ${{ matrix.target == 'win' && !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_BASE64 || '' }}
+          WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD: ${{ matrix.target == 'win' && !inputs.preview && secrets.WINDOWS_CODE_SIGNING_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_KEY: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_ID: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_APP_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.target == 'mac' && !inputs.preview && secrets.APPLE_TEAM_ID || '' }}
+        run: corepack pnpm run "package:$APP:$TARGET" --prepared --out dist/installers
+      - name: Verify installed Windows app, profile isolation and session persistence
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $artifacts = @(Get-ChildItem -LiteralPath dist/installers -File -Filter '*.exe')
+          if ($artifacts.Count -ne 1) { throw "Expected exactly one Windows installer" }
+          $exe = $artifacts[0].FullName
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          node scripts/verify-installed-desktop.mjs --installer $exe --app $env:APP
+          if ($LASTEXITCODE -ne 0) { throw "Installed application verification failed" }
+          $report = Join-Path $env:RUNNER_TEMP "handoff-$([guid]::NewGuid()).json"
+          node scripts/verify-installed-handoff.mjs --installer $exe --sha256 $sha --app $env:APP --out $report
+          if ($LASTEXITCODE -ne 0) { throw "Installed desktop handoff failed" }
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $sha) { throw "Installer changed during QA" }
+          $receipt = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($receipt.installerSha256 -ne $sha -or -not $receipt.ok -or -not $receipt.acknowledged -or
+              -not $receipt.replayVerified -or -not $receipt.deletionVerified -or $receipt.legacyAssetHttpStatus -ne 404) {
+            throw "Missing or inconsistent desktop handoff receipt"
           }
-          Push-Location $env:APP_DIR
-          try {
-            corepack pnpm exec electron-builder @ebArgs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
-          }
-
-      - name: Upload Windows installer artifacts
-        uses: actions/upload-artifact@v4
+          "Verified two local sessions and $($receipt.requests) requests on the Windows $env:APP installer ($sha)." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ inputs.app }}-windows
-          path: |
-            apps/echo-ai-web/release/*.exe
-            apps/echo-ai-web/release/*.blockmap
-            apps/echo-ai-web/release/latest.yml
-            apps/echo-os-desktop/release/*.exe
-            apps/echo-os-desktop/release/*.blockmap
-            apps/echo-os-desktop/release/latest.yml
-          if-no-files-found: error
-          retention-days: 14
-
-  build-linux:
-    name: Build ${{ inputs.app }} Linux AppImage
-    if: inputs.build_linux
-    runs-on: ubuntu-24.04
-    env:
-      UV_PYTHON_DOWNLOADS: never
-      CI: "true"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.26.2
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11.9"
-
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.11.25"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - name: Sync locked desktop build dependencies
-        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
-
-      - name: Configure trusted first-party plugin publisher
-        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
-        env:
-          ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
-          ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
-          ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
-        run: ./.venv/bin/python scripts/configure_builtin_plugin_publisher.py
-
-      - name: Install workspace JS dependencies
-        run: corepack pnpm install --frozen-lockfile
-
-      - name: Build PyInstaller backend
-        env:
-          PYTHON_EXE: ${{ github.workspace }}/.venv/bin/python
-        run: node extras/desktop/build-backend-linux.cjs
-
-      - name: Materialize Codex runtime
-        run: node extras/desktop/prepare-codex-linux.cjs --app ${{ inputs.app }}
-
-      - name: Build frontend & Linux AppImage
-        env:
-          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
-          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
-          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
-        run: |
-          corepack pnpm --filter "${FILTER_PKG}" run build
-          (cd "${APP_DIR}" && corepack pnpm exec electron-builder --config "${BUILD_CONFIG}" --linux --x64 --publish never)
-
-      - name: Upload Linux AppImage artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: desktop-${{ inputs.app }}-linux
-          path: |
-            apps/echo-ai-web/release/*.AppImage
-            apps/echo-ai-web/release/latest-linux.yml
-            apps/echo-os-desktop/release/*.AppImage
-            apps/echo-os-desktop/release/latest-linux.yml
-          if-no-files-found: error
-          retention-days: 14
-
-  build-mac:
-    name: Build ${{ inputs.app }} macOS DMG/ZIP
-    if: inputs.build_macos
-    runs-on: macos-15
-    env:
-      UV_PYTHON_DOWNLOADS: never
-      CI: "true"
-      HAS_MAC_NOTARIZATION: ${{ !inputs.preview && secrets.MACOS_CSC_LINK != '' }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.26.2
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11.9"
-
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.11.25"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-
-      - name: Sync locked desktop build dependencies
-        run: uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build
-
-      - name: Configure trusted first-party plugin publisher
-        if: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY != '' }}
-        env:
-          ECHO_PLUGIN_SIGNING_PUBLIC_KEY: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLIC_KEY }}
-          ECHO_PLUGIN_SIGNING_PUBLISHER_ID: ${{ vars.ECHO_PLUGIN_SIGNING_PUBLISHER_ID }}
-          ECHO_PLUGIN_SIGNING_KEY_ID: ${{ vars.ECHO_PLUGIN_SIGNING_KEY_ID }}
-        run: ./.venv/bin/python scripts/configure_builtin_plugin_publisher.py
-
-      - name: Install workspace JS dependencies
-        run: corepack pnpm install --frozen-lockfile
-
-      - name: Build PyInstaller backend
-        env:
-          PYTHON_EXE: ${{ github.workspace }}/.venv/bin/python
-        run: node extras/desktop/build-backend-mac.cjs
-
-      - name: Materialize Codex runtime
-        run: node extras/desktop/prepare-codex-mac.cjs --app ${{ inputs.app }}
-
-      - name: Build frontend & macOS installer
-        env:
-          APP_DIR: ${{ inputs.app == 'ai' && 'apps/echo-ai-web' || 'apps/echo-os-desktop' }}
-          FILTER_PKG: ${{ inputs.app == 'ai' && '@echo/ai-web' || '@echo/os-desktop' }}
-          BUILD_CONFIG: ../../packaging/desktop/build-${{ inputs.app }}.yml
-          CSC_LINK: ${{ !inputs.preview && secrets.MACOS_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ !inputs.preview && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
-          APPLE_API_KEY: ${{ !inputs.preview && secrets.APPLE_API_KEY || '' }}
-          APPLE_API_KEY_ID: ${{ !inputs.preview && secrets.APPLE_API_KEY_ID || '' }}
-          APPLE_API_ISSUER: ${{ !inputs.preview && secrets.APPLE_API_ISSUER || '' }}
-        run: |
-          corepack pnpm --filter "${FILTER_PKG}" run build
-          EXTRA_ARGS=""
-          if [[ "${HAS_MAC_NOTARIZATION}" != "true" ]]; then
-            EXTRA_ARGS="-c.mac.notarize=false -c.mac.hardenedRuntime=false"
-          fi
-          (cd "${APP_DIR}" && corepack pnpm exec electron-builder --config "${BUILD_CONFIG}" --mac --arm64 --publish never ${EXTRA_ARGS})
-
-      - name: Upload macOS installer artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: desktop-${{ inputs.app }}-macos
-          path: |
-            apps/echo-ai-web/release/*.dmg
-            apps/echo-ai-web/release/*.zip
-            apps/echo-ai-web/release/latest-mac.yml
-            apps/echo-os-desktop/release/*.dmg
-            apps/echo-os-desktop/release/*.zip
-            apps/echo-os-desktop/release/latest-mac.yml
+          name: desktop-${{ inputs.app }}-${{ matrix.artifact }}
+          path: dist/installers/*
           if-no-files-found: error
           retention-days: 14

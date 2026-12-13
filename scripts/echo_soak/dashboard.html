@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Echo · 稳定性测试</title>
+  <style>
+    :root { --ink:#182f39; --muted:#566f7b; --line:#dbe5e8; --brand:#046e78; --pad:clamp(16px,1.65vw,32px); }
+    * { box-sizing:border-box }
+    body { background:#f1f5f6; color:var(--ink); margin:0; font:clamp(14px,.96vw,18px)/1.5 "Segoe UI","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums }
+    main { max-width:1720px; margin:auto; padding:clamp(12px,2vw,40px) clamp(13px,3.5vw,60px) }
+    header,.row,.title,.reading,.badges { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap }
+    .title,.badges { justify-content:flex-start }
+    header { margin:0 0 1.1em }
+    .logo { color:var(--brand); letter-spacing:.12em; font-size:1.1em; font-weight:800; padding-right:12px; border-right:1px solid #c4d3d7 }
+    h1,h2,p,ul { margin:0 }
+    h1 { font-size:1.14em; font-weight:600 }
+    h2 { font-size:1.05em; font-weight:600 }
+    .small,small { font-size:.86em; color:var(--muted) }
+    .status { display:inline-flex; align-items:center; gap:7px; border-radius:99px; padding:5px 11px; font-weight:600; font-size:.87em; background:#dee7e9; color:#425962 }
+    .status::before,.event::before { content:""; width:7px; height:7px; border-radius:100%; background:currentColor; flex:none }
+    [data-tone="live"] { background:#dcf0fa; color:#115d84 }
+    [data-tone="ok"] { background:#d5f2e6; color:#0c674b }
+    [data-tone="warn"] { background:#fff0d2; color:#855119 }
+    [data-tone="error"] { background:#ffe5e3; color:#ab2829 }
+    section { padding:var(--pad); background:white; border:1px solid var(--line); border-radius:17px; min-width:0; box-shadow:0 2px 4px #17334303 }
+    .hero { color:#f4fcff; background:linear-gradient(115deg,#102e3b,#104351 90%); border:none; border-radius:20px; padding:clamp(20px,2.2vw,40px) }
+    .hero .small,.hero small { color:#b7d3db }
+    .time { display:flex; align-items:baseline; gap:.8em; flex-wrap:wrap }
+    #elapsed { font-size:clamp(32px,3.4vw,64px); font-weight:550; line-height:1.3; letter-spacing:.01em }
+    #percent { color:#87e9dd; font-size:1.32em; font-weight:600 }
+    #phase { font-weight:500; margin-top:.5em; overflow-wrap:anywhere }
+    .track { margin:1.1em 0 .75em; height:9px; background:#ffffff24; border-radius:20px; overflow:hidden }
+    #fill { height:100%; background:#7de3d5; width:0; border-radius:inherit }
+    .cards,.details { display:grid; gap:clamp(10px,1.15vw,20px); margin-top:clamp(10px,1.15vw,20px) }
+    .cards { grid-template-columns:repeat(4,minmax(0,1fr)) }
+    .cards section { display:flex; flex-direction:column; gap:.35em }
+    .metric { font-size:clamp(25px,2vw,38px); font-weight:600; line-height:1.25; overflow-wrap:anywhere }
+    .metric small { font-size:.52em; font-weight:500 }
+    .cards h2 { font-size:.95em; color:var(--muted); font-weight:500 }
+    .cards .small { margin-top:auto }
+    [data-alarm="true"] { color:#b0292e }
+    .details { grid-template-columns:minmax(0,1.27fr) minmax(0,1fr) }
+    .details section { display:flex; flex-direction:column; gap:1em }
+    .reading { justify-content:flex-start; gap:1em }
+    .reading strong { color:var(--brand); font-size:1.45em }
+    .switch { display:flex; gap:3px; padding:3px; border-radius:10px; background:#f0f4f6 }
+    button { background:none; border:none; font:inherit; font-size:.86em; color:var(--muted); border-radius:7px; cursor:pointer; min-height:33px; padding:3px 13px }
+    button[aria-pressed="true"] { background:white; color:var(--ink); font-weight:600; box-shadow:0 1px 4px #2344561c }
+    button:focus-visible,ul:focus-visible { outline:3px solid #2675b9; outline-offset:2px }
+    .plot { position:relative; margin:auto 0; height:clamp(126px,10vw,190px); background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 25%); border-bottom:1px solid var(--line) }
+    #graph { width:100%; height:100%; position:absolute; inset:0 }
+    #noData { position:absolute; top:40%; width:100%; text-align:center; color:var(--muted); font-size:.9em }
+    .stats { border-top:1px solid var(--line); padding-top:1em; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
+    .stats strong { display:block; margin-top:4px; font-size:1.18em; font-weight:600; overflow-wrap:anywhere }
+    ul { list-style:none; padding:0 .3em 0 0; overflow:auto; max-height:clamp(290px,22vw,410px); scrollbar-width:thin; scrollbar-color:#c0d0d5 transparent }
+    .event { display:flex; align-items:baseline; gap:10px; padding:.7em 0; border-top:1px solid var(--line); font-size:.94em; overflow-wrap:anywhere }
+    .event::before { color:#8fa5ae }
+    .event time { white-space:nowrap; color:var(--muted); font-size:.92em }
+    .event.ok::before { color:var(--brand) }
+    .event.error,.event.error::before { color:#ab2829 }
+    footer { margin-top:1em; padding:0 2px }
+    @media(max-width:940px) {
+      .details { grid-template-columns:1fr }
+      .cards { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    }
+    @media(max-width:540px) {
+      .hero { padding:17px }
+      .hero .row { gap:2px }
+      .cards section { padding:14px }
+      .time { gap:.5em }
+      .stats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+      .event { gap:7px }
+      .details section { gap:.8em }
+      #updated { order:2 }
+      .badges { gap:5px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="title"><span class="logo">ECHO</span><h1>稳定性测试</h1></div>
+      <div class="badges"><span class="small" id="updated">等待读取</span><span id="status" class="status" role="status">正在连接</span></div>
+    </header>
+    <section class="hero" aria-label="测试进度">
+      <div class="row"><span class="small" id="mode">连续运行目标 168 小时</span><span class="small" id="seconds">— 秒</span></div>
+      <div class="row"><div class="time"><strong id="elapsed">—</strong><small id="target"></small></div><span id="percent">—</span></div>
+      <p id="phase">等待测试进程首次回报</p>
+      <div class="track" role="progressbar" aria-label="已运行时长" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div>
+      <div class="row small"><span id="start">开始时间待确认</span><span id="finish">预计结束时间待确认</span></div>
+    </section>
+    <div class="cards">
+      <section><h2>断网重连</h2><p class="metric"><span id="reconnects">—</span> <small>次</small></p><p class="small">服务重启 <span id="restarts">—</span> 次</p></section>
+      <section><h2>任务交付</h2><p class="metric"><span id="processed">—</span> <small>/ <span id="enqueued">—</span></small></p><p class="small">积压峰值 <span id="peak">—</span> · 待处理 <span id="pending">—</span></p></section>
+      <section><h2>主动跟进</h2><p class="metric"><span id="catchups">—</span> <small>次补跑</small></p><p class="small">已测 <span id="cycles">—</span> 轮 · <span id="checks">—</span> 次检查</p></section>
+      <section><h2>失败检查</h2><p class="metric"><span id="failures">—</span> <small>次</small></p><p class="small">丢失 <span id="lost">—</span> · 重复 <span id="duplicates">—</span> · 中断 <span id="gaps">—</span></p></section>
+    </div>
+    <div class="details">
+      <section>
+        <div class="row"><h2>资源占用</h2><div class="switch" aria-label="资源指标" role="group"><button id="rss" aria-pressed="true">内存</button><button id="cpu" aria-pressed="false">CPU</button></div></div>
+        <div class="reading"><strong id="value">—</strong><small id="range">等待采样</small></div>
+        <div class="plot"><svg id="graph" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" aria-label="资源采样曲线"><path id="line" fill="none" stroke="#087c83" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg><span id="noData">等待采样</span></div>
+        <div class="row small"><span id="first">—</span><span id="last">—</span></div>
+        <div class="stats">
+          <div><small>进程句柄</small><strong id="handles">—</strong></div><div><small>线程</small><strong id="threads">—</strong></div>
+          <div><small>进程私有内存</small><strong id="private">—</strong></div>
+          <div><small>系统提交余量</small><strong id="commit">—</strong></div>
+          <div><small>可用内存</small><strong id="free">—</strong></div><div><small>剩余磁盘</small><strong id="disk">—</strong></div>
+        </div>
+      </section>
+      <section><div class="row"><h2>测试记录</h2><small>最新在前</small></div><ul id="events" tabindex="0" aria-label="最近事件"><li class="small">等待事件</li></ul></section>
+    </div>
+    <footer class="row small"><span>北京时间 · 每 3 秒读取一次</span><span id="age">仅展示测试进程实测数据</span></footer>
+  </main>
+  <script>
+    "use strict";
+    const el = id => document.getElementById(id);
+    const put = (id, value) => { el(id).textContent = value; };
+    const number = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
+    const fmt = (n, digits = 0) => number(n) ? n.toLocaleString("zh-CN", {maximumFractionDigits:digits}) : "—";
+    const unit = (n, suffix) => number(n) ? fmt(n, 1) + suffix : "—";
+    const clock = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai",hourCycle:"h23",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+    const full = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai",hourCycle:"h23",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+    const stamp = s => typeof s==="string" ? Date.parse(s) : NaN;
+    const date = ms => Number.isFinite(ms) ? full.format(ms) : "—";
+    const pad = n => String(Math.floor(n)).padStart(2, "0");
+    const displayTime = s => pad(s / 3600) + ":" + pad(s % 3600 / 60) + ":" + pad(s % 60);
+    const week = 168 * 3600;
+    let data, busy = false, offline = false, metric = "rss_mb", eventKey;
+
+    function health() {
+      const age = data ? Math.floor((Date.now() - stamp(data.updated_at)) / 1000) : NaN;
+      const set = (label, tone) => { put("status", label); el("status").dataset.tone = tone; };
+      put("age", Number.isFinite(age) && age>=0 ? "上次回报距今 " + fmt(age) + " 秒" : "等待有效回报");
+      if (!data) return offline ? set("暂时无法连接", "error") : set("正在连接", "");
+      const c = data.counts;
+      if (data.status === "failed" || c.failures || c.lost || c.duplicates) return set("已发现异常", "error");
+      if (data.status === "stopped") return set("已停止", "");
+      const wallSeconds = (stamp(data.updated_at) - stamp(data.started_at)) / 1000;
+      const sampleLag = (stamp(data.updated_at) - stamp(data.samples.at(-1)?.at)) / 1000;
+      const complete = data.status === "passed" && data.elapsed_s >= data.target_s &&
+        data.elapsed_s <= wallSeconds + 2 && number(sampleLag) && sampleLag <= 45 &&
+        !c.gaps && !c.pending && c.processed === c.enqueued && c.enqueued && c.checks &&
+        c.cycles && c.reconnects && c.restarts && c.catchups;
+      // The monitor intentionally closes the HTTP server after the final report.
+      // Preserve a verified result as a neutral snapshot, never a live green badge.
+      if (offline && !complete) return set("连接中断 · 上次快照", "error");
+      if (offline || !Number.isFinite(age) || age < -5 || age >= 30) {
+        if (complete) return set(data.target_s >= week ? "已完成 · 最后快照" : "短测完成 · 最后快照", "");
+        return set("数据已过期", "warn");
+      }
+      if (c.gaps) return set("存在采样中断", "warn");
+      if (data.samples.length && (!number(sampleLag) || sampleLag > 45)) return set("资源采样中断", "warn");
+      if (data.status === "running") return set("测试中", "live");
+      if (!complete) return set("结果待核验", "warn");
+      return data.target_s >= week ? set("已通过", "ok") : set("短测完成", "");
+    }
+
+    function graph() {
+      el("rss").setAttribute("aria-pressed", metric === "rss_mb");
+      el("cpu").setAttribute("aria-pressed", metric === "cpu_pct");
+      const rows = (data?.samples || []).slice(-300);
+      const latest = rows.at(-1);
+      const units = metric === "rss_mb" ? " MiB" : "%";
+      put("value", unit(latest?.[metric], units));
+      put("handles", fmt(latest?.handles));
+      put("private",unit(latest?.private_mb," MiB"));
+      put("commit",unit(latest?.commit_free_mb," MiB"));
+      el("commit").dataset.alarm=number(latest?.commit_free_mb)&&latest.commit_free_mb<768;
+      put("threads", fmt(latest?.threads));
+      put("free", unit(number(latest?.free_mb) ? latest.free_mb/1024 : NaN," GB"));
+      put("disk", unit(latest?.disk_free_gb, " GB"));
+      const points = rows.map(row=>[stamp(row.at),row[metric]]).filter(([at,v])=>number(at)&&number(v));
+      const values = points.map(point=>point[1]);
+      const start=points[0]?.[0], end=points.at(-1)?.[0];
+      put("first", date(start));
+      put("last", date(end));
+      const high=Math.max(...values), low=Math.min(...values);
+      put("range", points.length ? "近 " + fmt(points.length) + " 次采样 · 峰值 " + unit(high, units) : "等待采样");
+      el("noData").hidden = points.length >= 2;
+      put("noData", points.length ? "等待下一次采样" : "等待采样");
+      const span=Math.max(1, high-low);
+      const coords = points.map(([at,v],i) => {
+        const x=2+596*(at-start)/Math.max(1,end-start);
+        const y=70-124*(v-(low+high)/2)/span;
+        return (i && at-points[i-1][0]<=30000 ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+      });
+      el("line").setAttribute("d", coords.join(" "));
+    }
+
+    function draw() {
+      const {started_at,updated_at,elapsed_s,target_s,phase,counts,events} = data;
+      const progress = Math.min(100, 100 * elapsed_s / target_s);
+      put("mode", target_s === week ? "七天连续运行" : target_s < week ? "短测 · 独立于 168 小时长测" : "连续运行");
+      put("elapsed", displayTime(elapsed_s));
+      put("seconds", "已实测 " + fmt(Math.floor(elapsed_s)) + " 秒");
+      put("target", "/ " + (target_s % 3600 ? displayTime(target_s) : fmt(target_s/3600) + " 小时"));
+      put("percent", progress > 0 && progress < .01 ? "< 0.01%" : (Math.floor(progress * 100)/100).toFixed(2) + "%");
+      put("phase", phase || "等待测试阶段");
+      put("start", data.ready===false ? "尚未开始计时" : "开始于 " + date(stamp(started_at)));
+      put("finish", (data.status === "running" ? data.ready===false?"等待首份巡检回执":"预计结束于 " + date(stamp(started_at) + target_s * 1000) : "最后回报于 " + date(stamp(updated_at))));
+      put("updated", "上次回报 " + clock.format(stamp(updated_at)));
+      el("fill").style.width = progress + "%";
+      el("fill").parentNode.setAttribute("aria-valuenow",progress.toFixed(3));
+      for (const id of counters) put(id,fmt(counts[id]));
+      for (const id of ["failures","lost","duplicates","gaps"]) el(id).dataset.alarm=counts[id]>0;
+      const recent=events.slice(-80).reverse();
+      const key=JSON.stringify(recent);
+      if (key!==eventKey) {
+        const entries=recent.map(entry=>{
+          const li=document.createElement("li"), time=document.createElement("time"), msg=document.createElement("span");
+          li.className="event " + (entry.level==="ok" ? "ok" : entry.level==="error" ? "error" : "");
+          const at=stamp(entry.at);
+          time.textContent=number(at) ? clock.format(at) : "—";
+          time.title=date(at);
+          msg.textContent=entry.text;
+          li.append(time,msg);
+          return li;
+        });
+        el("events").replaceChildren(...(entries.length ? entries : ["等待事件"]));
+        eventKey=key;
+      }
+      graph();
+    }
+    const counters = ["reconnects","restarts","cycles","enqueued","processed","peak","pending","duplicates","lost","catchups","checks","failures","gaps"];
+    async function poll() {
+      if (busy) return;
+      busy=true;
+      const abort=new AbortController();
+      const timer=setTimeout(()=>abort.abort(),4500);
+      try {
+        const response=await fetch("/status",{cache:"no-store",signal:abort.signal,redirect:"error"});
+        if (!response.ok) throw Error("status");
+        const next=await response.json();
+        if (!number(stamp(next.started_at)) || !number(stamp(next.updated_at)) ||
+            !number(next.elapsed_s) || !number(next.target_s) || !next.target_s ||
+            !counters.every(k=>number(next.counts?.[k])) || !Array.isArray(next.events) ||
+            !Array.isArray(next.samples)) throw Error("schema");
+        data=next;
+        draw();
+        offline=false;
+      } catch {
+        offline=true;
+      } finally {
+        clearTimeout(timer);
+        busy=false;
+        health();
+      }
+    }
+    el("rss").onclick=()=>{ metric="rss_mb"; graph(); };
+    el("cpu").onclick=()=>{ metric="cpu_pct"; graph(); };
+    window.addEventListener("focus",poll);
+    setInterval(poll,3000);
+    setInterval(health,1000);
+    poll();
+  </script>
+</body>
+</html>

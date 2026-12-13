@@ -53,6 +53,15 @@ def test_enable_tailscale_dry_run_validates_hostname_and_authkey(tmp_path: Path)
     env_file = tmp_path / "echo-os/remote-access.env"
     key_file = tmp_path / "ts.key"
     key_file.write_text("tskey-auth-k1234567890-abcdef\n", encoding="utf-8")
+    key_file.chmod(0o644)
+    with pytest.raises(gw_mod.GatewayError, match="permissions"):
+        gw_mod.enable_tailscale(
+            hostname="NAS-RK3588.tailnet.ts.net",
+            authkey_file=key_file,
+            env_file=env_file,
+            dry_run=True,
+        )
+    key_file.chmod(0o600)
 
     res = gw_mod.enable_tailscale(
         hostname="NAS-RK3588.tailnet.ts.net",

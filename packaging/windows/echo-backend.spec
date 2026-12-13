@@ -60,6 +60,12 @@ hiddenimports += collect_submodules("pyaudiowpatch")
 hiddenimports += ["pylibsrtp", "_cffi_backend", "pyautogui._pyautogui_win"]
 
 datas = collect_data_files("runtime", include_py_files=False)
+# Keep file-based skill helpers executable by path, just as on macOS and Linux.
+datas += collect_data_files(
+    "runtime",
+    include_py_files=True,
+    includes=["execution/all_skills/**/*.py", "sensing/gateway/agent_market_sources/**/*.py"],
+)
 # Some managed Python distributions load an additional CA policy file from
 # beside ssl.py on every SSLContext construction. Preserve that policy in the
 # frozen module directory; omitting it breaks even HTTP clients that eagerly
