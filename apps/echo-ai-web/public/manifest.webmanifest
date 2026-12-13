@@ -1,22 +1,48 @@
 {
+  "id": "/#/assistant-mobile",
   "name": "Echo 个人助理",
   "short_name": "Echo 助理",
-  "description": "Echo Personal Assistant mobile approval, briefings, and global kill switch companion",
-  "start_url": "/assistant-mobile",
+  "description": "Echo Personal Assistant mobile companion for Pulse briefings, approvals, voice, and global kill switch",
+  "start_url": "/#/assistant-mobile",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#090a0c",
   "theme_color": "#090a0c",
+  "categories": ["productivity", "utilities"],
   "icons": [
     {
       "src": "/apple-touch-icon.png",
       "sizes": "180x180",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/favicon.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Echo 简报与审批",
+      "short_name": "简报",
+      "url": "/#/assistant-mobile",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }]
+    },
+    {
+      "name": "实时对话助理",
+      "short_name": "Echo 助理",
+      "url": "/#/workspace/realtime/echo-assistant?agent=echo",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }]
+    },
+    {
+      "name": "新建工作区对话",
+      "short_name": "新对话",
+      "url": "/#/workspace/realtime/new",
+      "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }]
     }
   ]
 }

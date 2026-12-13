@@ -2315,3 +2315,18 @@ select:not([multiple]):not([size]):disabled {
 ) {
   -webkit-app-region: no-drag;
 }
+
+/* Installed mobile PWA (iOS Add-to-Home-Screen / Android standalone):
+   respect notch & home indicator when `viewport-fit=cover` is active without
+   altering desktop browser or Electron layouts. */
+@supports (padding: env(safe-area-inset-bottom)) {
+  @media (display-mode: standalone) {
+    html,
+    body {
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+  }
+}
