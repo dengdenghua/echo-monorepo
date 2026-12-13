@@ -1079,6 +1079,14 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 20rem;
   }
+  /* Paint containment clips the floating action row below a short turn.
+     Lift only the turn being used above its neighbour, including when focus
+     moves from the message to its reaction picker or portalled menu. */
+  .message-turn-history:is(:hover, :focus-within, :has([data-testid="message-actions"] [data-state="open"])) {
+    content-visibility: visible;
+    position: relative;
+    z-index: 1;
+  }
 
   /* Skeleton: muted base with a diagonal shimmer band. */
   .codex-skeleton {

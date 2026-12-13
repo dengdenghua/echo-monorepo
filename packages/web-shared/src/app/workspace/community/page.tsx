@@ -194,7 +194,7 @@ export default function SquarePage() {
                   <form
                     role="search"
                     onSubmit={submitSearch}
-                    className="relative min-w-0 flex-1 sm:w-64 sm:flex-none"
+                    className="relative min-w-0 flex-1 sm:w-72 sm:flex-none"
                   >
                     <label className="sr-only" htmlFor="square-search">
                       {copy.searchLabel}

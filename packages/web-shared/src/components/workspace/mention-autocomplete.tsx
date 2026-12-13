@@ -14,28 +14,27 @@
  * - Debounced API calls for responsive autocomplete
  */
 
+import type { Locale } from "@/core/i18n/locale";
+import { MENTION_COPY, type MentionCopy } from "@/core/i18n/locales/context-mentions";
+import {
+  isRecord,
+  isString,
+  isUnknownArray,
+  nullable,
+  objectOf,
+  optional,
+} from "@/core/utils/guards";
 import { swallow } from "@/core/utils/log";
 import { apiGet } from "@/core/api/request";
 import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { getBackendBaseURL } from "@/core/config";
-import { useI18n } from "@/core/i18n/hooks";
 import {
-  BookOpenIcon,
-  BotIcon,
-  BracesIcon,
-  DatabaseIcon,
-  FileIcon,
-  FolderIcon,
-  GitBranchIcon,
-  GlobeIcon,
-  HistoryIcon,
-  Loader2Icon,
-  PackageIcon,
-  PuzzleIcon,
-  TerminalIcon,
-  UserIcon,
-  ZapIcon,
-} from "lucide-react";
+  DRIVE_CATEGORY_ITEM,
+  driveAutocompleteState,
+  fetchDriveMentionCandidates,
+  formatDriveReferenceMention,
+  type DriveReferenceTarget,
+} from "@/core/organizations/drive-mention";
 import {
   useCallback,
   useEffect,
@@ -45,7 +44,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { cn } from "@/lib/utils";
+export { MentionAutocompletePopup, MentionBadge } from "./mention-autocomplete-popup";
 
 // ============================================================================
 // Types
@@ -59,34 +58,13 @@ export interface MentionItem {
   icon: string;
   /** Real avatar image (group members) — rendered instead of the icon. */
   avatarUrl?: string;
+  /** Enterprise Cloud Drive target metadata when ``type === "drive"``. */
+  driveRef?: DriveReferenceTarget;
 }
 
 export type MentionCategory =
   | "file" | "symbol" | "folder" | "git" | "docs" | "web"
-  | "terminal" | "agent" | "plugin" | "skill" | "pack" | "session";
-
-const CATEGORY_ICONS: Record<string, React.ElementType> = {
-  file: FileIcon,
-  symbol: BracesIcon,
-  folder: FolderIcon,
-  "git-branch": GitBranchIcon,
-  "git-commit": GitBranchIcon,
-  book: BookOpenIcon,
-  globe: GlobeIcon,
-  terminal: TerminalIcon,
-  braces: BracesIcon,
-  agent: BotIcon,
-  user: UserIcon,
-  plugin: PuzzleIcon,
-  skill: ZapIcon,
-  pack: PackageIcon,
-  database: DatabaseIcon,
-  session: HistoryIcon,
-};
-
-// ECHO: categories are told apart by icon and label, never by colour, and
-// state colours (warning, breach, nano…) stay reserved for states.
-const MENTION_ICON_CLASS = "text-muted-foreground";
+  | "terminal" | "agent" | "plugin" | "skill" | "pack" | "session" | "drive";
 
 // Echo Native mention encoding — canonical ``echo-session:`` URI of the
 // session id (base64url of ASCII-escaped JSON), mirrored from
@@ -95,12 +73,12 @@ const MENTION_ICON_CLASS = "text-muted-foreground";
 function ensureAsciiJson(value: string): string {
   const json = JSON.stringify(value);
   let out = "";
-  for (const ch of json) {
-    const code = ch.charCodeAt(0);
+  for (let i = 0; i < json.length; i++) {
+    const code = json.charCodeAt(i);
     // Keep JSON's short escapes for control chars; escape anything ≥ 0x7F
     // as \uXXXX (surrogate pairs stay paired, matching Python's
     // ``json.dumps(..., ensure_ascii=True)``).
-    out += code < 0x7f ? ch : `\\u${code.toString(16).padStart(4, "0")}`;
+    out += code < 0x7f ? json.charAt(i) : `\\u${code.toString(16).padStart(4, "0")}`;
   }
   return out;
 }
@@ -128,13 +106,15 @@ export function formatSessionReferenceMention(
   return `@[${safeLabel}](${encodeSessionReferenceUri(sessionId)})`;
 }
 
-const SESSION_CATEGORY_ITEM: MentionItem = {
-  type: "session",
-  label: "会话",
-  value: "session:",
-  description: "引用此前子代理会话的转录,只读注入上下文",
-  icon: "session",
-};
+function sessionCategory(copy: MentionCopy): MentionItem {
+  return {
+    type: "session",
+    label: copy.session,
+    value: "session:",
+    description: copy.sessionHint,
+    icon: "session",
+  };
+}
 
 type SessionAutocomplete =
   | { mode: "none" }
@@ -154,50 +134,52 @@ function sessionAutocompleteState(query: string): SessionAutocomplete {
   return { mode: "none" };
 }
 
+const isSessionCandidate = objectOf({
+  session_id: isString,
+  label: optional(nullable(isString)),
+});
+
 async function fetchSessionCandidates(
+  copy: MentionCopy,
   search: string,
   target: string | undefined,
   signal: AbortSignal,
 ): Promise<MentionItem[]> {
   try {
-    const data = (await apiGet("/api/subagents/sessions", {
+    const data = await apiGet("/api/subagents/sessions", {
       query: { query: search, limit: 20, ...(target ? { target } : {}) },
       signal,
-    })) as {
-      candidates?: Array<{ session_id?: string; label?: string }>;
-    };
-    const candidates = Array.isArray(data.candidates) ? data.candidates : [];
-    return candidates.map(
-      (candidate) => ({
+    });
+    if (!isRecord(data) || !isUnknownArray(data.candidates)) return [];
+    return data.candidates
+      .filter(isSessionCandidate)
+      .filter((candidate) => candidate.session_id.trim())
+      .map((candidate) => ({
         type: "session",
-        label: candidate.label || candidate.session_id || "会话",
-        value: candidate.session_id || "",
-        description: `会话 ${candidate.session_id || ""}`,
+        label: candidate.label || candidate.session_id,
+        value: candidate.session_id,
+        description: `${copy.session} ${candidate.session_id}`,
         icon: "session",
-      }),
-    );
+      }));
   } catch (e) {
     swallow(e);
     return [];
   }
 }
 
-const LOCAL_FILE_AGENT_MENTION: MentionItem = {
-  type: "agent",
-  label: "资料库",
-  value: "资料库",
-  description: "只在本机索引和检索授权资料，确认后再带入任务上下文",
-  icon: "database",
-};
+// Keep the protocol token stable when the visible label changes language.
+const LOCAL_FILE_AGENT = "资料库";
 
 function withLocalFileAgentMention(
+  copy: MentionCopy,
   query: string,
   results: MentionItem[],
 ): MentionItem[] {
   const normalized = query.trim().toLowerCase();
   const shouldShow =
     normalized === "" ||
-    "资料库".includes(normalized) ||
+    copy.library.toLowerCase().includes(normalized) ||
+    LOCAL_FILE_AGENT.includes(normalized) ||
     "私域资料库".includes(normalized) ||
     "本地资料官".includes(normalized) ||
     "local database".includes(normalized) ||
@@ -211,10 +193,19 @@ function withLocalFileAgentMention(
     normalized.startsWith("agent:本地") ||
     normalized.startsWith("agent:local");
   if (!shouldShow) return results;
-  if (results.some((item) => item.value === LOCAL_FILE_AGENT_MENTION.value)) {
+  if (results.some((item) => item.value === LOCAL_FILE_AGENT)) {
     return results;
   }
-  return [LOCAL_FILE_AGENT_MENTION, ...results];
+  return [
+    {
+      type: "agent",
+      label: copy.library,
+      value: LOCAL_FILE_AGENT,
+      description: copy.libraryHint,
+      icon: "database",
+    },
+    ...results,
+  ];
 }
 
 /** A team member offered by the @ typeahead (group roster). */
@@ -238,6 +229,7 @@ function resolveMentionAvatar(url?: string | null): string | undefined {
 /** Prepend matching group members so typing "@" in a team room summons the
  * roster inline — no hard button needed. */
 function withMemberMentions(
+  copy: MentionCopy,
   query: string,
   members: MentionMemberInput[],
   results: MentionItem[],
@@ -268,7 +260,7 @@ function withMemberMentions(
         type: "agent",
         label,
         value: m.mention_value?.trim() || label,
-        description: m.description || "群成员",
+        description: m.description || copy.member,
         icon: m.icon?.trim() || (m.kind === "human" ? "user" : "bot"),
         avatarUrl: resolveMentionAvatar(
           rawAvatar ? withAgentAvatarVersion(rawAvatar) : null,
@@ -280,6 +272,7 @@ function withMemberMentions(
   // WeChat/DingTalk style: "@所有人" first, to address the whole group.
   const showAll =
     q === "" ||
+    copy.everyone.toLowerCase().includes(q) ||
     "所有人".includes(q) ||
     "全员".includes(q) ||
     "everyone".includes(q) ||
@@ -289,9 +282,9 @@ function withMemberMentions(
       ? [
           {
             type: "agent",
-            label: "所有人",
+            label: copy.everyone,
             value: "所有人",
-            description: "通知群里全体成员",
+            description: copy.notifyAll,
             icon: "users",
           },
         ]
@@ -303,6 +296,22 @@ function withMemberMentions(
 // API
 // ============================================================================
 
+const isMentionItem = objectOf({
+  type: isString,
+  label: isString,
+  value: isString,
+  description: isString,
+  icon: isString,
+  avatarUrl: optional(isString),
+  driveRef: optional(objectOf({
+    org_id: isString,
+    drive_id: isString,
+    space: isString,
+    scope_id: isString,
+    path: isString,
+  })),
+});
+
 async function fetchMentionAutocomplete(
   query: string,
   workspace: string,
@@ -311,7 +320,7 @@ async function fetchMentionAutocomplete(
   actor?: string,
 ): Promise<MentionItem[]> {
   try {
-    const data = (await apiGet("/api/mentions/autocomplete", {
+    const data = await apiGet("/api/mentions/autocomplete", {
       query: {
         q: query,
         workspace,
@@ -320,8 +329,9 @@ async function fetchMentionAutocomplete(
         ...(actor ? { actor } : {}),
       },
       signal,
-    })) as { items?: MentionItem[] };
-    return data.items ?? [];
+    });
+    if (!isRecord(data) || !isUnknownArray(data.items)) return [];
+    return data.items.filter(isMentionItem);
   } catch (e) {
     swallow(e);
     return [];
@@ -333,6 +343,7 @@ async function fetchMentionAutocomplete(
 // ============================================================================
 
 interface UseMentionAutocompleteOptions {
+  locale?: Locale;
   value: string;
   onChange: (value: string) => void;
   workDir?: string;
@@ -345,6 +356,7 @@ interface UseMentionAutocompleteOptions {
 }
 
 export function useMentionAutocomplete({
+  locale = "zh-CN",
   value,
   onChange,
   workDir,
@@ -442,12 +454,16 @@ export function useMentionAutocomplete({
         "skill",
         "pack",
         "session",
+        "drive",
+        "云盘",
       ];
       if (validTypes.includes(typeStr.toLowerCase())) {
-        // For @web: allow spaces in the query
+        // For @web/@docs/@drive allow spaces in the query
         if (
           typeStr.toLowerCase() === "web" ||
-          typeStr.toLowerCase() === "docs"
+          typeStr.toLowerCase() === "docs" ||
+          typeStr.toLowerCase() === "drive" ||
+          typeStr === "云盘"
         ) {
           setMentionQuery(afterAt);
         } else {
@@ -503,6 +519,7 @@ export function useMentionAutocomplete({
       const controller = new AbortController();
       abortRef.current = controller;
 
+      const copy = MENTION_COPY[locale];
       Promise.all([
         fetchMentionAutocomplete(
           mentionQuery,
@@ -515,6 +532,7 @@ export function useMentionAutocomplete({
           const state = sessionAutocompleteState(mentionQuery);
           if (state.mode === "candidates") {
             return fetchSessionCandidates(
+              copy,
               state.search,
               threadId,
               controller.signal,
@@ -522,23 +540,53 @@ export function useMentionAutocomplete({
           }
           return [];
         })(),
+        (async () => {
+          const dState = driveAutocompleteState(mentionQuery);
+          if (dState.mode === "candidates") {
+            return fetchDriveMentionCandidates(
+              dState.search,
+              controller.signal,
+              15,
+              locale,
+            );
+          }
+          if (dState.mode === "inline") {
+            return fetchDriveMentionCandidates(
+              dState.search,
+              controller.signal,
+              5,
+              locale,
+            );
+          }
+          return [];
+        })(),
       ])
-        .then(([genericResults, sessionResults]) => {
+        .then(([genericResults, sessionResults, driveResults]) => {
           if (controller.signal.aborted) return;
           const state = sessionAutocompleteState(mentionQuery);
+          const dState = driveAutocompleteState(mentionQuery);
+          const driveCategory = { ...DRIVE_CATEGORY_ITEM, label: copy.drive, description: copy.driveHint };
           let merged = genericResults;
           if (state.mode !== "none") {
             merged = [
-              SESSION_CATEGORY_ITEM,
+              sessionCategory(copy),
               ...sessionResults,
-              ...genericResults,
+              ...merged,
             ];
+          }
+          if (dState.mode === "candidates") {
+            merged = [driveCategory, ...driveResults];
+          } else if (dState.mode === "category-only") {
+            merged = [driveCategory, ...merged];
+          } else if (dState.mode === "inline" && driveResults.length > 0) {
+            merged = [...driveResults, ...merged];
           }
           setItems(
             withMemberMentions(
+              copy,
               mentionQuery,
               membersRef.current,
-              withLocalFileAgentMention(mentionQuery, merged),
+              withLocalFileAgentMention(copy, mentionQuery, merged),
             ),
           );
           setSelectedIndex(0);
@@ -548,7 +596,7 @@ export function useMentionAutocomplete({
           if (!controller.signal.aborted) {
             // Members still resolve locally even if the backend mention API
             // is unreachable.
-            setItems(withMemberMentions(mentionQuery, membersRef.current, []));
+            setItems(withMemberMentions(copy, mentionQuery, membersRef.current, []));
             setIsLoading(false);
           }
         });
@@ -560,7 +608,7 @@ export function useMentionAutocomplete({
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [isOpen, mentionQuery, workDir, threadId, actor, debounceMs]);
+  }, [isOpen, mentionQuery, workDir, threadId, actor, debounceMs, locale]);
 
   // ---- Reset selected index when items change ----
   useEffect(() => {
@@ -579,7 +627,9 @@ export function useMentionAutocomplete({
       const mentionText =
         item.type === "session" && !item.value.endsWith(":")
           ? `${formatSessionReferenceMention(item.value, item.label)} `
-          : `@${item.value} `;
+          : item.type === "drive" && item.driveRef
+            ? `${formatDriveReferenceMention(item.driveRef, item.label)} `
+            : `@${item.value.replace(/^@/, "")} `;
 
       // Replace from @ to current cursor position
       const before = value.slice(0, atPos);
@@ -591,7 +641,12 @@ export function useMentionAutocomplete({
       const colonIdx = afterAt.indexOf(":");
       if (colonIdx !== -1) {
         const typeStr = afterAt.slice(0, colonIdx).toLowerCase();
-        if (typeStr === "web" || typeStr === "docs") {
+        if (
+          typeStr === "web" ||
+          typeStr === "docs" ||
+          typeStr === "drive" ||
+          typeStr === "云盘"
+        ) {
           // For web/docs, consume to end of line or next @ mention
           const lineEnd = afterAt.indexOf("\n");
           endOffset = lineEnd !== -1 ? lineEnd : afterAt.length;
@@ -757,198 +812,6 @@ export function useMentionAutocomplete({
       setMentionQuery("");
     }, []),
   };
-}
-
-// ============================================================================
-// Popup Component
-// ============================================================================
-
-interface MentionAutocompletePopupProps {
-  items: MentionItem[];
-  selectedIndex: number;
-  isLoading?: boolean;
-  mentionQuery?: string;
-  onSelect?: (item: MentionItem) => void;
-  className?: string;
-}
-
-export function MentionAutocompletePopup({
-  items,
-  selectedIndex,
-  isLoading,
-  mentionQuery,
-  onSelect,
-  className,
-}: MentionAutocompletePopupProps) {
-  const { t } = useI18n();
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // Scroll selected item into view
-  useEffect(() => {
-    if (!listRef.current) return;
-    const selected = listRef.current.querySelector(
-      `[data-mention-index="${selectedIndex}"]`,
-    );
-    if (selected) {
-      selected.scrollIntoView({ block: "nearest" });
-    }
-  }, [selectedIndex]);
-
-  if (!isLoading && items.length === 0 && !mentionQuery) {
-    return null;
-  }
-
-  return (
-    <div
-      className={cn(
-        "bg-popover text-popover-foreground absolute bottom-full left-0 z-50 mb-1 w-80 overflow-hidden rounded-lg border shadow-[var(--shadow-md)]",
-        className,
-      )}
-    >
-      {/* Header */}
-      <div className="border-b px-3 py-1.5">
-        <div className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider">
-          <span>@</span>
-          <span>{t.mentions.mentions}</span>
-          {mentionQuery && (
-            <>
-              <span className="text-muted-foreground">|</span>
-              <span className="text-foreground/70 normal-case tracking-normal font-normal">
-                {mentionQuery}
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Items */}
-      <div ref={listRef} className="max-h-72 overflow-y-auto p-1">
-        {isLoading && items.length === 0 ? (
-          <div className="text-muted-foreground flex items-center justify-center gap-2 py-4 text-xs">
-            <Loader2Icon className="size-3.5 animate-spin" />
-            <span>{t.mentions.searching}</span>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="text-muted-foreground py-4 text-center text-xs">
-            {t.mentions.noResults}
-          </div>
-        ) : (
-          items.map((item, index) => {
-            const IconComponent =
-              CATEGORY_ICONS[item.icon] ||
-              CATEGORY_ICONS[item.type] ||
-              FileIcon;
-            const colorClass = MENTION_ICON_CLASS;
-            const isSelected = index === selectedIndex;
-
-            return (
-              <button
-                key={`${item.type}-${item.value}-${index}`}
-                data-mention-index={index}
-                className={cn(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
-                  isSelected
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-accent/50",
-                )}
-                onClick={() => onSelect?.(item)}
-                onMouseEnter={() => {
-                  // We don't set selectedIndex on hover to avoid conflicts
-                  // with keyboard navigation
-                }}
-              >
-                <div
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center overflow-hidden rounded",
-                    isSelected ? "bg-accent-foreground/10" : "bg-muted",
-                  )}
-                >
-                  {item.avatarUrl ? (
-                    <img
-                      src={item.avatarUrl}
-                      alt={item.label}
-                      className="size-full object-cover"
-                    />
-                  ) : (
-                    <IconComponent className={cn("size-3.5", colorClass)} />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium text-sm leading-tight">
-                    {item.label}
-                  </div>
-                  {item.description && (
-                    <div className="text-muted-foreground truncate text-xs leading-tight">
-                      {item.type === "pack"
-                        ? t.mentions.skillPack(
-                            item.description.replace(/^Bundled skills:\s*/, ""),
-                          )
-                        : item.description}
-                    </div>
-                  )}
-                </div>
-                {item.value.endsWith(":") && (
-                  <div className="text-muted-foreground text-xs">&rsaquo;</div>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
-
-      {/* Footer hint */}
-      <div className="border-t px-3 py-1">
-        <div className="text-muted-foreground flex items-center gap-3 text-xs">
-          <span>
-            <kbd className="bg-muted rounded px-1 font-mono text-xs">
-              &uarr;&darr;
-            </kbd>{" "}
-            {t.mentions.navigate}
-          </span>
-          <span>
-            <kbd className="bg-muted rounded px-1 font-mono text-xs">Tab</kbd>{" "}
-            {t.mentions.select}
-          </span>
-          <span>
-            <kbd className="bg-muted rounded px-1 font-mono text-xs">Esc</kbd>{" "}
-            {t.mentions.close}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// Mention Badge (inline chip for rendered mentions in messages)
-// ============================================================================
-
-interface MentionBadgeProps {
-  type: MentionCategory;
-  reference: string;
-  className?: string;
-}
-
-export function MentionBadge({
-  type,
-  reference,
-  className,
-}: MentionBadgeProps) {
-  const IconComponent =
-    CATEGORY_ICONS[type] || CATEGORY_ICONS[type] || FileIcon;
-  const colorClass = MENTION_ICON_CLASS;
-
-  return (
-    <span
-      className={cn(
-        "bg-accent/60 text-accent-foreground inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs font-medium",
-        className,
-      )}
-    >
-      <IconComponent className={cn("size-3", colorClass)} />
-      <span className="max-w-[200px] truncate">{reference}</span>
-    </span>
-  );
 }
 
 // ============================================================================

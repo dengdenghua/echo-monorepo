@@ -19,6 +19,19 @@ export interface SettingsPagesCopy {
     sendShortcutTitle: string;
     sendShortcutDescription: string;
   };
+  account: {
+    description: string;
+  };
+  subscription: {
+    description: string;
+  };
+  general: {
+    description: string;
+  };
+  about: {
+    tagline: string;
+    technicalInfo: string;
+  };
   notification: {
     onlyUnfocusedTitle: string;
     onlyUnfocusedDescription: string;
@@ -41,6 +54,7 @@ export interface SettingsPagesCopy {
     count: (count: number) => string;
   };
   privacy: {
+    pageDescription: string;
     advancedHeading: string;
     advancedDescription: string;
   };
@@ -76,6 +90,19 @@ const zhCN: SettingsPagesCopy = {
     sendShortcutDescription:
       "Shift + Enter 始终换行；也可选择 Ctrl / ⌘ + Enter 发送。",
   },
+  account: {
+    description: "管理个人资料、登录方式与账户隐私设置。",
+  },
+  subscription: {
+    description: "查看当前方案、积分额度与账单服务。",
+  },
+  general: {
+    description: "自定义界面主题、配色、壁纸、语言与排版密度。",
+  },
+  about: {
+    tagline: "源于开源，回馈开源 · 采用 Apache License 2.0 开源发布。",
+    technicalInfo: "技术信息",
+  },
   notification: {
     onlyUnfocusedTitle: "仅在未聚焦时通知",
     onlyUnfocusedDescription:
@@ -103,6 +130,7 @@ const zhCN: SettingsPagesCopy = {
     count: (count) => `${count}/2000`,
   },
   privacy: {
+    pageDescription: "管理个人空间目录、产品身份保护与高级隐私安全策略。",
     advancedHeading: "高级隐私与安全",
     advancedDescription: "目录隔离、外发规则、语义审查与私有搜索。",
   },
@@ -173,6 +201,19 @@ export const enUS: SettingsPagesCopy = {
     sendShortcutTitle: "Send shortcut",
     sendShortcutDescription: "Shift + Enter always inserts a newline.",
   },
+  account: {
+    description: "Manage your profile, sign-in methods, and account privacy.",
+  },
+  subscription: {
+    description: "Review your current plan, credits, and billing options.",
+  },
+  general: {
+    description: "Customize theme, palette, wallpaper, language, and layout density.",
+  },
+  about: {
+    tagline: "From Open Source, Back to Open Source · Apache License 2.0.",
+    technicalInfo: "Technical info",
+  },
   notification: {
     onlyUnfocusedTitle: "Notify only when unfocused",
     onlyUnfocusedDescription:
@@ -202,6 +243,7 @@ export const enUS: SettingsPagesCopy = {
     count: (count) => `${count}/2000`,
   },
   privacy: {
+    pageDescription: "Manage personal space folder, product identity protection, and safety policies.",
     advancedHeading: "Advanced privacy & safety",
     advancedDescription:
       "Folder isolation, outbound rules, semantic review, and private search.",
@@ -275,6 +317,19 @@ const jaJP: SettingsPagesCopy = {
     sendShortcutDescription:
       "Shift + Enter は常に改行を挿入します。Ctrl / ⌘ + Enter での送信も選択できます。",
   },
+  account: {
+    description: "プロフィール、ログイン方法、アカウントのプライバシーを管理します。",
+  },
+  subscription: {
+    description: "現在のプラン、クレジット残高、請求設定を確認します。",
+  },
+  general: {
+    description: "テーマ、配色、壁紙、言語、表示密度をカスタマイズします。",
+  },
+  about: {
+    tagline: "オープンソースから生まれ、オープンソースへ還元する · Apache License 2.0。",
+    technicalInfo: "技術情報",
+  },
   notification: {
     onlyUnfocusedTitle: "非フォーカス時のみ通知",
     onlyUnfocusedDescription:
@@ -303,6 +358,7 @@ const jaJP: SettingsPagesCopy = {
     count: (count) => `${count}/2000`,
   },
   privacy: {
+    pageDescription: "個人スペースのフォルダー、製品アイデンティティ保護、安全ポリシーを管理します。",
     advancedHeading: "高度なプライバシーと安全性",
     advancedDescription:
       "フォルダー分離、送信ルール、意味審査、プライベート検索。",
@@ -376,6 +432,19 @@ const koKR: SettingsPagesCopy = {
     sendShortcutDescription:
       "Shift + Enter는 항상 줄바꿈을 입력합니다. Ctrl / ⌘ + Enter 전송도 선택할 수 있습니다.",
   },
+  account: {
+    description: "프로필, 로그인 방식 및 계정 개인정보 설정을 관리합니다.",
+  },
+  subscription: {
+    description: "현재 요금제, 크레딧 및 결제 옵션을 확인합니다.",
+  },
+  general: {
+    description: "테마, 색상, 배경화면, 언어 및 화면 밀도를 설정합니다.",
+  },
+  about: {
+    tagline: "오픈 소스에서 시작해 오픈 소스로 돌려드립니다 · Apache License 2.0.",
+    technicalInfo: "기술 정보",
+  },
   notification: {
     onlyUnfocusedTitle: "비활성 창일 때만 알림",
     onlyUnfocusedDescription:
@@ -404,6 +473,7 @@ const koKR: SettingsPagesCopy = {
     count: (count) => `${count}/2000`,
   },
   privacy: {
+    pageDescription: "개인 공간 폴더, 제품 정체성 보호 및 보안 정책을 관리합니다.",
     advancedHeading: "고급 개인정보 보호 및 보안",
     advancedDescription:
       "폴더 격리, 전송 규칙, 의미 검사 및 비공개 검색.",

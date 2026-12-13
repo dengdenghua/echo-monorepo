@@ -571,4 +571,24 @@ describe("MessageList scroll-to-latest affordance", () => {
       ),
     ).toBe("human:2");
   });
+
+  test("hides scroll-to-latest button when emptyState is displayed", () => {
+    const thread = mockThread({ messages: [] });
+
+    renderWithProviders(
+      <SubtasksProvider>
+        <ThreadProviders thread={thread}>
+          <MessageList
+            threadId="thread-1"
+            thread={thread}
+            emptyState={<div data-testid="hub-placeholder">Empty Hub</div>}
+          />
+        </ThreadProviders>
+      </SubtasksProvider>,
+      { initialRoute: "/workspace/realtime/thread-1" },
+    );
+
+    expect(screen.getByTestId("hub-placeholder")).toBeInTheDocument();
+    expect(screen.queryByTestId("scroll-to-latest")).toBeNull();
+  });
 });

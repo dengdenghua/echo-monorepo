@@ -389,9 +389,12 @@ export function MessageList({
     ? resolveAgentIdentity()
     : null;
 
+  const showingEmptyHub = !hasTimelineContent && Boolean(emptyState);
+
   return (
     <Conversation
       storageKey={threadId}
+      {...(showingEmptyHub ? { initial: false as const } : {})}
       restorationReady={!thread.isThreadLoading && (!("readyForMutations" in thread) || thread.readyForMutations === true)}
       className={cn(
         "group/conversation relative flex size-full flex-col select-text overflow-x-hidden",
@@ -420,7 +423,7 @@ export function MessageList({
         aria-busy={showConversationActivity}
         aria-relevant="additions"
         className={cn(
-          "mx-auto w-full max-w-(--conversation-column) px-4 pt-2 pb-0",
+          "mx-auto w-full max-w-(--conversation-column) px-4 pb-0 pt-11",
           // Tighten inter-turn distance for compact team timelines while keeping internal spacing intact.
           showSenderName ? "gap-5" : "gap-7",
         )}
@@ -502,7 +505,7 @@ export function MessageList({
                 }
               }}
               className={cn(
-                "message-turn flex flex-col gap-4",
+                "message-turn scroll-mt-12 flex flex-col gap-4",
                 !isLatestTurn && "message-turn-history",
                 // ChatGPT-style entrance: animate new turns appearing, skip history
                 isLatestTurn &&
@@ -731,7 +734,9 @@ export function MessageList({
             />
           )}
 
-        <MessageListBottomSafeArea paddingBottom={paddingBottom} />
+        <MessageListBottomSafeArea
+          paddingBottom={hasTimelineContent || !emptyState ? paddingBottom : 16}
+        />
       </ConversationContent>
 
       <TurnLocatorRail
@@ -755,10 +760,12 @@ export function MessageList({
         allowSideQuestion={allowThreadFork}
       />
 
-      <MessageListScrollButton
-        contentFingerprint={contentFingerprint}
-        t={t}
-      />
+      {(hasTimelineContent || !emptyState) && (
+        <MessageListScrollButton
+          contentFingerprint={contentFingerprint}
+          t={t}
+        />
+      )}
 
       <MessageListActivityOverlays
         t={t}

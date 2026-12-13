@@ -62,7 +62,7 @@ vi.mock("@/core/assistant/control", () => ({
     },
   }),
   useToggleAssistantPause: () => ({ mutate: toggleMutate, isPending: false }),
-  useResolveBriefing: () => ({ mutate: resolveMutate, isPending: false }),
+  useResolveBriefing: () => ({ mutate: resolveMutate, mutateAsync: resolveMutate, isPending: false }),
   useUpdateJobDescription: () => ({ mutate: saveJobMutate, isPending: false }),
   useUpsertDuty: () => ({ mutate: vi.fn(), isPending: false }),
   usePatchDuty: () => ({ mutate: vi.fn(), isPending: false }),
@@ -190,16 +190,15 @@ describe("AssistantControlTabs", () => {
     expect(toggleMutate).toHaveBeenCalledWith(true);
   });
 
-  it("renders proactive briefing cards and approves draft", () => {
+  it("only opens a draft for review and cancels without sending", () => {
     renderWithProviders(<AssistantBriefingStrip open />);
     expect(screen.getByText(/待批复邮件草稿：发票核对/)).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "批准 待批复邮件草稿：发票核对" }),
-    );
-    expect(resolveMutate).toHaveBeenCalledWith({
-      itemId: "brf-1",
-      status: "approved",
-    });
+    expect(screen.queryByRole("button", { name: /^批准 / })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review draft" }));
+    expect(screen.getByDisplayValue("alice@client.com")).toBeVisible();
+    expect(screen.getByDisplayValue("原草稿内容")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(resolveMutate).not.toHaveBeenCalled();
   });
 
   it("renders duties, job description, and approves quarantined taught skill", () => {
@@ -262,17 +261,22 @@ describe("AssistantControlTabs", () => {
   });
 
   it("supports editable email draft send, duty run-now, relay import, skill replay, and PWA mobile view", () => {
-    renderWithProviders(<AssistantBriefingStrip open />);
-    fireEvent.click(screen.getByRole("button", { name: "编辑草稿" }));
-    fireEvent.change(screen.getByLabelText("草稿正文 待批复邮件草稿：发票核对"), {
+    renderWithProviders(<AssistantBriefingStrip open />, { locale: "zh-CN" });
+    resolveMutate.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "审核草稿" }));
+    fireEvent.change(screen.getByLabelText("正文"), {
       target: { value: "已核对，请安排打款" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "批准并发送" }));
+    const send = screen.getByRole("button", { name: "批准并发送" });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect(resolveMutate).toHaveBeenCalledTimes(1);
     expect(resolveMutate).toHaveBeenCalledWith({
       itemId: "brf-1",
       status: "approved",
       send_now: true,
       draft_override: {
+        account_id: "acc_1",
         to: "alice@client.com",
         subject: "Re: 发票核对",
         body: "已核对，请安排打款",

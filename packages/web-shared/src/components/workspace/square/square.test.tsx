@@ -395,6 +395,38 @@ describe("SquareMarket", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders colored initial avatars for plugins/apps and hides category scrollbar", async () => {
+    host.fetchSquareMarket.mockImplementation((kind: string) =>
+      Promise.resolve({
+        kind,
+        items:
+          kind === "plugin"
+            ? [
+                marketItem({
+                  id: "plugin/alpha",
+                  slug: "alpha",
+                  name: "Alpha Plugin",
+                  category: "Tools",
+                }),
+              ]
+            : [],
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <SquareMarket copy={zh} locale="zh-CN" reloadKey={0} />,
+      { locale: "zh-CN" },
+    );
+
+    await user.click(await screen.findByRole("tab", { name: "插件" }));
+    expect(await screen.findByTestId("market-avatar-plugin/alpha")).toHaveTextContent(
+      "A",
+    );
+    expect(screen.getByTestId("square-market-categories")).toHaveClass(
+      "no-scrollbar",
+    );
+  });
+
   it("shows a load failure with retry", async () => {
     host.fetchSquareMarket.mockRejectedValue(new Error("502"));
     renderWithProviders(
@@ -405,6 +437,22 @@ describe("SquareMarket", () => {
     );
     expect(await screen.findByText("列表加载失败")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+  });
+
+  it("renders cached market items immediately and keeps them if refresh fails", async () => {
+    window.localStorage.setItem(
+      "echo.square.market.v1:skill:latest",
+      JSON.stringify({ items: [marketItem({ name: "cached-skill" })] }),
+    );
+    host.fetchSquareMarket.mockRejectedValue(new Error("504"));
+    renderWithProviders(
+      <SquareMarket copy={zh} locale="zh-CN" reloadKey={0} />,
+      { locale: "zh-CN" },
+    );
+    expect(screen.getByText("cached-skill")).toBeInTheDocument();
+    await waitFor(() => expect(host.fetchSquareMarket).toHaveBeenCalled());
+    expect(screen.getByText("cached-skill")).toBeInTheDocument();
+    expect(screen.queryByText("列表加载失败")).toBeNull();
   });
 });
 

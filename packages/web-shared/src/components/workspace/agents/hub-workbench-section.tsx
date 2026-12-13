@@ -170,13 +170,13 @@ function BundledPluginAppRow({
     <div
       key={item.plugin.id}
       data-testid={`hub-app-plugin-${item.plugin.id}`}
-      className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
+      className="group relative h-full min-w-0 overflow-hidden border-b border-border-subtle transition-colors hover:bg-muted/25"
     >
       <button
         type="button"
         disabled={item.isPending}
         onClick={() => onNavigate(item.route)}
-        className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-20 text-left disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-full min-h-[76px] w-full min-w-0 items-center gap-3 px-2 py-2 pr-20 text-left disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`${item.title} · ${item.description}`}
       >
         <EchoEntityIcon
@@ -187,7 +187,7 @@ function BundledPluginAppRow({
           size="md"
           className="transition-transform duration-200 group-hover:scale-[1.04]"
         />
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-foreground">
             {item.title}
           </span>
@@ -342,7 +342,7 @@ export function HubWorkbenchSection({
     return (
       <div
         key={app.id}
-        className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
+        className="group relative h-full min-w-0 overflow-hidden border-b border-border-subtle transition-colors hover:bg-muted/25"
       >
         <button
           type="button"
@@ -359,7 +359,7 @@ export function HubWorkbenchSection({
               requestInstall();
             }
           }}
-          className={`flex min-h-16 w-full items-center gap-3 px-2 py-2 ${isUpdateAvailable && canManage ? "pr-28" : "pr-20"} text-left disabled:cursor-wait`}
+          className={`flex h-full min-h-[76px] w-full min-w-0 items-center gap-3 px-2 py-2 ${isUpdateAvailable && canManage ? "pr-28" : "pr-20"} text-left disabled:cursor-wait`}
           aria-label={`${app.name} · ${app.description}`}
         >
           <EchoEntityIcon
@@ -370,7 +370,7 @@ export function HubWorkbenchSection({
             size="md"
             className="transition-transform duration-200 group-hover:scale-[1.04]"
           />
-          <span className="min-w-0">
+          <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
               <span>{app.name}</span>
               {isUpdateAvailable ? (
@@ -443,7 +443,7 @@ export function HubWorkbenchSection({
   return (
     <div className="mb-6">
       <h3 className="mb-2 text-sm font-semibold">{heading}</h3>
-      <div className="grid gap-x-8 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
         {coreRows.map(renderWorkbenchRow)}
         {bundledApps.map((item) => (
           <BundledPluginAppRow

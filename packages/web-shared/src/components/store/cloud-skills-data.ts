@@ -7,6 +7,8 @@ import {
   type CloudSkillItem,
   type UnifiedAsset,
 } from "@/core/agents/agent-world-api";
+import type { Locale } from "@/core/i18n/locale";
+import { SKILL_CATALOG_COPY } from "@/core/i18n/locales/skill-catalog";
 import { listSkills } from "@/core/skills/api";
 import type { SkillInfo } from "@/core/skills/types";
 
@@ -31,6 +33,84 @@ export const SKILL_NAMES: Record<string, string> = {
   "auto-stat-test": "自动统计检验",
   "backend-building": "后端开发",
 };
+
+const namesByLocale: Record<Locale, Record<string, string>> = {
+  "zh-CN": SKILL_NAMES,
+  "en-US": {
+    "academic-paper-expert": "Academic paper assistant",
+    "ad-copywriter": "Ad copywriter",
+    "ad-creative": "Ad creative",
+    "agent-generator": "Agent generator",
+    "skill-creator": "Skill creator",
+    "plugin-creator": "Plugin creator",
+    "app-creator": "App creator",
+    "agent-visual-kit": "Agent visual design",
+    "agnes-image-generate": "AI image generation",
+    "agnes-video-generate": "AI video generation",
+    "agnes-video-poll": "Video generation status",
+    "api-and-interface-design": "API design",
+    "api-doc-gen": "API documentation",
+    "api-shape-explorer": "API explorer",
+    "auto-hypothesis-test": "Statistical tests",
+    "auto-stat-test": "Automated statistical tests",
+    "backend-building": "Backend development",
+  },
+  "ja-JP": {
+    "academic-paper-expert": "論文アシスタント",
+    "ad-copywriter": "広告コピー",
+    "ad-creative": "広告クリエイティブ",
+    "agent-generator": "エージェント生成",
+    "skill-creator": "スキル作成",
+    "plugin-creator": "プラグイン作成",
+    "app-creator": "アプリ作成",
+    "agent-visual-kit": "エージェントのデザイン",
+    "agnes-image-generate": "AI 画像生成",
+    "agnes-video-generate": "AI 動画生成",
+    "agnes-video-poll": "動画生成の進捗",
+    "api-and-interface-design": "API 設計",
+    "api-doc-gen": "API ドキュメント",
+    "api-shape-explorer": "API の検討",
+    "auto-hypothesis-test": "統計検定",
+    "auto-stat-test": "自動統計検定",
+    "backend-building": "バックエンド開発",
+  },
+  "ko-KR": {
+    "academic-paper-expert": "학술 논문 도우미",
+    "ad-copywriter": "광고 문구 작성",
+    "ad-creative": "광고 디자인",
+    "agent-generator": "에이전트 생성기",
+    "skill-creator": "스킬 생성기",
+    "plugin-creator": "플러그인 생성기",
+    "app-creator": "앱 생성기",
+    "agent-visual-kit": "에이전트 디자인",
+    "agnes-image-generate": "AI 이미지 생성",
+    "agnes-video-generate": "AI 동영상 생성",
+    "agnes-video-poll": "동영상 생성 진행 상황",
+    "api-and-interface-design": "API 설계",
+    "api-doc-gen": "API 문서 생성",
+    "api-shape-explorer": "API 탐색",
+    "auto-hypothesis-test": "통계 검정",
+    "auto-stat-test": "자동 통계 검정",
+    "backend-building": "백엔드 개발",
+  },
+};
+
+export function skillDisplayName(entry: SkillEntry, locale: Locale) {
+  const names = namesByLocale[locale];
+  const explicit = entry.cloud?.display_name?.trim();
+  const localNames: Partial<Record<Locale, string | undefined>> = {
+    "zh-CN": entry.local?.name_zh,
+  };
+  const localName = localNames[locale]?.trim();
+  if (localName) return localName;
+  if (explicit && explicit !== entry.name) return explicit;
+  return (
+    names[entry.name] ||
+    entry.cloud?.aliases?.map((alias) => names[alias]).find(Boolean) ||
+    explicit ||
+    entry.name.replace(/[-_]+/g, " ")
+  );
+}
 
 export function normalizeSkillName(value: string) {
   return value
@@ -109,7 +189,7 @@ export const ECHO_SKILL_SOURCE_OPTIONS: ReadonlyArray<
   readonly [string, string]
 > = [
   ["", "全部来源"],
-  ["echo", "echo"],
+  ["echo", "内置"],
   ["local", "本地"],
 ];
 
@@ -117,7 +197,7 @@ export const ALL_SKILL_SOURCE_OPTIONS: ReadonlyArray<
   readonly [string, string]
 > = [
   ["", "全部来源"],
-  ["echo", "echo"],
+  ["echo", "内置"],
   ["openai", "OpenAI"],
   ["anthropic", "Anthropic"],
   ["vercel", "Vercel"],
@@ -166,27 +246,25 @@ export function entryCategories(entry: SkillEntry): string[] {
     : skillCategories(entry.cloud?.tags);
 }
 
-export function sourceLabel(source?: string) {
+export function sourceLabel(source?: string, locale: Locale = "zh-CN") {
+  const copy = SKILL_CATALOG_COPY[locale];
   const labels: Record<string, string> = {
-    builtin: "系统内置",
-    local: "本地技能",
-    imported: "本地导入",
-    echo: "echo",
-    "echo-repository": "echo",
-    openai: "OpenAI 官方",
-    anthropic: "Anthropic 官方",
-    vercel: "Vercel 官方",
+    builtin: copy.builtin,
+    local: copy.localSource,
+    imported: copy.imported,
+    echo: copy.builtinShort,
+    "echo-repository": copy.builtinShort,
+    openai: copy.openai,
+    anthropic: copy.anthropic,
+    vercel: copy.vercel,
     "minimax-design": "MiniMax Design",
-    "skills.sh": "Skills.sh 社区",
+    "skills.sh": copy.community,
   };
-  return source?.trim() ? labels[source] || source : "未提供";
+  return source?.trim() ? labels[source] || source : copy.missing;
 }
 
-export function authorLabel(author?: string, source?: string) {
-  if (
-    ["echo", "echo-repository", "echo"].includes(source ?? "") ||
-    /^(echo-ai|echo|echo)$/i.test(author?.trim() ?? "")
-  )
-    return "echo";
-  return author?.trim() || "未提供";
+export function authorLabel(author?: string, source?: string, locale: Locale = "zh-CN") {
+  if (author?.trim() && !/^(echo-ai|echo)$/i.test(author.trim())) return author.trim();
+  if (author?.trim() || source === "echo" || source === "echo-repository") return "Echo";
+  return SKILL_CATALOG_COPY[locale].missing;
 }

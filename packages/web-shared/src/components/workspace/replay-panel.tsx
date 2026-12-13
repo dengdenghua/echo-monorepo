@@ -10,6 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { replayReviewCopy } from "@/core/i18n/locales/replay-review";
 import {
   type AgentTraceReplayGate,
   type AgentTraceReviewQueueItem,
@@ -155,60 +156,6 @@ export function ReplayGateCard({
 }
 
 // ─── BrowserDesktopReplayReviewCard ──────────────────────
-
-function replayReviewCopy(locale: string) {
-  if (locale.startsWith("zh")) {
-    return {
-      title: "浏览器 / 桌面回放审核",
-      pendingBadge: (n: number) => `${n} 待审`,
-      recipesBadge: (n: number) => `${n} 个方案`,
-      verifiedBadge: (v: number, total: number) => `${v}/${total} 已验证`,
-      description: "已生成回放证据、等待运营审核的浏览器会话与桌面操作。",
-      metricsLine: (rate: number, stale: number) =>
-        ` 审核率 ${rate}%；过期产物 ${stale}。`,
-      topRecipe: (title: string) => ` 首选方案：${title}。`,
-      needRerun: (count: number) => ` ${count} 个方案需要重跑证据。`,
-      actionNeeded: "需人工处理",
-      clear: "无待审",
-      queueBrowser: "加入浏览器案例",
-      queueDesktop: "加入桌面案例",
-      queueRecipes: "加入修复方案",
-      rerunBlocked: "重跑阻塞项",
-      rerunBlockedAria: "重跑被阻塞的浏览器和桌面修复证据",
-      clearStale: "清理过期",
-      statPending: "待审",
-      statReviewed: "已审核",
-      statStale: "过期",
-      statReviewRate: "审核率",
-      empty: "没有等待审核的浏览器或桌面回放案例。",
-    };
-  }
-  return {
-    title: "Browser/Desktop replay review",
-    pendingBadge: (n: number) => `${n} pending`,
-    recipesBadge: (n: number) => `${n} recipes`,
-    verifiedBadge: (v: number, total: number) => `${v}/${total} verified`,
-    description:
-      "Browser sessions and desktop actions that produced replay evidence for operator review.",
-    metricsLine: (rate: number, stale: number) =>
-      ` Review rate ${rate}%; stale artifacts ${stale}.`,
-    topRecipe: (title: string) => ` Top recipe: ${title}.`,
-    needRerun: (count: number) => ` ${count} recipe(s) need rerun evidence.`,
-    actionNeeded: "operator action needed",
-    clear: "clear",
-    queueBrowser: "Queue browser",
-    queueDesktop: "Queue desktop",
-    queueRecipes: "Queue recipes",
-    rerunBlocked: "Rerun blocked",
-    rerunBlockedAria: "Rerun blocked browser and desktop repair evidence",
-    clearStale: "Clear stale",
-    statPending: "pending",
-    statReviewed: "reviewed",
-    statStale: "stale",
-    statReviewRate: "review rate",
-    empty: "No browser or desktop replay cases are waiting.",
-  };
-}
 
 export function BrowserDesktopReplayReviewCard({
   items,

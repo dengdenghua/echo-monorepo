@@ -22,6 +22,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 import {
   authorizeToolEffectRetry,
   type ToolEffectReceipt,
@@ -32,10 +33,13 @@ import type { HeartbeatState } from "./observability-types";
 
 export function ToolEffectsPanelView({
   heartbeat,
+  suppressAdminBanner = false,
 }: {
   heartbeat: HeartbeatState<ToolEffectsSnapshot>;
+  suppressAdminBanner?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
   const { data, loading, error, forbidden, refresh } = heartbeat;
   const [selected, setSelected] = useState<ToolEffectReceipt | null>(null);
   const [reason, setReason] = useState("");
@@ -126,11 +130,15 @@ export function ToolEffectsPanelView({
             </span>
           </div>
 
-          {error ? (
+          {forbidden ? (
+            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
+              {suppressAdminBanner
+                ? obs.receiptsAdmin
+                : t.observabilityPage.crossTenantAdminRequired}
+            </div>
+          ) : error ? (
             <div className="rounded-lg bg-destructive/8 px-3 py-3 text-xs text-destructive">
-              {forbidden
-                ? t.observabilityPage.crossTenantAdminRequired
-                : t.observabilityPage.toolEffects.loadFailed(error)}
+              {t.observabilityPage.toolEffects.loadFailed(error)}
             </div>
           ) : data.receipts.length === 0 ? (
             <div className="rounded-lg bg-muted/30 px-3 py-5 text-center text-xs text-muted-foreground">

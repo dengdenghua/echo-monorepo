@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import type { PendingApproval } from "@/core/realtime/items";
 import { addPermissionRule } from "@/core/settings/permissions-api";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { approvalCardCopy } from "@/core/i18n/locales/approval-card";
 import { workspaceDialogsCopy } from "@/core/i18n/locales/workspace-dialogs";
 import { cn } from "@/lib/utils";
@@ -203,7 +204,7 @@ export function RealtimeApprovalPrompt({
   anchorPrefix?: string;
 }) {
   const { t, locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const copy = workspaceInteractionsCopy(locale);
   const dialogCopy = workspaceDialogsCopy(locale).approvalDialog;
   const cardCopy = approvalCardCopy(locale);
   const [busy, setBusy] = useState<string | number | null>(null);
@@ -239,11 +240,9 @@ export function RealtimeApprovalPrompt({
         effect: "allow",
         tool: normalized,
         args_contains: "",
-        reason: isZh ? "通过审批卡「始终允许此类」授权" : "Always allowed from approval prompt",
+        reason: copy.approvalReason,
       });
-      toast.success(
-        isZh ? `已记住：始终允许「${normalized}」` : `Always allow enabled for ${normalized}`,
-      );
+      toast.success(copy.alwaysAllowed(normalized));
       resolveApproval(approval.requestId, true);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -329,16 +328,8 @@ export function RealtimeApprovalPrompt({
         );
         const riskLabel =
           riskTier === "high_risk"
-            ? isZh
-              ? "高风险"
-              : "High risk"
-            : riskTier === "read"
-              ? isZh
-                ? "只读"
-                : "Read-only"
-              : isZh
-                ? "本地变更"
-                : "Local change";
+            ? copy.highRisk
+            : riskTier === "read" ? copy.readOnly : copy.localChange;
         const canAlwaysAllow = Boolean(canonicalToolName(params.tool ?? ""));
         return (
           <section
@@ -364,7 +355,7 @@ export function RealtimeApprovalPrompt({
                   <Badge
                     variant={riskTier === "high_risk" ? "destructive" : "outline"}
                     className={cn(
-                      "h-4 shrink-0 px-1.5 text-[10px] font-medium",
+                      "h-4 shrink-0 px-1.5 text-micro font-medium",
                       riskTier === "high_risk" &&
                         "border-warning/40 bg-warning/15 text-warning hover:bg-warning/15",
                     )}
@@ -410,7 +401,7 @@ export function RealtimeApprovalPrompt({
                   aria-busy={busy === approval.requestId}
                   className="text-xs"
                 >
-                  {isZh ? "始终允许此类" : "Always allow"}
+                  {copy.alwaysAllow}
                 </Button>
               ) : null}
               <Button

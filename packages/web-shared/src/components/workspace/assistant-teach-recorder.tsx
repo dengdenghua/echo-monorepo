@@ -74,7 +74,7 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
           <Badge
             variant="outline"
             className={cn(
-              "text-[10px]",
+              "text-micro",
               isRecording && "border-red-500/50 bg-red-500/10 text-red-600 dark:text-red-400",
             )}
           >
@@ -150,7 +150,7 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
         </div>
       ) : (
         <div className="space-y-2 rounded-lg border border-dashed border-red-500/35 bg-red-500/5 p-2.5">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-micro text-muted-foreground">
             浏览器拓展插件的点击/输入会自动同步到此列表；也可在此手动追加或微调每一步：
           </p>
           <div className="grid gap-1.5 sm:grid-cols-[100px_1fr_1fr_auto]">
@@ -220,22 +220,22 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-micro text-muted-foreground">
                         #{index + 1}
                       </span>
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-micro">
                         {step.action}
                       </Badge>
-                      <span className="truncate font-mono text-[11px]">
+                      <span className="truncate font-mono text-micro">
                         {step.selector || step.url || step.label}
                       </span>
                       {step.parameterize && (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-micro">
                           {`{{${step.param_name || `param_${index + 1}`}}}`}
                         </Badge>
                       )}
                       {(step.is_secret || step.secret_handle) && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-micro">
                           Vault脱敏
                         </Badge>
                       )}
@@ -308,11 +308,11 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate font-medium">{skill.title}</span>
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-micro">
                       {skill.status === "approved" ? "已批准 · 已物化 SKILL.md" : "待审批隔离"}
                     </Badge>
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-micro text-muted-foreground">
                     {skill.steps.length} 步 · 参数: {skill.parameters.join(", ") || "无"}
                   </p>
                 </div>
@@ -409,7 +409,7 @@ export function AssistantTeachRecorder({ open }: { open: boolean }) {
                 </div>
               )}
               {isOpen && (
-                <pre className="max-h-40 overflow-auto rounded-md bg-background p-2 font-mono text-[10px] text-muted-foreground">
+                <pre className="max-h-40 overflow-auto rounded-md bg-background p-2 font-mono text-micro text-muted-foreground">
                   {skill.skill_md}
                 </pre>
               )}

@@ -3,6 +3,8 @@ import { ActivityIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { assistantActivityCopy } from "@/core/i18n/locales/assistant-activity";
+import { focusCopy } from "@/core/i18n/locales/activity-focus";
+import { useActivityFocus } from "@/core/assistant/activity-focus";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   useAssistantActivity,
@@ -14,7 +16,7 @@ import { AssistantActivityPanel } from "./assistant-activity-panel";
 
 export function AssistantActivityTrigger() {
   const { locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const focus = focusCopy(locale);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { queryKey } = useAssistantActivityScope();
@@ -22,8 +24,15 @@ export function AssistantActivityTrigger() {
   const copy = assistantActivityCopy(locale);
   const label = copy.title;
 
-  const workingCount = activity.data?.summary.working ?? 0;
-  const attentionCount = activity.data?.summary.attention ?? 0;
+  const fresh =
+    !activity.isError && !activity.isPlaceholderData
+      ? activity.data
+      : undefined;
+  const ranked = useActivityFocus(fresh?.items);
+  const workingCount = fresh?.summary.working ?? 0;
+  const decisions = ranked.filter((e) => e.group === "decision");
+  const attentionCount =
+    decisions.length || ranked.filter((e) => e.group === "followUp").length;
   const liveCount = workingCount + attentionCount;
 
   return (
@@ -60,17 +69,18 @@ export function AssistantActivityTrigger() {
         <ActivityIcon className="size-3.5" aria-hidden="true" />
         <span className="hidden sm:inline">
           {attentionCount > 0
-            ? isZh
-              ? `待确认 ${attentionCount}`
-              : `Attention ${attentionCount}`
+            ? focus.count(
+                decisions.length
+                  ? focus.groups.decision
+                  : focus.groups.followUp,
+                attentionCount,
+              )
             : workingCount > 0
-              ? isZh
-                ? `运行中 ${workingCount}`
-                : `Running ${workingCount}`
+              ? focus.count(focus.groups.working, workingCount)
               : copy.shortTitle}
         </span>
         {liveCount > 0 ? (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-current/15 px-1 text-[10px] font-semibold sm:hidden">
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-current/15 px-1 text-micro font-semibold sm:hidden">
             {liveCount}
           </span>
         ) : null}

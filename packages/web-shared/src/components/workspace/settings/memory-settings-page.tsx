@@ -19,10 +19,16 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/core/i18n/hooks";
-import { exportMemory, searchMemory } from "@/core/memory/api";
+import { MEMORY_DIAGNOSTICS_COPY } from "@/core/i18n/locales/memory-diagnostics";
+import {
+  exportMemory,
+  searchMemory,
+  togglePinMemoryFact,
+} from "@/core/memory/api";
 import {
   useClearMemory,
   useCreateMemoryFact,
@@ -48,6 +54,7 @@ import {
   FactEditorDialog,
   ImportMemoryDialog,
 } from "./memory-settings/memory-dialogs";
+import { MemoryDiagnostics } from "./memory-settings/memory-diagnostics";
 import { MemoryFactsList } from "./memory-settings/memory-facts-list";
 import {
   DEFAULT_FACT_FORM_STATE,
@@ -202,6 +209,20 @@ export default function MemorySettingsPage() {
     try {
       await updateMemoryConfig.mutateAsync(patch);
       toast.success(t.settings.memory.saved);
+    } catch {
+      toast.error(t.settings.memory.actionFailed);
+    }
+  }
+
+  async function handleTogglePinFact(fact: MemoryFact) {
+    try {
+      const nextPinned = !(
+        Boolean(fact.pinned) || String(fact.layer ?? "").toUpperCase() === "L0"
+      );
+      await togglePinMemoryFact(fact.id, nextPinned);
+      await refetch?.();
+      const copy = MEMORY_DIAGNOSTICS_COPY[locale];
+      toast.success(nextPinned ? copy.pin : copy.unpin);
     } catch {
       toast.error(t.settings.memory.actionFailed);
     }
@@ -416,13 +437,27 @@ export default function MemorySettingsPage() {
 
   return (
     <>
-      <SettingsSection
-        title={t.settings.memory.title}
-        description={t.settings.memory.description}
-      >
-        <div className="mb-8 border-b border-border-subtle pb-8">
-          <PersonalWorkRulesSettings />
-        </div>
+      <section aria-labelledby="settings-memory-title" className="space-y-6">
+        <header className="space-y-1.5">
+          <h2
+            id="settings-memory-title"
+            className="text-lg font-semibold tracking-tight"
+          >
+            {t.settings.sections.memory}
+          </h2>
+          <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+            {t.settings.memory.description}
+          </p>
+        </header>
+
+        <PersonalWorkRulesSettings headingLevel="compact" />
+
+        <Separator />
+
+        <div className="space-y-4">
+          <h3 className="text-sm font-medium text-foreground">
+            {t.settings.memory.title}
+          </h3>
         {isLoading ? (
           <div className="text-muted-foreground text-sm">
             {t.common.loading}
@@ -596,7 +631,9 @@ export default function MemorySettingsPage() {
                   type="single"
                   value={filter}
                   onValueChange={(value) => {
-                    if (value) setFilter(value as MemoryViewFilter);
+                    if (value === "all" || value === "facts" || value === "summaries") {
+                      setFilter(value);
+                    }
                   }}
                   variant="outline"
                 >
@@ -657,6 +694,11 @@ export default function MemorySettingsPage() {
               </div>
             </div>
 
+            <MemoryDiagnostics
+              factsLength={memory.facts.length}
+              onConsolidated={refetch}
+            />
+
             {!hasMatchingVisibleContent && normalizedQuery ? (
               <div className="text-muted-foreground rounded-lg border border-dashed p-4 text-sm">
                 {noMatches}
@@ -676,7 +718,7 @@ export default function MemorySettingsPage() {
                   }
                 >
                   <LazyStreamdown
-                    className="size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+                    className="size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-xs [&_h3]:font-semibold [&_p]:text-sm"
                     {...streamdownPlugins}
                   >
                     {summariesToMarkdown(memory, filteredSectionGroups, t)}
@@ -692,11 +734,13 @@ export default function MemorySettingsPage() {
                 deleteDisabled={deleteMemoryFact.isPending}
                 onEdit={openEditFactDialog}
                 onDelete={setFactToDelete}
+                onTogglePin={(fact) => void handleTogglePinFact(fact)}
               />
             ) : null}
           </div>
         )}
-      </SettingsSection>
+        </div>
+      </section>
 
       <ClearMemoryDialog
         open={clearDialogOpen}

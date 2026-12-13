@@ -97,7 +97,7 @@ export default function IntelligencePage({
                   <ZapIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div className="min-w-0">
                     <div className="text-xs font-medium">{copy.createAgentTitle}</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                    <div className="mt-0.5 text-micro leading-snug text-muted-foreground">
                       {copy.createAgentDesc}
                     </div>
                   </div>
@@ -111,7 +111,7 @@ export default function IntelligencePage({
                     <div className="text-xs font-medium">
                       {copy.createSubscriptionTitle}
                     </div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                    <div className="mt-0.5 text-micro leading-snug text-muted-foreground">
                       {copy.createSubscriptionDesc}
                     </div>
                   </div>
@@ -129,7 +129,7 @@ export default function IntelligencePage({
                   <MessageCirclePlusIcon className="mt-0.5 size-4 shrink-0 text-primary" />
                   <div className="min-w-0">
                     <div className="text-xs font-medium">{copy.createInChatTitle}</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                    <div className="mt-0.5 text-micro leading-snug text-muted-foreground">
                       {copy.createInChatDesc}
                     </div>
                   </div>
@@ -140,45 +140,47 @@ export default function IntelligencePage({
 
           <div className="min-h-0 flex-1 overflow-auto bg-background p-2.5 sm:p-3">
             <Tabs value={effectiveTab} onValueChange={setActiveTab}>
-              <TabsList variant="line" className="mb-3 h-8 w-fit">
-                <TabsTrigger
-                  value="agent-automations"
-                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
-                >
-                  <ZapIcon className="size-3.5" />
-                  <span>{copy.tabs.agentAutomations}</span>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="configured"
-                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
-                >
-                  <RssIcon className="size-3.5" />
-                  <span>{copy.tabs.subscriptions}</span>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="history"
-                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
-                >
-                  <HistoryIcon className="size-3.5" />
-                  <span>{copy.tabs.history}</span>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="templates"
-                  className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
-                >
-                  <LayoutTemplateIcon className="size-3.5" />
-                  <span>{copy.tabs.templates}</span>
-                </TabsTrigger>
-                {hasWorkspacePanels ? (
+              <div className="mb-3 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <TabsList variant="line" className="h-8 w-max min-w-fit">
                   <TabsTrigger
-                    value="panels"
-                    className="h-8 gap-1.5 px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                    value="agent-automations"
+                    className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-xs data-[state=active]:text-primary after:bg-primary"
                   >
-                    <PanelsTopLeftIcon className="size-3.5" />
-                    <span>{copy.tabs.panels}</span>
+                    <ZapIcon className="size-3.5" />
+                    <span>{copy.tabs.agentAutomations}</span>
                   </TabsTrigger>
-                ) : null}
-              </TabsList>
+                  <TabsTrigger
+                    value="configured"
+                    className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  >
+                    <RssIcon className="size-3.5" />
+                    <span>{copy.tabs.subscriptions}</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="history"
+                    className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  >
+                    <HistoryIcon className="size-3.5" />
+                    <span>{copy.tabs.history}</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="templates"
+                    className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                  >
+                    <LayoutTemplateIcon className="size-3.5" />
+                    <span>{copy.tabs.templates}</span>
+                  </TabsTrigger>
+                  {hasWorkspacePanels ? (
+                    <TabsTrigger
+                      value="panels"
+                      className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-xs data-[state=active]:text-primary after:bg-primary"
+                    >
+                      <PanelsTopLeftIcon className="size-3.5" />
+                      <span>{copy.tabs.panels}</span>
+                    </TabsTrigger>
+                  ) : null}
+                </TabsList>
+              </div>
 
               <TabsContent value="agent-automations" className="mt-0">
                 <AgentAutomationsTab

@@ -88,10 +88,10 @@ export function CodexHotspotUsage({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-foreground">{member.label}</span>
-                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                    <Badge variant="outline" className="h-5 px-1.5 text-micro">
                       {engineLabel}
                     </Badge>
-                    <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+                    <Badge variant="secondary" className="h-5 px-1.5 text-micro">
                       <ClockIcon className="size-3" aria-hidden="true" />
                       {formatRemaining(member.expires, copy)}
                     </Badge>
@@ -120,7 +120,7 @@ export function CodexHotspotUsage({
                     </Button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <ShieldCheckIcon className="size-3" aria-hidden="true" />
                     {allowedModels.length > 0
@@ -188,7 +188,7 @@ export function CodexHotspotUsage({
               return (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 border-b border-border-default/50 py-1 text-[11px] text-muted-foreground last:border-b-0"
+                  className="flex items-center justify-between gap-2 border-b border-border-default/50 py-1 text-micro text-muted-foreground last:border-b-0"
                 >
                   <span>
                     {item.mode} · {item.status}

@@ -300,7 +300,7 @@ function EchoHandoffDialogContent({
                         >
                           <Badge
                             variant={active ? "default" : "outline"}
-                            className="cursor-pointer px-2 py-0.5 text-[11px]"
+                            className="cursor-pointer px-2 py-0.5 text-micro"
                           >
                             {(role.label.split("·")[0] ?? role.label).trim()} (@{role.id})
                           </Badge>

@@ -14,6 +14,7 @@ import { swallow } from "@/core/utils/log";
 import { createEchoBrowserSessionIdentity } from "@/core/browser/api";
 import type { DetectedLocalService } from "@/core/browser/local-services";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import { cn } from "@/lib/utils";
 import {
@@ -88,16 +89,16 @@ const IDLE_SESSION_ISSUES = new Set([
 ]);
 
 function formatSessionIssue(issue: string, locale: string): string {
-  const isZh = locale.startsWith("zh");
+  const copy = workspaceInteractionsCopy(locale);
   switch (issue) {
     case "session_unhealthy":
-      return isZh ? "浏览器未就绪" : "Browser not ready";
+      return copy.sessionUnhealthy;
     case "session_missing":
-      return isZh ? "浏览器会话不存在" : "Browser session missing";
+      return copy.sessionMissing;
     case "recovered_from_crash":
-      return isZh ? "会话从崩溃恢复，请重新验证" : "Recovered from crash";
+      return copy.sessionRecovered;
     case "last_action_failed":
-      return isZh ? "上一步操作失败" : "Last action failed";
+      return copy.lastActionFailed;
     default:
       return issue;
   }

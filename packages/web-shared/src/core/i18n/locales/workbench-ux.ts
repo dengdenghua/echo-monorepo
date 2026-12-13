@@ -15,6 +15,8 @@ export interface WorkbenchUxCopy {
   expandEditor: string;
   collapseEditor: string;
   sendShortcutHint: string;
+  noArtifactsTitle: string;
+  noArtifactsHint: string;
 }
 
 const zhCN: WorkbenchUxCopy = {
@@ -30,6 +32,8 @@ const zhCN: WorkbenchUxCopy = {
   expandEditor: "展开编辑区",
   collapseEditor: "收起编辑区",
   sendShortcutHint: "Enter 发送 · Shift+Enter 换行",
+  noArtifactsTitle: "暂无产物",
+  noArtifactsHint: "生成文件后会显示在这里",
 };
 
 const enUS: WorkbenchUxCopy = {
@@ -45,6 +49,8 @@ const enUS: WorkbenchUxCopy = {
   expandEditor: "Expand editor",
   collapseEditor: "Collapse editor",
   sendShortcutHint: "Enter to send · Shift+Enter for newline",
+  noArtifactsTitle: "No artifacts yet",
+  noArtifactsHint: "Generated files will appear here",
 };
 
 const jaJP: WorkbenchUxCopy = {
@@ -60,6 +66,8 @@ const jaJP: WorkbenchUxCopy = {
   expandEditor: "エディタを拡大",
   collapseEditor: "エディタを縮小",
   sendShortcutHint: "Enter で送信 · Shift+Enter で改行",
+  noArtifactsTitle: "成果物はまだありません",
+  noArtifactsHint: "生成されたファイルがここに表示されます",
 };
 
 const koKR: WorkbenchUxCopy = {
@@ -75,6 +83,8 @@ const koKR: WorkbenchUxCopy = {
   expandEditor: "입력창 펼치기",
   collapseEditor: "입력창 접기",
   sendShortcutHint: "Enter 전송 · Shift+Enter 줄바꿈",
+  noArtifactsTitle: "산출물이 없습니다",
+  noArtifactsHint: "생성된 파일이 여기에 표시됩니다",
 };
 
 export function workbenchUxCopy(locale: string): WorkbenchUxCopy {

@@ -413,8 +413,9 @@ export function ApprovalRulesSection() {
     refetch,
   } = useQuery({
     queryKey: ["approval-rules"],
-    queryFn: () => listPermissionRules(),
+    queryFn: ({ signal }) => listPermissionRules(signal),
     staleTime: 30_000,
+    retry: false,
   });
 
   const [effect, setEffect] = useState<RuleEffect>("allow");

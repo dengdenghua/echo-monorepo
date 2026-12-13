@@ -13,7 +13,7 @@ vi.mock("@/providers/AuthProvider", () => ({
   useAuth: () => ({ user: { actor_id: mocks.principal } }),
 }));
 vi.mock("@/core/auth/api", () => ({
-  jsonAuthHeaders: () => ({ "Content-Type": "application/json" }),
+  authHeaders: () => ({ Authorization: "Bearer fixture-token" }),
 }));
 vi.mock("@/core/coder/api", () => ({
   updateCoderModelProfile: mocks.update,
@@ -84,6 +84,17 @@ it("shares the server profile and local default only after activation succeeds",
   const { result, client } = mount();
   act(() => result.current.activate("fixture:1b"));
   await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/api/cookbook/activate"),
+    expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({
+        Authorization: "Bearer fixture-token",
+        "Content-Type": "application/json",
+      }),
+      body: JSON.stringify({ tag: "fixture:1b" }),
+    }),
+  );
   expect(mocks.update).toHaveBeenCalledWith({
     source: "follow_system",
     model: selection,
@@ -108,9 +119,16 @@ it("keeps the previous default when importing fails", async () => {
   );
   const { result } = mount();
   act(() => result.current.activate("fixture:1b"));
-  await waitFor(() => expect(result.current.error).not.toBeNull());
+  await waitFor(() => expect(result.current.error?.message).toBe("保存失败"));
   expect(mocks.update).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("keeps the status when verification fails without a JSON response", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("proxy refused", { status: 503 })));
+  const { result } = mount();
+  act(() => result.current.verify("fixture:1b"));
+  await waitFor(() => expect(result.current.error?.message).toBe("verify failed: 503"));
 });
 
 it("keeps the previous default when profile persistence fails", async () => {

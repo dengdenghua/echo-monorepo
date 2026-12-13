@@ -36,6 +36,8 @@ import {
   type WorkspaceFileInjectionDetail,
 } from "./helpers";
 import type { ComposerThreadScope } from "./useComposerDraft";
+import { subscribeComposerHost, useComposerChannel } from "./composer-channel";
+import { useWorkspaceWindowFocused } from "../embedded-window-bridge";
 
 export interface UseComposerAttachmentsParams {
   threadId: string | undefined;
@@ -74,6 +76,8 @@ export function useComposerAttachments({
   submitLockRef,
 }: UseComposerAttachmentsParams) {
   const { t, locale } = useI18n();
+  const channel = useComposerChannel();
+  const windowFocused = useWorkspaceWindowFocused();
   // Images attached to the next message via paste / drop / file-picker.
   // Stored separately from research materials so they ride the
   // multimodal `images` channel into sendMessage rather than going
@@ -402,19 +406,13 @@ export function useComposerAttachments({
   // started, hand the images back to the composer so the user doesn't
   // have to paste or pick the screenshot again. We also expose the
   // same lane for future host/browser-injected screenshots.
-  useEffect(() => {
-    const handler = (event: CustomEvent<ComposerImageInjectionDetail>) => {
-      const detail = event.detail;
-      if (detail?.threadId && threadId && detail.threadId !== threadId) {
-        return;
-      }
+  useLayoutEffect(() => {
+    const receive = (detail: ComposerImageInjectionDetail, restore = false) => {
+      if (detail?.threadId && detail.threadId !== threadId) return;
       const images = Array.isArray(detail?.images)
         ? detail.images.filter((file) => file instanceof File)
         : [];
-      const contextText =
-        event.type === "echo:inject-composer-images"
-          ? detail?.text?.trim() || ""
-          : "";
+      const contextText = restore ? "" : detail?.text?.trim() || "";
       if (images.length > 0) {
         addPendingImages(images, {
           sourceLabel:
@@ -428,24 +426,19 @@ export function useComposerAttachments({
         );
       }
       if (images.length === 0 && !contextText) return;
-      setTimeout(() => textareaRef.current?.focus(), 0);
+      if (windowFocused) setTimeout(() => textareaRef.current?.focus(), 0);
     };
-    window.addEventListener("echo:send-failed", handler);
-    window.addEventListener(
-      "echo:inject-composer-images",
-      handler,
-    );
+    const unsubscribe = channel?.subscribe(threadId, receive);
+    const unsubscribeHost = subscribeComposerHost({
+      threadId,
+      focused: windowFocused,
+      receive,
+    });
     return () => {
-      window.removeEventListener(
-        "echo:send-failed",
-        handler,
-      );
-      window.removeEventListener(
-        "echo:inject-composer-images",
-        handler,
-      );
+      unsubscribe?.();
+      unsubscribeHost();
     };
-  }, [addPendingImages, locale, setDraft, textareaRef, threadId]);
+  }, [addPendingImages, channel, locale, setDraft, textareaRef, threadId, windowFocused]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {

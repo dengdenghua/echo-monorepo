@@ -64,14 +64,36 @@ describe("IntelligencePage", () => {
     // The reference workspace panel renders through PanelHost — the
     // "register-and-render" contract in a real page.
     expect(screen.getByTestId("panel-workbench.system-status")).toBeTruthy();
-    // Both the host header and the panel's own title carry the name, which
-    // ships localized as "运行诊断".
-    expect(screen.getAllByText("运行诊断").length).toBeGreaterThan(0);
+    // PanelHost renders the title once ("运行诊断"), without repeating it inside the card body.
+    expect(screen.getAllByText("运行诊断")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "前往运行监控" })).toHaveAttribute(
+      "href",
+      "/workspace/observability",
+    );
 
     // Computer Use, Swarm, and Subagent consoles belong to chat/workbench & Agents hub, not IntelligencePage.
     expect(screen.queryByRole("tab", { name: "电脑操控" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Swarm 蜂群" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Subagent 子代理" })).toBeNull();
+  });
+
+  it("moves active tab state cleanly when clicking 执行历史 from 情报订阅", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<IntelligencePage />, {
+      locale: "zh-CN",
+      initialRoute: "/workspace/intelligence",
+    });
+
+    const subscriptionsTab = screen.getByRole("tab", { name: /情报订阅/ });
+    const historyTab = screen.getByRole("tab", { name: /执行历史/ });
+
+    await user.click(subscriptionsTab);
+    expect(subscriptionsTab).toHaveAttribute("data-state", "active");
+    expect(historyTab).toHaveAttribute("data-state", "inactive");
+
+    await user.click(historyTab);
+    expect(historyTab).toHaveAttribute("data-state", "active");
+    expect(subscriptionsTab).toHaveAttribute("data-state", "inactive");
   });
 
   it("hides the empty panels tab when no workspace panels exist and unifies creation in one menu", async () => {

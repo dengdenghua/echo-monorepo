@@ -282,7 +282,7 @@ function DispatchCardsInner({
           <BotIcon className="size-3.5 text-primary" aria-hidden="true" />
           <span>角色派工动态 ({dispatches.length})</span>
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-micro text-muted-foreground">
           小怪兽委派明细 · 支持一键接管
         </span>
       </div>
@@ -316,36 +316,30 @@ function DispatchCardsInner({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  {matchedAgent?.avatar_url ? (
-                    <img
-                      src={matchedAgent.avatar_url}
-                      alt={displayName}
-                      className="size-6 shrink-0 rounded-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs">
-                      {matchedAgent?.icon || "🤖"}
-                    </span>
-                  )}
+                  <DelegationAvatar
+                    avatarUrl={matchedAgent?.avatar_url}
+                    displayName={displayName}
+                    icon={matchedAgent?.icon}
+                  />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-medium text-foreground">
                       {displayName}
                     </div>
-                    <div className="truncate text-[10px] text-muted-foreground">
+                    <div className="truncate text-micro text-muted-foreground">
                       @{item.agentId} · {item.toolName}
                     </div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {duration && (
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-micro text-muted-foreground">
                       {duration}
                     </span>
                   )}
                   <Badge
                     variant="outline"
                     className={cn(
-                      "h-5 px-1.5 text-[10px] font-medium",
+                      "h-5 px-1.5 text-micro font-medium",
                       statusClass,
                     )}
                   >
@@ -360,7 +354,7 @@ function DispatchCardsInner({
 
               {item.outputPreview && (
                 <div>
-                  <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-1.5 text-[11px] text-foreground/85">
+                  <p className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-1.5 text-micro text-foreground/85">
                     {expanded ? item.outputText : item.outputPreview}
                   </p>
                   {item.outputText !== item.outputPreview && <button
@@ -372,7 +366,7 @@ function DispatchCardsInner({
                         [item.key]: !prev[item.key],
                       }))
                     }
-                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="inline-flex items-center gap-1 text-micro text-muted-foreground hover:text-foreground"
                   >
                     {expanded ? (
                       <ChevronDownIcon className="size-3" />
@@ -389,7 +383,7 @@ function DispatchCardsInner({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-6 gap-1 px-2 text-[11px]"
+                  className="h-6 gap-1 px-2 text-micro"
                   onClick={() => {
                     void navigate(
                       taskWorkspaceRoute({
@@ -406,7 +400,7 @@ function DispatchCardsInner({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                  className="h-6 gap-1 px-2 text-micro text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     const leaderId = primaryPersonaAgentIdOrDefault(
                       item.agentId,
@@ -445,6 +439,33 @@ function DispatchCardsWithQuery({
 }) {
   const { agents } = useAgents();
   return <DispatchCardsInner events={events} agents={agents} />;
+}
+
+function DelegationAvatar({
+  avatarUrl,
+  displayName,
+  icon,
+}: {
+  avatarUrl?: string | null;
+  displayName: string;
+  icon?: string | null;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (avatarUrl && failedSrc !== avatarUrl) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={displayName}
+        onError={() => setFailedSrc(avatarUrl)}
+        className="size-6 shrink-0 rounded-full object-cover"
+      />
+    );
+  }
+  return (
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium">
+      {icon || displayName.trim().charAt(0).toUpperCase() || "🤖"}
+    </span>
+  );
 }
 
 export function DelegationDispatchCards({

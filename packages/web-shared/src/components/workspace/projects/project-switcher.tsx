@@ -184,7 +184,9 @@ export function ProjectSwitcher({
                     icon={row.icon}
                     className="text-muted-foreground"
                   />
-                  <span className="truncate text-xs font-medium">{row.name}</span>
+                  <span className="truncate text-xs font-medium" title={row.name}>
+                    {row.name}
+                  </span>
                 </span>
                 <StatusChip row={row} />
               </div>

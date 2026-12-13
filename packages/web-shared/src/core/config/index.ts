@@ -13,18 +13,32 @@ function normalizeBaseURL(value: string) {
   return value.replace(/\/+$/, "");
 }
 
-function normalizeBackendBaseURL(value: string | undefined | null) {
+function isLoopbackHost(hostname: string) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+}
+
+function normalizeBackendBaseURL(
+  value: string | undefined | null,
+  devOverride = false,
+) {
   if (!value) {
     return "";
   }
   try {
     const url = new URL(value);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username ||
+      url.password ||
+      url.href.includes("?") ||
+      url.href.includes("#") ||
+      (devOverride && (!isLoopbackHost(url.hostname) || url.pathname !== "/"))
+    ) {
       return "";
     }
     return normalizeBaseURL(url.toString());
-  } catch (e) {
-    swallow(e);
+  } catch {
+    // An invalid address can contain credentials. Do not log its input.
     return "";
   }
 }
@@ -43,37 +57,46 @@ function getRuntimeBackendParamFromURL() {
   );
 }
 
+function hasDesktopBridge() {
+  return (
+    typeof window !== "undefined" &&
+    (window.echo?.isEchoShell === true || window.echo?.isElectron === true)
+  );
+}
+
 function getRuntimeBackendBaseURL() {
   if (typeof window === "undefined") {
     return "";
   }
 
+  // The shell obtains its address over native IPC. Neither a deep link nor a
+  // previous web session may redirect authenticated requests from this window.
+  if (hasDesktopBridge()) {
+    return normalizeBackendBaseURL(window.echo?.backendBaseURL);
+  }
+
+  // Authenticated Web requests share this resolver. Only a local development
+  // page can opt into a local debug gateway, including a cached selection.
+  if (
+    !import.meta.env.DEV ||
+    !["http:", "https:"].includes(window.location.protocol) ||
+    !isLoopbackHost(window.location.hostname)
+  ) {
+    return "";
+  }
+
   try {
     const fromURL = getRuntimeBackendParamFromURL();
-    if (fromURL) {
-      const normalized = normalizeBackendBaseURL(fromURL);
-      if (!normalized) {
-        return "";
-      }
+    const candidate =
+      fromURL || window.sessionStorage?.getItem(RUNTIME_BACKEND_PARAM);
+    if (!candidate) return "";
+    const normalized = normalizeBackendBaseURL(candidate, true);
+    if (fromURL && normalized) {
       window.sessionStorage?.setItem(RUNTIME_BACKEND_PARAM, normalized);
-      return normalized;
-    }
-    const fromElectron = normalizeBackendBaseURL(
-      window.echo?.backendBaseURL,
-    );
-    if (fromElectron) {
-      window.sessionStorage?.setItem(RUNTIME_BACKEND_PARAM, fromElectron);
-      return fromElectron;
-    }
-    if (
-      window.echo?.isElectron ||
-      window.echo?.isEchoShell ||
-      window.location.protocol === "file:"
-    ) {
+    } else if (!normalized) {
       window.sessionStorage?.removeItem(RUNTIME_BACKEND_PARAM);
-      return "";
     }
-    return window.sessionStorage?.getItem(RUNTIME_BACKEND_PARAM) || "";
+    return normalized;
   } catch (e) {
     swallow(e);
     return "";
@@ -101,7 +124,7 @@ export function getBackendBaseURL() {
   }
 
   const runtimeBackend = getRuntimeBackendBaseURL();
-  if (runtimeBackend) {
+  if (runtimeBackend || hasDesktopBridge()) {
     return runtimeBackend;
   }
 
@@ -185,7 +208,7 @@ export function getBackendWebSocketBaseURL() {
   if (transport.startsWith("http://")) {
     return `ws://${transport.slice(7)}`;
   }
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" || hasDesktopBridge()) {
     return "";
   }
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -193,12 +216,12 @@ export function getBackendWebSocketBaseURL() {
 }
 
 export function getEchoBaseURL(_isMock?: boolean) {
-  if (isPackagedDesktopRenderer()) {
+  if (usesDesktopHttpProxy()) {
     return "/api";
   }
 
   const runtimeBackend = getRuntimeBackendBaseURL();
-  if (runtimeBackend) {
+  if (runtimeBackend || hasDesktopBridge()) {
     return `${runtimeBackend}/api`;
   }
 

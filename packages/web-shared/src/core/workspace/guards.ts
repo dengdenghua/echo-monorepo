@@ -16,8 +16,19 @@ export function isFileLease(value: unknown): value is FileLease {
     isRecord(value) &&
     isString(value.lease_id) &&
     isString(value.workspace_id) &&
-    isString(value.holder_id)
+    isString(value.holder_id) &&
+    isString(value.file_path) &&
+    (typeof value.expires_at === "number" || isString(value.expires_at)) &&
+    (typeof value.acquired_at === "number" || isString(value.acquired_at)) &&
+    (value.kind === "exclusive" || value.kind === "shared") &&
+    (value.takeover_requested_by == null || isString(value.takeover_requested_by))
   );
+}
+
+export function unwrapLease(value: unknown): FileLease {
+  const lease = isRecord(value) && "lease" in value ? value.lease : value;
+  if (!isFileLease(lease)) throw new Error("Invalid file lease response");
+  return lease;
 }
 
 export function hasReady(value: unknown): value is {

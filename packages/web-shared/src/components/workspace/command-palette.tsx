@@ -287,7 +287,7 @@ export function CommandPalette({
           className="top-[min(18vh,160px)] translate-y-0"
         >
           <CommandInput placeholder={t.shortcuts.searchActions} />
-          <CommandList className="h-[min(300px,60dvh)]">
+          <CommandList className="h-[min(300px,60dvh)] pb-1.5 scroll-pb-1.5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
             <CommandEmpty>{t.shortcuts.noResults}</CommandEmpty>
             <CommandGroup heading={t.shortcuts.actions}>
               <CommandItem onSelect={handleNewChat}>

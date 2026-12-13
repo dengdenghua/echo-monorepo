@@ -1,5 +1,3 @@
-import { MessageSquareTextIcon } from "lucide-react";
-
 import {
   Select,
   SelectContent,
@@ -39,19 +37,17 @@ export default function ConversationSettingsPage() {
   const copy = settingsPagesCopy(locale).conversation;
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-start gap-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-          <MessageSquareTextIcon className="size-5" />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-lg font-semibold tracking-tight">
-            {t.settings.sections.conversation}
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-            {copy.description}
-          </p>
-        </div>
+    <section aria-labelledby="settings-conversation-title" className="space-y-6">
+      <header className="space-y-1.5">
+        <h2
+          id="settings-conversation-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.sections.conversation}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {copy.description}
+        </p>
       </header>
 
       <div className="divide-y rounded-xl border border-border-default bg-card/35">
@@ -146,6 +142,6 @@ export default function ConversationSettingsPage() {
           </Select>
         </SettingRow>
       </div>
-    </div>
+    </section>
   );
 }

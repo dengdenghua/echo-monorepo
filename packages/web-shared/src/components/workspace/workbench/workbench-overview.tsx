@@ -129,7 +129,7 @@ export function WorkbenchOverview() {
       data-testid="workbench-overview"
       className="h-full min-h-0 w-full overflow-y-auto bg-background"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 pb-32 sm:px-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 pb-44 sm:px-8">
         {/* Hero Bar */}
         <section className="flex flex-col gap-2 border-b border-border/60 pb-5">
           <div className="space-y-1">

@@ -1,0 +1,156 @@
+@layer components {
+  .browser-start-wallpapers {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .browser-start-wallpapers button {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--foreground);
+    cursor: pointer;
+    font-size: 12px;
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease;
+  }
+
+  .browser-start-wallpapers button:hover {
+    border-color: color-mix(in srgb, var(--foreground) 28%, var(--border));
+  }
+
+  .browser-start-wallpapers button[aria-pressed="true"] {
+    border-color: var(--primary);
+    background: var(--muted);
+  }
+
+  .browser-start-wallpapers img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1.3;
+    object-fit: cover;
+  }
+
+  .browser-start-wallpaper-frame {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1.3;
+    overflow: hidden;
+    padding: 0;
+    border-radius: 6px 6px 0 0;
+  }
+
+  .browser-start-wallpaper-frame img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 0;
+  }
+
+  .browser-start-wallpapers span {
+    display: block;
+    padding: 6px 4px;
+  }
+
+  .browser-start-wallpapers .browser-start-wallpaper-frame,
+  .browser-start-wallpapers .browser-start-wallpaper-preview-cosmos,
+  .browser-start-wallpapers .browser-start-wallpaper-preview-theme {
+    padding: 0;
+  }
+
+  .browser-start-wallpaper-preview-cosmos {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1.3;
+    padding: 0;
+    border-radius: inherit;
+    background:
+      radial-gradient(
+        circle at 30% 40%,
+        rgba(238, 241, 244, 0.16),
+        transparent 60%
+      ),
+      radial-gradient(
+        circle at 62% 50%,
+        rgba(111, 227, 240, 0.45) 0 3%,
+        transparent 4%
+      ),
+      #090a0c;
+  }
+
+  .browser-start-wallpaper-preview-theme {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1.3;
+    padding: 0;
+    border-radius: inherit;
+    background:
+      radial-gradient(
+        circle at 28% 30%,
+        color-mix(in oklab, var(--primary) 34%, transparent),
+        transparent 62%
+      ),
+      linear-gradient(
+        145deg,
+        color-mix(in oklab, var(--primary) 18%, var(--background)) 0%,
+        var(--background) 100%
+      );
+  }
+
+  .browser-start-wallpaper-preview-ocean {
+    background:
+      radial-gradient(circle at 60% 34%, rgba(186, 212, 255, 0.24), transparent 52%),
+      linear-gradient(175deg, #060914 0%, #0d2144 58%, #1a4b85 100%);
+  }
+
+  .browser-start-wallpaper-preview-forest {
+    background:
+      radial-gradient(circle at 35% 32%, rgba(102, 204, 153, 0.22), transparent 58%),
+      linear-gradient(155deg, #0a1812 0%, #163729 55%, #23533f 100%);
+  }
+
+  .browser-start-wallpaper-preview-sky {
+    background:
+      radial-gradient(circle at 28% 25%, rgba(255, 255, 255, 0.8), transparent 50%),
+      linear-gradient(155deg, #b8dcff 0%, #dceeff 55%, #f5f9ff 100%);
+  }
+
+  .browser-start-wallpaper-preview-aurora {
+    background:
+      radial-gradient(circle at 26% 36%, rgba(45, 212, 191, 0.42), transparent 54%),
+      radial-gradient(circle at 74% 38%, rgba(167, 139, 250, 0.4), transparent 56%),
+      linear-gradient(175deg, #0b162a 0%, #1a2141 65%, #12172b 100%);
+  }
+
+  .browser-start-wallpaper-preview-nocturne {
+    background:
+      radial-gradient(circle at 50% 38%, rgba(99, 102, 241, 0.26), transparent 62%),
+      linear-gradient(160deg, #090b14 0%, #14182b 60%, #1d2238 100%);
+  }
+
+  .browser-start-wallpaper-preview-ember {
+    background:
+      radial-gradient(circle at 65% 35%, rgba(251, 146, 60, 0.38), transparent 58%),
+      linear-gradient(160deg, #1b1111 0%, #432118 55%, #7c381f 100%);
+  }
+
+  .browser-start-wallpaper-preview-mist {
+    background:
+      radial-gradient(circle at 30% 35%, rgba(255, 255, 255, 0.85), transparent 58%),
+      linear-gradient(155deg, #dfe6ee 0%, #edf1f5 55%, #ffffff 100%);
+  }
+
+  .browser-start-wallpaper-preview-clear {
+    background:
+      radial-gradient(circle at 70% 28%, rgba(125, 211, 252, 0.35), transparent 55%),
+      linear-gradient(155deg, #eef4f9 0%, #f7fafe 55%, #ffffff 100%);
+  }
+}

@@ -87,7 +87,7 @@ export function SegmentedReasoningPanel({
             <button
               type="button"
               onClick={openInWorkbench}
-              className="text-[11px] font-medium text-primary hover:underline"
+              className="text-micro font-medium text-primary hover:underline"
             >
               在工作台查看完整过程
             </button>

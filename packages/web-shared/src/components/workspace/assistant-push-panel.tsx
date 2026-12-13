@@ -128,62 +128,67 @@ export function AssistantPushPanel({ open }: { open: boolean }) {
         </Button>
       </div>
 
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-micro text-muted-foreground">
         绑定手机端 ntfy / Bark 或飞书/钉钉群机器人后，紧急邮件草稿与监控简报将自动推送并附带一次性签名批准按钮；点击全局暂停时自动静默。
       </p>
 
-      <div className="grid gap-1.5 sm:grid-cols-[150px_1fr_1fr_auto]">
-        <select
-          aria-label="推送通道类型"
-          value={kind}
-          onChange={(e) => {
-            const matched = CHANNEL_OPTIONS.find((opt) => opt.id === e.target.value);
-            if (matched) setKind(matched.id);
-          }}
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-        >
-          {CHANNEL_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <Input
-          aria-label="推送通道名称"
-          placeholder="名称（如：我的 iPhone）"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          className="h-8 text-xs"
-        />
-        <Input
-          aria-label="推送通道地址或主题"
-          placeholder={activeMeta.placeholder}
-          value={targetValue}
-          onChange={(e) => setTargetValue(e.target.value)}
-          className="h-8 text-xs"
-        />
-        <Button
-          size="sm"
-          disabled={!label.trim() || !targetValue.trim() || upsert.isPending}
-          onClick={() => {
-            upsert.mutate(
-              {
-                kind,
-                label: label.trim(),
-                config: { [activeMeta.keyName]: targetValue.trim() },
-              },
-              {
-                onSuccess: () => {
-                  setLabel("");
-                  setTargetValue("");
+      <div className="space-y-1.5">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <select
+            aria-label="推送通道类型"
+            value={kind}
+            onChange={(e) => {
+              const matched = CHANNEL_OPTIONS.find((opt) => opt.id === e.target.value);
+              if (matched) setKind(matched.id);
+            }}
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+          >
+            {CHANNEL_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <Input
+            aria-label="推送通道名称"
+            placeholder="名称（如：我的 iPhone）"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            className="h-8 text-xs"
+          />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Input
+            aria-label="推送通道地址或主题"
+            placeholder={activeMeta.placeholder}
+            value={targetValue}
+            onChange={(e) => setTargetValue(e.target.value)}
+            className="h-8 flex-1 text-xs"
+          />
+          <Button
+            size="sm"
+            className="shrink-0"
+            disabled={!label.trim() || !targetValue.trim() || upsert.isPending}
+            onClick={() => {
+              upsert.mutate(
+                {
+                  kind,
+                  label: label.trim(),
+                  config: { [activeMeta.keyName]: targetValue.trim() },
                 },
-              },
-            );
-          }}
-        >
-          <PlusIcon className="size-3.5" aria-hidden="true" />
-          绑定
-        </Button>
+                {
+                  onSuccess: () => {
+                    setLabel("");
+                    setTargetValue("");
+                  },
+                },
+              );
+            }}
+          >
+            <PlusIcon className="size-3.5" aria-hidden="true" />
+            绑定
+          </Button>
+        </div>
       </div>
 
       {(push.data?.targets ?? []).length > 0 && (
@@ -196,7 +201,7 @@ export function AssistantPushPanel({ open }: { open: boolean }) {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-micro">
                       {t.kind}
                     </Badge>
                     <span className="truncate font-medium">{t.label}</span>
@@ -226,7 +231,7 @@ export function AssistantPushPanel({ open }: { open: boolean }) {
           </ul>
 
           {latestDelivery && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-micro text-muted-foreground">
               最近投递：{latestDelivery.kind} · {latestDelivery.status}
             </p>
           )}

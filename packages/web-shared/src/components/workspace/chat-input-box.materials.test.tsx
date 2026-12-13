@@ -151,6 +151,31 @@ beforeEach(() =>
 );
 
 describe("<ChatInputBox /> cowork materials", () => {
+  it("opens the comparison tool on demand only for a personal thread and closes on switch", async () => {
+    const fetchStub = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ thread_id: "draft-one", exists: false })),
+    );
+    vi.stubGlobal("fetch", fetchStub);
+    try {
+      const view = renderWithProviders(
+        <ChatInputBox mode="react" threadId="draft-one" draftStorageKey="__new__" />,
+      );
+      await openToolsMenu();
+      expect(fetchStub).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("chat-compare-files"));
+      await screen.findByTestId("file-comparison-dialog");
+      await waitFor(() => expect(screen.getByTestId("comparison-upload")).toBeEnabled());
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      expect(fetchStub.mock.calls[0]?.[0]).toContain("/threads/draft-one/exists");
+      view.rerender(<ChatInputBox mode="react" threadId="other" isGroupConversation />);
+      expect(screen.queryByTestId("file-comparison-dialog")).not.toBeInTheDocument();
+      await openToolsMenu();
+      expect(screen.queryByTestId("chat-compare-files")).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lazily exposes plugins and skills as removable colored references", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

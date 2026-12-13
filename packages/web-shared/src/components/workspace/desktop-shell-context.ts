@@ -16,5 +16,5 @@ export function DesktopToolbarContent({ children }: { children: ReactNode }) {
 
 export const DesktopSidebarState = createContext<{
   open: boolean;
-  setOpen: (open: boolean) => void;
+  setOpen: (open: boolean, options?: { persist?: boolean }) => void;
 } | null>(null);

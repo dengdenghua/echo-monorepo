@@ -142,7 +142,10 @@ export function LocalModelsSection({
   return (
     <SettingsSection
       title={t.settings.model.localModels.title}
-      description={t.settings.model.localModels.subtitle}
+      description={t.settings.model.localModels.subtitle.replace(
+        "base_url",
+        "服务地址",
+      )}
     >
       <div className="rounded-lg border border-border overflow-hidden">
         {/* Header bar · scan button + live status badge. Lives

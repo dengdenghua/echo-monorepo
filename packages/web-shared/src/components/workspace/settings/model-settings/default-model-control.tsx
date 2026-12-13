@@ -56,9 +56,9 @@ export function modelEngineDisplayName(engine: ModelEngine): string {
     case "codebuddy":
       return "CodeBuddy";
     case "antigravity":
-      return "Antigravity CLI";
+      return "Antigravity";
     case "dsh":
-      return "DeepSeek Harness (DSH)";
+      return "DeepSeek 服务";
     case "acp":
       return "Custom ACP";
     case "codex":

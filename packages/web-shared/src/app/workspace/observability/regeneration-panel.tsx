@@ -11,30 +11,39 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState, LoadingState } from "@/components/ui/state";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 
 import type { HeartbeatState, RegenSummary } from "./observability-types";
 import { StatusDot } from "./observability-ui";
 
 export function RegenerationPanelView({
   heartbeat,
+  suppressAdminBanner = false,
 }: {
   heartbeat: HeartbeatState<RegenSummary | null>;
+  suppressAdminBanner?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
   const { data, loading, error, forbidden, refresh } = heartbeat;
 
   if (loading && !data) {
     return <LoadingState title={t.observabilityPage.loading} />;
   }
+  if (forbidden) {
+    return (
+      <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
+        {suppressAdminBanner
+          ? obs.evolutionAdmin
+          : t.observabilityPage.crossTenantAdminRequired}
+      </div>
+    );
+  }
   if (error) {
     return (
       <ErrorState
-        title={
-          forbidden
-            ? t.observabilityPage.crossTenantAdminRequired
-            : t.observabilityPage.errorPrefix
-        }
-        detail={forbidden ? undefined : error}
+        title={t.observabilityPage.errorPrefix}
+        detail={error}
       />
     );
   }

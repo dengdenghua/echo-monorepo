@@ -103,6 +103,7 @@ import {
 import { RichFilesList } from "./message-rich-files";
 import { MessageImage, RoutedMessageLink } from "./routed-message-link";
 import { SegmentedReasoningPanel } from "./segmented-reasoning-panel";
+import { formatMessageTimestamp, messageCreatedAt } from "./message-list-turns";
 export { HumanMessageDeliveryStatus } from "./message-delivery-status";
 export {
   containsProtocolMarkers,
@@ -182,6 +183,13 @@ export const MessageListItem = memo(function MessageListItem({
   allowConversationActions?: boolean;
 }) {
   const { locale, t } = useI18n();
+  const humanTimestamp = useMemo(
+    () =>
+      message.type === "human"
+        ? formatMessageTimestamp(messageCreatedAt(message), locale)
+        : null,
+    [locale, message],
+  );
   const actionsCopy = messageActionsCopy(locale);
   const navigate = useNavigate();
   const forkThread = useForkThread();
@@ -442,10 +450,24 @@ export const MessageListItem = memo(function MessageListItem({
           otherHumanLabel={otherHumanLabel}
         />
         {isHuman ? (
-          <HumanMessageDeliveryStatus
-            message={message}
-            threadId={threadIdForFeedback}
-          />
+          <>
+            <HumanMessageDeliveryStatus
+              message={message}
+              threadId={threadIdForFeedback}
+            />
+            {humanTimestamp ? (
+              <time
+                dateTime={humanTimestamp.iso}
+                title={humanTimestamp.full}
+                className={cn(
+                  "mt-0.5 block select-none text-micro leading-4 tabular-nums text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/conversation-message:opacity-100 [@media(hover:none)]:opacity-70",
+                  isOtherHuman ? "text-left" : "text-right",
+                )}
+              >
+                {humanTimestamp.short}
+              </time>
+            ) : null}
+          </>
         ) : null}
         {reactionMessageId && allowConversationActions ? (
           <MessageReactionCounts messageId={reactionMessageId} own={!isOtherHuman} />
@@ -750,7 +772,7 @@ function MessageContent_({
         <CompactedSummaryCard
           rawText={rawContent}
           parsed={parsedSummary}
-          isZh={locale.toLowerCase().startsWith("zh")}
+          locale={locale}
         />
       </AIElementMessageContent>
     );

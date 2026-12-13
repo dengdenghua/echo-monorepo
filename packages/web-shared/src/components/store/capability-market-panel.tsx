@@ -81,6 +81,8 @@ export interface CapabilityMarketPanelProps {
   source?: CapabilitySourceFilter;
   /** 使用接近 Codex 桌面端插件目录的紧凑双列列表。 */
   compact?: boolean;
+  /** 空态提示中的资产类型文案（插件页传「插件」，应用市场传「应用」）。 */
+  entityLabel?: "插件" | "应用";
   /** Exact role requirements, including manual-token connectors. No fuzzy replacements. */
   requiredCapabilityIds?: readonly string[];
 }
@@ -111,8 +113,10 @@ export function CapabilityMarketPanel({
   showToolbar = true,
   source = "",
   compact = false,
+  entityLabel,
   requiredCapabilityIds,
 }: CapabilityMarketPanelProps = {}) {
+  const emptyTargetLabel = entityLabel ?? (compact ? "插件" : "应用");
   const { locale } = useI18n();
   const accountFreeHint = hubCopy(locale).plugins.accountFreeHint;
   const queryClient = useQueryClient();
@@ -827,12 +831,12 @@ export function CapabilityMarketPanel({
           {!isAccountFree && visibleItems.length === 0 && !loading && (
             <div className="col-span-full py-8 text-center text-sm text-muted-foreground">
               {serverQuery
-                ? `没有与“${serverQuery}”匹配的插件`
+                ? `没有与“${serverQuery}”匹配的${emptyTargetLabel}`
                 : view === "featured"
-                  ? "暂无精选应用"
+                  ? `暂无精选${emptyTargetLabel}`
                   : view === "installed"
-                    ? "还没有已安装应用"
-                    : "没有匹配的应用"}
+                    ? `还没有已安装${emptyTargetLabel}`
+                    : `没有匹配的${emptyTargetLabel}`}
             </div>
           )}
         </div>

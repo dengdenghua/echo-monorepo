@@ -16,6 +16,7 @@
  *  - No token (or the legacy guest sentinel) ⇒ the request is left untouched.
  */
 import { getBackendBaseURL } from "@/core/config";
+import { isPackagedShell } from "@/core/backend/desktop-shell";
 
 const TOKEN_KEY = "echo_auth_token";
 const GUEST_SENTINEL = "__guest__";
@@ -51,6 +52,30 @@ function urlOf(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
   if (input instanceof URL) return input.href;
   return input.url; // Request
+}
+
+// The managed native shell serves only static files at the page origin.
+// Resolve relative API calls against its injected gateway. Do not remap
+// third-party requests, redirects, or paths that normalize outside /api.
+export function managedDesktopRequest(
+  input: RequestInfo | URL,
+  origin: string,
+  gateway: string,
+): RequestInfo | URL {
+  const source = new URL(urlOf(input), origin);
+  if (source.origin !== origin ||
+      !(source.pathname === "/api" || source.pathname.startsWith("/api/"))) return input;
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(gateway)) return input;
+  const target = new URL(source.pathname + source.search, gateway);
+  if (!(input instanceof Request)) return target.href;
+  const options = {
+    method: input.method, headers: input.headers, body: input.body,
+    credentials: input.credentials, cache: input.cache, mode: input.mode,
+    referrer: input.referrer, referrerPolicy: input.referrerPolicy,
+    integrity: input.integrity, redirect: input.redirect, signal: input.signal,
+    keepalive: input.keepalive, duplex: "half",
+  };
+  return new Request(target, options);
 }
 
 function isInteractiveLoginRequest(rawUrl: string): boolean {
@@ -112,6 +137,9 @@ export function installAuthFetchInterceptor(): void {
     const rawUrl = urlOf(input);
     if (!isBackendApiRequest(rawUrl)) {
       return originalFetch(input, init);
+    }
+    if (window.echo?.isEchoShell && isPackagedShell()) {
+      input = managedDesktopRequest(input, window.location.origin, getBackendBaseURL());
     }
     // Browser restarts recover through an HttpOnly session cookie.  Same-origin
     // requests include it by default; Electron and configured cross-origin

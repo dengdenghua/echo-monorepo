@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
+import * as codeBuddyStatus from "@/core/agents/codebuddy-status";
 import { useGitSummary } from "@/core/workspace/use-git-summary";
 import { ChatPageLayout } from "./chat-page-layout";
 import {
@@ -176,6 +177,21 @@ describe("WorkspaceContextMenu status sections", () => {
       onOpenAllOutputs,
     };
   }
+
+  it("keeps a linked WorkBuddy balance in the header and menu when the selected engine is Codex", async () => {
+    const credits = vi.spyOn(codeBuddyStatus, "fetchCodeBuddyCredits").mockResolvedValue({
+      status: "ready", balance: 12.75, source: "workbuddy_desktop", desktop_account: "Test account",
+    });
+    try {
+      const { user, trigger } = setupStatus({}, { engine: "codex" });
+      await waitFor(() => expect(trigger).toHaveTextContent("12.75"));
+      await user.click(trigger);
+      expect(await within(screen.getByRole("menu")).findByText("12.75")).toBeVisible();
+      expect(screen.getByRole("menu")).toHaveTextContent("Test account");
+    } finally {
+      credits.mockRestore();
+    }
+  });
 
   it("shows the distinct folder environment, the context breakdown and compresses in place without duplicating engine or model", async () => {
     const { user, trigger, onCompressContext } = setupStatus();

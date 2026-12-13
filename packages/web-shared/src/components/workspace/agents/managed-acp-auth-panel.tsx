@@ -36,6 +36,7 @@ export const MANAGED_ACP_AUTH_IDS = new Set([
   "pi",
   "zcode",
   "hermes",
+  "opencode-v2",
 ]);
 
 function authStatusLabel(

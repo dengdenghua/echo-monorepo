@@ -7,6 +7,7 @@ import { FileTextIcon, SparklesIcon } from "lucide-react";
 
 import type { DiffEntry } from "@/components/workspace/agent-workbench-utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { PlaybookDistillDialog } from "./playbook-distill-dialog";
 
 export function FinalArtifactCompletionNotice({
@@ -17,7 +18,6 @@ export function FinalArtifactCompletionNotice({
   onOpen: () => void;
 }) {
   const { t, locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith("zh");
   const [distillOpen, setDistillOpen] = useState(false);
   const first = entries[0];
   if (!first) return null;
@@ -49,10 +49,10 @@ export function FinalArtifactCompletionNotice({
         <button
           type="button"
           onClick={() => setDistillOpen(true)}
-          className="inline-flex shrink-0 items-center gap-1 rounded border border-success/30 bg-background/75 px-2 py-1 text-[11px] font-medium text-foreground transition hover:bg-background"
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-success/30 bg-background/75 px-2 py-1 text-micro font-medium text-foreground transition hover:bg-background"
         >
           <SparklesIcon className="size-3 text-success" aria-hidden="true" />
-          <span>{isZh ? "沉淀为流程" : "Save Playbook"}</span>
+          <span>{workspaceInteractionsCopy(locale).savePlaybook}</span>
         </button>
       </div>
       <PlaybookDistillDialog

@@ -7,6 +7,7 @@
 export interface KnowledgeWorkspaceCopy {
   layout: {
     title: string;
+    storageTitle: string;
     navigationLabel: string;
     searchNav: string;
     graphNav: string;
@@ -81,6 +82,7 @@ export interface KnowledgeWorkspaceCopy {
 const zhCN: KnowledgeWorkspaceCopy = {
   layout: {
     title: "知识库",
+    storageTitle: "本地数据库",
     navigationLabel: "知识库导航",
     searchNav: "检索",
     graphNav: "知识图谱",
@@ -98,7 +100,7 @@ const zhCN: KnowledgeWorkspaceCopy = {
     stopped: "已停止",
     offline: "离线",
     retry: "重试",
-    installAndEnable: "安装并启用",
+    installAndEnable: "安装知识库插件",
     enable: "启用",
     disable: "停用",
     startService: "启动服务",
@@ -116,7 +118,7 @@ const zhCN: KnowledgeWorkspaceCopy = {
     },
   },
   storage: {
-    uninstalledTitle: "知识库插件尚未安装",
+    uninstalledTitle: "知识库插件未安装",
     uninstalledBody:
       "安装并启用「知识库」后，可授权本机文件夹、扫描文档并建立全文与图谱索引。你的文件仅保存在本机，不会自动上传。",
     disabledTitle: "知识库插件已停用",
@@ -158,6 +160,7 @@ const zhCN: KnowledgeWorkspaceCopy = {
 const enUS: KnowledgeWorkspaceCopy = {
   layout: {
     title: "Knowledge Base",
+    storageTitle: "Local Database",
     navigationLabel: "Knowledge navigation",
     searchNav: "Search",
     graphNav: "Knowledge graph",
@@ -175,7 +178,7 @@ const enUS: KnowledgeWorkspaceCopy = {
     stopped: "Stopped",
     offline: "Offline",
     retry: "Retry",
-    installAndEnable: "Install & enable",
+    installAndEnable: "Install Knowledge Base plugin",
     enable: "Enable",
     disable: "Disable",
     startService: "Start service",
@@ -240,6 +243,7 @@ const enUS: KnowledgeWorkspaceCopy = {
 const jaJP: KnowledgeWorkspaceCopy = {
   layout: {
     title: "ナレッジベース",
+    storageTitle: "ローカルデータベース",
     navigationLabel: "ナレッジナビゲーション",
     searchNav: "検索",
     graphNav: "知識グラフ",
@@ -321,6 +325,7 @@ const jaJP: KnowledgeWorkspaceCopy = {
 const koKR: KnowledgeWorkspaceCopy = {
   layout: {
     title: "지식 베이스",
+    storageTitle: "로컬 데이터베이스",
     navigationLabel: "지식 탐색",
     searchNav: "검색",
     graphNav: "지식 그래프",

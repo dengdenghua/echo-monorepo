@@ -16,6 +16,7 @@ import {
 } from "@/core/workspace/knowledge-application";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspacePlaybookCopy } from "@/core/i18n/locales/workspace-playbook";
 import { useActiveAgentId } from "@/core/agents/active";
 import {
   MODULE_CATALOG,
@@ -50,6 +51,7 @@ function moduleIcon(id: string) {
 
 export function WorkspaceAppMenu({ onManage }: { onManage: () => void }) {
   const { t, locale } = useI18n();
+  const labels = workspacePlaybookCopy(locale);
   const copy = desktopCopy(locale);
   const agent = useActiveAgentId() ?? "general";
   const pins = useEnabledModuleIds(agent);
@@ -84,7 +86,7 @@ export function WorkspaceAppMenu({ onManage }: { onManage: () => void }) {
                 data-conversation-home="true"
               >
                 <HomeIcon className="size-4" />
-                <span>{locale.startsWith("zh") ? "首页" : "Home"}</span>
+                <span>{labels.home}</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

@@ -36,12 +36,27 @@ describe("<CredentialVaultSection />", () => {
     ]);
   });
 
-  it("renders masked vault handles without exposing secrets", async () => {
+  it("renders masked vault handles without exposing secrets or literal [REDACTED]", async () => {
+    vaultApi.list.mockResolvedValue([
+      {
+        id: "github-abc",
+        handle: "vault://github-abc",
+        label: "GitHub Token",
+        kind: "api_token",
+        domain: "api.github.com",
+        username: "octocat",
+        secret_preview: "[REDACTED]",
+        created_at: "2026-12-07T00:00:00Z",
+        updated_at: "2026-12-07T00:00:00Z",
+        last_used_at: null,
+      },
+    ]);
     renderWithProviders(<CredentialVaultSection />, { locale: "zh-CN" });
 
     expect(await screen.findByText("GitHub Token")).toBeInTheDocument();
     expect(screen.getByText("vault://github-abc")).toBeInTheDocument();
     expect(screen.getByText("••••••")).toBeInTheDocument();
+    expect(screen.queryByText("[REDACTED]")).toBeNull();
   });
 
   it("saves new protected credentials cleanly", async () => {

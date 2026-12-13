@@ -224,3 +224,16 @@ it("previews tool-written external local files directly and keeps multi-turn lis
     screen.getByRole("button", { name: "E:\\tmp\\echo-demo-lru\\bench_ttl_lru.py" }),
   ).toBeVisible();
 });
+
+it("renders dedicated artifact empty copy instead of preview empty copy", () => {
+  artifact.files = [];
+  renderWithProviders(
+    <ArtifactInlinePreviewEmbedded threadId="thread-1" runSettled />,
+    { locale: "zh-CN" },
+  );
+
+  expect(screen.getByText("暂无产物")).toBeInTheDocument();
+  expect(screen.getByText("生成文件后会显示在这里")).toBeInTheDocument();
+  expect(screen.queryByText("暂无预览内容")).not.toBeInTheDocument();
+  expect(screen.queryByText("生成代码后将自动显示预览")).not.toBeInTheDocument();
+});

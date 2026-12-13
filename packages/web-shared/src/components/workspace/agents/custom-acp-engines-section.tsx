@@ -241,9 +241,9 @@ export function CustomAcpEngineRow({
   return (
     <div
       data-testid={`custom-acp-card-${engine.id}`}
-      className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
+      className="group relative min-w-0 overflow-hidden rounded-xl border border-border-subtle bg-card transition-colors hover:border-border-default hover:bg-card"
     >
-      <div className="flex min-h-16 items-start gap-3 px-2 py-2.5 pr-36">
+      <div className="flex min-h-16 min-w-0 items-start gap-3 px-3 py-2.5 pr-28 sm:pr-36">
         <EchoEntityIcon
           id={engine.id}
           name={engine.name}
@@ -477,7 +477,7 @@ export function CustomAcpEnginesSection({
           {copy.emptyState}
         </p>
       ) : (
-        <div className="grid gap-x-8 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2">
           {filteredEngines.map((engine) => (
             <CustomAcpEngineRow
               key={engine.id}

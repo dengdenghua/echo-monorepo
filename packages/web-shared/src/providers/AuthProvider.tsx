@@ -60,6 +60,37 @@ const GUEST_USER_ID = "__guest__";
 const ANONYMOUS_USER_ID = "__anonymous__";
 const ACCOUNT_FREE_USER_ID = "__account_free__";
 const AUTH_STARTUP_RETRY_BUDGET_MS = 120_000;
+const SHARED_REFRESH_AT_KEY = "echo:auth_last_refresh_at";
+
+function readSharedRefreshAt(): number {
+  try {
+    if (typeof window === "undefined") return 0;
+    const raw = window.localStorage.getItem(SHARED_REFRESH_AT_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSharedRefreshAt(ts: number): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(SHARED_REFRESH_AT_KEY, String(ts));
+  } catch {
+    // Best-effort cross-tab stamp
+  }
+}
+
+function clearSharedRefreshAt(): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(SHARED_REFRESH_AT_KEY);
+  } catch {
+    // Best-effort cross-tab cleanup
+  }
+}
 
 function waitForStartupRetry(delayMs: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -241,6 +272,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const expiringRef = useRef(false);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const queryClient = useQueryClient();
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
   const previousSessionIdentity = useRef<string | null>(null);
 
@@ -390,6 +423,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearComposerImageEntries();
       clearPendingNewSession();
       _clearTokens();
+      clearSharedRefreshAt();
       queryClient.clear();
       forgetDesktopSignIn();
       setUser(null);
@@ -536,6 +570,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearComposerImageEntries();
     clearPendingNewSession();
     _clearTokens();
+    clearSharedRefreshAt();
     queryClient.clear();
     clearComposerDrafts(actorScope);
     void import("@/components/workspace/collab/room-message-state")
@@ -560,18 +595,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const task = (async () => {
       const response = await refreshToken();
       if (response?.user) {
-        setUser((previous) => {
-          const normalized = normalizeUserIdentity(response.user!, previous);
-          if (response.access_token)
-            _writeToken(response.access_token, normalized);
-          return normalized;
-        });
-      } else if (response?.access_token) {
-        setUser((previous) => {
-          if (!previous) return previous;
-          _writeToken(response.access_token!, previous);
-          return previous;
-        });
+        const normalized = normalizeUserIdentity(
+          response.user,
+          userRef.current,
+        );
+        if (response.access_token) {
+          _writeToken(response.access_token, normalized);
+        }
+        setUser(normalized);
+      } else if (response?.access_token && userRef.current) {
+        _writeToken(response.access_token, userRef.current);
+      }
+      if (response?.access_token) {
+        writeSharedRefreshAt(Date.now());
       }
     })();
     refreshInFlightRef.current = task;
@@ -607,8 +643,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const runRefresh = async () => {
       if (cancelled) return;
+      const now = Date.now();
+      const sharedAt = readSharedRefreshAt();
+      if (sharedAt > 0 && now >= sharedAt && now - sharedAt < minDelayMs) {
+        lastRefreshAt = sharedAt;
+        if (timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          void runRefresh();
+        }, Math.max(1_000, minDelayMs - (now - sharedAt)));
+        return;
+      }
       const beforeToken = getToken();
-      lastRefreshAt = Date.now();
+      lastRefreshAt = now;
+      writeSharedRefreshAt(now);
       await refresh().catch(swallow);
       if (cancelled) return;
       consecutiveStaleToken =
@@ -626,7 +674,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     schedule();
     const onVisible = () => {
       if (cancelled || document.visibilityState !== "visible") return;
-      if (Date.now() - lastRefreshAt < minDelayMs) return;
+      const effectiveLastRefresh = Math.max(lastRefreshAt, readSharedRefreshAt());
+      if (Date.now() - effectiveLastRefresh < minDelayMs) return;
       const expMs = jwtExpiryMs(getToken());
       if (expMs !== null && expMs - Date.now() <= 10 * 60_000) {
         void runRefresh();

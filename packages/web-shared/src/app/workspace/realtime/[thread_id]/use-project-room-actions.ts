@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 
@@ -26,15 +28,6 @@ import type { WorkbenchSurfaceSetters } from "./use-workbench-surface";
 
 type BoundProjectState = ProjectFullState | null | undefined;
 
-const PROJECT_ACTION_SUCCESS_LABELS: Record<
-  CoworkMessageProjectActionInput["action"],
-  string
-> = {
-  link_milestone: "已关联到里程碑",
-  create_item: "已创建项目事项",
-  record_decision: "已记录项目决策",
-  publish_artifact: "已发布到项目资料",
-};
 
 /** Opens the workbench's project tab, optionally focusing one project entity. */
 export function useProjectWorkbenchOpener({
@@ -212,6 +205,7 @@ export function useProjectMessageActions({
   applyRoomMessageProjectActionMutation,
   openProjectWorkbenchForEntity,
 }: ProjectMessageActionsInput) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const projectMilestoneOptions = useMemo(
     () =>
       (boundProjectState?.milestones ?? []).map((milestone) => ({
@@ -245,9 +239,9 @@ export function useProjectMessageActions({
       message: CoworkRoomMessage,
     ) => {
       const project = boundProjectState?.project;
-      if (!project) throw new Error("当前群聊尚未绑定项目");
+      if (!project) throw new Error(copy.unbound);
       if (isNewThread || !threadId || threadId === "new") {
-        throw new Error("请先创建项目群再执行此操作");
+        throw new Error(copy.createGroup);
       }
 
       if (!collabSessionQuery.data?.room_id) {
@@ -266,13 +260,18 @@ export function useProjectMessageActions({
 
       const sourceMessageId = message.metadata?.source_message_id ??
         `thread:${threadId}:${message.seq}`;
-      const existingMessage = collabSessionQuery.data?.room_messages.find(
-        item => item.metadata?.source_message_id === sourceMessageId,
-      );
+      const sameSource = (item: CoworkRoomMessage) =>
+        item.metadata?.source_message_id === sourceMessageId;
+      // The live thread can render a teammate's message before the room
+      // query catches up. Resolve its canonical sequence before posting a
+      // new mirror. Never re-author the teammate's message as this actor.
+      const existingMessage =
+        collabSessionQuery.data?.room_messages.find(sameSource) ??
+        (await collabSessionQuery.refetch({ throwOnError: true })).data?.room_messages.find(sameSource);
       const posted = existingMessage ? { message: existingMessage, seq: existingMessage.seq } : await postCollabRoomMessageMutation.mutateAsync({
         threadId,
         input: {
-          text: message.text.trim() || "群聊消息",
+          text: message.text.trim() || copy.message,
           participant_id: currentInviteActor,
           display_name: currentRoomParticipant?.display_name || currentInviteActor,
           source_message_id: sourceMessageId,
@@ -300,16 +299,18 @@ export function useProjectMessageActions({
       openProjectWorkbenchForEntity(response.target);
       toast.success(
         response.replayed
-          ? "该项目记录已存在"
-          : PROJECT_ACTION_SUCCESS_LABELS[input.action],
+          ? copy.exists
+          : copy[input.action],
       );
     },
     [
+      copy,
       applyRoomMessageProjectActionMutation,
       boundProjectQuery,
       boundProjectState?.project,
       collabSessionQuery.data?.room_id,
       collabSessionQuery.data?.room_messages,
+      collabSessionQuery.refetch,
       currentInviteActor,
       currentRoomParticipant?.display_name,
       collaborationRoomMemberPayload,
@@ -334,11 +335,12 @@ export function useProjectMessageActions({
             messageMetadataBySourceId: roomMessageMetadataBySourceId,
             onActionRequest: handleThreadMessageProjectAction,
             onActionError: (error: Error) => {
-              toast.error(error.message || "项目操作失败");
+              toast.error(error.message || copy.failed);
             },
           }
         : undefined,
     [
+      copy,
       boundProjectState,
       defaultProjectMilestoneId,
       handleThreadMessageProjectAction,
@@ -376,6 +378,7 @@ export function useRoomTimelineMessageActions({
   setReplyTarget: StateSetter<CoworkRoomMessage | null>;
   setComposerSeed: StateSetter<string>;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   return useMemo(
     () => ({
       disabled: !canWriteConversation,
@@ -391,7 +394,7 @@ export function useRoomTimelineMessageActions({
         const mention =
           member && member.kind !== "human" && message.participant_id
             ? `@agent:${message.participant_id}`
-            : `@${message.display_name || message.participant_id || "成员"}`;
+            : `@${message.display_name || message.participant_id || copy.member}`;
         setComposerSeed(`${mention} `);
       },
       ...(boundProjectState
@@ -408,15 +411,16 @@ export function useRoomTimelineMessageActions({
               if (response?.target) {
                 openProjectWorkbenchForEntity(response.target);
               }
-              toast.success(PROJECT_ACTION_SUCCESS_LABELS[input.action]);
+              toast.success(copy[input.action]);
             },
             onActionError: (error: Error) => {
-              toast.error(error.message || "项目操作失败");
+              toast.error(error.message || copy.failed);
             },
           }
         : {}),
     }),
     [
+      copy,
       boundProjectQuery,
       boundProjectState,
       collabSessionQuery.data?.roster,

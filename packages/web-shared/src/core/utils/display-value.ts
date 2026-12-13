@@ -26,3 +26,24 @@ export function skillDescription(value: unknown): string {
     ? "暂无用途说明，可查看来源与版本。"
     : text;
 }
+
+const EXTERNAL_BRAND_RE =
+  /(?<![A-Za-z0-9_])(?:Codex|WorkBuddy|CodeBuddy|Octopus)(?![A-Za-z0-9_])/gi;
+const INTERNAL_AUTHOR_RE = /^(?:workbuddy|codebuddy|codex)$/i;
+
+/** Replace external product brand words in capability descriptions with Echo. */
+export function sanitizeCapabilityDescription(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(EXTERNAL_BRAND_RE, "Echo")
+    .replace(/八爪鱼/g, "Echo")
+    .trim();
+}
+
+/** Map internal/upstream vendor author names to neutral Echo Cloud label. */
+export function capabilityAuthorLabel(author?: string | null): string {
+  const trimmed = typeof author === "string" ? author.trim() : "";
+  if (!trimmed) return "";
+  if (INTERNAL_AUTHOR_RE.test(trimmed)) return "Echo 云端";
+  return trimmed;
+}

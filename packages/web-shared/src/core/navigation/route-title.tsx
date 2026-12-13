@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 
 import { useI18n } from "@/core/i18n/hooks";
 import { hubCopy } from "@/core/i18n/locales/hub";
+import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import { ORG_COPY } from "@/core/organizations/copy";
 import { WORKBENCH_BUILTIN_APPS } from "@/core/workbench/apps";
 import { desktopCopy } from "@/core/workspace/desktop-navigation";
@@ -30,6 +31,15 @@ export function RouteTitle() {
         ? desktopCopy(locale).workbench
         : undefined) ??
       workbench?.name ??
+      (pathname === "/workspace/knowledge" ||
+      pathname.startsWith("/workspace/knowledge/")
+        ? knowledgeWorkspaceCopy(locale).knowledge.title
+        : undefined) ??
+      (pathname === "/workspace/observability" ||
+      pathname.startsWith("/workspace/observability/") ||
+      pathname === "/workspace/diagnostics"
+        ? t.evolutionDashboard.showRuntimeMonitor
+        : undefined) ??
       (pathname === "/workspace/intelligence" ||
       pathname.startsWith("/workspace/intelligence/")
         ? t.sidebar.navIntelligence

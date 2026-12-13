@@ -1,5 +1,7 @@
 import { FlagIcon } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,8 +10,9 @@ import {
   useState,
 } from "react";
 
-import { currentActorId } from "@/core/auth/api";
+import { currentActorId, currentActorScope } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { useModels } from "@/core/models/hooks";
 import { normalizePermissionMode } from "@/core/permissions";
 import { usePlugins } from "@/core/plugins/hooks";
@@ -45,6 +48,8 @@ import { useComposerEvents } from "./useComposerEvents";
 import { useComposerHistory } from "./useComposerHistory";
 import { useComposerSubmit } from "./useComposerSubmit";
 import { useDeepResearchComposer } from "./useDeepResearchComposer";
+
+const FileComparisonDialog = lazy(() => import("./FileComparisonDialog"));
 
 /**
  * The main chat composer card: textarea + file attachments + deep-research
@@ -166,6 +171,14 @@ export function ChatComposer({
   }, [autoFocus]);
 
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const comparisonScope = JSON.stringify([currentActorScope(), threadId]);
+  const [comparisonOwner, setComparisonOwner] = useState<string | null>(null);
+  useLayoutEffect(() => setComparisonOwner(null), [comparisonScope]);
+  const compareFiles =
+    threadId && threadId !== "new" && !isGroupConversation &&
+    !projectCapabilityEnabled && !draftStorageKey?.startsWith("team:") && !disabled
+      ? () => setComparisonOwner(comparisonScope)
+      : undefined;
   const [skillSearch, setSkillSearch] = useState("");
   const [editorExpanded, setEditorExpanded] = useState(false);
 
@@ -276,6 +289,7 @@ export function ChatComposer({
     handleKeyDown: handleMentionKeyDown,
     selectItem: selectMentionItem,
   } = useMentionAutocomplete({
+    locale,
     value: visibleDraft,
     onChange: setVisibleDraft,
     workDir,
@@ -651,9 +665,7 @@ export function ChatComposer({
             className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs"
           >
             <span className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary">
-              {locale.startsWith("zh")
-                ? "松手添加到本轮对话"
-                : "Drop files or images to attach"}
+              {workspaceInteractionsCopy(locale).dropFiles}
             </span>
           </div>
         ) : null}
@@ -772,7 +784,18 @@ export function ChatComposer({
             toggleResearchSource={toggleResearchSource}
           />
         )}
+        {threadId && compareFiles && comparisonOwner === comparisonScope && (
+          <Suspense fallback={null}>
+            <FileComparisonDialog
+              key={comparisonScope}
+              threadId={threadId}
+              isDraft={draftStorageKey === "__new__"}
+              onClose={() => setComparisonOwner(null)}
+            />
+          </Suspense>
+        )}
         <ComposerFooter
+          onCompareFiles={compareFiles}
           fileInputRef={fileInputRef}
           contextFileInputRef={contextFileInputRef}
           imageInputRef={imageInputRef}

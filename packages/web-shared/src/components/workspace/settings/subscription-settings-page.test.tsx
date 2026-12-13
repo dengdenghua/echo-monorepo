@@ -121,7 +121,8 @@ describe("SubscriptionSettingsPage", () => {
     };
     renderWithProviders(<SubscriptionSettingsPage />, { locale: "zh-CN" });
 
-    expect(screen.getByText("本机账户无需订阅")).toBeInTheDocument();
+    expect(screen.getByText("本地账户无需订阅")).toBeInTheDocument();
+    expect(screen.queryByText("立即升级")).toBeNull();
     expect(screen.queryByText("套餐暂时不可用")).toBeNull();
   });
 

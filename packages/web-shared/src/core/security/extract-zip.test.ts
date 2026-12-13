@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { extract } from "@electron-internal/extract-zip";
 import {
   mkdtemp,
   readFile,
@@ -13,36 +13,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-type ExtractFn = (file: string, options: { dir: string }) => Promise<void>;
-
-// Test the exact maintained extractor used by Electron's installer when the
-// host environment provides `electron` (monorepo builds omit it via zeroElectron).
-function resolveExtractZip(): ExtractFn | null {
-  const candidates = [
-    path.join(process.cwd(), "package.json"),
-    import.meta.url,
-  ];
-  for (const base of candidates) {
-    try {
-      const electronPkg = createRequire(base).resolve("electron/package.json");
-      const mod = createRequire(electronPkg)("@electron-internal/extract-zip");
-      if (mod && typeof mod.extract === "function") {
-        return mod.extract;
-      }
-    } catch {
-      // Electron package is optional in converged zero-Electron workspaces.
-    }
-  }
-  return null;
-}
-
-const resolvedExtract = resolveExtractZip();
-const extract: ExtractFn = (file, options) => {
-  if (!resolvedExtract) {
-    throw new Error("@electron-internal/extract-zip is unavailable");
-  }
-  return resolvedExtract(file, options);
-};
+// The maintained extractor is a pinned test dependency. No Electron host or
+// installer is needed in the zero-Electron workspace.
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(
@@ -111,7 +83,7 @@ const escapingLinkTargets = [
   ...(process.platform === "win32" ? ["C:\\outside.txt"] : []),
 ];
 
-describe.skipIf(!resolvedExtract)("electron extract-zip symlink safety", () => {
+describe("electron extract-zip symlink safety", () => {
 it.each(escapingLinkTargets)(
   "blocks symlink target %s before creating it",
   async (target) => {
@@ -216,7 +188,7 @@ it("extracts normal files and can replace a previous regular file", async () => 
   expect(await readFile(path.join(dir, "folder/file"), "utf8")).toBe("hello");
 });
 
-it.skipIf(process.platform === "win32")(
+it(
   "preserves confined framework links and replaces links without following them",
   async () => {
     const { archive, dir } = await fixture([

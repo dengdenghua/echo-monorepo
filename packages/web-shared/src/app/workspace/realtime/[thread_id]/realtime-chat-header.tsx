@@ -70,6 +70,7 @@ import type { CollaborationSession, CoworkRoomEntityRef } from "@/core/cowork";
 import type { WorkLocation } from "@/core/execution/work-location";
 import type { useExecutionEngine } from "@/core/threads/use-execution-engine";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { chatHeaderCopy } from "@/core/i18n/locales/chat-header";
 import { groupBotBridgeCopy } from "@/core/i18n/locales/group-bot-bridge";
 import { cn } from "@/lib/utils";
@@ -273,14 +274,16 @@ export function RealtimeChatHeader({
 
   return (
     <>
-      {!embeddedDesignChat && !isEchoAssistant && (
-        <ChatHeaderMenuButton
-          onClick={() => setChatsDrawerOpen(true)}
-          className="absolute left-3 top-1/2 -translate-y-1/2 md:hidden"
-        />
-      )}
       {!isEchoAssistant ? (
         <RealtimeGroupHeaderLayout
+          leading={
+            !embeddedDesignChat ? (
+              <ChatHeaderMenuButton
+                onClick={() => setChatsDrawerOpen(true)}
+                className="-ml-1 md:hidden"
+              />
+            ) : undefined
+          }
           title={headerTitle}
           projectStatus={headerProjectStatus}
           runStatus={headerRunStatus}
@@ -358,6 +361,7 @@ function RealtimeEchoAssistantHeader({
   const { locale, t } = useI18n();
   const headerCopy = chatHeaderCopy(locale);
   const petCopy = companionCopy(locale);
+  const interactions = workspaceInteractionsCopy(locale);
   const petName = useAssistantDisplayName();
   const isEchoPersona = mainPerspectiveAgentId === "echo";
   const petProjection = useCompanionProjection(isEchoPersona);
@@ -402,6 +406,7 @@ function RealtimeEchoAssistantHeader({
     <>
       <SidebarTrigger className="size-[42px] shrink-0 md:hidden" />
       {headerAgentIdentity}
+      <div className="flex shrink-0 items-center sm:order-2">{headerEnvironment}</div>
       {isEchoPersona ? (
         <button
           type="button"
@@ -440,7 +445,7 @@ function RealtimeEchoAssistantHeader({
         )}
         {headerRunStatus}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:order-1">
         {/* 助理单聊主入口收敛为 3 个清晰按钮 + ··· 更多菜单 */}
         <AssistantActivityTrigger />
         <Button
@@ -449,11 +454,7 @@ function RealtimeEchoAssistantHeader({
           size="sm"
           data-testid="echo-team-roster-trigger"
           aria-label={petCopy.roster}
-          title={
-            locale.toLowerCase().startsWith("zh")
-              ? "打开团队值班表（查看各角色执勤状态、配置默认派工路由与预算护栏）"
-              : "Open Team Duty Roster & Routing Guardrails"
-          }
+          title={interactions.rosterHint}
           onClick={() => {
             requestAutomationPanelTab("team-roster");
             if (!showAutomationPanel) {
@@ -511,9 +512,7 @@ function RealtimeEchoAssistantHeader({
               }}
             >
               <MessageSquareDashedIcon className="mr-2 size-4" />
-              <span>
-                {locale.toLowerCase().startsWith("zh") ? "旁支会话" : "Side chat"}
-              </span>
+              <span>{interactions.sideChat}</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => {
@@ -549,9 +548,8 @@ function RealtimeEchoAssistantHeader({
           </DropdownMenuContent>
         </DropdownMenu>
         {headerEchoShare}
-        {headerEnvironment}
-        {headerWorkbench}
       </div>
+      <div className="flex shrink-0 items-center sm:order-3">{headerWorkbench}</div>
       <AssistantChannels hideTrigger />
       <EchoHandoffDialog
         open={handoffOpen}

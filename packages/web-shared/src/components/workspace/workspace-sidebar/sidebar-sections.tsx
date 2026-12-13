@@ -286,7 +286,7 @@ export function ChatsSection({
                           t.agents.length === 1 ? t.agents[0] : undefined,
                         workspacePath: t.workspacePath,
                       }}
-                      onMouseDown={() => syncThreadAgentSelection(t.agents)}
+                      onClick={() => syncThreadAgentSelection(t.agents)}
                       aria-current={active ? "page" : undefined}
                       title={t.title}
                       className={cn(

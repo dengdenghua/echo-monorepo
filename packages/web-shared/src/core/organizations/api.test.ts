@@ -6,6 +6,7 @@ import {
   listChannelMembers,
   saveOrgMember,
   removeChannelMember,
+  saveOrgDriveContent,
 } from "./api";
 vi.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 vi.mock("@/core/auth/api", () => ({
@@ -28,6 +29,17 @@ function respond(value: unknown, status = 200) {
   return fetchMock;
 }
 describe("enterprise organization API", () => {
+  it("forwards the original version hash via the public drive API", async () => {
+    const input = { path: "team/plan.md", content: "Updated", expected_sha256: "abcd" };
+    const response = { ok: true, path: input.path, sha256: "efef" };
+    const fetchMock = respond(response);
+    await expect(saveOrgDriveContent("org/one", input)).resolves.toEqual(response);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/orgs/org%2Fone/drive/content",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify(input) }),
+    );
+  });
+
   it("uses the authenticated enterprise list, preserving cancellation", async () => {
     const signal = new AbortController().signal;
     const fetchMock = respond({

@@ -42,9 +42,14 @@ const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "操作失败，请重试。";
 
 export default function MailPage() {
-  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
-    "echo:mail-sidebar-open.v1",
-  );
+  const {
+    open: sidebarOpen,
+    toggle: toggleSidebar,
+    setOpen: setSidebarOpen,
+    isNarrow,
+  } = useCollapsibleSidebar("echo:mail-sidebar-open.v1", {
+    collapseBelowPx: 1024,
+  });
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [booting, setBooting] = useState(true);
   const [accountId, setAccountId] = useState("");
@@ -372,15 +377,26 @@ export default function MailPage() {
   });
 
   return (
-    <main className="mail-app">
+    <main className="mail-app relative">
+      {isNarrow && sidebarOpen && (
+        <div
+          role="presentation"
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-black/25"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
       {sidebarOpen && (
-        <aside className="mail-sidebar" data-testid="mail-sidebar">
+        <aside
+          className={`mail-sidebar${isNarrow ? " mail-sidebar-drawer" : ""}`}
+          data-testid="mail-sidebar"
+        >
           <div className="mail-brand">
             <span className="mail-logo">
               <Mail size={19} />
             </span>
-            <strong>邮箱</strong>
-            <span className="mail-brand-sub">ECHO AI</span>
+            <strong className="whitespace-nowrap">邮箱</strong>
+            {!isNarrow && <span className="mail-brand-sub">ECHO AI</span>}
             <SidebarCollapseButton
               open
               onToggle={toggleSidebar}

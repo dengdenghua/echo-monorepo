@@ -2,6 +2,7 @@
  * ChatHeaderAgentBadge — extracted from `workspace/realtime/[thread_id]/page.tsx`
  * (P3 decomposition). Behavior-preserving move.
  */
+import { useState, type ReactNode } from "react";
 import type { useAgent } from "@/core/agents";
 import { isEchoAgentId } from "@/components/brand/persona-glyph";
 import type { CompanionMood } from "@/components/companion/companion-clips";
@@ -12,6 +13,29 @@ import { getBackendBaseURL } from "@/core/config";
 import { cn } from "@/lib/utils";
 
 import type { ChatCollaborationRosterEntry } from "./task-collaborator-control";
+
+function HeaderAvatarImage({
+  src,
+  alt,
+  fallback,
+}: {
+  src: string;
+  alt: string;
+  fallback: ReactNode;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) {
+    return <>{fallback}</>;
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailedSrc(src)}
+      className="size-full object-cover"
+    />
+  );
+}
 
 export function ChatHeaderAgentBadge({
   agent,
@@ -83,10 +107,18 @@ export function ChatHeaderAgentBadge({
                 {isEchoAgentId(collab.agent_id) ? (
                   <EchoPetAvatar size="fill" alt={collab.display_name} />
                 ) : collabAvatar ? (
-                  <img
+                  <HeaderAvatarImage
                     src={collabAvatar}
                     alt={collab.display_name}
-                    className="size-full object-cover"
+                    fallback={
+                      collab.icon?.trim() ? (
+                        <span className="text-micro leading-none">
+                          {collab.icon.trim()}
+                        </span>
+                      ) : (
+                        collabInitial
+                      )
+                    }
                   />
                 ) : collab.icon?.trim() ? (
                   <span className="text-micro leading-none">
@@ -126,7 +158,11 @@ export function ChatHeaderAgentBadge({
       ) : (
         <span className="flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold text-muted-foreground">
           {avatarUrl ? (
-            <img src={avatarUrl} alt={label} className="size-full object-cover" />
+            <HeaderAvatarImage
+              src={avatarUrl}
+              alt={label}
+              fallback={icon || initial}
+            />
           ) : icon ? (
             icon
           ) : (

@@ -248,7 +248,7 @@ export function CompetitorScorecardCard({
             variant="outline"
             className="border-success/25 bg-success/10 text-xs text-success"
           >
-            {to("leads")} {dimension.title} {dimension.scores.echo}
+            {to("leads")} {dimension.title} {dimension.scores?.echo ?? ""}
           </Badge>
         ))}
         {report.next_focus.slice(0, 2).map((item) => (

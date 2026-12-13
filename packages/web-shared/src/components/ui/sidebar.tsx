@@ -44,7 +44,10 @@ function sidebarShortcutLabel(): string {
 type SidebarContextProps = {
   state: "expanded" | "collapsed";
   open: boolean;
-  setOpen: (open: boolean) => void;
+  setOpen: (
+    open: boolean | ((value: boolean) => boolean),
+    options?: { persist?: boolean },
+  ) => void;
   openMobile: boolean;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
@@ -91,7 +94,7 @@ function SidebarProvider({
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange?: (open: boolean, options?: { persist?: boolean }) => void;
   containMobileSheet?: boolean;
 }) {
   const isMobile = useIsMobile();
@@ -106,17 +109,22 @@ function SidebarProvider({
   const [_open, _setOpen] = React.useState(defaultOpen);
   const open = openProp ?? _open;
   const setOpen = React.useCallback(
-    (value: boolean | ((value: boolean) => boolean)) => {
+    (
+      value: boolean | ((value: boolean) => boolean),
+      options?: { persist?: boolean },
+    ) => {
       const openState = typeof value === "function" ? value(open) : value;
       if (setOpenProp) {
-        setOpenProp(openState);
+        setOpenProp(openState, options);
       } else {
         _setOpen(openState);
       }
 
-      // This sets the cookie to keep the sidebar state. SameSite=Lax prevents
-      // it from being sent in cross-site subresource requests.
-      document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}; SameSite=Lax`;
+      if (options?.persist !== false) {
+        // This sets the cookie to keep the sidebar state. SameSite=Lax prevents
+        // it from being sent in cross-site subresource requests.
+        document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}; SameSite=Lax`;
+      }
     },
     [setOpenProp, open],
   );

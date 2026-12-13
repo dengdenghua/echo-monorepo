@@ -348,14 +348,18 @@ describe("Workbench unified hub", () => {
     expect(screen.getAllByRole("button", { name: /添加.*网页/ })).toHaveLength(2);
   });
 
-  it("omits duplicate category badge when business app category matches name", async () => {
+  it("shows category badges on local-database and projects cards", async () => {
     renderWorkbench();
 
     expect(document.querySelectorAll("main")).toHaveLength(1);
-    const projectsCard = await screen.findByTestId(
-      "workbench-business-card-projects",
+    const localDbCard = await screen.findByTestId(
+      "workbench-business-card-local-database",
     );
+    expect(within(localDbCard).getByText("知识存储")).toBeVisible();
+
+    const projectsCard = screen.getByTestId("workbench-business-card-projects");
     expect(within(projectsCard).getAllByText("项目管理")).toHaveLength(1);
+    expect(within(projectsCard).getByText("项目协作")).toBeVisible();
 
     const mailCard = screen.getByTestId("workbench-business-card-mail");
     expect(within(mailCard).getByText("沟通协同")).toBeVisible();

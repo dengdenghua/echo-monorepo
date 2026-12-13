@@ -42,6 +42,7 @@ import {
   saveCapabilities,
 } from "@/core/settings/capabilities-api";
 import { cn } from "@/lib/utils";
+import { ComputerUseV2Panel } from "@/app/workspace/computer/computer-use-v2-panel";
 import {
   AutomationPluginCard,
   AUTOMATION_PLUGINS_QUERY_KEY,
@@ -171,7 +172,7 @@ function StatusRow({
       />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-sm font-medium">{label}</span>
+          <span className="text-sm font-medium">{label}</span>{" "}
           <span className="text-xs text-muted-foreground">{value}</span>
         </div>
         {detail ? (
@@ -244,8 +245,11 @@ export function BrowserAutomationSettingsPage() {
       : relayState === "reconnecting"
         ? "warning"
         : "danger";
-  const relayVersion = relay.data?.extension_version
-    ? `${copy.extensionVersion} ${relay.data.extension_version}`
+  const rawExtensionVersion = relay.data?.extension_version?.trim() ?? "";
+  const formattedExtensionVersion =
+    rawExtensionVersion === "local-dev" ? copy.devBuild : rawExtensionVersion;
+  const relayVersion = formattedExtensionVersion
+    ? `${copy.extensionVersion} ${formattedExtensionVersion}`
     : "";
   const relayReconnectHelp =
     relayState === "offline" ? copy.relayReconnectHelp : "";
@@ -549,6 +553,8 @@ export function DesktopAutomationSettingsPage() {
         )}
         <span>{copy.twoGatesHint}</span>
       </div>
+
+      <ComputerUseV2Panel defaultExpanded={false} />
     </div>
   );
 }

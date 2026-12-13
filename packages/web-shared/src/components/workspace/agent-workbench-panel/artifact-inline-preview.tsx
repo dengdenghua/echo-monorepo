@@ -30,6 +30,7 @@ import {
 import { ArtifactReadError } from "@/components/workspace/artifacts/artifact-load-error";
 import { checkCodeFile, getFileIcon, getFileName } from "@/core/utils/files";
 import { useI18n } from "@/core/i18n/hooks";
+import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
 import { workbenchArtifactsCopy } from "@/core/i18n/locales/workbench-artifacts";
 import { useArtifactContent } from "@/core/artifacts/hooks";
 import { useArtifacts } from "@/components/workspace/artifacts/context";
@@ -178,7 +179,8 @@ export function ArtifactInlinePreviewEmbedded({
     select,
     clearSelection,
   } = useArtifacts();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const uxCopy = workbenchUxCopy(locale);
   const streamdownPlugins = useStreamdownPlugins();
 
   const currentTurnRefs = useMemo(() => {
@@ -270,7 +272,7 @@ export function ArtifactInlinePreviewEmbedded({
       : isLoading
         ? t.agentWorkbenchPanel.agentStatusRunning
         : runSettled
-          ? t.livePreview.emptyHint
+          ? uxCopy.noArtifactsHint
           : t.agentWorkbenchPanel.agentStatusPending;
     return (
       <div className="flex flex-1 items-center justify-center p-6">
@@ -279,7 +281,7 @@ export function ArtifactInlinePreviewEmbedded({
             <PackageIcon className="size-4 text-muted-foreground" />
           </div>
           <p className="text-sm font-medium text-foreground">
-            {t.conversation.noPreviewArtifacts}
+            {uxCopy.noArtifactsTitle}
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {detail}

@@ -311,7 +311,7 @@ function renderCompactTimelineItems(
           <span className="truncate">{completedSummary}</span>
           <span
             data-testid="collapsed-history-phase-count"
-            className="shrink-0 rounded-full bg-muted/70 px-1.5 py-px text-[10px] font-medium tabular-nums text-muted-foreground"
+            className="shrink-0 rounded-full bg-muted/70 px-1.5 py-px text-micro font-medium tabular-nums text-muted-foreground"
           >
             {collapsiblePhaseItems.length}
           </span>

@@ -168,4 +168,34 @@ describe("assistant speaker frame", () => {
       window.removeEventListener(AGENT_WORKBENCH_FOCUS_EVENT, focusSpy);
     }
   });
+
+  it("renders a subtle <time> element only when createdAt is provided", () => {
+    const { renderAssistantFrame } = createGroupRenderers({
+      ...({} as GroupRendererContext),
+      t: zhCN,
+      locale: "zh-CN",
+      showSenderName: false,
+    });
+    const { container, rerender } = renderWithProviders(
+      renderAssistantFrame({
+        key: "no-time",
+        agentName: "echo",
+        children: <p>无时间戳</p>,
+      }),
+      { locale: "zh-CN" },
+    );
+    expect(container.querySelector("time")).toBeNull();
+
+    rerender(
+      renderAssistantFrame({
+        key: "with-time",
+        agentName: "echo",
+        createdAt: "2026-12-11T08:15:00.000Z",
+        children: <p>带时间戳</p>,
+      }),
+    );
+    const timeEl = container.querySelector("time");
+    expect(timeEl).not.toBeNull();
+    expect(timeEl).toHaveAttribute("datetime", "2026-12-11T08:15:00.000Z");
+  });
 });

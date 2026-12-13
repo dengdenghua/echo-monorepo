@@ -110,7 +110,7 @@ export function SwarmWorkerProcessDrawer({
                   </span>
                   <div className="flex items-center gap-1.5">
                     {worker.workspace_mode === "worktree" && (
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-micro">
                         <GitBranchIcon className="mr-1 size-3" />
                         Worktree
                       </Badge>
@@ -155,7 +155,7 @@ export function SwarmWorkerProcessDrawer({
                   <span className="font-semibold text-foreground">
                     输出摘要
                   </span>
-                  <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/35 p-2.5 font-mono text-[11px]">
+                  <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/35 p-2.5 font-mono text-micro">
                     {worker.result_preview}
                   </pre>
                 </section>
@@ -194,11 +194,11 @@ export function SwarmWorkerProcessDrawer({
                         key={msg.id}
                         className="rounded-md border border-border/70 bg-muted/20 p-2.5 space-y-1"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center justify-between gap-2 text-micro">
                           <span className="font-mono font-semibold text-foreground">
                             {msg.sender}
                           </span>
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-micro">
                             {msg.kind}
                           </Badge>
                         </div>

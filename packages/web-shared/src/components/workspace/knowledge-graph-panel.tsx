@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useGlobalControlPlaneAccess } from "@/core/auth/use-control-plane-access";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { knowledgeMapCopy } from "@/core/i18n/locales/knowledge-map";
 import { knowledgeWorkspaceCopy } from "@/core/i18n/locales/knowledge-workspace";
 import { GlobalControlPlaneAccessError } from "@/core/observability/api";
@@ -64,6 +65,7 @@ function KnowledgeGraphPanelInner() {
   const { t, locale } = useI18n();
   const copy = knowledgeMapCopy(locale);
   const wsCopy = knowledgeWorkspaceCopy(locale).knowledge;
+  const fallback = workspaceInteractionsCopy(locale);
   // With the cross-tenant scope the panel shows everyone's graph; any other
   // account reads its own tenant/owner partition (AI-29).
   const globalView = useGlobalControlPlaneAccess();
@@ -116,7 +118,7 @@ function KnowledgeGraphPanelInner() {
   if (loading) {
     return (
       <BrandLoadingPanel
-        label={t.common?.loading ?? (locale.startsWith("zh") ? "加载中…" : "Loading...")}
+        label={t.common?.loading ?? fallback.loading}
         hideLabel
         className="h-64 min-h-0"
       />
@@ -161,8 +163,7 @@ function KnowledgeGraphPanelInner() {
         <div className="flex flex-wrap justify-center gap-2">
           <Button asChild size="sm">
             <Link to="/workspace/realtime/new">
-              {t.knowledgeGraph?.startTask ??
-                (locale.startsWith("zh") ? "开始任务" : "Start task")}
+              {t.knowledgeGraph?.startTask ?? fallback.startTask}
             </Link>
           </Button>
           <Button
@@ -262,10 +263,7 @@ function KnowledgeGraphPanelInner() {
         <Suspense
           fallback={
             <BrandLoadingPanel
-              label={
-                t.common?.loading ??
-                (locale.startsWith("zh") ? "加载中…" : "Loading...")
-              }
+              label={t.common?.loading ?? fallback.loading}
               hideLabel
               className="h-64 min-h-0"
             />
@@ -853,7 +851,7 @@ function KnowledgeRelationMap({
       {legendTypes.length > 0 && (
         <ul
           role="list"
-          aria-label={locale.startsWith("zh") ? "实体类型图例" : "Entity type legend"}
+          aria-label={workspaceInteractionsCopy(locale).entityLegend}
           className="absolute bottom-3 right-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-popover/90 px-2.5 py-1.5 text-mini text-muted-foreground backdrop-blur-md"
         >
           {legendTypes.map((type) => {

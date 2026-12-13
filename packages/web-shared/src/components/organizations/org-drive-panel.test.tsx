@@ -20,6 +20,18 @@ const driveMocks = vi.hoisted(() => ({
   uploadOrgDriveFile: vi.fn(),
   downloadOrgDriveFile: vi.fn(),
   deleteOrgDriveFile: vi.fn(),
+  searchOrgDrive: vi.fn(),
+  reindexOrgDrive: vi.fn(),
+  previewOrgDriveFile: vi.fn(),
+  renameOrgDriveFile: vi.fn(),
+  listOrgDriveVersions: vi.fn(),
+  restoreOrgDriveVersion: vi.fn(),
+  listOrgDriveTrash: vi.fn(),
+  restoreOrgDriveTrash: vi.fn(),
+  purgeOrgDriveTrash: vi.fn(),
+  listOrgDriveShares: vi.fn(),
+  createOrgDriveShare: vi.fn(),
+  revokeOrgDriveShare: vi.fn(),
 }));
 
 vi.mock("react-router-dom", async (original) => {
@@ -43,6 +55,18 @@ vi.mock("@/core/organizations/api", async (original) => ({
   uploadOrgDriveFile: driveMocks.uploadOrgDriveFile,
   downloadOrgDriveFile: driveMocks.downloadOrgDriveFile,
   deleteOrgDriveFile: driveMocks.deleteOrgDriveFile,
+  searchOrgDrive: driveMocks.searchOrgDrive,
+  reindexOrgDrive: driveMocks.reindexOrgDrive,
+  previewOrgDriveFile: driveMocks.previewOrgDriveFile,
+  renameOrgDriveFile: driveMocks.renameOrgDriveFile,
+  listOrgDriveVersions: driveMocks.listOrgDriveVersions,
+  restoreOrgDriveVersion: driveMocks.restoreOrgDriveVersion,
+  listOrgDriveTrash: driveMocks.listOrgDriveTrash,
+  restoreOrgDriveTrash: driveMocks.restoreOrgDriveTrash,
+  purgeOrgDriveTrash: driveMocks.purgeOrgDriveTrash,
+  listOrgDriveShares: driveMocks.listOrgDriveShares,
+  createOrgDriveShare: driveMocks.createOrgDriveShare,
+  revokeOrgDriveShare: driveMocks.revokeOrgDriveShare,
 }));
 
 vi.mock("sonner", () => ({
@@ -156,6 +180,100 @@ describe("Organization Enterprise Drive Panel", () => {
     driveMocks.deleteOrgDriveFile.mockResolvedValue({
       ok: true,
       path: "Q4财务汇报.pdf",
+      trashed: true,
+      trash_id: "tr_1",
+    });
+    driveMocks.searchOrgDrive.mockResolvedValue({
+      query: "预算",
+      hits: [
+        {
+          drive_id: "builtin",
+          space: "shared",
+          scope_id: "",
+          rel_path: "2027预算规划.md",
+          file_name: "2027预算规划.md",
+          mime_type: "text/markdown",
+          snippet: "...2027 预算规划核准金额 500 万...",
+          score: 7,
+          size: 1024,
+          uploaded_by: "alice",
+          updated_at: 1700000100,
+          local_root: "E:/tmp/org_drive/org-1/shared",
+        },
+      ],
+    });
+    driveMocks.previewOrgDriveFile.mockResolvedValue({
+      kind: "text",
+      name: "Q4财务汇报.pdf",
+      path: "Q4财务汇报.pdf",
+      mime_type: "text/plain",
+      size: 120,
+      content: "Q4 Revenue grew 38% YoY.",
+      truncated: false,
+      docx_extracted: false,
+    });
+    driveMocks.listOrgDriveVersions.mockResolvedValue({
+      versions: [
+        {
+          version_id: "ver_1",
+          org_id: "org-1",
+          drive_id: "builtin",
+          space: "shared",
+          scope_id: "",
+          rel_path: "Q4财务汇报.pdf",
+          version_num: 1,
+          size: 1024,
+          sha256: "abcdef1234567890",
+          uploaded_by: "alice",
+          created_at: 1700000000,
+        },
+      ],
+    });
+    driveMocks.restoreOrgDriveVersion.mockResolvedValue({
+      ok: true,
+      path: "Q4财务汇报.pdf",
+      restored_version: 1,
+    });
+    driveMocks.listOrgDriveTrash.mockResolvedValue({
+      items: [
+        {
+          trash_id: "tr_1",
+          org_id: "org-1",
+          drive_id: "builtin",
+          space: "shared",
+          scope_id: "",
+          rel_path: "废弃草案.md",
+          is_dir: false,
+          size: 512,
+          deleted_by: "alice",
+          original_uploader: "alice",
+          deleted_at: 1700000200,
+        },
+      ],
+    });
+    driveMocks.restoreOrgDriveTrash.mockResolvedValue({
+      ok: true,
+      path: "废弃草案.md",
+    });
+    driveMocks.listOrgDriveShares.mockResolvedValue({ shares: [] });
+    driveMocks.createOrgDriveShare.mockResolvedValue({
+      share: {
+        token: "drvshr_tok123",
+        org_id: "org-1",
+        drive_id: "builtin",
+        space: "shared",
+        scope_id: "",
+        rel_path: "Q4财务汇报.pdf",
+        created_by: "alice",
+        has_password: true,
+        max_downloads: 3,
+        download_count: 0,
+        expires_at: 9999999999,
+        revoked_at: 0,
+        expired: false,
+        revoked: false,
+        created_at: 1700000000,
+      },
     });
   });
 
@@ -230,6 +348,61 @@ describe("Organization Enterprise Drive Panel", () => {
           scope_id: "ch-1",
         }),
       ),
+    );
+  });
+
+  it("supports inline preview, version restore, share link creation, content search, and trash restore", async () => {
+    renderWithProviders(
+      <OrganizationDetail
+        organization={{ id: "org-1", name: "Acme", owner_id: "alice" }}
+        actor="alice"
+        copy={copy}
+        section="drive"
+        reloadOrganizations={vi.fn(async () => undefined)}
+      />,
+      { locale: "zh-CN" },
+    );
+
+    expect(await screen.findByText("Q4财务汇报.pdf")).toBeInTheDocument();
+
+    // Preview modal
+    fireEvent.click(screen.getByRole("button", { name: "在线预览 Q4财务汇报.pdf" }));
+    expect(await screen.findByText("Q4 Revenue grew 38% YoY.")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Version history & restore
+    fireEvent.click(screen.getByRole("button", { name: "历史版本 Q4财务汇报.pdf" }));
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "恢复此版本" }));
+    await waitFor(() =>
+      expect(driveMocks.restoreOrgDriveVersion).toHaveBeenCalledWith("org-1", "ver_1"),
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Share link dialog
+    fireEvent.click(screen.getByRole("button", { name: "外链分享 Q4财务汇报.pdf" }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成分享链接" }));
+    await waitFor(() =>
+      expect(driveMocks.createOrgDriveShare).toHaveBeenCalledWith(
+        "org-1",
+        expect.objectContaining({ path: "Q4财务汇报.pdf" }),
+      ),
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // Content search
+    fireEvent.change(screen.getByPlaceholderText(copy.driveSearchPlaceholder), {
+      target: { value: "预算" },
+    });
+    expect(await screen.findByText("2027预算规划.md")).toBeInTheDocument();
+    expect(screen.getByText(/预算规划核准金额/)).toBeInTheDocument();
+
+    // Trash view & restore
+    fireEvent.click(screen.getByRole("button", { name: copy.driveTrash }));
+    expect(await screen.findByText("废弃草案.md")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: copy.driveTrashRestore }));
+    await waitFor(() =>
+      expect(driveMocks.restoreOrgDriveTrash).toHaveBeenCalledWith("org-1", "tr_1"),
     );
   });
 });

@@ -16,16 +16,88 @@ export interface HistoryContext {
 }
 
 export interface MemoryFact {
+  visibility?: MemoryVisibility;
   id: string;
   content: string;
   category: string;
   confidence: number;
   createdAt: string;
+  updatedAt?: string;
   source: string;
   scope?: "global" | "agent" | "project" | string;
   agent_id?: string;
   project?: string;
   sourceError?: string | null;
+  status?: MemoryAssetStatus | string;
+  layer?: MemoryLayer | string;
+  pinned?: boolean;
+  hit_count?: number;
+  last_recalled_at?: string;
+  valid_from?: string;
+  valid_until?: string;
+  superseded_by?: string;
+  memory_type?: "semantic" | "episodic" | "procedural" | string;
+  slot_key?: string;
+}
+
+export interface MemoryConsolidateResult {
+  ok: boolean;
+  superseded_count: number;
+  archived_count: number;
+  active_count: number;
+  buckets_written: number;
+}
+
+export interface MemoryBenchmarkScenario {
+  id: string;
+  title: string;
+  baseline_pass: boolean;
+  v2_pass: boolean;
+  baseline_detail: string;
+  v2_detail: string;
+}
+
+export interface MemoryBenchmarkResult {
+  suite_id: string;
+  baseline_passed: number;
+  v2_passed: number;
+  total: number;
+  baseline_pass_rate: number;
+  v2_pass_rate: number;
+  improvement_pp: number;
+  grade: string;
+  scenarios: MemoryBenchmarkScenario[];
+}
+
+export interface MemoryEngineStatus {
+  version: string;
+  total_facts: number;
+  active_facts: number;
+  superseded_facts: number;
+  archived_facts: number;
+  pinned_l0_facts: number;
+  by_type: {
+    semantic: number;
+    episodic: number;
+    procedural: number;
+  };
+  embedding: {
+    dense_available: boolean;
+    mode: string;
+    cached_vectors: number;
+    active_facts: number;
+    backend?: {
+      kind?: string;
+      model?: string;
+      local_only?: boolean;
+    };
+  };
+  knowledge_graph: {
+    total_triples: number;
+    active_triples: number;
+    superseded_triples: number;
+  };
+  mobile_sync_ready: boolean;
 }
 
 export type MemoryAssetType =
@@ -40,7 +112,12 @@ export type MemoryAssetType =
 
 export type MemoryLayer = "L0" | "L1" | "L2" | "L3";
 export type MemoryVisibility = "private" | "team" | "restricted" | "agent";
-export type MemoryAssetStatus = "draft" | "active" | "archived" | "rejected";
+export type MemoryAssetStatus =
+  | "draft"
+  | "active"
+  | "archived"
+  | "rejected"
+  | "superseded";
 
 export interface MemoryProvenance {
   source_type: string;
@@ -146,6 +223,8 @@ export interface MemorySearchResult {
 }
 
 export interface FactCreateRequest {
+  resolve_conflicts?: boolean;
+  pinned?: boolean;
   content: string;
   category?: string;
   confidence?: number;
@@ -165,6 +244,8 @@ export interface FactCreateRequest {
 export type MemoryFactInput = FactCreateRequest;
 
 export interface FactPatchRequest {
+  expected_content?: string;
+  expected_updated_at?: string;
   content?: string;
   category?: string;
   confidence?: number;

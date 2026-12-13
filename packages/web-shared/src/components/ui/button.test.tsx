@@ -64,7 +64,13 @@ describe("Button", () => {
 
   it("can be disabled", () => {
     render(<Button disabled>Disabled</Button>);
-    expect(screen.getByRole("button")).toBeDisabled();
+    const button = screen.getByRole("button");
+    expect(button).toBeDisabled();
+    expect(button).toHaveClass(
+      "disabled:bg-muted",
+      "disabled:text-muted-foreground",
+      "disabled:opacity-100",
+    );
   });
 
   it("renders as child when asChild is true", () => {

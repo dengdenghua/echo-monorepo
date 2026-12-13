@@ -40,6 +40,8 @@ export function WorkbenchSidebar({
   personalApps,
   webShortcuts,
   collapsed = false,
+  isOverlay = false,
+  onNavigateItem,
 }: {
   copy: WorkbenchCopy;
   activeTarget: ActiveWorkbenchTarget;
@@ -47,6 +49,8 @@ export function WorkbenchSidebar({
   personalApps: readonly PersonalAppInfo[];
   webShortcuts: readonly WorkspaceWebShortcut[];
   collapsed?: boolean;
+  isOverlay?: boolean;
+  onNavigateItem?: () => void;
 }) {
   const { locale } = useI18n();
   const { openWebDialog } = useWorkbenchShellActions();
@@ -140,9 +144,21 @@ export function WorkbenchSidebar({
       data-testid="workbench-sidebar"
       data-collapsed={collapsed ? "true" : "false"}
       aria-label={copy.navLabel}
+      onClick={(event) => {
+        if (
+          onNavigateItem &&
+          event.target instanceof Element &&
+          event.target.closest("a")
+        ) {
+          onNavigateItem();
+        }
+      }}
       className={cn(
         "flex shrink-0 flex-col border-b border-border/60 bg-muted/20 md:h-full md:w-[228px] md:border-b-0 md:border-r",
-        collapsed && "md:hidden",
+        isOverlay &&
+          !collapsed &&
+          "fixed inset-y-0 left-0 z-40 h-full w-[228px] border-b-0 border-r bg-background shadow-lg",
+        collapsed && "hidden md:hidden",
       )}
     >
       <div className="hidden px-3 pb-2 pt-3 md:block">

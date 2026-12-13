@@ -47,6 +47,10 @@ function buildDefaultConfigYaml(appKind) {
 
 export function probeBundleCompleteness(bundleDir, platform = process.platform) {
   const root = path.resolve(bundleDir);
+  const hasFile = (...parts) => {
+    const file = fs.statSync(path.join(root, ...parts), { throwIfNoEntry: false });
+    return Boolean(file?.isFile() && file.size > 0);
+  };
   const exeName = platform === "win32" ? "echo_shell.exe" : "echo_shell";
   const chromeRel =
     platform === "win32"
@@ -54,12 +58,11 @@ export function probeBundleCompleteness(bundleDir, platform = process.platform) 
       : path.join("lean-browser", "chrome");
   const checks = {
     echoShell:
-      fs.existsSync(path.join(root, "echo-runtime", exeName)) ||
-      fs.existsSync(path.join(root, exeName)),
-    chrome: fs.existsSync(path.join(root, chromeRel)),
-    echoSdk: fs.existsSync(path.join(root, "echo-sdk", "index.mjs")),
-    appDist: fs.existsSync(path.join(root, "app-dist", "index.html")),
-    manifest: fs.existsSync(path.join(root, "manifest.json")),
+      hasFile("echo-runtime", exeName) || hasFile(exeName),
+    chrome: hasFile(chromeRel),
+    echoSdk: hasFile("echo-sdk", "index.mjs"),
+    appDist: hasFile("app-dist", "index.html"),
+    manifest: hasFile("manifest.json"),
   };
   const missing = Object.entries(checks)
     .filter(([, present]) => !present)
@@ -93,7 +96,7 @@ export function ensureFirstRunBootstrap({
   }
 
   const { checks, missing } = probeBundleCompleteness(bundleDir, platform);
-  const ok = checks.echoShell && checks.echoSdk && checks.appDist;
+  const ok = missing.length === 0;
   const status = {
     ok,
     appKind,

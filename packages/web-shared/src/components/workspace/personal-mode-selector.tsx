@@ -138,7 +138,7 @@ export function PersonalModeSelector({
     const viewportHeight = window.innerHeight;
     const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2);
     const left = Math.min(
-      Math.max(PANEL_MARGIN, rect.right - width),
+      Math.max(PANEL_MARGIN, rect.left),
       viewportWidth - PANEL_MARGIN - width,
     );
     const spaceBelow = viewportHeight - rect.bottom - PANEL_MARGIN;

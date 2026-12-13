@@ -127,12 +127,12 @@ export function ConversationUtilityBar({
           : "opacity-0 group-hover/conversation:opacity-100 focus-within:opacity-100",
       )}
     >
-      <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/40 bg-background/75 px-1.5 py-0.5 text-[11px] text-muted-foreground/80 shadow-xs backdrop-blur-sm">
+      <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/40 bg-background/75 px-1.5 py-0.5 text-micro text-muted-foreground/80 shadow-xs backdrop-blur-sm">
         {showVitals && vitals && (
           <span
             data-testid="stream-vitals-pill"
             className={cn(
-              "inline-flex items-center gap-1.5 px-1.5 font-mono text-[11px]",
+              "inline-flex items-center gap-1.5 px-1.5 font-mono text-micro",
               vitals.stalled ? "text-warning" : "text-muted-foreground",
             )}
           >
@@ -205,7 +205,7 @@ export function ConversationUtilityBar({
             placeholder="检索当前对话…"
             className="h-6 w-40 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
           />
-          <span className="font-mono text-[11px] text-muted-foreground">
+          <span className="font-mono text-micro text-muted-foreground">
             {matches.length > 0 ? `${activeIdx + 1} / ${matches.length}` : "0 / 0"}
           </span>
           <button

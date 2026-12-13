@@ -109,6 +109,7 @@ export function AppMarketplacePanel({
           maxItems={7}
           source="echo"
           showToolbar={false}
+          entityLabel="应用"
         />
       </TabsContent>
       <TabsContent value="all">
@@ -118,6 +119,7 @@ export function AppMarketplacePanel({
           featuredIds={DEFAULT_FEATURED_APP_IDS}
           source="echo"
           showToolbar={false}
+          entityLabel="应用"
         />
       </TabsContent>
       <TabsContent value="codex">
@@ -126,6 +128,7 @@ export function AppMarketplacePanel({
           view="all"
           source="codex_plugin"
           showToolbar={false}
+          entityLabel="应用"
         />
       </TabsContent>
       <TabsContent value="library">

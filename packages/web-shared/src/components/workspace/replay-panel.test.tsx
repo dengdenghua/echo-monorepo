@@ -2,10 +2,11 @@ import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
+import type { Locale } from "@/core/i18n/locale";
 
 import { BrowserDesktopReplayReviewCard } from "./replay-panel";
 
-function renderCard() {
+function renderCard(locale: Locale = "zh-CN") {
   return renderWithProviders(
     <BrowserDesktopReplayReviewCard
       items={[]}
@@ -60,11 +61,22 @@ function renderCard() {
       onRerunBlocked={vi.fn()}
       onRejectStale={vi.fn()}
     />,
-    { locale: "zh-CN" },
+    { locale },
   );
 }
 
 describe("BrowserDesktopReplayReviewCard", () => {
+  it.each([
+    ["ja-JP", "ブラウザーとデスクトップの再生レビュー", "未確認 0 件", "ブラウザーの事例を追加"],
+    ["ko-KR", "브라우저 및 데스크톱 재생 검토", "검토 대기 0건", "브라우저 사례 추가"],
+    ["en-US", "Browser/Desktop replay review", "0 pending", "Queue browser"],
+  ] as const)("renders the %s review queue", (locale, title, count, action) => {
+    renderCard(locale);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByText(count)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: action })).toBeInTheDocument();
+  });
+
   it("speaks Chinese in the Chinese UI", () => {
     // Golden path 2026-10: 可观测性 › 总览 showed this whole card in English
     // ("Browser/Desktop replay review", "Queue browser", "PENDING", …).

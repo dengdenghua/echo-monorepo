@@ -25,7 +25,9 @@ export function KnowledgePluginCard({
   onChange?: () => Promise<unknown>;
 }) {
   const { locale } = useI18n();
-  const copy = knowledgeWorkspaceCopy(locale).plugin;
+  const wsCopy = knowledgeWorkspaceCopy(locale);
+  const copy = wsCopy.plugin;
+  const uninstalledBannerTitle = wsCopy.storage.uninstalledTitle;
   const queryClient = useQueryClient();
   const statusQuery = useKnowledgeStatus();
   const status = statusQuery.data ?? null;
@@ -90,11 +92,19 @@ export function KnowledgePluginCard({
           className="size-4 text-muted-foreground"
           aria-hidden="true"
         />
-        <span className="text-sm font-medium">{copy.title}</span>
-        <span role="status" className="text-xs text-muted-foreground">
-          {label}
-          {status?.version ? ` · ${status.version}` : ""}
-        </span>
+        {status && !status.installed ? (
+          <span role="status" className="text-sm font-medium">
+            {uninstalledBannerTitle}
+          </span>
+        ) : (
+          <>
+            <span className="text-sm font-medium">{copy.title}</span>
+            <span role="status" className="text-xs text-muted-foreground">
+              {label}
+              {status?.version ? ` · ${status.version}` : ""}
+            </span>
+          </>
+        )}
         <div className="ml-auto flex flex-wrap gap-2">
           {!status ? (
             <Button

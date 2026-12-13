@@ -36,8 +36,10 @@ export function AgentAvatar({
       : `${backendBase}${avatarUrl}`
     : null;
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
   useEffect(() => {
     setFailedAvatarUrl(null);
+    setLoadedAvatarUrl(null);
   }, [fullAvatarUrl]);
   const isEcho = isEchoAgentId(agentId);
   const showImage =
@@ -46,7 +48,7 @@ export function AgentAvatar({
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center justify-center overflow-hidden border text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.05)]",
+        "relative flex shrink-0 items-center justify-center overflow-hidden border text-xs leading-none shadow-[0_1px_2px_rgba(15,23,42,0.05)]",
         isEcho
           ? "border-primary/20 bg-primary/10 text-primary"
           : "border-border-subtle bg-card text-foreground",
@@ -55,15 +57,22 @@ export function AgentAvatar({
     >
       {isEcho ? (
         <EchoPetAvatar size="fill" alt={agentDisplayName} />
-      ) : showImage && fullAvatarUrl ? (
-        <img
-          src={fullAvatarUrl}
-          alt={agentDisplayName}
-          className="h-full w-full object-cover"
-          onError={() => setFailedAvatarUrl(fullAvatarUrl)}
-        />
       ) : (
-        <PersonaGlyph agentId={agentId} name={agentDisplayName} />
+        <>
+          <PersonaGlyph agentId={agentId} name={agentDisplayName} />
+          {showImage && fullAvatarUrl ? (
+            <img
+              src={fullAvatarUrl}
+              alt={agentDisplayName}
+              className={cn(
+                "absolute inset-0 h-full w-full object-cover transition-opacity duration-150",
+                loadedAvatarUrl === fullAvatarUrl ? "opacity-100" : "opacity-0",
+              )}
+              onLoad={() => setLoadedAvatarUrl(fullAvatarUrl)}
+              onError={() => setFailedAvatarUrl(fullAvatarUrl)}
+            />
+          ) : null}
+        </>
       )}
     </div>
   );

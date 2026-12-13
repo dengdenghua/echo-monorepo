@@ -2,6 +2,7 @@ import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, PinIcon } from "lucide-
 import { useState } from "react";
 
 import type { Message } from "@/core/api/types";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { cn } from "@/lib/utils";
 
 export interface ParsedCompactedSummary {
@@ -59,12 +60,12 @@ export function isCompactedSummaryMessage(
 export function CompactedSummaryCard({
   rawText,
   parsed,
-  isZh = true,
+  locale = "zh-CN",
   className,
 }: {
   rawText: string;
   parsed?: ParsedCompactedSummary | null;
-  isZh?: boolean;
+  locale?: string;
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -75,11 +76,10 @@ export function CompactedSummaryCard({
     };
   const { stickyFacts, summaryBody } = resolved;
 
-  const title = isZh ? "已压缩历史上下文" : "Compacted earlier context";
-  const factsLabel = isZh ? "保留约束" : "Preserved constraints";
-  const factsCountLabel = isZh
-    ? `${stickyFacts.length} 条约束`
-    : `${stickyFacts.length} constraint${stickyFacts.length === 1 ? "" : "s"}`;
+  const copy = workspaceInteractionsCopy(locale);
+  const title = copy.compacted;
+  const factsLabel = copy.constraints;
+  const factsCountLabel = copy.constraintCount(stickyFacts.length);
 
   return (
     <div
@@ -98,7 +98,7 @@ export function CompactedSummaryCard({
           <ArchiveIcon className="text-muted-foreground size-3.5 shrink-0" />
           <span className="font-medium tracking-tight">{title}</span>
           {stickyFacts.length > 0 && (
-            <span className="bg-background/80 text-muted-foreground border-border/50 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-normal">
+            <span className="bg-background/80 text-muted-foreground border-border/50 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-normal">
               <PinIcon className="size-2.5" />
               {factsCountLabel}
             </span>
@@ -115,7 +115,7 @@ export function CompactedSummaryCard({
         <div className="border-border/50 space-y-2.5 border-t px-3 py-2.5 text-xs leading-relaxed">
           {stickyFacts.length > 0 && (
             <div className="bg-background/70 border-border/50 rounded-lg border px-2.5 py-2">
-              <div className="text-muted-foreground mb-1 flex items-center gap-1 text-[11px] font-medium">
+              <div className="text-muted-foreground mb-1 flex items-center gap-1 text-micro font-medium">
                 <PinIcon className="size-3" />
                 <span>{factsLabel}</span>
               </div>

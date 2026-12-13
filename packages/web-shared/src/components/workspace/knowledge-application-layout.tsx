@@ -43,13 +43,24 @@ export function KnowledgeApplicationLayout({
   const echoDesktopOwnsChrome = useEchoDesktopWindowChrome();
   const wsCopy = knowledgeWorkspaceCopy(locale);
   const { layout: layoutCopy, plugin: pluginCopy } = wsCopy;
-  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
-    "echo:knowledge-sidebar-open.v1",
-    { listenShortcut: true },
-  );
+  const {
+    open: sidebarOpen,
+    setOpen: setSidebarOpen,
+    toggle: toggleSidebar,
+    isNarrow,
+  } = useCollapsibleSidebar("echo:knowledge-sidebar-open.v1", {
+    listenShortcut: true,
+    collapseBelowPx: 1024,
+  });
   const statusQuery = useKnowledgeStatus();
   const status = statusQuery.data;
-  const statusLabel = status
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const graph = pathname.startsWith("/workspace/knowledge");
+  const showHeaderStatus = Boolean(
+    status && (graph || status.installed),
+  );
+  const statusLabel = showHeaderStatus && status
     ? !status.installed
       ? pluginCopy.notInstalled
       : !status.enabled
@@ -58,10 +69,6 @@ export function KnowledgeApplicationLayout({
           ? pluginCopy.running
           : pluginCopy.offline
     : null;
-
-  const { pathname, search } = useLocation();
-  const params = new URLSearchParams(search);
-  const graph = pathname.startsWith("/workspace/knowledge");
   const selected = graph ? "graph" : params.get("library") || "computer";
   const items = [
     { id: "computer", label: layoutCopy.searchNav, icon: SearchIcon },
@@ -112,12 +119,12 @@ export function KnowledgeApplicationLayout({
             <SidebarCollapseButton
               open={sidebarOpen}
               onToggle={toggleSidebar}
-              className="hidden md:inline-flex"
+              className="inline-flex"
               testId="knowledge-sidebar-toggle"
             />
             <h1 className="flex items-center gap-2.5 text-sm font-semibold">
               <DatabaseIcon className="size-[18px] text-muted-foreground" />
-              {layoutCopy.title}
+              {graph ? layoutCopy.title : layoutCopy.storageTitle}
             </h1>
             {statusLabel ? (
               <Badge
@@ -153,13 +160,32 @@ export function KnowledgeApplicationLayout({
             </Link>
           </div>
         </header>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+          {sidebarOpen && isNarrow ? (
+            <div
+              aria-hidden="true"
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            />
+          ) : null}
           <nav
             aria-label={layoutCopy.navigationLabel}
             data-collapsed={sidebarOpen ? "false" : "true"}
+            onClick={(event) => {
+              if (
+                isNarrow &&
+                event.target instanceof Element &&
+                event.target.closest("a")
+              ) {
+                setSidebarOpen(false);
+              }
+            }}
             className={cn(
               "flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 bg-muted/20 p-2 md:w-[208px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:p-3",
-              !sidebarOpen && "md:hidden",
+              isNarrow &&
+                sidebarOpen &&
+                "fixed inset-y-0 left-0 z-40 h-full w-64 flex-col overflow-y-auto overflow-x-hidden border-b-0 border-r bg-background p-3 shadow-lg",
+              !sidebarOpen && "hidden md:hidden",
             )}
           >
             {items.map(({ id, label, icon: Icon }) => (
@@ -177,7 +203,7 @@ export function KnowledgeApplicationLayout({
                 {label}
               </Link>
             ))}
-            <p className="mt-auto hidden px-3 pb-2 pt-6 text-xs leading-5 text-muted-foreground/75 md:block">
+            <p className="mt-auto hidden px-3 pb-2 pt-6 text-xs leading-5 text-muted-foreground md:block">
               {layoutCopy.localOnlyHint}
             </p>
           </nav>

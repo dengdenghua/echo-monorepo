@@ -449,6 +449,41 @@ export function messageCreatedAt(message: Message): string | null {
   return null;
 }
 
+export function formatMessageTimestamp(
+  value: string | null | undefined,
+  locale: string,
+  nowMs = Date.now(),
+): { iso: string; short: string; full: string } | null {
+  const ms = timestampMs(value);
+  if (ms === null || !value) return null;
+  const date = new Date(ms);
+  const sameDay = date.toDateString() === new Date(nowMs).toDateString();
+  try {
+    const timeText = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+    const short = sameDay
+      ? timeText
+      : `${new Intl.DateTimeFormat(locale, {
+          month: "2-digit",
+          day: "2-digit",
+        }).format(date)} ${timeText}`;
+    const full = new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+    return { iso: date.toISOString(), short, full };
+  } catch {
+    return {
+      iso: date.toISOString(),
+      short: date.toLocaleTimeString(),
+      full: date.toLocaleString(),
+    };
+  }
+}
+
 /** Per-group render inputs derived once per turn instead of per group. */
 export interface GroupTurnRenderInfo {
   /** Deduped message slice of the whole turn (matches turnMessagesForGroup). */

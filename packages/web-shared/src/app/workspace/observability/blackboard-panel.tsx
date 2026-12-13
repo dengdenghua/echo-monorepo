@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 
 import { formatAge, formatValue } from "./observability-format";
 import type {
@@ -31,23 +32,32 @@ export function BlackboardPanelView({
   snap,
   selected,
   onSelect,
+  suppressAdminBanner = false,
 }: {
   list: HeartbeatState<BlackboardListResp>;
   snap: HeartbeatState<BlackboardSnapResp | null>;
   selected: string | null;
   onSelect: (turnId: string) => void;
+  suppressAdminBanner?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
+
+  if (list.forbidden) {
+    return (
+      <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
+        {suppressAdminBanner
+          ? obs.blackboardAdmin
+          : t.observabilityPage.crossTenantAdminRequired}
+      </div>
+    );
+  }
 
   if (list.error) {
     return (
       <ErrorState
-        title={
-          list.forbidden
-            ? t.observabilityPage.crossTenantAdminRequired
-            : t.observabilityPage.errorPrefix
-        }
-        detail={list.forbidden ? undefined : list.error}
+        title={t.observabilityPage.errorPrefix}
+        detail={list.error}
       />
     );
   }
@@ -72,7 +82,7 @@ export function BlackboardPanelView({
               variant="ghost"
               onClick={() => onSelect(tr.turn_id)}
               aria-pressed={selected === tr.turn_id}
-              aria-label={`黑板回合 ${tr.turn_id.slice(0, 18)}`}
+              aria-label={obs.blackboardTurn(tr.turn_id.slice(0, 18))}
               className={cn(
                 "h-auto w-full justify-start rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:text-foreground",
                 selected === tr.turn_id

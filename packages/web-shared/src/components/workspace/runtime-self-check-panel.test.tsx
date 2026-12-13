@@ -275,7 +275,7 @@ describe("RuntimeSelfCheckPanel", () => {
     expect(screen.getByText("/api/runtime/self-check")).toBeInTheDocument();
   });
 
-  it("shows fetch failures", async () => {
+  it("shows fetch failures with retry button and times out hung requests", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 503,
@@ -285,6 +285,12 @@ describe("RuntimeSelfCheckPanel", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("HTTP 503");
+    });
+
+    mockOnce({ ...SAMPLE, ready: true, status: "ok", next_actions: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.getAllByText("ok").length).toBeGreaterThan(0);
     });
   });
 });

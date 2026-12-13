@@ -10,7 +10,6 @@ import {
   MessageSquareShareIcon,
   PencilIcon,
   PlayIcon,
-  PlusIcon,
   SquareIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -396,16 +395,6 @@ export function AgentAutomationsTab({
             <ClockIcon className="size-4 text-muted-foreground" />
             <h3 className="text-sm font-semibold">定时 Agent 任务</h3>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 px-2.5 text-xs"
-            onClick={() => openNew()}
-          >
-            <PlusIcon className="mr-1 size-3.5" />
-            新建自动化
-          </Button>
         </div>
 
         {automations.length === 0 ? (

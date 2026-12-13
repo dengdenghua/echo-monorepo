@@ -23,37 +23,77 @@ function writeStoredSidebarOpen(storageKey: string, open: boolean): void {
   }
 }
 
+function isViewportBelow(maxWidthPx?: number): boolean {
+  if (!maxWidthPx || typeof window === "undefined") return false;
+  return window.innerWidth < maxWidthPx;
+}
+
 /** Persistent collapse/expand state for secondary workspace sidebars. */
 export function useCollapsibleSidebar(
   storageKey: string,
-  options?: { defaultOpen?: boolean; listenShortcut?: boolean },
+  options?: {
+    defaultOpen?: boolean;
+    listenShortcut?: boolean;
+    collapseBelowPx?: number;
+  },
 ) {
   const defaultOpen = options?.defaultOpen ?? true;
   const listenShortcut = options?.listenShortcut === true;
-  const [open, setOpenState] = useState(() =>
-    readStoredSidebarOpen(storageKey, defaultOpen),
+  const collapseBelowPx = options?.collapseBelowPx;
+  const [isNarrow, setIsNarrow] = useState(() =>
+    isViewportBelow(collapseBelowPx),
   );
+  const [open, setOpenState] = useState(() =>
+    isViewportBelow(collapseBelowPx)
+      ? false
+      : readStoredSidebarOpen(storageKey, defaultOpen),
+  );
+
+  useEffect(() => {
+    if (!collapseBelowPx || typeof window === "undefined") return;
+    const syncViewport = () => {
+      const narrow = isViewportBelow(collapseBelowPx);
+      setIsNarrow(narrow);
+      setOpenState(
+        narrow ? false : readStoredSidebarOpen(storageKey, defaultOpen),
+      );
+    };
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia(`(max-width: ${collapseBelowPx - 1}px)`)
+        : null;
+    media?.addEventListener?.("change", syncViewport);
+    window.addEventListener("resize", syncViewport);
+    return () => {
+      media?.removeEventListener?.("change", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+    };
+  }, [collapseBelowPx, defaultOpen, storageKey]);
 
   const setOpen = useCallback(
     (nextOpen: boolean) => {
       setOpenState(nextOpen);
-      writeStoredSidebarOpen(storageKey, nextOpen);
+      if (!isViewportBelow(collapseBelowPx)) {
+        writeStoredSidebarOpen(storageKey, nextOpen);
+      }
     },
-    [storageKey],
+    [collapseBelowPx, storageKey],
   );
 
   const toggle = useCallback(() => {
     setOpenState((previous) => {
       const next = !previous;
-      writeStoredSidebarOpen(storageKey, next);
+      if (!isViewportBelow(collapseBelowPx)) {
+        writeStoredSidebarOpen(storageKey, next);
+      }
       return next;
     });
-  }, [storageKey]);
+  }, [collapseBelowPx, storageKey]);
 
   useEffect(() => {
     if (!listenShortcut) return;
     return eventBus.on("ui:toggle-sidebar", () => toggle());
   }, [listenShortcut, toggle]);
 
-  return { open, setOpen, toggle };
+  return { open, setOpen, toggle, isNarrow };
 }

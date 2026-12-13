@@ -36,6 +36,10 @@ import {
   AssistantPushPanel,
   useBriefingWebNotifications,
 } from "./assistant-push-panel";
+import { BriefingDraftReview } from "./briefing-draft-review";
+import { PersonalFollowUp } from "./assistant-follow-up";
+import { followUpCopy } from "@/core/i18n/locales/assistant-follow-up";
+import { useI18n } from "@/core/i18n/hooks";
 import { AssistantTeachRecorder } from "./assistant-teach-recorder";
 
 export function AssistantGlobalPauseBar({ open }: { open: boolean }) {
@@ -58,7 +62,7 @@ export function AssistantGlobalPauseBar({ open }: { open: boolean }) {
         <p className="font-medium text-foreground">
           {paused ? "助理后台自动化已全局暂停" : "助理后台守护运行中"}
         </p>
-        <p className="truncate text-[11px] text-muted-foreground">
+        <p className="truncate text-micro text-muted-foreground">
           {paused
             ? "定时职责与主动动作已冻结"
             : `${duties.data.duties.filter((d) => d.enabled && !d.paused).length} 项职责活跃`}
@@ -96,7 +100,7 @@ export function AssistantBriefingStrip({ open }: { open: boolean }) {
 
   return (
     <div className="mx-4 mb-2 shrink-0 space-y-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-micro font-medium text-muted-foreground">
         <SparklesIcon className="size-3.5" aria-hidden="true" />
         主动简报与待批草稿 ({unread.length})
       </div>
@@ -106,13 +110,7 @@ export function AssistantBriefingStrip({ open }: { open: boolean }) {
             key={item.id}
             item={item}
             pending={resolve.isPending}
-            onResolve={(status, draftOverride) =>
-              resolve.mutate(
-                draftOverride
-                  ? { itemId: item.id, status, send_now: true, draft_override: draftOverride }
-                  : { itemId: item.id, status },
-              )
-            }
+            onResolve={(status) => resolve.mutate({ itemId: item.id, status, send_now: false })}
           />
         ))}
       </ul>
@@ -127,59 +125,47 @@ function BriefingCard({
 }: {
   item: AssistantBriefingItem;
   pending: boolean;
-  onResolve: (
-    status: "approved" | "dismissed",
-    draftOverride?: Record<string, unknown>,
-  ) => void;
+  onResolve: (status: "approved" | "dismissed") => void;
 }) {
-  const payload = item.action_payload ?? {};
-  const isDraft = item.kind === "email_draft" && item.action_payload != null;
-  const [editingDraft, setEditingDraft] = useState(false);
-  const [draftTo, setDraftTo] = useState(() => String(payload.to ?? ""));
-  const [draftSubject, setDraftSubject] = useState(() => String(payload.subject ?? ""));
-  const [draftBody, setDraftBody] = useState(() => String(payload.body ?? ""));
+  const isDraft = item.kind === "email_draft";
+  const {locale}=useI18n();
+  const t=followUpCopy(locale);
+  if(item.kind==="briefing"&&item.source_duty_id==="echo_local_patrol"&&item.action_payload?.source==="duty_patrol"){
+    const counts=item.action_payload.counts as {pending:number;goals:number}|undefined;
+    return <li className="flex items-center justify-between rounded-lg border p-2 text-xs">
+      <span>{t.report} · {counts?t.count(counts.pending,counts.goals):item.summary}</span>
+      <Button size="sm" variant="outline" disabled={pending} onClick={()=>onResolve("dismissed")}>{t.read}</Button>
+    </li>;
+  }
 
   return (
     <li className="space-y-2 rounded-lg border border-border bg-muted/20 p-2.5 text-xs">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-micro">
               {item.kind === "email_draft" ? "邮件草稿" : "主动简报"}
             </Badge>
             <span className="truncate font-medium">{item.title}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+          <p className="mt-1 line-clamp-2 text-micro text-muted-foreground">
             {item.summary}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {isDraft && (
+          {isDraft ? (
+            <BriefingDraftReview itemId={item.id} />
+          ) : (
             <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-[11px]"
-              onClick={() => setEditingDraft((v) => !v)}
+              variant="outline"
+              size="icon-sm"
+              aria-label={`批准 ${item.title}`}
+              disabled={pending}
+              onClick={() => onResolve("approved")}
             >
-              {editingDraft ? "收起草稿" : "编辑草稿"}
+              <CheckIcon className="size-3.5" aria-hidden="true" />
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={`批准 ${item.title}`}
-            disabled={pending}
-            onClick={() =>
-              onResolve(
-                "approved",
-                editingDraft
-                  ? { to: draftTo, subject: draftSubject, body: draftBody }
-                  : undefined,
-              )
-            }
-          >
-            <CheckIcon className="size-3.5" aria-hidden="true" />
-          </Button>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -192,45 +178,6 @@ function BriefingCard({
         </div>
       </div>
 
-      {isDraft && editingDraft && (
-        <div className="space-y-1.5 rounded-md border border-border bg-background/80 p-2">
-          <Input
-            aria-label={`草稿收件人 ${item.title}`}
-            placeholder="收件人邮箱"
-            value={draftTo}
-            onChange={(e) => setDraftTo(e.target.value)}
-            className="h-7 text-xs"
-          />
-          <Input
-            aria-label={`草稿主题 ${item.title}`}
-            placeholder="邮件主题"
-            value={draftSubject}
-            onChange={(e) => setDraftSubject(e.target.value)}
-            className="h-7 text-xs"
-          />
-          <Textarea
-            aria-label={`草稿正文 ${item.title}`}
-            value={draftBody}
-            onChange={(e) => setDraftBody(e.target.value)}
-            className="min-h-16 text-xs"
-          />
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              disabled={pending}
-              onClick={() =>
-                onResolve("approved", {
-                  to: draftTo,
-                  subject: draftSubject,
-                  body: draftBody,
-                })
-              }
-            >
-              批准并发送
-            </Button>
-          </div>
-        </div>
-      )}
     </li>
   );
 }
@@ -255,6 +202,7 @@ export function AssistantDutiesAndTeachView({ open }: { open: boolean }) {
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
+      <PersonalFollowUp/>
       <section className="space-y-2 rounded-xl border border-border p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-medium">岗位说明书 (Job Description)</h3>
@@ -319,7 +267,7 @@ export function AssistantDutiesAndTeachView({ open }: { open: boolean }) {
           </div>
         </div>
         <ul className="space-y-1.5">
-          {(duties.data?.duties ?? []).map((duty) => (
+          {(duties.data?.duties ?? []).filter(duty=>duty.id!=="echo_local_patrol"||duty.instruction!=="echo:local-patrol:v1").map((duty) => (
             <li
               key={duty.id}
               className="flex items-start justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2"
@@ -327,18 +275,18 @@ export function AssistantDutiesAndTeachView({ open }: { open: boolean }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium">{duty.title}</span>
-                  <Badge variant="outline" className="text-[10px]">
+                  <Badge variant="outline" className="text-micro">
                     {duty.paused ? "已暂停" : duty.approval_policy}
                   </Badge>
-                  <Badge variant="secondary" className="font-mono text-[10px]">
+                  <Badge variant="secondary" className="font-mono text-micro">
                     Cron: {duty.schedule}
                   </Badge>
                 </div>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                <p className="mt-0.5 text-micro text-muted-foreground">
                   {duty.instruction}
                 </p>
                 {duty.last_run_at && (
-                  <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  <p className="mt-0.5 text-micro text-muted-foreground">
                     最近试跑: {duty.last_run_at}
                   </p>
                 )}
@@ -347,7 +295,7 @@ export function AssistantDutiesAndTeachView({ open }: { open: boolean }) {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 px-2 text-[11px]"
+                  className="h-7 px-2 text-micro"
                   aria-label={`立即运行 ${duty.title}`}
                   disabled={runDutyNow.isPending}
                   onClick={() => runDutyNow.mutate(duty.id)}
@@ -401,7 +349,7 @@ export function AssistantPrivacyCenterView({ open }: { open: boolean }) {
         <div className="flex items-center gap-1.5 font-medium">
           <ShieldCheckIcon className="size-4" aria-hidden="true" />
           Sentinel 读写分离权限矩阵
-          <Badge variant="outline" className="ml-auto text-[10px]">
+          <Badge variant="outline" className="ml-auto text-micro">
             当前: {currentPreset}
           </Badge>
         </div>
@@ -416,7 +364,7 @@ export function AssistantPrivacyCenterView({ open }: { open: boolean }) {
               onClick={() => applyPreset.mutate(p.id)}
             >
               <span className="font-medium">{p.label}</span>
-              <span className="whitespace-normal text-[10px] opacity-80">{p.hint}</span>
+              <span className="whitespace-normal text-micro opacity-80">{p.hint}</span>
             </Button>
           ))}
         </div>
@@ -436,7 +384,7 @@ export function AssistantPrivacyCenterView({ open }: { open: boolean }) {
                 className="flex items-start justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2"
               >
                 <div className="min-w-0 flex-1">
-                  <Badge variant="outline" className="mb-1 text-[10px]">
+                  <Badge variant="outline" className="mb-1 text-micro">
                     {fact.category}
                   </Badge>
                   <p className="break-words">{fact.content}</p>
@@ -462,7 +410,7 @@ export function AssistantPrivacyCenterView({ open }: { open: boolean }) {
         <h3 className="font-medium">
           Vault 零明文自动填表句柄 ({privacy.data?.vault.entry_count ?? 0})
         </h3>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-micro text-muted-foreground">
           在浏览器输入中使用{" "}
           <code className="rounded bg-muted px-1">{"{{vault:<id>.password}}"}</code>{" "}
           或{" "}

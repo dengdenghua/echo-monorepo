@@ -18,6 +18,7 @@ import {
 import { authHeaders } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 import type { Locale } from "@/core/i18n/locale";
 import {
   observabilityOwnerCopy,
@@ -65,12 +66,14 @@ export type OwnerVerdict =
   | "healthy"
   | "idle";
 
-/** Models the picker can actually run: connected custom models. Echo Mix is a
- * virtual router over them and does not count on its own. */
+/** Virtual routing rows do not answer on their own without a real configured model. */
+const ROUTING_ONLY_IDS = new Set(["auto", "echo-mix"]);
+
+/** Models the picker can actually run (custom API or connected provider catalog). */
 export function connectedModelCount(models: readonly Model[]): number {
   return new Set(
     models
-      .filter((model) => model.custom === true)
+      .filter((model) => !ROUTING_ONLY_IDS.has(model.id || model.name))
       .map((model) => model.entry_id || model.id),
   ).size;
 }
@@ -243,6 +246,7 @@ async function fetchBackendHealth(): Promise<BackendHealth> {
 
 export function OwnerHealthSummary() {
   const { locale } = useI18n();
+  const obs = observabilityCopy(locale);
   const copy = observabilityOwnerCopy(locale);
   const { search } = useLocation();
   const health = useQuery({
@@ -485,6 +489,55 @@ export function OwnerHealthSummary() {
           )}
         </section>
       </div>
+
+      {(tasks.data?.active?.length ?? 0) > 0 ? (
+        <section
+          data-testid="owner-active-tasks"
+          className="workspace-panel px-5 py-4"
+        >
+          <h3 className="text-sm font-semibold">
+            {obs.runningNow}
+          </h3>
+          <ul className="mt-2 divide-y divide-border-default">
+            {(tasks.data?.active ?? []).map((task) => {
+              const rowHref = task.thread_id
+                ? threadHref(task.thread_id)
+                : null;
+              return (
+                <li
+                  key={task.task_id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-full bg-success animate-pulse motion-reduce:animate-none"
+                    />
+                    <span className="truncate font-medium">
+                      {obs.taskStep(task.current_iteration, task.max_iterations)}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {task.tokens_spent.toLocaleString()}
+                    </span>
+                  </div>
+                  {rowHref ? (
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      className="h-7 shrink-0 text-xs"
+                    >
+                      <Link to={rowHref}>
+                        {obs.openConversation}
+                      </Link>
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -588,7 +641,7 @@ function OwnerRunRow({
       {href ? (
         <ArrowRightIcon
           aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground/60"
+          className="size-3.5 shrink-0 text-muted-foreground"
         />
       ) : null}
     </>

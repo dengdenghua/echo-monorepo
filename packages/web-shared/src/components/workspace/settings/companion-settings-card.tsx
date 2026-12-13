@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { I18nContext } from "@/core/i18n/context";
+import { settingsControlsCopy } from "@/core/i18n/locales/settings-controls";
 
 export function CompanionSettingsCard({
   compact = false,
@@ -28,7 +29,7 @@ export function CompanionSettingsCard({
     i18n?.locale ||
     (typeof document !== "undefined" ? document.documentElement.lang : "") ||
     "zh-CN";
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const labels = settingsControlsCopy(locale);
   const isElectronCompanion = hasElectronCompanionBridge();
 
   const [visible, setVisible] = useState<boolean>(() =>
@@ -78,13 +79,7 @@ export function CompanionSettingsCard({
       setVisible(next);
       setWebCompanionVisible(next);
       toast.success(
-        isZh
-          ? next
-            ? "已显示桌面小怪兽"
-            : "已隐藏桌面小怪兽"
-          : next
-            ? "Desktop companion shown"
-            : "Desktop companion hidden",
+        next ? labels.companionShown : labels.companionHidden,
       );
       return;
     }
@@ -93,13 +88,7 @@ export function CompanionSettingsCard({
       const updated = await setElectronCompanionEnabled(next);
       setVisible(updated);
       toast.success(
-        isZh
-          ? updated
-            ? "已开启桌面悬浮小怪兽"
-            : "已关闭桌面悬浮小怪兽"
-          : updated
-            ? "Desktop companion enabled"
-            : "Desktop companion disabled",
+        updated ? labels.companionEnabled : labels.companionDisabled,
       );
     } finally {
       setBusy(false);
@@ -109,26 +98,22 @@ export function CompanionSettingsCard({
   const handleResetPosition = async () => {
     if (!isElectronCompanion) {
       resetWebCompanionPositions();
-      toast.success(isZh ? "已重置小怪兽默认位置" : "Companion position reset");
+      toast.success(labels.companionPositionReset);
       return;
     }
     setBusy(true);
     try {
       await refreshElectronCompanion();
-      toast.success(isZh ? "已刷新桌面小怪兽状态" : "Companion refreshed");
+      toast.success(labels.companionRefreshed);
     } finally {
       setBusy(false);
     }
   };
 
-  const title = isZh ? "桌面小怪兽（伴侣）" : "Desktop Companion";
+  const title = labels.companionTitle;
   const description = isElectronCompanion
-    ? isZh
-      ? "管理独立桌面悬浮伴侣窗体与实时状态刷新。"
-      : "Manage the floating desktop companion window and refresh its state."
-    : isZh
-      ? "控制界面右下角伴侣是否显示，或将其恢复到默认安全位置。"
-      : "Show or hide the screen companion, or reset it to its default safe spot.";
+    ? labels.companionWindowDescription
+    : labels.companionDescription;
 
   return (
     <div
@@ -153,7 +138,7 @@ export function CompanionSettingsCard({
         </div>
         <Switch
           aria-label={
-            isZh ? "显示桌面小怪兽（伴侣）" : "Show Desktop Companion"
+            labels.showCompanion
           }
           disabled={busy}
           checked={visible}
@@ -170,12 +155,8 @@ export function CompanionSettingsCard({
         >
           <RotateCcwIcon className="mr-1.5 size-3.5" aria-hidden="true" />
           {isElectronCompanion
-            ? isZh
-              ? "刷新小怪兽状态"
-              : "Refresh companion"
-            : isZh
-              ? "重置小怪兽位置"
-              : "Reset companion position"}
+            ? labels.refreshCompanion
+            : labels.resetCompanion}
         </Button>
       </div>
     </div>

@@ -333,6 +333,35 @@ function AgentClusterCard({
   );
 }
 
+function AgentRowAvatar({
+  agent,
+}: {
+  agent: MessageAgentRow;
+}) {
+  const avatarSrc = subagentAvatarSrc(agent.avatarUrl);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (avatarSrc && failedSrc !== avatarSrc) {
+    return (
+      <img
+        src={avatarSrc}
+        alt=""
+        onError={() => setFailedSrc(avatarSrc)}
+        className="size-6 rounded-full object-cover"
+      />
+    );
+  }
+  if (avatarSrc || agent.avatar) {
+    return (
+      <span className="flex size-6 items-center justify-center rounded-full border border-border-default bg-muted text-xs">
+        <PersonaGlyph agentId={agent.id} name={agent.name} />
+      </span>
+    );
+  }
+  return (
+    <BotIcon className={cn("size-4", agentRunIconClass(agent.status))} />
+  );
+}
+
 function AgentClusterRow({
   agent,
   statusLabel,
@@ -363,22 +392,7 @@ function AgentClusterRow({
             agentRunPanelClass(agent.status),
           )}
         >
-          {subagentAvatarSrc(agent.avatarUrl) ? (
-            <img
-              src={subagentAvatarSrc(agent.avatarUrl) as string}
-              alt=""
-              className="size-6 rounded-full object-cover"
-            />
-          ) : agent.avatar ? (
-            // Emoji role avatars are never drawn (BRAND.md).
-            <span className="flex size-6 items-center justify-center rounded-full border border-border-default bg-muted text-xs">
-              <PersonaGlyph agentId={agent.id} name={agent.name} />
-            </span>
-          ) : (
-            <BotIcon
-              className={cn("size-4", agentRunIconClass(agent.status))}
-            />
-          )}
+          <AgentRowAvatar agent={agent} />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

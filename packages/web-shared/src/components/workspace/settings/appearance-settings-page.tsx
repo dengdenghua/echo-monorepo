@@ -1,5 +1,5 @@
 import { MonitorSmartphoneIcon, MoonIcon, SunIcon } from "lucide-react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/theme-provider";
 import {
   useCallback,
   useMemo,
@@ -25,6 +25,7 @@ import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
 import { companionCopy } from "@/core/i18n/locales/companion";
 import { isLocale, type Locale } from "@/core/i18n/locale";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import {
   useAppearance,
   type CornerScale,
@@ -46,6 +47,7 @@ export default function AppearanceSettingsPage() {
   const { t, locale, changeLocale } = useI18n();
   const themeCopy = getAppearanceThemeCopy(locale);
   const petCopy = companionCopy(locale);
+  const generalCopy = settingsPagesCopy(locale).general;
   const { theme, setTheme, systemTheme } = useTheme();
   const currentTheme = (theme ?? "system") as "system" | "light" | "dark";
   const {
@@ -98,7 +100,19 @@ export default function AppearanceSettingsPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <section aria-labelledby="settings-general-title" className="space-y-6">
+      <header className="space-y-1.5">
+        <h2
+          id="settings-general-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.sections.general}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {generalCopy.description}
+        </p>
+      </header>
+
       <SettingsSection
         title={t.settings.appearance.themeTitle}
         description={t.settings.appearance.themeDescription}
@@ -202,8 +216,8 @@ export default function AppearanceSettingsPage() {
 
       <Separator />
 
-      {/* Both step sliders sit side by side on wide screens. */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      {/* Stack both step sliders in one column so 5-step labels never cramp. */}
+      <div className="grid grid-cols-1 gap-6">
         <SettingsSection
           title={t.settings.appearance.cornerRadiusTitle}
           description={t.settings.appearance.cornerRadiusDescription}
@@ -282,7 +296,7 @@ export default function AppearanceSettingsPage() {
           />
         </SettingsSection>
       </div>
-    </div>
+    </section>
   );
 }
 

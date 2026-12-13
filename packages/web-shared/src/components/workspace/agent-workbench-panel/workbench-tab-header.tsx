@@ -151,7 +151,7 @@ function WorkbenchTabHeaderImpl({
     >
       <div
         className={cn(
-          "flex items-center",
+          "@container/wb-tabs flex items-center",
           hideMainButton ? "gap-1" : "gap-1.5",
         )}
         style={
@@ -208,10 +208,8 @@ function WorkbenchTabHeaderImpl({
           aria-label={t.agentWorkbench.agentComputer}
           aria-orientation="horizontal"
           className={cn(
-            "min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-            hideMainButton ? "gap-0.5" : "gap-1 pr-2",
-            visibleTabs.length > 2 &&
-              "pr-3 [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)]",
+            "min-w-0 items-center overflow-x-auto scroll-px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            hideMainButton ? "gap-0.5 pr-1" : "gap-1 pr-2",
             visibleTabs.length === 0 && showWorkspaceLabel
               ? "hidden"
               : "flex flex-1",
@@ -242,7 +240,7 @@ function WorkbenchTabHeaderImpl({
                   onClick={() => onTabClick(id)}
                   onKeyDown={(event) => handleTabKeyDown(event, id)}
                   className={cn(
-                    "flex h-full min-w-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "flex h-full min-w-0 shrink-0 items-center whitespace-nowrap rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     hideMainButton
                       ? "gap-1 px-1"
                       : closable
@@ -251,7 +249,9 @@ function WorkbenchTabHeaderImpl({
                   )}
                 >
                   <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{label}</span>
+                  <span className="truncate @max-[420px]/wb-tabs:hidden">
+                    {label}
+                  </span>
                   {typeof badge === "number" && badge > 0 ? (
                     <span
                       aria-hidden="true"

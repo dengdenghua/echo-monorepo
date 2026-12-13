@@ -1,6 +1,6 @@
 import { unifiedMergeView } from "@codemirror/merge";
 import type { Extension } from "@codemirror/state";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/theme-provider";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { cn } from "@/lib/utils";

@@ -21,6 +21,7 @@ export type EngineInstallErrorCode =
 export type ManagedEngineDescriptionKey =
   | "codex"
   | "opencode"
+  | "opencode-v2"
   | "codebuddy"
   | "antigravity"
   | "dsh"
@@ -116,12 +117,14 @@ const zhCN: EngineStoreCopy = {
     codex: "OpenAI 的编程智能体，擅长改代码、跑命令",
     opencode:
       "开源编程智能体，可用免费模型（需连接 OpenCode Zen 并填入 API Key）",
+    "opencode-v2":
+      "OpenCode v2 原生 ACP · 支持 Google AI Ultra（独立月度额度 / Gemini 4）与多平台 OAuth",
     "claude-code": "Anthropic Claude Code · 官方 ACP 适配与 Agent SDK 能力",
     "qwen-code": "阿里通义千问 Qwen Code · 原生 ACP 编程助手",
     "kimi-code": "月之暗面 Kimi Code CLI · 原生 ACP 编码智能体",
-    pi: "极简开源编程 Agent (Pi) · 内置 pi-acp 协议适配器",
+    pi: "极简开源编程 Agent (Pi) · 内置 pi-acp，支持 Google AI Ultra 独立额度",
     zcode: "ZCode 编程智能体 · 标准 ACP 服务端桥接",
-    hermes: "Nous Research Hermes Agent · 自主进化技能与 ACP 支持",
+    hermes: "Nous Research Hermes Agent · 自主进化技能，支持 Google AI Ultra 独立额度",
   },
   install: "安装",
   update: "更新",
@@ -202,12 +205,14 @@ const enUS: EngineStoreCopy = {
     codex: "OpenAI's coding agent for editing code and running commands",
     opencode:
       "Open-source coding agent with free models (connect OpenCode Zen and enter an API key)",
+    "opencode-v2":
+      "OpenCode v2 native ACP · supports Google AI Ultra independent monthly allowance (Gemini 4)",
     "claude-code": "Anthropic Claude Code via official ACP adapter & Agent SDK",
     "qwen-code": "Alibaba Qwen Code CLI · native ACP coding agent",
     "kimi-code": "Moonshot Kimi Code CLI · native ACP coding agent",
-    pi: "Minimal open-source coding agent (Pi) with built-in pi-acp bridge",
+    pi: "Minimal open-source coding agent (Pi) with pi-acp and Google AI Ultra quota support",
     zcode: "ZCode coding agent via standard ACP server bridge",
-    hermes: "Nous Research Hermes Agent · self-improving skills over ACP",
+    hermes: "Nous Research Hermes Agent · self-improving skills with Google AI Ultra quota support",
   },
   install: "Install",
   update: "Update",
@@ -291,6 +296,8 @@ const jaJP: EngineStoreCopy = {
       "コードの編集やコマンド実行が得意な OpenAI のコーディングエージェント",
     opencode:
       "無料モデルを使えるオープンソースのコーディングエージェント（OpenCode Zen の接続と API キーが必要）",
+    "opencode-v2":
+      "OpenCode v2 ネイティブ ACP · Google AI Ultra 独立月間枠（Gemini 4）対応",
     "claude-code": "Anthropic Claude Code · 公式 ACP アダプターと Agent SDK 対応",
     "qwen-code": "Alibaba Qwen Code CLI · ネイティブ ACP コーディングエージェント",
     "kimi-code": "Moonshot Kimi Code CLI · ネイティブ ACP コーディングエージェント",
@@ -380,6 +387,8 @@ const koKR: EngineStoreCopy = {
     codex: "코드 수정과 명령 실행에 강한 OpenAI의 코딩 에이전트",
     opencode:
       "무료 모델을 쓸 수 있는 오픈 소스 코딩 에이전트(OpenCode Zen 연결과 API 키 필요)",
+    "opencode-v2":
+      "OpenCode v2 네이티브 ACP · Google AI Ultra 독립 월간 할당량(Gemini 4) 지원",
     "claude-code": "Anthropic Claude Code · 공식 ACP 어댑터 및 Agent SDK 지원",
     "qwen-code": "Alibaba Qwen Code CLI · 네이티브 ACP 코딩 에이전트",
     "kimi-code": "Moonshot Kimi Code CLI · 네이티브 ACP 코딩 에이전트",

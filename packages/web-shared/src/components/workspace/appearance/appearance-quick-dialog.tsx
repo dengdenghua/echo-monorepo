@@ -5,7 +5,7 @@ import {
   PaletteIcon,
   SunIcon,
 } from "lucide-react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/theme-provider";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";

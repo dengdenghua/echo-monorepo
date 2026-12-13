@@ -212,7 +212,7 @@ export default function SandboxSettingsPage() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             {copy.permissionDesc}
           </p>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
             {(
               [
                 "autoSandbox",
@@ -330,7 +330,7 @@ export default function SandboxSettingsPage() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             {copy.networkDesc}
           </p>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
             {(["deny", "common", "full"] as const).map((id) => {
               const active = networkTier === id;
               return (

@@ -98,10 +98,15 @@ export function WorkbenchApplicationLayout({
   );
   const activeAppKey = resolveWorkbenchAppKey(activeTarget);
   const [webDialogOpen, setWebDialogOpen] = useState(false);
-  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
-    "echo:workbench-sidebar-open.v1",
-    { listenShortcut: true },
-  );
+  const {
+    open: sidebarOpen,
+    setOpen: setSidebarOpen,
+    toggle: toggleSidebar,
+    isNarrow,
+  } = useCollapsibleSidebar("echo:workbench-sidebar-open.v1", {
+    listenShortcut: true,
+    collapseBelowPx: 1024,
+  });
   const { open: copilotOpen, setOpen: updateCopilotOpen } =
     useCollapsibleSidebar(WORKBENCH_COPILOT_OPEN_KEY, { defaultOpen: false });
   const [copilotWidth, setCopilotWidth] = useState(readCopilotWidth);
@@ -247,7 +252,7 @@ export function WorkbenchApplicationLayout({
             <SidebarCollapseButton
               open={sidebarOpen}
               onToggle={toggleSidebar}
-              className="hidden md:inline-flex"
+              className="inline-flex"
               testId="workbench-sidebar-toggle"
             />
             <Link
@@ -305,7 +310,14 @@ export function WorkbenchApplicationLayout({
           </div>
         </header>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+          {sidebarOpen && isNarrow ? (
+            <div
+              aria-hidden="true"
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            />
+          ) : null}
           <WorkbenchSidebar
             copy={copy}
             activeTarget={activeTarget}
@@ -313,6 +325,8 @@ export function WorkbenchApplicationLayout({
             personalApps={personalApps}
             webShortcuts={webShortcuts}
             collapsed={!sidebarOpen}
+            isOverlay={isNarrow}
+            onNavigateItem={isNarrow ? () => setSidebarOpen(false) : undefined}
           />
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div

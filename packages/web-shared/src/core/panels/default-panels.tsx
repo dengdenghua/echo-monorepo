@@ -9,14 +9,13 @@ import { Link } from "react-router-dom";
 import type { PanelProps } from "./panel-manifest";
 import { definePanel, getPanel, registerPanel } from "./panel-manifest";
 
-function SystemStatusPanel({ panel, context }: PanelProps) {
+function SystemStatusPanel({ context }: PanelProps) {
   return (
     <div
       data-testid="system-status-panel"
       className="rounded-md border p-3 text-sm"
     >
-      <div className="font-medium">{panel.title}</div>
-      <p className="mt-2 text-muted-foreground">
+      <p className="text-muted-foreground">
         查看当前部署的运行状态、服务连接与诊断记录。
       </p>
       {/* The reference panel exists to demonstrate the manifest contract, so it
@@ -29,7 +28,7 @@ function SystemStatusPanel({ panel, context }: PanelProps) {
         to="/workspace/observability"
         className="mt-3 inline-flex rounded-md border px-3 py-2 text-sm hover:bg-muted"
       >
-        打开运行诊断
+        前往运行监控
       </Link>
     </div>
   );

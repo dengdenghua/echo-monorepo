@@ -92,6 +92,7 @@ export function AgentWorldPluginsTab({
           source={view === "installed" ? "" : "echo"}
           showToolbar={false}
           compact
+          entityLabel="插件"
         />
       </div>
     </section>

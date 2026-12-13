@@ -7,6 +7,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
   applyWindowsDwmStyling,
+  buildShellCapabilityPosture,
   collectLinuxCapabilityTelemetry,
   compareSemver,
   createClipboardManager,
@@ -21,11 +22,14 @@ import {
   extractDocumentText,
   getLocalLanAddresses,
   isAllowedLanHost,
+  isDesktopOwnerSender,
   isSensitiveClipboardText,
   listLocalDesktopItems,
   loadNativeSystemModules,
+  normalizeWindowControlAction,
   openPathWithinHome,
   probeBackendHealth,
+  probeNativeMediaTooling,
   readLocalFilePreview,
   revealPathWithinHome,
   searchLocalFiles,
@@ -64,11 +68,12 @@ test("openPathWithinHome rejects paths outside homeDir without launching shell",
   assert.equal(res.error, "invalid_or_out_of_scope_path");
 });
 
-test("probeBackendHealth checks real /health endpoint", async (t) => {
+test("probeBackendHealth checks the public Echo runtime identity and readiness", async (t) => {
+  let payload = { status: "ok", runtime: { name: "echo-ai-runtime" } };
   const srv = http.createServer((req, res) => {
-    if (req.url === "/health") {
+    if (req.url === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end('{"status":"ok"}');
+      res.end(JSON.stringify(payload));
     } else {
       res.writeHead(404);
       res.end();
@@ -82,6 +87,10 @@ test("probeBackendHealth checks real /health endpoint", async (t) => {
   assert.equal(ok.running, true);
   assert.equal(ok.healthy, true);
   assert.equal(ok.statusCode, 200);
+  payload.status = "degraded";
+  assert.equal((await probeBackendHealth(ok.baseURL)).healthy, false);
+  payload = { status: "ok", runtime: { name: "another-server" } };
+  assert.equal((await probeBackendHealth(ok.baseURL)).healthy, false);
 
   const down = await probeBackendHealth("http://127.0.0.1:1");
   assert.equal(down.running, false);
@@ -592,6 +601,34 @@ test("revealPathWithinHome and trashDirectDesktopItem enforce strict home/deskto
   assert.match(trashMissing.error, /no longer exists/i);
 });
 
+test("owner IPC accepts the packaged main window and rejects other senders and dev origins", () => {
+  // Matches echo-sdk's ipc.invoke dispatch. Renderer arguments are separate.
+  const win = { id: 7, webContents: {} };
+  const event = { sender: win.webContents, windowId: 7 };
+  assert.equal(isDesktopOwnerSender(event, win, {}), true);
+  assert.equal(isDesktopOwnerSender(event, null, {}), false);
+  assert.equal(isDesktopOwnerSender(null, win, {}), false);
+  assert.equal(isDesktopOwnerSender({ ...event, sender: {} }, win, {}), false);
+  assert.equal(isDesktopOwnerSender({ ...event, windowId: 8 }, win, {}), false);
+  assert.equal(isDesktopOwnerSender(event, win, { devUrl: "http://localhost:3000" }), false);
+  assert.equal(isDesktopOwnerSender(event, win, { allowDevOrigin: "*" }), false);
+  assert.equal(isDesktopOwnerSender(event, win, { extraArgs: ["--allow-dev-origin=file"] }), false);
+  const frame = { url: "app://app/index.html" };
+  win.webContents.mainFrame = frame;
+  assert.equal(isDesktopOwnerSender(event, win, {}), false);
+  assert.equal(isDesktopOwnerSender({ ...event, senderFrame: { ...frame } }, win, {}), false);
+  assert.equal(isDesktopOwnerSender({ ...event, senderFrame: frame }, win, {}), true);
+  frame.url = "https://example.org";
+  assert.equal(isDesktopOwnerSender({ ...event, senderFrame: frame }, win, {}), false);
+  const rendererOrigin = "http://127.0.0.1:45821";
+  frame.url = rendererOrigin + "/index.html";
+  assert.equal(isDesktopOwnerSender({ ...event, senderFrame: frame }, win, { rendererOrigin }), true);
+  for (const url of ["app://app/", rendererOrigin + ".example/", "http://127.0.0.1:45822/"]) {
+    frame.url = url;
+    assert.equal(isDesktopOwnerSender({ ...event, senderFrame: frame }, win, { rendererOrigin }), false);
+  }
+});
+
 test("echo-shell-host registers complete Echo AI zero-Electron IPC parity channels", () => {
   const src = fs.readFileSync(
     path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "echo-shell-host.mjs"),
@@ -679,4 +716,32 @@ test("compareSemver and createEchoAutoUpdater verify feeds and compare versions 
   const inst = await updater.installUpdate();
   assert.equal(inst.ok, false);
   assert.equal(inst.reason, "no_downloaded_update");
+});
+
+test("createClipboardManager.clearHistory and buildShellCapabilityPosture report clean native posture", () => {
+  const clip = createClipboardManager();
+  clip.record("hello clipboard", "local");
+  assert.equal(clip.getHistory().length, 1);
+  const cleared = clip.clearHistory();
+  assert.deepEqual(cleared, { ok: true, cleared: 1 });
+  assert.equal(clip.getHistory().length, 0);
+  assert.equal(clip.getState().lastHash, "");
+
+  const posture = buildShellCapabilityPosture({
+    platform: "win32",
+    arch: "x64",
+    nativeShell: true,
+    clipboardState: { autoSync: true, count: 3 },
+    kvmState: { serverRunning: true },
+    trayActive: true,
+    hasEchoBrowserPipe: true,
+  });
+  assert.equal(posture.runtime, "echo-shell");
+  assert.equal(posture.clipboardAutoSync, true);
+  assert.equal(posture.clipboardCount, 3);
+  assert.equal(posture.kvmActive, true);
+  assert.equal(posture.timeMachineReady, true);
+  assert.equal(posture.trayActive, true);
+  assert.equal(posture.browserPipeReady, true);
+  assert.equal(posture.globalSpotlightReady, true);
 });

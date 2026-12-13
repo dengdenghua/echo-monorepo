@@ -598,3 +598,85 @@ export async function getComputerUiaTree(
     },
   );
 }
+
+export type ComputerExecutionTierDecision = {
+  tier: "cli_api" | "browser_cdp" | "uia_structured" | "vision_zoom_gui" | string;
+  tier_rank: number;
+  label: string;
+  rationale: string;
+  preferred_tools: string[];
+  fallback_order: string[];
+  avoid_blind_pixels: boolean;
+};
+
+export type ComputerV2Capability = {
+  id: string;
+  label: string;
+  detail: string;
+};
+
+export type ComputerRoutePreviewResponse = ComputerExecutionTierDecision & {
+  ok: boolean;
+  goal: string;
+  capabilities: ComputerV2Capability[];
+};
+
+export type ComputerUseBenchmarkScenario = {
+  id: string;
+  title: string;
+  codex_pillar: string;
+  v1_baseline: string;
+  v2_result: string;
+  v1_score: number;
+  v2_score: number;
+  passed: boolean;
+  detail: string;
+};
+
+export type ComputerUseBenchmarkReport = {
+  schema: string;
+  grade: string;
+  passed: number;
+  total: number;
+  v1_score: number;
+  v2_score: number;
+  delta: number;
+  duration_ms: number;
+  ran_at: number;
+  codex_parity_pillars: string[];
+  scenarios: ComputerUseBenchmarkScenario[];
+};
+
+export async function fetchComputerUseV2Benchmark(): Promise<ComputerUseBenchmarkReport> {
+  return untypedApi.get<ComputerUseBenchmarkReport>(
+    "/api/computer/v2/benchmark",
+    {
+      reason: "Fetch Computer Use V2 benchmark",
+      credentials: "include",
+    },
+  );
+}
+
+export async function runComputerUseV2Benchmark(): Promise<ComputerUseBenchmarkReport> {
+  return untypedApi.post<ComputerUseBenchmarkReport>(
+    "/api/computer/v2/benchmark/run",
+    {
+      reason: "Run Computer Use V2 benchmark",
+      credentials: "include",
+      body: {},
+    },
+  );
+}
+
+export async function previewComputerUseRoute(
+  goal: string,
+): Promise<ComputerRoutePreviewResponse> {
+  return untypedApi.post<ComputerRoutePreviewResponse>(
+    "/api/computer/v2/route-preview",
+    {
+      reason: "Preview 3-tier execution route",
+      credentials: "include",
+      body: { goal },
+    },
+  );
+}

@@ -179,9 +179,9 @@ export function DepartmentPanel({
                   <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                     <FolderTreeIcon className="size-3.5" />
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-40">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="break-words text-sm font-medium">
+                      <span className="min-w-0 break-words text-sm font-medium">
                         {path}
                       </span>
                       {deptChannels > 0 && (

@@ -49,7 +49,7 @@ describe("CloudSkillsPanel", () => {
         ],
       },
     });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await userEvent.click(
       await screen.findByRole("button", {
         name: /^查看 技能创建器 的使用角色/,
@@ -79,7 +79,7 @@ describe("CloudSkillsPanel", () => {
   });
 
   it("does not claim roles are unused when association data is unavailable", async () => {
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await screen.findByText("writing");
     expect(screen.getByRole("combobox", { name: "角色关联" })).toBeDisabled();
     expect(
@@ -109,7 +109,7 @@ describe("CloudSkillsPanel", () => {
     mocks.manageCloudSkill.mockImplementation(async (_name, action) => {
       enabled = action === "enable";
     });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await userEvent.click(
       await screen.findByRole("button", { name: "管理 插件创建器" }),
     );
@@ -156,7 +156,7 @@ describe("CloudSkillsPanel", () => {
     mocks.manageCloudSkill.mockImplementation(async () => {
       installed = false;
     });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await userEvent.click(
       await screen.findByRole("button", { name: "管理 external download" }),
     );
@@ -191,7 +191,7 @@ describe("CloudSkillsPanel", () => {
         description: name,
       })),
     });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await screen.findByText("插件创建器");
     await userEvent.click(screen.getByRole("button", { name: "开发工具" }));
     for (const name of ["技能创建器", "插件创建器", "智能体生成器"]) {
@@ -296,6 +296,7 @@ describe("CloudSkillsPanel", () => {
         <CloudSkillsPanel />
         <LocationProbe />
       </>,
+      { locale: "zh-CN" },
     );
     const row = (await screen.findByText("writing cloud")).closest(
       '[role="listitem"]',
@@ -317,7 +318,7 @@ describe("CloudSkillsPanel", () => {
       })),
     });
     mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
-    renderWithProviders(<CloudSkillsPanel />);
+    renderWithProviders(<CloudSkillsPanel />, { locale: "zh-CN" });
     await screen.findByText("sample 0");
     expect(screen.getAllByRole("listitem")).toHaveLength(40);
     await userEvent.click(screen.getByRole("button", { name: "加载更多" }));
@@ -363,8 +364,8 @@ describe("CloudSkillsPanel", () => {
       items: [{ id: "pdf", name: "pdf", kind: "skill", source: "local" }],
     });
     mocks.streamInstallCloudSkill.mockResolvedValue({ installed: true });
-    renderWithProviders(<CloudSkillsPanel includeExternal />);
-    await screen.findByText("echo · 3 个来源版本");
+    renderWithProviders(<CloudSkillsPanel includeExternal />, { locale: "zh-CN" });
+    await screen.findByText("内置 · 3 个来源版本");
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("已安装 1 · 当前目录 1")).toBeVisible();
     await userEvent.click(
@@ -426,7 +427,7 @@ describe("CloudSkillsPanel", () => {
       }),
     );
     mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
-    renderWithProviders(<CloudSkillsPanel includeExternal />);
+    renderWithProviders(<CloudSkillsPanel includeExternal />, { locale: "zh-CN" });
     await screen.findByText("Audit");
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
@@ -455,7 +456,7 @@ describe("CloudSkillsPanel", () => {
       }),
     );
     mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
-    renderWithProviders(<CloudSkillsPanel includeExternal />);
+    renderWithProviders(<CloudSkillsPanel includeExternal />, { locale: "zh-CN" });
     await screen.findByText("短剧分镜");
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "技能源" }),
@@ -525,6 +526,26 @@ describe("CloudSkillsPanel", () => {
         },
       ],
     });
+  });
+
+  it.each([
+    ["en-US", "Skill categories", "Academic paper assistant", "Install skill"],
+    ["ja-JP", "スキルの分類", "論文アシスタント", "スキルをインストール"],
+    ["ko-KR", "스킬 분류", "학술 논문 도우미", "스킬 설치"],
+  ] as const)("localizes the catalog and details in %s without rewriting provider data", async (locale, group, title, install) => {
+    mocks.fetchCloudSkills.mockResolvedValue({
+      items: [
+        { name: "academic-paper-expert", source: "echo", description: "Research and review academic papers" },
+        { name: "my-skill", display_name: "我的资料", description: "Custom description" },
+      ],
+    });
+    mocks.fetchUnifiedAssets.mockResolvedValue({ items: [] });
+    renderWithProviders(<CloudSkillsPanel />, { locale });
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.getByText("我的资料")).toBeVisible();
+    expect(screen.getByRole("group", { name: group })).toBeVisible();
+    await userEvent.click(screen.getByText(title));
+    expect(within(await screen.findByRole("dialog")).getByRole("button", { name: install })).toBeVisible();
   });
 
   it("filters merged Chinese and English categories without duplicate options", async () => {
@@ -795,7 +816,7 @@ describe("CloudSkillsPanel", () => {
       "（自定义 1 · 系统内置 1）",
     );
     const builtinRow = screen.getByText("技能创建器").closest('[role="listitem"]')!;
-    expect(within(builtinRow).getByText("内置")).toBeVisible();
+    expect(within(builtinRow).getAllByText("内置").length).toBeGreaterThanOrEqual(1);
 
     const filterGroup = screen.getByRole("group", { name: "技能安装状态" });
     await user.click(within(filterGroup).getByRole("button", { name: "自定义安装" }));
@@ -853,6 +874,6 @@ describe("CloudSkillsPanel", () => {
     const sourceOptions = Array.from(
       screen.getByRole("combobox", { name: "技能源" }).querySelectorAll("option"),
     ).map((option) => option.textContent);
-    expect(sourceOptions).toEqual(["全部来源", "echo", "本地"]);
+    expect(sourceOptions).toEqual(["全部来源", "内置", "本地"]);
   });
 });

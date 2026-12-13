@@ -40,6 +40,8 @@ export type ThreadRunStatus =
   /** The last turn could not start because no model is connected yet. */
   | "setup";
 
+// Invoke from the link's click handler. Changing personas may remount the
+// list, cancelling navigation if it happens between pointer down and up.
 export function syncThreadAgentSelection(agents: string[]) {
   if (agents.length !== 1) return;
   const agent = agents[0]?.trim();

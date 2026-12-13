@@ -54,49 +54,119 @@ export function OpenCodeIcon({ className }: { className?: string }) {
 
 /** Exact light/dark Blossom assets shipped with the official Codex desktop app. */
 export function CodexIcon({ className }: { className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
-    <span className={className} data-testid="codex-logo" aria-hidden="true">
-      <img
-        src="/brands/codex-blossom-on-light.png"
-        alt=""
-        className="size-full object-contain dark:hidden"
-      />
-      <img
-        src="/brands/codex-blossom-on-dark.png"
-        alt=""
-        className="hidden size-full object-contain dark:block"
-      />
+    <span
+      className={
+        className
+          ? `relative inline-flex items-center justify-center ${className}`
+          : "relative inline-flex size-4 items-center justify-center"
+      }
+      data-testid="codex-logo"
+      aria-hidden="true"
+    >
+      {(!loaded || failed) && (
+        <span className="pointer-events-none absolute inset-0 inline-grid place-items-center rounded bg-zinc-900 text-micro font-bold leading-none text-white dark:bg-zinc-100 dark:text-zinc-900">
+          C
+        </span>
+      )}
+      {!failed ? (
+        <>
+          <img
+            src="/brands/codex-blossom-on-light.png"
+            width={44}
+            height={44}
+            alt=""
+            onLoad={() => setLoaded(true)}
+            onError={() => setFailed(true)}
+            className={`size-full object-contain dark:hidden ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+          <img
+            src="/brands/codex-blossom-on-dark.png"
+            width={44}
+            height={44}
+            alt=""
+            onLoad={() => setLoaded(true)}
+            onError={() => setFailed(true)}
+            className={`hidden size-full object-contain dark:block ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+        </>
+      ) : null}
     </span>
   );
 }
 
 /** Official mark from codebuddy.cn's favicon asset; see brands/README.md. */
 export function CodeBuddyIcon({ className }: { className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
-    <img
-      src="/brands/codebuddy.svg"
-      width={40}
-      height={40}
-      alt=""
-      aria-hidden="true"
+    <span
+      className={
+        className
+          ? `relative inline-flex items-center justify-center overflow-hidden rounded-full ${className}`
+          : "relative inline-flex size-4 items-center justify-center overflow-hidden rounded-full"
+      }
       data-testid="codebuddy-logo"
-      className={className}
-    />
+      aria-hidden="true"
+    >
+      {(!loaded || failed) && (
+        <span
+          className="pointer-events-none absolute inset-0 inline-flex items-center justify-center rounded-full"
+          style={{
+            background: "linear-gradient(135deg, #6C4DFF 0%, #32E6B9 100%)",
+          }}
+        >
+          <span className="h-[38%] w-[56%] -rotate-12 rounded-full bg-white/95" />
+        </span>
+      )}
+      {!failed ? (
+        <img
+          src="/brands/codebuddy.svg"
+          width={40}
+          height={40}
+          alt=""
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`size-full object-contain transition-opacity duration-150 ${loaded ? "opacity-100" : "opacity-0"}`}
+        />
+      ) : null}
+    </span>
   );
 }
 
 /** Official mark from antigravity.google; see brands/README.md. */
 export function AntigravityIcon({ className }: { className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
-    <img
-      src="/brands/antigravity.png"
-      width={276}
-      height={276}
-      alt=""
-      aria-hidden="true"
+    <span
+      className={
+        className
+          ? `relative inline-flex items-center justify-center ${className}`
+          : "relative inline-flex size-4 items-center justify-center"
+      }
       data-testid="antigravity-logo"
-      className={className ? `object-contain ${className}` : "object-contain"}
-    />
+      aria-hidden="true"
+    >
+      {(!loaded || failed) && (
+        <span className="pointer-events-none absolute inset-0 inline-grid place-items-center rounded bg-indigo-600 text-micro font-bold leading-none text-white">
+          A
+        </span>
+      )}
+      {!failed ? (
+        <img
+          src="/brands/antigravity.png"
+          width={276}
+          height={276}
+          alt=""
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={`block size-full object-contain ${loaded ? "opacity-100" : "opacity-0"}`}
+        />
+      ) : null}
+    </span>
   );
 }
 
@@ -484,7 +554,7 @@ export function ExecutionEngineBadge({ engine }: { engine: unknown }) {
   // overwhelming the assistant header.
   return (
     <span
-      className="inline-flex items-center gap-1 text-[11px] font-normal leading-4 text-muted-foreground/75"
+      className="inline-flex items-center gap-1 text-micro font-normal leading-4 text-muted-foreground"
       title={copy.executedBy(name)}
       data-execution-engine={engine}
     >

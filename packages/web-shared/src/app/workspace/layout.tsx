@@ -1,6 +1,5 @@
 import { objectLike } from "@/core/utils/guards";
 import {
-  Fragment,
   lazy,
   Suspense,
   useContext,
@@ -21,6 +20,7 @@ import {
   DesktopSidebarState,
   useDesktopShell,
 } from "@/components/workspace/desktop-shell-context";
+import { WorkspaceCollaborationProvider } from "@/components/workspace/workspace-collaboration-provider";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { WorkspaceRouteOutlet } from "@/components/workspace/workspace-route-outlet";
 import { useWorkspaceWindowFocused } from "@/components/workspace/embedded-window-bridge";
@@ -121,6 +121,59 @@ function DesktopSidebarBridge({ enabled = true }: { enabled?: boolean }) {
     window.addEventListener("echo:desktop-sidebar", toggle);
     return () => window.removeEventListener("echo:desktop-sidebar", toggle);
   }, [enabled, toggleSidebar]);
+  return null;
+}
+
+/** Auto-collapse the primary sidebar below 1024px without overwriting wide-screen preferences. */
+function ResponsiveSidebarAutoCollapse() {
+  const { open, setOpen } = useSidebar();
+  const openRef = useRef(open);
+  const setOpenRef = useRef(setOpen);
+  const autoCollapsedRef = useRef(false);
+  const wasNarrowRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    openRef.current = open;
+    setOpenRef.current = setOpen;
+    if (wasNarrowRef.current === true && open && autoCollapsedRef.current) {
+      autoCollapsedRef.current = false;
+    }
+  }, [open, setOpen]);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mql = window.matchMedia("(max-width: 1023px)");
+    const apply = (narrow: boolean) => {
+      if (wasNarrowRef.current === narrow) return;
+      wasNarrowRef.current = narrow;
+      if (narrow) {
+        if (openRef.current) {
+          autoCollapsedRef.current = true;
+          setOpenRef.current(false, { persist: false });
+        }
+      } else if (autoCollapsedRef.current) {
+        autoCollapsedRef.current = false;
+        if (!openRef.current) {
+          setOpenRef.current(true, { persist: false });
+        }
+      }
+    };
+
+    apply(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => apply(event.matches);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
   return null;
 }
 
@@ -265,7 +318,7 @@ export default function WorkspaceLayout({
     );
   }
   return (
-    <Fragment>
+    <WorkspaceCollaborationProvider>
       {NotificationHost ? <NotificationHost /> : null}
       {embeddedWorkspace ? (
         <SidebarProvider
@@ -325,6 +378,7 @@ export default function WorkspaceLayout({
                   : undefined
             }
           >
+            <ResponsiveSidebarAutoCollapse />
             {conversationNavigation && (
               <DesktopSidebarBridge enabled={windowFocused} />
             )}
@@ -346,6 +400,6 @@ export default function WorkspaceLayout({
           <Suspense fallback={null}>{!framed && <CommandPalette />}</Suspense>
         </>
       )}
-    </Fragment>
+    </WorkspaceCollaborationProvider>
   );
 }

@@ -5,8 +5,6 @@ import {
   GlobeIcon,
   MessageSquarePlusIcon,
   PinIcon,
-  PlusIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -33,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { AppShortcutRow } from "./app-shortcut-row";
 import { DesktopDockAddDialog } from "./desktop-dock-add-dialog";
 import { DockTabBadge } from "./dock-tab-badge";
+import { RailAddTabIcon, RailMoreAppsIcon } from "./rail-icons";
 
 export { DockTabBadge } from "./dock-tab-badge";
 
@@ -155,11 +154,13 @@ export function DesktopRailDock({
                 data-desktop-app="more"
                 data-state={moreOpen ? "open" : undefined}
               >
-                <SlidersHorizontalIcon />
+                <RailMoreAppsIcon />
               </button>
             </DialogPrimitive.Trigger>
           </TooltipTrigger>
-          <TooltipContent side="right">{dockCopy.customizeTitle}</TooltipContent>
+          <TooltipContent side="right" sideOffset={10}>
+            {dockCopy.customizeTitle || moreLabel}
+          </TooltipContent>
         </Tooltip>
 
         <DialogPrimitive.Portal>
@@ -347,7 +348,9 @@ export function DesktopRailDock({
                 <entry.icon />
               </Link>
             </TooltipTrigger>
-            <TooltipContent side="right">{entry.label}</TooltipContent>
+            <TooltipContent side="right" sideOffset={10}>
+              {entry.label}
+            </TooltipContent>
           </Tooltip>
         ))}
 
@@ -414,7 +417,7 @@ export function DesktopRailDock({
                         <DockTabBadge tab={tab} />
                       </Link>
                     </TooltipTrigger>
-                    <TooltipContent side="right" className="max-w-60">
+                    <TooltipContent side="right" sideOffset={10} className="max-w-60">
                       <div className="font-medium">{tab.title}</div>
                       {tab.subtitle ? (
                         <div className="mt-0.5 truncate text-xs opacity-75">
@@ -503,7 +506,7 @@ export function DesktopRailDock({
               onClick={() => openQuickDialog("web")}
               className="desktop-rail-add-slot"
             >
-              <PlusIcon className="size-4" />
+              <RailAddTabIcon className="size-[15px]" />
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{dockCopy.addTabLabel}</TooltipContent>

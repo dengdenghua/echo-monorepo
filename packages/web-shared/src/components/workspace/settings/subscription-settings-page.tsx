@@ -29,6 +29,7 @@ import {
 } from "@/core/account";
 import { formatDate } from "@/core/utils/datetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useCreateOrder, useOctGoods, useOctLink } from "@/core/oct/hooks";
 import type { OctGoods } from "@/core/oct/api";
 import { PayOrderDialog } from "@/components/workspace/pay-order-dialog";
@@ -37,7 +38,11 @@ import { useAuth } from "@/providers/AuthProvider";
 import { resolvePricingAccountLabel } from "./settings-resilience";
 
 export default function SubscriptionSettingsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { user, authStatus } = useAuth();
+  const sectionDescription = settingsPagesCopy(locale).subscription.description;
+  const isLocalAccount =
+    user?.provider === "local" || authStatus?.enabled === false;
   const {
     data: subscription,
     isLoading: subscriptionLoading,
@@ -75,8 +80,19 @@ export default function SubscriptionSettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      {subscriptionError && !subscription && (
+    <section aria-labelledby="settings-subscription-title" className="space-y-6">
+      <header className="space-y-1.5">
+        <h2
+          id="settings-subscription-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.sections.subscription}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {sectionDescription}
+        </p>
+      </header>
+      {subscriptionError && !subscription && !isLocalAccount && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm text-warning"
@@ -92,8 +108,8 @@ export default function SubscriptionSettingsPage() {
           </Button>
         </div>
       )}
-      {/* Current Plan Card */}
-      {!subscriptionError && (
+      {/* Current Plan Card — hidden for local accounts to avoid conflicting Free + Upgrade notice */}
+      {!isLocalAccount && !subscriptionError && (
         <div className="rounded-lg border bg-card p-5">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -202,7 +218,7 @@ export default function SubscriptionSettingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }
 
@@ -235,9 +251,11 @@ interface PayState {
 
 function OfficialPricingSection() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { user, authStatus } = useAuth();
   const link = useOctLink();
   const linked = Boolean(link.data);
+  const isLocalAccount =
+    user?.provider === "local" || authStatus?.enabled === false;
   const goodsQuery = useOctGoods(linked);
   const createOrder = useCreateOrder();
   const { data: profile } = useProfile({ enabled: false });
@@ -283,7 +301,7 @@ function OfficialPricingSection() {
 
   // A local account (guest, owner or password account) uses ECHO AI without
   // a plan; plans and credits belong to an ECHO account signed in by email.
-  if (!linked && !link.isLoading && user?.provider === "local") {
+  if (!linked && !link.isLoading && isLocalAccount) {
     return (
       <div
         className="rounded-lg border border-dashed bg-muted/30 p-6 text-center space-y-2"
@@ -292,7 +310,10 @@ function OfficialPricingSection() {
       >
         <UserIcon className="mx-auto size-5 text-muted-foreground" />
         <p className="text-sm font-medium">
-          {t.subscriptionSettings.localAccountBillingTitle}
+          {t.subscriptionSettings.localAccountBillingTitle.replace(
+            "本机账户",
+            "本地账户",
+          )}
         </p>
         <p className="mx-auto max-w-lg text-xs leading-relaxed text-muted-foreground">
           {t.subscriptionSettings.localAccountBillingDescription}

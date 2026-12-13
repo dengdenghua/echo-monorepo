@@ -406,8 +406,9 @@ export function ModelPicker({
         align="end"
         side="top"
         sideOffset={6}
+        collisionPadding={12}
         className={cn(
-          "max-w-[calc(100vw-1.5rem)] p-1.5",
+          "flex max-h-[min(calc(var(--radix-dropdown-menu-content-available-height)-8px),540px)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden p-1.5",
           showSources ? "w-80" : "w-72",
           panelClassName,
         )}
@@ -416,7 +417,7 @@ export function ModelPicker({
           if (event.target === event.currentTarget) searchRef.current?.focus();
         }}
       >
-        <div className="mb-1 flex items-center gap-2 border-b border-border-subtle px-2 py-2">
+        <div className="mb-1 flex shrink-0 items-center gap-2 border-b border-border-subtle px-2 py-2">
           <SearchIcon
             className="size-3.5 shrink-0 text-muted-foreground"
             aria-hidden="true"
@@ -461,69 +462,71 @@ export function ModelPicker({
             className="min-w-0 flex-1 bg-transparent text-ui-caption outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
         </div>
-        {header}
+        {header ? <div className="shrink-0">{header}</div> : null}
         {engineSource && (
-          <OpenCodeSourceTabs
-            locale={locale}
-            openCodeSource={openCodeSource}
-            tabCustomLabel={t.modelPicker.tabCustom}
-            onSelectSource={(source) => {
-              setOpenCodeSource(source);
-              setShowOlder(false);
-            }}
-          />
-        )}
-        {/* Echo routing is not a concrete OpenCode provider model. */}
-        {!engineSource && showAutoOption && (
-          <div className="p-1 pb-0">
-            <PickerRow
-              label={
-                <span className="inline-flex items-center gap-1.5">
-                  <SparklesIcon className="size-3 shrink-0 text-info" />
-                  {t.modelPicker.autoModelLabel}
-                </span>
-              }
-              right={
-                <span className="rounded border border-info/40 px-1 py-0 text-ui text-info">
-                  {t.modelPicker.autoModelBadge}
-                </span>
-              }
-              selected={isAutoMode}
-              onSelect={() => handleSelect("auto")}
+          <div className="shrink-0">
+            <OpenCodeSourceTabs
+              locale={locale}
+              openCodeSource={openCodeSource}
+              tabCustomLabel={t.modelPicker.tabCustom}
+              onSelectSource={(source) => {
+                setOpenCodeSource(source);
+                setShowOlder(false);
+              }}
             />
           </div>
         )}
+        <div className="min-h-0 flex-1 overflow-y-auto p-1 pt-0.5">
+          {/* Echo routing is not a concrete OpenCode provider model. */}
+          {!engineSource && showAutoOption && (
+            <div className="pb-0.5">
+              <PickerRow
+                label={
+                  <span className="inline-flex items-center gap-1.5">
+                    <SparklesIcon className="size-3 shrink-0 text-info" />
+                    {t.modelPicker.autoModelLabel}
+                  </span>
+                }
+                right={
+                  <span className="rounded border border-info/40 px-1 py-0 text-ui text-info">
+                    {t.modelPicker.autoModelBadge}
+                  </span>
+                }
+                selected={isAutoMode}
+                onSelect={() => handleSelect("auto")}
+              />
+            </div>
+          )}
 
-        {onReasoningEffortChange && (
-          <ReasoningEffortSetting
-            automatic={reasoningEffortAutomatic}
-            value={reasoningEffort}
-            disabled={reasoningEffortDisabled}
-            efforts={
-              engineSource === "opencode"
-                ? supportedReasoningEfforts({
-                    reasoning_efforts:
-                      nativeEfforts && nativeEfforts.model === value
-                        ? nativeEfforts.efforts
-                        : [],
-                  })
-                : supportedReasoningEfforts(selected)
-            }
-            onChange={onReasoningEffortChange}
-          />
-        )}
-        {!engineSource && (
-          <ModelContextSetting
-            models={models}
-            selected={selected}
-            value={value}
-            disabled={reasoningEffortDisabled}
-            onChange={onChange}
-            className="mx-1 mt-1 border-t border-border-default px-0.5 pt-1"
-          />
-        )}
+          {onReasoningEffortChange && (
+            <ReasoningEffortSetting
+              automatic={reasoningEffortAutomatic}
+              value={reasoningEffort}
+              disabled={reasoningEffortDisabled}
+              efforts={
+                engineSource === "opencode"
+                  ? supportedReasoningEfforts({
+                      reasoning_efforts:
+                        nativeEfforts && nativeEfforts.model === value
+                          ? nativeEfforts.efforts
+                          : [],
+                    })
+                  : supportedReasoningEfforts(selected)
+              }
+              onChange={onReasoningEffortChange}
+            />
+          )}
+          {!engineSource && (
+            <ModelContextSetting
+              models={models}
+              selected={selected}
+              value={value}
+              disabled={reasoningEffortDisabled}
+              onChange={onChange}
+              className="mx-1 mt-1 border-t border-border-default px-0.5 pt-1"
+            />
+          )}
 
-        <div className="p-1 pt-0.5">
           <ModelPickerList
             resultsRef={resultsRef}
             searchResults={searchResults}
@@ -549,27 +552,31 @@ export function ModelPicker({
             olderModelsLabel={ux.olderModels}
             t={t}
           />
-          {showSettingsLink && (
-            <div className="mt-1.5 border-t pt-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  openCustomModelSetup();
-                }}
-                className={cn(
-                  "flex w-full items-center justify-center gap-1.5 rounded-md",
-                  "px-2 py-1.5 text-ui text-muted-foreground transition",
-                  "hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <PlusIcon className="size-3.5" />
-                {coderEngineCopy(locale).addCustomModel}
-              </button>
-            </div>
-          )}
-          {footer}
         </div>
+        {(showSettingsLink || footer) && (
+          <div className="shrink-0 px-1 pb-0.5">
+            {showSettingsLink && (
+              <div className="mt-1 border-t pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    openCustomModelSetup();
+                  }}
+                  className={cn(
+                    "flex w-full items-center justify-center gap-1.5 rounded-md",
+                    "px-2 py-1.5 text-ui text-muted-foreground transition",
+                    "hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <PlusIcon className="size-3.5" />
+                  {coderEngineCopy(locale).addCustomModel}
+                </button>
+              </div>
+            )}
+            {footer}
+          </div>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

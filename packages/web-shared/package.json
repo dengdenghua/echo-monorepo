@@ -80,6 +80,7 @@
   },
   "devDependencies": {
     "@commitlint/config-conventional": "^21.2.0",
+    "@electron-internal/extract-zip": "1.0.11",
     "@eslint/eslintrc": "^3.3.1",
     "@playwright/test": "^1.59.1",
     "@tailwindcss/postcss": "^4.3.5",

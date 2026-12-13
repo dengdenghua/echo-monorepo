@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { WorkspaceCollaborationButton } from "./workspace-collaboration-provider";
 import type { MountType, Workspace } from "@/core/workspace/api";
 import { cn } from "@/lib/utils";
 
@@ -124,39 +125,43 @@ export function WorkdirRemotePanel({
               const Icon = MOUNT_TYPE_ICON[ws.mount_type];
               const active = ws.id === workspaceId;
               return (
-                <button
-                  key={ws.id}
-                  type="button"
-                  disabled={remoteLoading}
-                  onClick={() => onPick(ws)}
-                  title={ws.mount_target}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors",
-                    active ? "bg-primary/10 text-primary" : "hover:bg-muted/55",
-                  )}
-                >
-                  <span
+                <div key={ws.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={remoteLoading}
+                    onClick={() => onPick(ws)}
+                    title={ws.mount_target}
                     className={cn(
-                      "flex size-7 shrink-0 items-center justify-center rounded-md",
+                      "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors",
                       active
-                        ? "bg-primary/15 text-primary"
-                        : "bg-muted/40 text-muted-foreground",
+                        ? "bg-primary/10 text-primary"
+                        : "hover:bg-muted/55",
                     )}
                   >
-                    <Icon className="size-3.5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-medium text-foreground">
-                      {ws.name}
+                    <span
+                      className={cn(
+                        "flex size-7 shrink-0 items-center justify-center rounded-md",
+                        active
+                          ? "bg-primary/15 text-primary"
+                          : "bg-muted/40 text-muted-foreground",
+                      )}
+                    >
+                      <Icon className="size-3.5" />
                     </span>
-                    <span className="block truncate font-mono text-xs text-muted-foreground/80">
-                      {ws.mount_target}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {ws.name}
+                      </span>
+                      <span className="block truncate font-mono text-xs text-muted-foreground/80">
+                        {ws.mount_target}
+                      </span>
                     </span>
-                  </span>
-                  {active && (
-                    <CheckIcon className="size-3.5 shrink-0 text-primary" />
-                  )}
-                </button>
+                    {active && (
+                      <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                    )}
+                  </button>
+                  <WorkspaceCollaborationButton workspace={ws} />
+                </div>
               );
             })}
           </div>

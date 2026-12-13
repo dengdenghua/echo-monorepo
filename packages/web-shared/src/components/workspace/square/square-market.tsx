@@ -13,6 +13,8 @@ import {
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { skillDescription } from "@/core/utils/display-value";
+
 import {
   Sheet,
   SheetContent,
@@ -31,6 +33,9 @@ import {
   localizeMarketCategory,
   marketCategories,
   normalizeAssetKey,
+  readCachedMarket,
+  rebrandSquareText,
+  writeCachedMarket,
 } from "./square-data";
 import {
   fetchSquareCloudPlugins,
@@ -157,16 +162,30 @@ export function SquareMarket({
 
   useEffect(() => {
     const controller = new AbortController();
-    setState({ status: "loading" });
-    fetchSquareMarket(kind, kind === "app" ? sort : "latest", controller.signal)
+    const effectiveSort = kind === "app" ? sort : "latest";
+    const cachedRaw = readCachedMarket(kind, effectiveSort);
+    const cachedItems = cachedRaw
+      ? kind === "app"
+        ? cachedRaw
+        : cachedRaw.filter(fitsDesktop)
+      : null;
+    setState(
+      cachedItems
+        ? { status: "ready", items: cachedItems }
+        : { status: "loading" },
+    );
+    fetchSquareMarket(kind, effectiveSort, controller.signal)
       .then((market) => {
         if (controller.signal.aborted) return;
+        writeCachedMarket(kind, effectiveSort, market.items);
         const items =
           kind === "app" ? market.items : market.items.filter(fitsDesktop);
         setState({ status: "ready", items });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ status: "failed" });
+        if (!controller.signal.aborted && !cachedItems) {
+          setState({ status: "failed" });
+        }
       });
     return () => controller.abort();
   }, [kind, sort, attempt, reloadKey]);
@@ -346,22 +365,31 @@ export function SquareMarket({
       )}
 
       {categories.length > 0 && (
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-          <SquarePill
-            active={category === null}
-            onClick={() => setCategory(null)}
+        <div className="relative">
+          <div
+            data-testid="square-market-categories"
+            className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            {copy.market.all}
-          </SquarePill>
-          {categories.map((name) => (
             <SquarePill
-              key={name}
-              active={category === name}
-              onClick={() => setCategory(name)}
+              active={category === null}
+              onClick={() => setCategory(null)}
             >
-              {localizeMarketCategory(name, copy)}
+              {copy.market.all}
             </SquarePill>
-          ))}
+            {categories.map((name) => (
+              <SquarePill
+                key={name}
+                active={category === name}
+                onClick={() => setCategory(name)}
+              >
+                {localizeMarketCategory(name, copy)}
+              </SquarePill>
+            ))}
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent"
+          />
         </div>
       )}
 
@@ -416,6 +444,66 @@ function kindIcon(kind: SquareMarketKindKey) {
   return KINDS.find((entry) => entry.key === kind)?.icon ?? ZapIcon;
 }
 
+const AVATAR_TONES = [
+  "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  "bg-violet-500/12 text-violet-700 dark:text-violet-300",
+  "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+  "bg-rose-500/12 text-rose-700 dark:text-rose-300",
+  "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+  "bg-teal-500/12 text-teal-700 dark:text-teal-300",
+  "bg-orange-500/12 text-orange-700 dark:text-orange-300",
+] as const;
+
+function marketItemTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length]!;
+}
+
+function marketItemInitial(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  const first = trimmed.slice(0, 1);
+  return /[a-z]/i.test(first) ? first.toUpperCase() : first;
+}
+
+function MarketItemAvatar({
+  item,
+  kind,
+}: {
+  item: SquareMarketItem;
+  kind: SquareMarketKindKey;
+}) {
+  const Icon = kindIcon(kind);
+  const displayName = rebrandSquareText(item.name || item.slug);
+  if (kind === "plugin" || kind === "app") {
+    return (
+      <span
+        aria-hidden="true"
+        data-testid={`market-avatar-${item.id}`}
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-sm text-sm font-semibold",
+          marketItemTone(item.id || displayName),
+        )}
+      >
+        {marketItemInitial(displayName)}
+      </span>
+    );
+  }
+  return (
+    <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted">
+      <Icon
+        aria-hidden="true"
+        strokeWidth={1.5}
+        className="size-4 text-foreground"
+      />
+    </span>
+  );
+}
+
 function MarketCard({
   item,
   kind,
@@ -431,9 +519,16 @@ function MarketCard({
   installed: boolean;
   onOpen: (item: SquareMarketItem) => void;
 }) {
-  const Icon = kindIcon(kind);
+  const displayName = rebrandSquareText(item.name || item.slug);
   const localizedCategory = localizeMarketCategory(item.category, copy);
-  const cleanDescription = excerpt(item.description);
+  const rawDesc =
+    kind === "skill" &&
+    (!item.description?.trim() || /^[|>][-+]?(?:\s*\n|$)/.test(item.description.trim()))
+      ? skillDescription(item.description)
+      : item.description
+          .trim()
+          .replace(/^[|>][-+]?\s*\n\s*/, "");
+  const cleanDescription = excerpt(rebrandSquareText(rawDesc));
   const meta = [localizedCategory].filter(Boolean);
 
   return (
@@ -442,17 +537,11 @@ function MarketCard({
       onClick={() => onOpen(item)}
       className="flex h-full w-full items-start gap-3 rounded-lg border border-border-subtle bg-card p-3 text-left transition-colors duration-150 hover:border-border-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-core/60"
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted">
-        <Icon
-          aria-hidden="true"
-          strokeWidth={1.5}
-          className="size-4 text-foreground"
-        />
-      </span>
+      <MarketItemAvatar item={item} kind={kind} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-            {item.name || item.slug}
+            {displayName}
           </span>
           {installed && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-xs bg-emerald-500/12 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
@@ -527,8 +616,7 @@ function MarketDetail({
     text: string;
   } | null>(null);
 
-  const Icon = kindIcon(kind);
-  const displayName = item ? item.name || item.slug : "";
+  const displayName = item ? rebrandSquareText(item.name || item.slug) : "";
   const localizedCategory = item
     ? localizeMarketCategory(item.category, copy)
     : "";
@@ -538,7 +626,7 @@ function MarketDetail({
         [copy.market.details.type, copy.market.kinds[kind]],
         [copy.market.details.category, localizedCategory],
         [copy.market.details.version, item.version],
-        [copy.market.details.author, item.author],
+        [copy.market.details.author, rebrandSquareText(item.author)],
         [
           copy.market.details.platforms,
           item.platforms
@@ -588,9 +676,7 @@ function MarketDetail({
         {item && (
           <div className="flex min-h-full flex-col">
             <SheetHeader className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-4 pr-14">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted">
-                <Icon aria-hidden="true" strokeWidth={1.5} className="size-4" />
-              </span>
+              <MarketItemAvatar item={item} kind={kind} />
               <div className="min-w-0 flex-1">
                 <SheetTitle className="truncate text-sm">
                   {displayName}
@@ -602,7 +688,7 @@ function MarketDetail({
             </SheetHeader>
             <div className="space-y-4 overflow-y-auto px-5 py-4">
               {item.description && (
-                <SquareMarkdown content={item.description} />
+                <SquareMarkdown content={rebrandSquareText(item.description)} />
               )}
               <dl className="divide-y divide-border-subtle rounded-md border border-border-subtle">
                 {rows

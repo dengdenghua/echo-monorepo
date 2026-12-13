@@ -32,6 +32,24 @@ vi.mock("@/core/teams/api", () => ({
   dispatchTeamUpdated: vi.fn(),
 }));
 describe("department templates", () => {
+  it.each([
+    ["en-US", "Featured scenarios", "AI product incubation", "Team name"],
+    ["ja-JP", "おすすめシーン", "AI製品の立ち上げ", "チーム名"],
+    ["ko-KR", "추천 시나리오", "AI 제품 기획", "팀 이름"],
+  ] as const)(
+    "localizes templates and their dialog in %s",
+    async (locale, heading, title, label) => {
+      mocks.list.mockResolvedValue([]);
+      renderWithProviders(<DepartmentScenarios />, { locale });
+      expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+      const button = screen.getByRole("button", { name: new RegExp(title) });
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(button.title).not.toMatch(/待补|岗位|用户研究/);
+      await userEvent.click(button);
+      expect(screen.getByRole("textbox", { name: label })).toHaveValue(title);
+    },
+  );
+
   it("renders general and department scenarios under one heading", async () => {
     mocks.list.mockResolvedValue([]);
     const view = renderWithProviders(
@@ -46,6 +64,7 @@ describe("department templates", () => {
           },
         ]}
       />,
+      { locale: "zh-CN" },
     );
     expect(screen.getAllByRole("heading", { name: "精选场景" })).toHaveLength(
       1,
@@ -89,7 +108,9 @@ describe("department templates", () => {
         const id = canonicalAgentId(roleId);
         expect(
           existsSync(join(repoRoot, "packages/echo-runtime/agents", id)) ||
-            existsSync(join(repoRoot, "extensions/echo-agent-catalog/agents", id)),
+            existsSync(
+              join(repoRoot, "extensions/echo-agent-catalog/agents", id),
+            ),
         ).toBe(true);
       }
       expect(resolveDepartment(scenario, []).missing).toHaveLength(
@@ -103,7 +124,7 @@ describe("department templates", () => {
       scenario.roles.map(([name]) => ({ name }) as Agent),
     );
     mocks.create.mockResolvedValue({ id: "team-1", thread_id: "team-thread" });
-    renderWithProviders(<DepartmentScenarios />);
+    renderWithProviders(<DepartmentScenarios />, { locale: "zh-CN" });
     const button = screen.getByRole("button", {
       name: new RegExp(`^启动部门场景：${scenario.title}`),
     });

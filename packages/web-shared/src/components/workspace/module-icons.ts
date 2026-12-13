@@ -1,9 +1,6 @@
 import {
   AppWindowIcon,
-  BlocksIcon,
-  BookMarkedIcon,
   BookOpenIcon,
-  BotMessageSquareIcon,
   CompassIcon,
   DatabaseIcon,
   FileImageIcon,
@@ -13,12 +10,17 @@ import {
   MailIcon,
   SquareKanbanIcon,
   WorkflowIcon,
-  ZapIcon,
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 
 import type { WorkbenchBuiltinIcon } from "@/core/workbench/apps";
+import {
+  RailAssistantIcon,
+  RailAutomationIcon,
+  RailHubIcon,
+  RailKnowledgeIcon,
+} from "./rail-icons";
 
 // One icon per workbench app wherever it is drawn: the sidebar, the phone
 // drawer, HUB 应用, the browser home and the desktop launcher. Each surface
@@ -40,16 +42,16 @@ export const MODULE_ICONS: Record<
   string,
   ComponentType<SVGProps<SVGSVGElement>>
 > = {
-  hr: BlocksIcon,
-  assistant: BotMessageSquareIcon,
-  intelligence: ZapIcon,
+  hr: RailHubIcon,
+  assistant: RailAssistantIcon,
+  intelligence: RailAutomationIcon,
   projects: WORKBENCH_APP_ICONS.projects,
   design: WORKBENCH_APP_ICONS.design,
   narrative: WORKBENCH_APP_ICONS.narrative,
   community: WORKBENCH_APP_ICONS.community,
   mail: WORKBENCH_APP_ICONS.mail,
   "local-database": WORKBENCH_APP_ICONS.database,
-  knowledge: BookMarkedIcon,
+  knowledge: RailKnowledgeIcon,
   "library.apps": AppWindowIcon,
   "library.docs": FileTextIcon,
   "library.images": FileImageIcon,

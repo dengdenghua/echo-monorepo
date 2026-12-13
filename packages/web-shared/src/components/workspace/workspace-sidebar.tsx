@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { GlobeIcon, LayersIcon, SparklesIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -110,6 +112,7 @@ function FocusViewToggleRow({
   focusView: boolean;
   onToggleFocusView: () => void;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   return (
     <>
       <button
@@ -119,11 +122,11 @@ function FocusViewToggleRow({
         onClick={onToggleFocusView}
         title={
           focusView
-            ? "当前为极简视图（已折叠工程/进阶入口），点击恢复完整视图"
-            : "切换极简视图：折叠工程监控与进阶菜单，聚焦日常对话与任务"
+            ? copy.restore
+            : copy.simplify
         }
         className={cn(
-          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors group-data-[collapsible=icon]:hidden",
+          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-micro font-medium transition-colors group-data-[collapsible=icon]:hidden",
           focusView
             ? "bg-primary/12 text-primary hover:bg-primary/20"
             : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
@@ -134,7 +137,7 @@ function FocusViewToggleRow({
         ) : (
           <LayersIcon className="size-3" aria-hidden="true" />
         )}
-        <span>{focusView ? "极简视图" : "完整视图"}</span>
+        <span>{focusView ? copy.focus : copy.full}</span>
       </button>
       <RemovedThreadsButton variant="corner" />
     </>

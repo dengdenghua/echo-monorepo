@@ -2,6 +2,7 @@ import { memo, useId, type ReactNode } from "react";
 import { XIcon } from "lucide-react";
 
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
+import { useComposerChannel } from "@/components/workspace/chat-input-box/composer-channel";
 import { CollaborationCoordination } from "@/components/workspace/collaboration-coordination";
 import { ComposerStepProgress } from "@/components/workspace/composer-step-progress";
 import { DesktopTakeoverBar } from "@/components/workspace/computer/desktop-takeover-bar";
@@ -23,6 +24,8 @@ import type { AutomationTarget } from "@/core/computer/api";
 import type { CollaborationSession, CoworkRoomMessage } from "@/core/cowork";
 import { useI18n } from "@/core/i18n/hooks";
 import { realtimeRoomCopy } from "@/core/i18n/locales/realtime-room";
+import { isAIMessage } from "@/core/api/types";
+import { extractTextFromMessage } from "@/core/messages/utils";
 import { recentHumanMessageTexts } from "./page-utils";
 import type { Team } from "@/core/teams/api";
 import { cn } from "@/lib/utils";
@@ -39,6 +42,7 @@ export interface RealtimeComposerAreaProps {
   thread: RealtimeThread;
   isNewThread: boolean;
   mounted: boolean;
+  showPersonalTasks?: boolean;
   membershipNotice: string;
   setMembershipNotice: StateSetter<string>;
   selectedCollaborators: Agent[];
@@ -62,7 +66,7 @@ export interface RealtimeComposerAreaProps {
   modelName: string | undefined;
   selectedExecutionEngine: "echo" | "codex" | "opencode" | "codebuddy" | "antigravity" | "dsh" | "acp";
   isStopping: boolean;
-  handleSubmit: (message: { text: string }) => void | boolean;
+  handleSubmit: (message: { text: string; images?: File[] }) => void | boolean;
   onPrefillTemplate?: (text: string) => void;
   teamModeIntent?: TeamMode;
   onTeamModeIntentChange?: (mode: TeamResponseMode) => void;
@@ -84,6 +88,7 @@ export function RealtimeComposerArea({
   thread,
   isNewThread,
   mounted,
+  showPersonalTasks = false,
   membershipNotice,
   setMembershipNotice,
   selectedCollaborators,
@@ -118,12 +123,23 @@ export function RealtimeComposerArea({
   chatInput,
 }: RealtimeComposerAreaProps) {
   const { locale } = useI18n();
+  const composerChannel = useComposerChannel();
   const approvalPrefix = useId();
   const latestTurn = thread.turns.at(-1);
+  let latestAssistantText = "";
+  if (isEchoAssistant) {
+    for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+      const msg = thread.messages[i];
+      if (msg && isAIMessage(msg)) {
+        latestAssistantText = extractTextFromMessage(msg).trim();
+        if (latestAssistantText) break;
+      }
+    }
+  }
   const stickerTurn = isEchoAssistant && realtimeApprovals.pendingApprovals.length
     ? [...thread.turns].reverse().find(turn => approvalForTurn(turn, realtimeApprovals.pendingApprovals)) ?? latestTurn
     : latestTurn;
-  const nameSeparator = realtimeRoomCopy(locale).nameSeparator;
+  const { nameSeparator, mentionOnlyHint, switchToTeam } = realtimeRoomCopy(locale);
   const leadMemberName =
     selectedCollaborators[0]?.display_name ||
     selectedCollaborators[0]?.name ||
@@ -153,6 +169,7 @@ export function RealtimeComposerArea({
         <div className={cn("flex flex-col", isNewThread ? "gap-0" : "gap-2")}>
           <RealtimeComposerPreamble
             isNewThread={isNewThread}
+              showPersonalTasks={showPersonalTasks}
             membershipNotice={membershipNotice}
             setMembershipNotice={setMembershipNotice}
             selectedCollaboratorCount={selectedCollaborators.length}
@@ -237,13 +254,13 @@ export function RealtimeComposerArea({
                 data-testid="chat-mention-only-hint"
                 className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground"
               >
-                <span>当前为「按需点名」模式，输入 @成员 即可唤醒</span>
+                <span>{mentionOnlyHint}</span>
                 <span className="flex items-center gap-1.5">
                   {onPrefillTemplate ? (
                     <button
                       type="button"
                       onClick={() => onPrefillTemplate(`@${leadMemberName} `)}
-                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-micro font-medium text-foreground hover:bg-muted"
                     >
                       @{leadMemberName}
                     </button>
@@ -252,9 +269,9 @@ export function RealtimeComposerArea({
                     <button
                       type="button"
                       onClick={() => onTeamModeIntentChange("cluster")}
-                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                      className="rounded border border-border-subtle bg-background px-2 py-0.5 text-micro font-medium text-foreground hover:bg-muted"
                     >
-                      切为团队协作
+                      {switchToTeam}
                     </button>
                   ) : null}
                 </span>
@@ -262,15 +279,14 @@ export function RealtimeComposerArea({
             ) : null}
             {isEchoAssistant ? (
               <EchoComposerToolbar
+                key={composerChannel?.key ?? threadId}
                 ownerName={ownerName}
                 isLoading={thread.isLoading}
                 events={agentDisplayEvents}
+                latestAssistantText={latestAssistantText}
+                onVoiceAutoSend={handleSubmit}
                 onInsertMention={(text) => {
-                  window.dispatchEvent(
-                    new CustomEvent("echo:inject-composer-images", {
-                      detail: { text },
-                    }),
-                  );
+                    composerChannel?.inject({ text });
                 }}
                 onOpenTeamRoster={onOpenTeamRoster}
               />
@@ -294,6 +310,7 @@ export function RealtimeComposerArea({
  */
 const RealtimeComposerPreamble = memo(function RealtimeComposerPreamble({
   isNewThread,
+  showPersonalTasks,
   membershipNotice,
   setMembershipNotice,
   selectedCollaboratorCount,
@@ -304,6 +321,7 @@ const RealtimeComposerPreamble = memo(function RealtimeComposerPreamble({
   mainPerspectiveAgentId,
 }: {
   isNewThread: boolean;
+  showPersonalTasks: boolean;
   membershipNotice: string;
   setMembershipNotice: StateSetter<string>;
   selectedCollaboratorCount: number;
@@ -324,6 +342,7 @@ const RealtimeComposerPreamble = memo(function RealtimeComposerPreamble({
         <div data-composer-welcome="true">
           {welcomeTeamId ? <TeamWelcomeCard teamId={welcomeTeamId} onLoaded={handleWelcomeTeamLoaded} /> : <Welcome
             className="workspace-start-heading"
+            showPersonalTasks={showPersonalTasks && selectedCollaboratorCount === 0}
             agent={perspectiveDisplayAgent}
             agentName={mainPerspectiveAgentId}
           />}

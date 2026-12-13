@@ -3,12 +3,14 @@ import { activeAgentIdForLocation } from "./active";
 import { conversationAgentId } from "./conversation-identity";
 
 describe("conversation identity", () => {
-  it("uses the roster-resolved Echo for a new task even after visiting a Coder thread", () => {
+  it.each([
+    ["general", "eve"],
+    ["coder", "kane"],
+  ])("uses the selected persona %s for a new task after visiting a Coder thread", (requested, expected) => {
     const activeAgentId = activeAgentIdForLocation(
       "/workspace/realtime/new",
-      "?agent=coder",
+      `?agent=${requested}`,
       "coder",
-      ["general"],
     );
     expect(
       conversationAgentId({
@@ -17,7 +19,7 @@ describe("conversation identity", () => {
         activeAgentId: activeAgentId!,
         threadOwnerAgentId: "coder",
       }),
-    ).toBe("general");
+    ).toBe(expected);
   });
 
   it("preserves an existing task's owner even if it is absent from the selectable roster", () => {

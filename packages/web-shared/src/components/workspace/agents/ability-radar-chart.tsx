@@ -157,7 +157,7 @@ export function AbilityRadarChart({
                 y={pos.y + 12}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                className="text-[10px] fill-muted-foreground"
+                className="text-micro fill-muted-foreground"
               >
                 {item.value}
               </text>

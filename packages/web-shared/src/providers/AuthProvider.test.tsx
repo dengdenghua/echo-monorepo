@@ -64,6 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.packaged = false;
   sessionStorage.clear();
+  localStorage.removeItem("echo:auth_last_refresh_at");
   mocks.getToken.mockReturnValue(null);
   mocks.getStoredUser.mockReturnValue(null);
   mocks.desktopOwnerLogin.mockResolvedValue(null);
@@ -547,6 +548,56 @@ it("schedules at most one refresh per interval even as user changes and cancels 
       await vi.advanceTimersByTimeAsync(25 * 60_000);
     });
     expect(mocks.refreshToken).toHaveBeenCalledTimes(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("skips duplicate refresh calls when another tab refreshed within the 30s cooldown", async () => {
+  vi.useFakeTimers();
+  try {
+    let token = makeJwt(Math.floor(Date.now() / 1000) + 120);
+    mocks.getToken.mockImplementation(() => token);
+    mocks.getMe.mockResolvedValue({
+      user_id: "local:owner",
+      actor_id: "local:owner",
+      username: "owner",
+      roles: ["user", "admin"],
+      permissions: [],
+      is_active: true,
+    });
+    mocks.refreshToken.mockImplementation(async () => {
+      token = makeJwt(Math.floor(Date.now() / 1000) + 120);
+      return { success: true, access_token: token };
+    });
+
+    const view = renderWithProviders(
+      <AuthProvider>
+        <AuthState />
+      </AuthProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByText("authenticated")).toBeInTheDocument();
+
+    // Another tab refreshed 5s before our 30s tick fires -> should skip this cycle.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000);
+    });
+    localStorage.setItem("echo:auth_last_refresh_at", String(Date.now()));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(mocks.refreshToken).not.toHaveBeenCalled();
+
+    // Once the full 30s cooldown from the peer tab's refresh passes, refresh proceeds cleanly.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(25_000);
+    });
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    view.unmount();
   } finally {
     vi.useRealTimers();
   }

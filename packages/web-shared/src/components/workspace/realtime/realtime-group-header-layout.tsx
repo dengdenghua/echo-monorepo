@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
  * runtime and supporting utilities collapse at narrow chat-column widths.
  */
 export function RealtimeGroupHeaderLayout({
+  leading,
   agentIdentity,
   title,
   projectStatus,
@@ -21,6 +22,7 @@ export function RealtimeGroupHeaderLayout({
   secondaryActions,
   className,
 }: {
+  leading?: ReactNode;
   agentIdentity?: ReactNode;
   title: ReactNode;
   projectStatus?: ReactNode;
@@ -41,6 +43,7 @@ export function RealtimeGroupHeaderLayout({
       )}
     >
       <div className="realtime-group-header__identity flex min-w-0 flex-1 items-center gap-2 @max-[720px]/realtime-header:gap-1.5">
+        {leading ? <div className="shrink-0">{leading}</div> : null}
         {agentIdentity ? (
           <div
             className="realtime-group-header__agent min-w-0 shrink-0 @max-[720px]/realtime-header:hidden"

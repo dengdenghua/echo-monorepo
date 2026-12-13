@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsControlsCopy } from "@/core/i18n/locales/settings-controls";
 import {
   deleteVaultCredential,
   listVaultCredentials,
@@ -34,16 +35,9 @@ import {
 
 const VAULT_QUERY_KEY = ["credential-vault"] as const;
 
-const KIND_LABELS: Record<VaultCredentialKind, { zh: string; en: string }> = {
-  login: { zh: "网站登录账号", en: "Web Login" },
-  api_token: { zh: "API 令牌", en: "API Token" },
-  header: { zh: "请求头密钥", en: "HTTP Header" },
-  cookie: { zh: "会话 Cookie", en: "Session Cookie" },
-};
-
 export function CredentialVaultSection() {
   const { locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const labels = settingsControlsCopy(locale);
   const qc = useQueryClient();
 
   const {
@@ -82,7 +76,7 @@ export function CredentialVaultSection() {
     try {
       await navigator.clipboard?.writeText(entry.handle);
       toast.success(
-        isZh ? `已复制句柄 ${entry.handle}` : `Copied handle ${entry.handle}`,
+        labels.handleCopied(entry.handle),
       );
     } catch {
       toast.info(entry.handle);
@@ -105,9 +99,7 @@ export function CredentialVaultSection() {
       setUsername("");
       setSecret("");
       toast.success(
-        isZh
-          ? `已加密存入保险箱，引用句柄：${res.entry.handle}`
-          : `Encrypted in vault as ${res.entry.handle}`,
+        labels.credentialSaved(res.entry.handle),
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -118,7 +110,7 @@ export function CredentialVaultSection() {
     try {
       await deleteMutation.mutateAsync(entry.id);
       toast.success(
-        isZh ? `已移除凭据「${entry.label}」` : `Removed ${entry.label}`,
+        labels.credentialRemoved(entry.label),
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -135,14 +127,10 @@ export function CredentialVaultSection() {
           />
           <div className="space-y-1">
             <p className="font-medium">
-              {isZh
-                ? "零明文暴露凭据保险箱（Vault Handle 隔离）"
-                : "Zero-Plaintext Credential Vault"}
+              {labels.vaultTitle}
             </p>
             <p className="text-muted-foreground">
-              {isZh
-                ? "在对话框中只需提及 `vault://...` 句柄，模型全程看不到明文密码；仅在匹配限定域名时由底层运行时安全注入。"
-                : "Models only reference `vault://...` handles. Plaintext secrets stay encrypted at rest and are injected strictly on matching domains by the runtime."}
+              {labels.vaultDescription}
             </p>
           </div>
         </div>
@@ -154,40 +142,40 @@ export function CredentialVaultSection() {
       >
         <div className="flex items-center gap-2 text-sm font-medium">
           <KeyRoundIcon className="size-4 text-primary" aria-hidden="true" />
-          <span>{isZh ? "新增受保护凭据" : "Add protected credential"}</span>
+          <span>{labels.addCredential}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="vault-label" className="text-xs">
-              {isZh ? "凭据名称" : "Label"}
+              {labels.credentialLabel}
             </Label>
             <Input
               id="vault-label"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={
-                isZh ? "例如：GitHub PAT / 公司内网登录" : "e.g. GitHub PAT"
+                labels.credentialExample
               }
               required
             />
           </div>
           <div className="space-y-1">
             <Label htmlFor="vault-kind" className="text-xs">
-              {isZh ? "凭据类型" : "Type"}
+              {labels.credentialKind}
             </Label>
             <Select
               value={kind}
               onValueChange={(value) =>
-                hasOwnKey(KIND_LABELS, value) && setKind(value)
+                hasOwnKey(labels.credentialKinds, value) && setKind(value)
               }
             >
               <SelectTrigger id="vault-kind">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {Object.entries(KIND_LABELS).map(([key, label]) => (
+                {Object.entries(labels.credentialKinds).map(([key, label]) => (
                   <SelectItem key={key} value={key}>
-                    {isZh ? label.zh : label.en}
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -195,7 +183,7 @@ export function CredentialVaultSection() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="vault-domain" className="text-xs">
-              {isZh ? "限定域名（强烈建议）" : "Allowed domain"}
+              {labels.allowedDomain}
             </Label>
             <Input
               id="vault-domain"
@@ -206,7 +194,7 @@ export function CredentialVaultSection() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="vault-username" className="text-xs">
-              {isZh ? "用户名 / 邮箱（可选）" : "Username / Email (optional)"}
+              {labels.credentialUsername}
             </Label>
             <Input
               id="vault-username"
@@ -218,9 +206,7 @@ export function CredentialVaultSection() {
         </div>
         <div className="space-y-1">
           <Label htmlFor="vault-secret" className="text-xs">
-            {isZh
-              ? "密码或令牌明文（提交后即加密不可回显）"
-              : "Secret / Password"}
+            {labels.credentialSecret}
           </Label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -241,12 +227,8 @@ export function CredentialVaultSection() {
             >
               <PlusIcon className="mr-1.5 size-3.5" aria-hidden="true" />
               {saveMutation.isPending
-                ? isZh
-                  ? "加密保存中…"
-                  : "Saving…"
-                : isZh
-                  ? "加密存入"
-                  : "Save to Vault"}
+                ? labels.savingCredential
+                : labels.saveCredential}
             </Button>
           </div>
         </div>
@@ -255,29 +237,23 @@ export function CredentialVaultSection() {
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span>
-            {isZh
-              ? `已保存句柄（${entries.length}）`
-              : `Stored vault handles (${entries.length})`}
+            {labels.storedHandles(entries.length)}
           </span>
         </div>
 
         {isLoading ? (
           <p className="py-4 text-xs text-muted-foreground">
-            {isZh ? "正在读取凭据保险箱…" : "Loading vault entries…"}
+            {labels.loadingCredentials}
           </p>
         ) : isError ? (
           <p role="alert" className="py-2 text-xs text-destructive">
             {error instanceof Error
               ? error.message
-              : isZh
-                ? "暂时无法读取凭据保险箱"
-                : "Failed to load vault entries"}
+              : labels.loadCredentialsError}
           </p>
         ) : entries.length === 0 ? (
           <div className="rounded-xl border border-dashed p-5 text-center text-xs text-muted-foreground">
-            {isZh
-              ? "暂未存入任何凭据。添加后可通过 vault:// 句柄让助手安全代填或调用接口。"
-              : "No credentials stored yet. Add one to reference via vault:// handles."}
+            {labels.emptyCredentials}
           </div>
         ) : (
           <div className="divide-y rounded-xl border bg-card/50">
@@ -289,24 +265,27 @@ export function CredentialVaultSection() {
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{entry.label}</span>
-                    <Badge variant="outline" className="text-[11px]">
-                      {isZh
-                        ? (KIND_LABELS[entry.kind]?.zh ?? entry.kind)
-                        : (KIND_LABELS[entry.kind]?.en ?? entry.kind)}
+                    <Badge variant="outline" className="text-micro">
+                      {hasOwnKey(labels.credentialKinds, entry.kind) ? labels.credentialKinds[entry.kind] : entry.kind}
                     </Badge>
                     {entry.domain ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
                         <GlobeIcon className="size-3" aria-hidden="true" />
                         {entry.domain}
                       </span>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <code className="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    <code className="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-micro text-foreground">
                       {entry.handle}
                     </code>
                     {entry.username ? <span>{entry.username}</span> : null}
-                    <span>{entry.secret_preview}</span>
+                    <span>
+                      {!entry.secret_preview ||
+                      entry.secret_preview === "[REDACTED]"
+                        ? "••••••"
+                        : entry.secret_preview}
+                    </span>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -317,14 +296,14 @@ export function CredentialVaultSection() {
                     onClick={() => void copyHandle(entry)}
                   >
                     <CopyIcon className="mr-1 size-3" aria-hidden="true" />
-                    {isZh ? "复制句柄" : "Copy handle"}
+                    {labels.copyHandle}
                   </Button>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
                     aria-label={
-                      isZh ? `移除 ${entry.label}` : `Delete ${entry.label}`
+                      labels.removeCredential(entry.label)
                     }
                     disabled={deleteMutation.isPending}
                     onClick={() => void handleDelete(entry)}

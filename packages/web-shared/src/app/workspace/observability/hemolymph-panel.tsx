@@ -18,26 +18,36 @@ import {
 } from "@/components/ui/empty";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 
 import type { HeartbeatState, HemolymphResp } from "./observability-types";
 
 export function HemolymphPanelView({
   heartbeat,
+  suppressAdminBanner = false,
 }: {
   heartbeat: HeartbeatState<HemolymphResp>;
+  suppressAdminBanner?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
   const { data, error, forbidden } = heartbeat;
+
+  if (forbidden) {
+    return (
+      <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
+        {suppressAdminBanner
+          ? obs.contextAdmin
+          : t.observabilityPage.crossTenantAdminRequired}
+      </div>
+    );
+  }
 
   if (error) {
     return (
       <ErrorState
-        title={
-          forbidden
-            ? t.observabilityPage.crossTenantAdminRequired
-            : t.observabilityPage.errorPrefix
-        }
-        detail={forbidden ? undefined : error}
+        title={t.observabilityPage.errorPrefix}
+        detail={error}
       />
     );
   }
@@ -140,8 +150,7 @@ export function HemolymphPanelView({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-semibold">
-            {t.observabilityPage.historyPrefix} {data.snapshots.length}{" "}
-            {t.observabilityPage.tabJournal}
+            {t.observabilityPage.historyPrefix} {data.snapshots.length}
           </CardTitle>
         </CardHeader>
         <CardContent>

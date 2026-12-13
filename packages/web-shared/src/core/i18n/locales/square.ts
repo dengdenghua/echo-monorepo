@@ -162,7 +162,7 @@ const zhCN: SquareCopy = {
       : topic
         ? `${topic} 灵感`
         : "正在流行",
-  searchPlaceholder: "搜索玩法、教程、技能或插件",
+  searchPlaceholder: "搜索玩法、教程或插件",
   searchLabel: "搜索广场",
   clearSearch: "清空搜索",
   searchResults: (query) => `搜索：${query}`,
@@ -336,7 +336,7 @@ const enUS: SquareCopy = {
       : topic
         ? `${topic} inspiration`
         : "Trending now",
-  searchPlaceholder: "Search ideas, tutorials, skills, plugins",
+  searchPlaceholder: "Search ideas, tutorials, skills, plugins, or apps",
   searchLabel: "Search the Square",
   clearSearch: "Clear search",
   searchResults: (query) => `Search: ${query}`,

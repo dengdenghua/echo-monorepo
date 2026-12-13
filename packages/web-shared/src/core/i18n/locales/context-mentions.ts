@@ -1,0 +1,63 @@
+import type { Locale } from "@/core/i18n/locale";
+
+const en = {
+  session: "Session",
+  sessionHint: "Reference an earlier subagent session as read-only context",
+  library: "Local library",
+  libraryHint: "Search approved files locally. Confirm before adding them to the task.",
+  member: "Group member",
+  everyone: "Everyone",
+  notifyAll: "Notify everyone in the group",
+  drive: "Organization drive",
+  driveHint: "Search shared files and add a document to the conversation",
+  shared: "Shared",
+  department: "Department",
+  channel: "Group or channel",
+};
+
+export type MentionCopy = typeof en;
+export const MENTION_COPY: Record<Locale, MentionCopy> = {
+  "en-US": en,
+  "zh-CN": {
+    session: "会话",
+    sessionHint: "引用此前子代理会话的转录，只读注入上下文",
+    library: "资料库",
+    libraryHint: "只在本机索引和检索授权资料，确认后再带入任务上下文",
+    member: "群成员",
+    everyone: "所有人",
+    notifyAll: "通知群里全体成员",
+    drive: "企业云盘",
+    driveHint: "语义检索并直接引用企业云盘文档注入 AI 上下文",
+    shared: "全员共享",
+    department: "部门文档",
+    channel: "群/频道",
+  },
+  "ja-JP": {
+    session: "セッション",
+    sessionHint: "以前のサブエージェントの会話を読み取り専用で参照します",
+    library: "ローカル資料庫",
+    libraryHint: "許可した資料を端末で検索し、確認してからタスクに追加します",
+    member: "グループメンバー",
+    everyone: "全員",
+    notifyAll: "全メンバーに通知します",
+    drive: "組織ドライブ",
+    driveHint: "共有ファイルを検索し、会話に資料を追加します",
+    shared: "全社共有",
+    department: "部署",
+    channel: "グループ・チャンネル",
+  },
+  "ko-KR": {
+    session: "세션",
+    sessionHint: "이전 하위 에이전트의 대화를 읽기 전용으로 참조합니다",
+    library: "로컬 자료실",
+    libraryHint: "허용한 자료를 로컬에서 검색하고 확인한 뒤 작업에 추가합니다",
+    member: "그룹 멤버",
+    everyone: "모두",
+    notifyAll: "그룹의 모든 멤버에게 알립니다",
+    drive: "조직 드라이브",
+    driveHint: "공유 파일을 검색하고 대화에 문서를 추가합니다",
+    shared: "전체 공유",
+    department: "부서",
+    channel: "그룹 및 채널",
+  },
+};

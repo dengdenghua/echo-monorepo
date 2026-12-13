@@ -31,10 +31,15 @@ export function AntigravityConnection() {
   const principal = auth?.user?.actor_id || auth?.user?.user_id || "local";
   const [watching, setWatching] = useState(false);
   const authBeforeLoginRef = useRef(false);
+  const forceRefreshRef = useRef(false);
 
   const status = useQuery({
     queryKey: ["antigravity-settings-status", principal],
-    queryFn: ({ signal }) => fetchAntigravityStatus(signal),
+    queryFn: ({ signal }) => {
+      const force = forceRefreshRef.current;
+      forceRefreshRef.current = false;
+      return fetchAntigravityStatus(signal, force ? { force: true } : undefined);
+    },
     staleTime: 10_000,
   });
   const models = useQuery({
@@ -45,14 +50,19 @@ export function AntigravityConnection() {
   });
 
   const refresh = async () => {
-    await Promise.all([
-      status.refetch(),
-      models.refetch(),
-      client.invalidateQueries({ queryKey: ["antigravity-status"] }),
-      client.invalidateQueries({ queryKey: ["antigravity-models"] }),
-      client.invalidateQueries({ queryKey: ["session-quota", "antigravity"] }),
-      client.invalidateQueries({ queryKey: ["engines"] }),
-    ]);
+    forceRefreshRef.current = true;
+    try {
+      await Promise.all([
+        status.refetch(),
+        models.refetch(),
+        client.invalidateQueries({ queryKey: ["antigravity-status"] }),
+        client.invalidateQueries({ queryKey: ["antigravity-models"] }),
+        client.invalidateQueries({ queryKey: ["session-quota", "antigravity"] }),
+        client.invalidateQueries({ queryKey: ["engines"] }),
+      ]);
+    } finally {
+      forceRefreshRef.current = false;
+    }
   };
 
   const login = useMutation({
@@ -80,11 +90,15 @@ export function AntigravityConnection() {
   });
 
   const authHintText =
-    data?.auth_hint === "configured"
-      ? copy.authHintConfigured
-      : data?.auth_hint === "api_key"
-        ? copy.authHintApiKey
-        : copy.authHintUnknown;
+    data?.auth_hint === "oauth"
+      ? copy.authHintOAuth(data.account)
+      : data?.auth_hint === "not_signed_in"
+        ? copy.authHintNotSignedIn
+        : data?.auth_hint === "configured"
+          ? copy.authHintConfigured
+          : data?.auth_hint === "api_key"
+            ? copy.authHintApiKey
+            : copy.authHintUnknown;
 
   const statusText = status.isPending
     ? copy.checking

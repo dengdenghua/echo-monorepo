@@ -13,6 +13,8 @@ export interface RealtimeRoomCopy {
   membersJoined: (names: string) => string;
   teamReady: (names: string) => string;
   teamReadyHint: string;
+  mentionOnlyHint: string;
+  switchToTeam: string;
   /** Prefix of the reply strip; the quoted message text follows directly. */
   replyingTo: (name: string) => string;
   replyFallbackName: string;
@@ -34,6 +36,8 @@ const zhCN: RealtimeRoomCopy = {
   teamReadyHint: "发送第一条消息后保存群聊。你想和团队一起做什么？",
   replyingTo: (name) => `回复 ${name}：`,
   replyFallbackName: "协作成员",
+  mentionOnlyHint: "当前为「按需点名」模式，输入 @成员 即可唤醒",
+  switchToTeam: "切为团队协作",
   cancelReply: "取消回复",
   autoNewSession: (hours) =>
     `已为你开启新会话（距上次对话已超过 ${hours} 小时）`,
@@ -55,6 +59,8 @@ const enUS: RealtimeRoomCopy = {
     "The group chat is saved when you send the first message. What would you like to do with the team?",
   replyingTo: (name) => `Replying to ${name}: `,
   replyFallbackName: "Member",
+  mentionOnlyHint: "Mention a member with @ to get a reply.",
+  switchToTeam: "Switch to team mode",
   cancelReply: "Cancel reply",
   autoNewSession: (hours) =>
     `Started a new session (more than ${hours} ${hours === 1 ? "hour" : "hours"} since your last conversation)`,
@@ -77,6 +83,8 @@ const jaJP: RealtimeRoomCopy = {
     "最初のメッセージを送信するとグループチャットが保存されます。チームで何をしましょうか？",
   replyingTo: (name) => `${name} への返信：`,
   replyFallbackName: "メンバー",
+  mentionOnlyHint: "@ でメンバーを指定すると返信が届きます。",
+  switchToTeam: "チームモードに切り替え",
   cancelReply: "返信をキャンセル",
   autoNewSession: (hours) =>
     `前回の会話から ${hours} 時間以上経過したため、新しいセッションを開始しました`,
@@ -101,6 +109,8 @@ const koKR: RealtimeRoomCopy = {
     "첫 메시지를 보내면 그룹 채팅이 저장됩니다. 팀과 무엇을 함께할까요?",
   replyingTo: (name) => `${name}에게 답장: `,
   replyFallbackName: "구성원",
+  mentionOnlyHint: "@로 멤버를 지정하면 답변을 받을 수 있습니다.",
+  switchToTeam: "팀 모드로 전환",
   cancelReply: "답장 취소",
   autoNewSession: (hours) =>
     `마지막 대화 후 ${hours}시간이 넘게 지나 새 세션을 시작했습니다`,

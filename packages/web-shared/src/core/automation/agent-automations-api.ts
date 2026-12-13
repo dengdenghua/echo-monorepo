@@ -120,7 +120,7 @@ export const AGENT_AUTOMATION_PRESETS: readonly AgentAutomationPreset[] = [
   {
     id: "worktree-fix-draft",
     title: "独立分支自动修复与文档同步",
-    description: "在独立 Git Worktree 沙箱中自动跑通检查并提交修复草案待审。",
+    description: "在独立工作树沙箱中自动跑通检查并提交修复草案待审。",
     prompt:
       "检查最近变更涉及的接口文档与测试覆盖缺口，在隔离 Worktree 中补齐小步修复并运行验证，最后给出改动摘要与差异文件列表。",
     schedule_kind: "daily",

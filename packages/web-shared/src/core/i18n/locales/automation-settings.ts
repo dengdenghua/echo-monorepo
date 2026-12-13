@@ -2,6 +2,7 @@ export interface AutomationSettingsCopy {
   capability: {
     sitePermissionsSaved: string;
     extensionVersion: string;
+    devBuild: string;
     relayReconnectHelp: string;
     browserSettingSaved: string;
     desktopSettingSaved: string;
@@ -118,6 +119,7 @@ const zhCN: AutomationSettingsCopy = {
   capability: {
     sitePermissionsSaved: "网站权限已保存",
     extensionVersion: "扩展版本",
+    devBuild: "开发版",
     relayReconnectHelp:
       "打开 Chrome 扩展页，确认 Echo Browser Relay 已启用；再打开扩展侧栏重连。",
     browserSettingSaved: "浏览器自动化设置已保存",
@@ -132,7 +134,7 @@ const zhCN: AutomationSettingsCopy = {
       "让 Echo 在你授权的浏览器标签页中查看、点击和输入。连接状态和开关都在这里集中管理。",
     allowBrowserActions: "允许浏览器操作",
     allowBrowserDescription:
-      "关闭后，浏览器与 live_browser 工具不会进入智能体的可用工具目录。",
+      "关闭后，浏览器操作工具不会提供给智能体。",
     extensionConnection: "浏览器扩展连接",
     extensionConnectionDesc: "状态每 2 秒自动更新；断开后 10 秒内会变为离线。",
     reconnectExtension: "重新连接浏览器扩展",
@@ -266,6 +268,7 @@ const enUS: AutomationSettingsCopy = {
   capability: {
     sitePermissionsSaved: "Site permissions saved",
     extensionVersion: "Extension version",
+    devBuild: "Dev",
     relayReconnectHelp:
       "Enable Echo Browser Relay in Chrome extensions, then open its side panel to reconnect.",
     browserSettingSaved: "Browser automation setting saved",
@@ -282,7 +285,7 @@ const enUS: AutomationSettingsCopy = {
       "Let Echo inspect, click, and type in browser tabs you authorize. Manage access and connection status here.",
     allowBrowserActions: "Allow browser actions",
     allowBrowserDescription:
-      "When off, browser and live_browser tools are removed from the agent tool catalog.",
+      "When off, browser automation tools are not provided to agents.",
     extensionConnection: "Browser extension connection",
     extensionConnectionDesc:
       "Refreshes every 2 seconds and turns offline within 10 seconds of disconnecting.",
@@ -422,6 +425,7 @@ const jaJP: AutomationSettingsCopy = {
   capability: {
     sitePermissionsSaved: "サイト権限を保存しました",
     extensionVersion: "拡張機能バージョン",
+    devBuild: "開発版",
     relayReconnectHelp:
       "Chrome の拡張機能ページで Echo Browser Relay が有効になっていることを確認し、サイドパネルから再接続してください。",
     browserSettingSaved: "ブラウザ自動化設定を保存しました",
@@ -439,7 +443,7 @@ const jaJP: AutomationSettingsCopy = {
       "許可されたブラウザタブでの閲覧・クリック・入力を Echo に許可します。接続状態とスイッチをここで一括管理します。",
     allowBrowserActions: "ブラウザ操作を許可",
     allowBrowserDescription:
-      "オフにすると、browser および live_browser ツールがエージェントのツール一覧から除外されます。",
+      "オフにすると、ブラウザ操作ツールはエージェントに提供されなくなります。",
     extensionConnection: "ブラウザ拡張機能の接続",
     extensionConnectionDesc:
       "状態は 2 秒ごとに自動更新され、切断後 10 秒以内にオフラインになります。",
@@ -577,6 +581,7 @@ const koKR: AutomationSettingsCopy = {
   capability: {
     sitePermissionsSaved: "사이트 권한이 저장되었습니다",
     extensionVersion: "확장 프로그램 버전",
+    devBuild: "개발 버전",
     relayReconnectHelp:
       "Chrome 확장 프로그램에서 Echo Browser Relay를 켠 뒤 사이드 패널을 열어 다시 연결하세요.",
     browserSettingSaved: "브라우저 자동화 설정이 저장되었습니다",
@@ -593,7 +598,7 @@ const koKR: AutomationSettingsCopy = {
       "승인한 브라우저 탭에서 Echo가 조회, 클릭 및 입력을 수행하도록 합니다. 연결 상태와 스위치를 여기서 관리하세요.",
     allowBrowserActions: "브라우저 작업 허용",
     allowBrowserDescription:
-      "끄면 browser 및 live_browser 도구가 에이전트 도구 카탈로그에서 제외됩니다.",
+      "끄면 브라우저 제어 도구가 에이전트에 제공되지 않습니다.",
     extensionConnection: "브라우저 확장 연결",
     extensionConnectionDesc:
       "2초마다 상태를 새로고침하며 연결 해제 시 10초 이내에 오프라인으로 표시됩니다.",

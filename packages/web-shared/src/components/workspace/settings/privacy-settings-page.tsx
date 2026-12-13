@@ -454,7 +454,21 @@ export default function PrivacySettingsPage() {
   const source = status?.source ?? "default";
 
   return (
-    <div className="flex flex-col gap-4 text-sm sm:gap-6">
+    <section
+      aria-labelledby="settings-privacy-title"
+      className="flex flex-col gap-4 text-sm sm:gap-6"
+    >
+      <header className="space-y-1.5">
+        <h2
+          id="settings-privacy-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.sections.privacy}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {advancedCopy.pageDescription}
+        </p>
+      </header>
       <PersonalSpaceFolderSettings />
 
       {/* ─── Identity Lock toggle ─── */}
@@ -856,6 +870,6 @@ export default function PrivacySettingsPage() {
         setConfirmText={setFactoryResetConfirmText}
         onConfirm={handleFactoryReset}
       />
-    </div>
+    </section>
   );
 }

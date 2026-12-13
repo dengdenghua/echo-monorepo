@@ -5,6 +5,7 @@
  */
 
 export interface ModelSettingsPageCopy {
+  pageDescription: string;
   tabModels: string;
   tabSources: string;
   overviewTitle: string;
@@ -92,6 +93,7 @@ const MODEL_SETTINGS_PAGE_COPY: Record<
   ModelSettingsPageCopy
 > = {
   zh: {
+    pageDescription: "管理默认模型、自定义 API 连接、执行引擎账号与本地模型。",
     tabModels: "我的模型",
     tabSources: "账号与本地",
     overviewTitle: "默认模型",
@@ -108,7 +110,7 @@ const MODEL_SETTINGS_PAGE_COPY: Record<
       "可接入 OpenAI、Anthropic、DeepSeek 等 API Key，或在「账号与本地」登录账号或扫描本机模型。",
     goToAccountsAndLocal: "前往账号与本地",
     connectionsTitle: "已连接的服务",
-    connectionsSubtitle: "Key 与服务地址在这里统一管理。",
+    connectionsSubtitle: "密钥与服务地址在这里统一管理。",
     gateway: "模型网关",
     gatewayConnected: "已连接",
     gatewayDisconnected: "未连接",
@@ -180,11 +182,13 @@ const MODEL_SETTINGS_PAGE_COPY: Record<
     deletedAndReset: "模型已删除，默认模型已恢复为自动选择。",
     retryLoad: "重新加载",
     showAll: "查看全部",
-    quickEnginesLabel: "执行引擎账号与本地CLI",
+    quickEnginesLabel: "执行引擎账号与本地 CLI",
     echoMediaPluginHint: "生图、生视频已迁移至官方视觉创作插件",
     echoMediaPluginAction: "配置 Echo 视觉创作",
   },
   en: {
+    pageDescription:
+      "Manage your default model, custom API connections, execution engine accounts, and local models.",
     tabModels: "My models",
     tabSources: "Accounts & local",
     overviewTitle: "Default model",
@@ -286,6 +290,8 @@ const MODEL_SETTINGS_PAGE_COPY: Record<
     echoMediaPluginAction: "Configure Echo Media",
   },
   ja: {
+    pageDescription:
+      "既定モデル、カスタム API 接続、実行エンジンアカウント、ローカルモデルを管理します。",
     tabModels: "マイモデル",
     tabSources: "アカウント・ローカル",
     overviewTitle: "既定のモデル",
@@ -384,6 +390,8 @@ const MODEL_SETTINGS_PAGE_COPY: Record<
     echoMediaPluginAction: "Echo メディア設定",
   },
   ko: {
+    pageDescription:
+      "기본 모델, 사용자 지정 API 연결, 실행 엔진 계정 및 로컬 모델을 관리합니다.",
     tabModels: "내 모델",
     tabSources: "계정 및 로컬",
     overviewTitle: "기본 모델",

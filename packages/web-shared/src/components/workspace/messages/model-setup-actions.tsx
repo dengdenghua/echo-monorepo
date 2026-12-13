@@ -31,6 +31,7 @@ const PREPARATION_REASONS = new Set([
 const KNOWN_PREPARATION_ENGINES = new Set([
   "codex",
   "opencode",
+  "opencode-v2",
   "claude-code",
   "codebuddy",
   "antigravity",

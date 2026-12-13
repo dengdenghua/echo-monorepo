@@ -66,7 +66,7 @@ function detailEngineIcon(id: string) {
   if (id === "codebuddy") return <CodeBuddyIcon className="size-6" />;
   if (id === "antigravity") return <AntigravityIcon className="size-6" />;
   if (id === "dsh") return <DshIcon className="size-6" />;
-  if (id === "opencode") {
+  if (id === "opencode" || id === "opencode-v2") {
     return <OpenCodeIcon className="size-6 overflow-hidden rounded" />;
   }
   if (id === "claude-code") return <ClaudeCodeIcon className="size-6" />;

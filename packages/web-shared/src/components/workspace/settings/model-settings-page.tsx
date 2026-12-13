@@ -2,7 +2,6 @@ import {
   AlertTriangleIcon,
   RefreshCwIcon,
   SquareTerminalIcon,
-  UserRoundIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -82,6 +81,7 @@ import { useCustomModelAgentCapabilities } from "./model-settings/use-custom-mod
 import {
   AntigravityIcon,
   CodeBuddyIcon,
+  CodexIcon,
   DshIcon,
 } from "@/components/workspace/execution-engine-picker";
 
@@ -536,7 +536,21 @@ export default function ModelSettingsPage() {
         : pageCopy.gatewayDisconnected;
 
   return (
-    <div className="min-w-0 max-w-full space-y-5 overflow-x-hidden">
+    <section
+      aria-labelledby="settings-models-title"
+      className="min-w-0 max-w-full space-y-5 overflow-x-hidden"
+    >
+      <header className="space-y-1.5">
+        <h2
+          id="settings-models-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.model.title}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {pageCopy.pageDescription}
+        </p>
+      </header>
       {gatewayStatus === "disconnected" &&
       !(activeTab === "models" && modelsLoadError) ? (
         <div
@@ -656,7 +670,7 @@ export default function ModelSettingsPage() {
                 variant="row"
                 icon={<AntigravityIcon className="size-4" />}
                 id="model-settings-antigravity"
-                title="Antigravity CLI (agy)"
+                title="Antigravity"
                 description={
                   modelSourceCopy(locale).antigravitySettingsDescription
                 }
@@ -676,7 +690,7 @@ export default function ModelSettingsPage() {
                 variant="row"
                 icon={<DshIcon className="size-4" />}
                 id="model-settings-dsh"
-                title="DeepSeek Harness (DSH)"
+                title="DeepSeek 服务"
                 description={modelSourceCopy(locale).dshSettingsDescription}
                 badge={
                   <AccountStatusBadge state={accountStatuses.dsh} copy={pageCopy} />
@@ -707,7 +721,7 @@ export default function ModelSettingsPage() {
 
               <AdvancedDisclosure
                 variant="row"
-                icon={<UserRoundIcon className="size-4" />}
+                icon={<CodexIcon className="size-4" />}
                 id="model-settings-codex"
                 title={pageCopy.codexTitle}
                 description={pageCopy.codexSubtitle}
@@ -865,6 +879,6 @@ export default function ModelSettingsPage() {
         deleteReplacement={deleteReplacement}
         doDeleteModel={doDeleteModel}
       />
-    </div>
+    </section>
   );
 }

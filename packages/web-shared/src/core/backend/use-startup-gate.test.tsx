@@ -18,6 +18,16 @@ it("never polls or blocks web and development sessions", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("checks readiness on the gateway in a managed Echo Shell", async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("echo", { isEchoShell: true, backendBaseURL: "http://127.0.0.1:42867" });
+  const { unmount } = renderHook(() => useStartupGate(true));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:42867/readyz", expect.anything());
+  unmount();
+});
+
 it("dismisses the startup card permanently after the first successful probe", async () => {
   const fetch = vi
     .fn()

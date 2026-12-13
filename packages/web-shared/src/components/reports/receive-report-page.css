@@ -1,0 +1,87 @@
+.report-display {
+  --tv-lg-border: #ffffff24;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  padding: 4vh 4vw;
+  background: radial-gradient(ellipse at 50% 22%, #172c45, #080f1c 74%);
+  color: #f4f6fb;
+  font-size: clamp(1rem, 1.65vw, 2rem);
+  line-height: 1.5;
+}
+
+.report-display :is(.report-welcome, .tv-report-backdrop) {
+  width: min(100%, 44em);
+  min-width: 0;
+}
+
+.report-display .tv-report-inbox {
+  max-height: 92vh;
+}
+
+.report-display .report-welcome {
+  display: grid;
+  justify-items: center;
+  gap: 1em;
+  max-width: 26em;
+  text-align: center;
+}
+
+.report-display .report-welcome > svg {
+  color: #a3d7ff;
+}
+
+.report-display .report-welcome h1 {
+  font-size: 1.7em;
+  font-weight: 650;
+}
+
+.report-display .report-welcome p {
+  color: #c1d2e9;
+}
+
+.report-display .report-welcome div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1em;
+  margin-top: 0.65em;
+}
+
+.report-display button {
+  border-radius: 0.8em;
+  background: #293a51;
+  padding: 0.6em 1em;
+  display: inline-flex;
+  gap: 0.5em;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.7em;
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.report-display
+  button:is(
+    [data-testid="tv-report-receive"],
+    [data-testid="tv-report-confirm"]
+  ) {
+  background: #b2dcff;
+  color: #0d243e;
+}
+
+.report-display :is(button, pre):focus-visible {
+  outline: 3px solid #f2f7ff;
+  outline-offset: 4px;
+}
+
+.report-display button:disabled {
+  opacity: 0.55;
+}
+
+.report-display button:enabled:hover {
+  filter: brightness(1.15);
+}

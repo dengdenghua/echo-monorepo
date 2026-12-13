@@ -28,12 +28,21 @@ describe("antigravity-status parsers", () => {
       available: true,
       reason: null,
       auth_hint: "configured",
+      account: null,
       authenticated: true,
       login_launch_supported: true,
       capability_checks: {
         chat: { state: "verified", model: "gemini-4-neon", checked_at: 42 },
       },
     });
+  });
+
+  it("keeps an account email and rejects non-string account values", () => {
+    const email = "operator@example.test";
+    expect(parseAntigravityStatus({ account: email }).account).toBe(email);
+    for (const account of [null, false, 42, [email], { email }]) {
+      expect(parseAntigravityStatus({ account }).account).toBeNull();
+    }
   });
 
   it("parses model lists, display names, capabilities, and controls", () => {

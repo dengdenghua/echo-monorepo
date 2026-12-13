@@ -126,7 +126,7 @@ export function SectionHeader({
           />
           <span className="truncate">{label}</span>
           {badgeCount > 0 ? (
-            <span className="ml-1 inline-flex shrink-0 items-center rounded-full bg-success/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-success">
+            <span className="ml-1 inline-flex shrink-0 items-center rounded-full bg-success/15 px-1.5 py-0.5 text-micro font-medium tabular-nums text-success">
               {badgeCount}
             </span>
           ) : null}

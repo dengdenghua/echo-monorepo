@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 // Dev-style backend base (relative /api through the proxy).
 vi.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 
-import { installAuthFetchInterceptor } from "./fetch-interceptor";
+import { installAuthFetchInterceptor, managedDesktopRequest } from "./fetch-interceptor";
 import { updateCoderModelProfile } from "../coder/api";
 
 const calls: Array<{
@@ -55,6 +55,34 @@ afterEach(() => {
 
 const authOf = (i = 0): string | null =>
   calls[i]?.headers.get("Authorization") ?? null;
+
+describe("managed desktop API routing", () => {
+  const origin = "http://127.0.0.1:44444";
+  const gateway = "http://127.0.0.1:8310";
+  it("routes relative and same-origin API requests only to the managed gateway", () => {
+    for (const input of ["/api/auth/me?q=a", new URL("/api/auth/me?q=a", origin)]) {
+      expect(managedDesktopRequest(input, origin, gateway)).toBe(gateway + "/api/auth/me?q=a");
+    }
+    for (const input of ["/api/../assets/a.js", "//elsewhere.example/api/x", "/index.html", "/apix"]) {
+      expect(managedDesktopRequest(input, origin, gateway)).toBe(input);
+    }
+    expect(managedDesktopRequest("/api/me", origin, "https://elsewhere.example")).toBe("/api/me");
+  });
+
+  it("preserves method, body, headers and cancellation for Request objects", async () => {
+    const controller = new AbortController();
+    const request = new Request(origin + "/api/threads", {
+      method: "POST", body: "example", headers: { "X-Test": "one" }, signal: controller.signal,
+    });
+    const routed = managedDesktopRequest(request, origin, gateway) as Request;
+    expect(routed.url).toBe(gateway + "/api/threads");
+    expect(routed.method).toBe("POST");
+    expect(routed.headers.get("X-Test")).toBe("one");
+    expect(await routed.text()).toBe("example");
+    controller.abort();
+    expect(routed.signal.aborted).toBe(true);
+  });
+});
 
 describe("installAuthFetchInterceptor", () => {
   it("preserves cookie authentication when saving a model after browser restart", async () => {

@@ -1,10 +1,27 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 import type * as UploadsApiModule from "@/core/uploads/api";
+import type * as AssistantControl from "@/core/assistant/control";
 
 import { ChatInputBox } from "./chat-input-box";
+import {
+  ComposerChannelContext,
+  useComposerChannel,
+  useNewComposerChannel,
+} from "./chat-input-box/composer-channel";
+import { WorkspaceWindowFocusContext } from "./embedded-window-bridge";
+import {
+  ASSISTANT_CAPTURE_SCREEN_EVENT,
+  ASSISTANT_TOGGLE_WATCH_EVENT,
+  useEchoLiveCompanion,
+} from "./realtime/echo-live-companion-controls";
+
+vi.mock("@/core/assistant/control", async (importOriginal) => ({
+  ...await importOriginal<typeof AssistantControl>(),
+  useAssistantVoiceStatus: () => ({ data: undefined }),
+}));
 
 const uploadWithProgressMock = vi.fn();
 const uploadFilesMock = vi.fn();
@@ -97,6 +114,175 @@ beforeEach(() => {
       return { files: files.map(uploadedInfo) };
     },
   );
+});
+
+function CaptureControls() {
+  const channel = useComposerChannel()!;
+  const live = useEchoLiveCompanion({
+    isLoading: false,
+    onVoiceTranscript: (text) => channel.inject({ text }),
+  });
+  return (
+    <>
+      <button onClick={() => void live.liveWatch.askWithCurrentFrame()}>frame</button>
+      <button onClick={live.liveWatch.stopWatching}>stop</button>
+      <button onClick={live.toggleVoice}>speak</button>
+    </>
+  );
+}
+
+function DesktopChat({ id, focused = true }: { id: string; focused?: boolean }) {
+  const channel = useNewComposerChannel(id, "actor");
+  return (
+    <WorkspaceWindowFocusContext.Provider value={focused}>
+      <button onClick={() => channel.commands.dispatchEvent(new Event(ASSISTANT_CAPTURE_SCREEN_EVENT))}>capture</button>
+      <button onClick={() => channel.commands.dispatchEvent(new Event(ASSISTANT_TOGGLE_WATCH_EVENT))}>watch</button>
+      <ComposerChannelContext.Provider value={channel}>
+        <CaptureControls key={channel.key} />
+        <ChatInputBox mode="react" threadId={id} />
+      </ComposerChannelContext.Provider>
+    </WorkspaceWindowFocusContext.Provider>
+  );
+}
+
+describe("screen capture with two mounted desktop composers", () => {
+  const originalDevices = navigator.mediaDevices;
+  const track = { stop: vi.fn(), onended: null };
+  const stream = { getTracks: () => [track] };
+  const getDisplayMedia = vi.fn(async () => stream);
+  const encode = vi.fn((callback: BlobCallback) => {
+    callback(new Blob(["mock frame"], { type: "image/png" }));
+  });
+  beforeEach(() => {
+    track.stop.mockClear();
+    getDisplayMedia.mockClear();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(2);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(encode);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: originalDevices,
+    });
+  });
+
+  it.each(["thread-b", "thread-a", "new"])(
+    "only uploads to the original window while another window shows %s",
+    async (otherId) => {
+      const firstId = otherId === "new" ? "new" : "thread-a";
+      const chats = (focused: boolean) => (
+        <>
+          <DesktopChat id={firstId} focused={focused} />
+          <DesktopChat id={otherId} focused={!focused} />
+        </>
+      );
+      let grant!: (result: typeof stream) => void;
+      getDisplayMedia.mockImplementationOnce(() => new Promise((resolve) => { grant = resolve; }));
+      const { rerender } = renderWithProviders(chats(true));
+      fireEvent.click(screen.getAllByText("capture")[0]!);
+      expect(getDisplayMedia).toHaveBeenCalledOnce();
+      rerender(chats(false));
+      await act(async () => grant(stream));
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(uploadWithProgressMock).toHaveBeenCalledExactlyOnceWith(
+        firstId, [expect.any(File)], expect.anything(),
+      );
+      const inputs = screen.getAllByTestId("chat-composer-input");
+      expect(inputs[0]).toHaveValue("Please inspect my current screen and help me with:");
+      expect(inputs[1]).toHaveValue("");
+    },
+  );
+
+  it("routes a text-only onboarding prompt to the focused composer without uploading", async () => {
+    renderWithProviders(<><DesktopChat id="first" focused={false} /><DesktopChat id="second" /></>);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("echo:inject-composer-images", {
+        detail: { text: "Plan my week" },
+      }));
+    });
+    const inputs = screen.getAllByTestId("chat-composer-input");
+    expect(inputs[0]).toHaveValue("");
+    expect(inputs[1]).toHaveValue("Plan my week");
+    expect(uploadWithProgressMock).not.toHaveBeenCalled();
+  });
+
+  it("requires a recipient for host images and delivers targeted ones just once", async () => {
+    renderWithProviders(<><DesktopChat id="same" focused={false} /><DesktopChat id="same" /></>);
+    const images = [new File(["test"], "host.png", { type: "image/png" })];
+    const inject = (threadId?: string) => window.dispatchEvent(
+      new CustomEvent("echo:inject-composer-images", { detail: { threadId, images } }),
+    );
+    await act(async () => { inject(); inject("other"); });
+    expect(uploadWithProgressMock).not.toHaveBeenCalled();
+    await act(async () => { inject("same"); });
+    expect(uploadWithProgressMock).toHaveBeenCalledExactlyOnceWith(
+      "same", images, expect.anything(),
+    );
+  });
+
+  it("discards a delayed capture after switching away and back to the same thread", async () => {
+    let grant!: (result: typeof stream) => void;
+    getDisplayMedia.mockImplementationOnce(() => new Promise((resolve) => { grant = resolve; }));
+    const chats = (id: string) => <><DesktopChat id={id} /><DesktopChat id="thread-b" /></>;
+    const { rerender } = renderWithProviders(chats("thread-a"));
+    fireEvent.click(screen.getAllByText("capture")[0]!);
+    rerender(chats("thread-c"));
+    rerender(chats("thread-a"));
+    await act(async () => grant(stream));
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(uploadWithProgressMock).not.toHaveBeenCalled();
+  });
+
+  it("attaches a live frame only to the issuing window and cancels pending frames on stop", async () => {
+    renderWithProviders(<><DesktopChat id="thread-a" /><DesktopChat id="thread-b" /></>);
+    await act(async () => { fireEvent.click(screen.getAllByText("watch")[1]!); });
+    await act(async () => { fireEvent.click(screen.getAllByText("frame")[1]!); });
+    expect(uploadWithProgressMock).toHaveBeenCalledExactlyOnceWith(
+      "thread-b", [expect.any(File)], expect.anything(),
+    );
+    let finish!: BlobCallback;
+    encode.mockImplementationOnce((callback) => { finish = callback; });
+    fireEvent.click(screen.getAllByText("frame")[1]!);
+    fireEvent.click(screen.getAllByText("stop")[1]!);
+    await act(async () => finish(new Blob(["cancelled"])));
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(uploadWithProgressMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps voice transcripts and their live frame in the initiating composer", async () => {
+    let dictate!: () => void;
+    vi.stubGlobal("SpeechRecognition", class {
+      onresult?: (event: unknown) => void;
+      abort() {}
+      start() {
+        dictate = () => this.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "inspect this" } }],
+        });
+      }
+    });
+    renderWithProviders(<><DesktopChat id="thread-a" /><DesktopChat id="thread-b" /></>);
+    await act(async () => { fireEvent.click(screen.getAllByText("watch")[0]!); });
+    fireEvent.click(screen.getAllByText("speak")[0]!);
+    await act(async () => dictate());
+    expect(uploadWithProgressMock).toHaveBeenCalledExactlyOnceWith(
+      "thread-a", [expect.any(File)], expect.anything(),
+    );
+    const inputs = screen.getAllByTestId("chat-composer-input");
+    expect(inputs[0]).toHaveValue("inspect this");
+    expect(inputs[1]).toHaveValue("");
+  });
 });
 
 describe("<ChatInputBox /> upload on attach", () => {

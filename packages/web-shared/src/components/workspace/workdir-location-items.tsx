@@ -1,6 +1,7 @@
 import { FolderIcon, FolderOpenIcon, Loader2Icon } from "lucide-react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workspacePlaybookCopy } from "@/core/i18n/locales/workspace-playbook";
 import { basename } from "@/lib/path-utils";
 
 import {
@@ -47,6 +48,7 @@ export function WorkdirLocationItems({
   onBrowseFolders?: () => void;
 }) {
   const { t, locale } = useI18n();
+  const labels = workspacePlaybookCopy(locale);
   return (
     <>
       {isWorkDirLocked ? <LocationNote>{lockedHint}</LocationNote> : null}
@@ -95,7 +97,7 @@ export function WorkdirLocationItems({
           icon={<FolderIcon className="size-3.5" />}
           onSelect={onBrowseFolders}
         >
-          {locale.startsWith("zh") ? "浏览本机目录…" : "Browse folders…"}
+          {labels.browseFolders}
         </LocationAction>
       ) : null}
     </>

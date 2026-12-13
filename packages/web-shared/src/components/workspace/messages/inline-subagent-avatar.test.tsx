@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { renderWithProviders } from "@/test/harness";
+import { agentsQueryKey } from "@/core/agents/hooks";
 import { InlineSubagentCards, deriveSubagentsFromMessages } from "./inline-subagent-cards";
 
 test.each(["/api/agents/twin_health/avatar", null])(
@@ -9,7 +10,7 @@ test.each(["/api/agents/twin_health/avatar", null])(
   (avatarUrl) => {
     const client = new QueryClient();
     client.setQueryData(
-      ["agents"],
+      agentsQueryKey(),
       [
         {
           name: "twin_health",
@@ -79,7 +80,7 @@ test("unwraps MCP Arguments wrapper when deriving subagent cards", () => {
 test("shows virtual role badge on ephemeral subagents and omits it on registered personas", () => {
   const client = new QueryClient();
   client.setQueryData(
-    ["agents"],
+    agentsQueryKey(),
     [
       {
         name: "twin_health",

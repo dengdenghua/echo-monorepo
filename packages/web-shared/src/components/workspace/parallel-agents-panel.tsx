@@ -173,8 +173,8 @@ export function ParallelAgentsPanel({ className }: { className?: string }) {
   ]);
 
   const cancelTask = useCallback(
-    async (taskId: string) => {
-      await apiCancelTask(taskId);
+    async (taskId: string, batchId: string) => {
+      await apiCancelTask(taskId, batchId);
       void fetchStatus();
     },
     [fetchStatus],
@@ -296,12 +296,12 @@ export function ParallelAgentsPanel({ className }: { className?: string }) {
       ) : !isActive && !activeBatch ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-12">
           <div className="rounded-lg bg-muted/40 p-4">
-            <ZapIcon className="text-muted-foreground/40 size-8" />
+            <ZapIcon className="text-muted-foreground size-8" />
           </div>
           <p className="text-muted-foreground text-sm font-medium">
             {t.parallelAgents.noParallelTasks}
           </p>
-          <p className="text-muted-foreground/60 text-center text-xs leading-relaxed">
+          <p className="text-muted-foreground text-center text-xs leading-relaxed">
             {t.parallelAgents.noParallelTasksHint}
           </p>
         </div>
@@ -416,7 +416,7 @@ export function ParallelAgentsPanel({ className }: { className?: string }) {
                   placeholder={t.parallelAgents.filterAgents}
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  className="flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/50"
+                  className="flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
                 />
               </div>
             </div>
@@ -432,14 +432,14 @@ export function ParallelAgentsPanel({ className }: { className?: string }) {
           >
             {filteredResults.map((task, idx) => (
               <AgentCard
-                key={task.task_id}
+                key={`${task.batch_id}:${task.task_id}`}
                 task={task}
                 index={idx + 1}
                 compact={viewMode === "list"}
                 onCancel={
                   task.status === "running" || task.status === "pending"
                     ? (taskId) => {
-                        void cancelTask(taskId);
+                        void cancelTask(taskId, task.batch_id);
                       }
                     : undefined
                 }

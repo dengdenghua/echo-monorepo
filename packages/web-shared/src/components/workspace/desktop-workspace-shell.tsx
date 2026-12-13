@@ -18,21 +18,13 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import {
-  BlocksIcon,
-  BookMarkedIcon,
-  BotMessageSquareIcon,
   GlobeIcon,
-  LayoutGridIcon,
-  ListChecksIcon,
+  LayersIcon,
   Maximize2Icon,
   MenuIcon,
-  MessageSquareIcon,
-  MonitorSmartphoneIcon,
-  PaletteIcon,
   PanelLeftOpenIcon,
   SearchIcon,
-  UsersRoundIcon,
-  ZapIcon,
+  SparklesIcon,
 } from "lucide-react";
 import {
   BrowserStoreProvider,
@@ -45,6 +37,7 @@ import { useWorkspaceFocusView } from "@/core/settings/workspace-view-mode";
 import { hubCopy } from "@/core/i18n/locales/hub";
 import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
 import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { workbenchCopy } from "@/core/i18n/locales/workbench";
 import { BrandLoadingPanel } from "@/components/brand/brand-progress";
 import { usePersonalApps } from "@/components/store/use-personal-apps";
@@ -90,6 +83,19 @@ import { stringAt } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 import { MODULE_ICONS, WORKBENCH_APP_ICONS } from "./module-icons";
 import {
+  RailAppearanceIcon,
+  RailAssistantIcon,
+  RailAutomationIcon,
+  RailChatIcon,
+  RailDevicesIcon,
+  RailHubIcon,
+  RailKnowledgeIcon,
+  RailObservabilityIcon,
+  RailOrganizationsIcon,
+  RailSearchIcon,
+  RailWorkbenchIcon,
+} from "./rail-icons";
+import {
   isKnowledgeApplication,
   isMainConversationRoute,
   useConversationHomeRoute,
@@ -119,6 +125,9 @@ import {
 
 const CommandPalette = lazy(() =>
   import("./command-palette").then((m) => ({ default: m.CommandPalette })),
+);
+const OnboardingGuide = lazy(() =>
+  import("./onboarding").then((m) => ({ default: m.OnboardingGuide })),
 );
 
 type CoreEntry = {
@@ -165,13 +174,19 @@ function DesktopFrame({
   const [sidebarOpen, setSidebarOpen] = useState(readDesktopSidebarOpen);
   const shellRef = useRef<HTMLDivElement>(null);
   const autoCollapsedSidebarRef = useRef(false);
-  const updateSidebarOpen = useCallback((open: boolean) => {
-    autoCollapsedSidebarRef.current = false;
-    saveDesktopSidebarOpen(open);
-    setSidebarOpen(open);
-  }, []);
+  const updateSidebarOpen = useCallback(
+    (open: boolean, options?: { persist?: boolean }) => {
+      autoCollapsedSidebarRef.current = false;
+      if (options?.persist !== false) {
+        saveDesktopSidebarOpen(open);
+      }
+      setSidebarOpen(open);
+    },
+    [],
+  );
   const { t, locale } = useI18n();
-  const { focusView } = useWorkspaceFocusView();
+  const { focusView, toggleFocusView } = useWorkspaceFocusView();
+  const focusCopy = roomActionCopy(locale);
   const copy = desktopCopy(locale);
   const appearanceCopy = getAppearanceThemeCopy(locale);
   const dockCopy = desktopDockCopy(locale);
@@ -330,7 +345,7 @@ function DesktopFrame({
         id: "local-knowledge",
         to: preserveWorkbenchPresentation("/workspace/storage", search),
         label: copy.knowledge,
-        icon: BookMarkedIcon,
+        icon: RailKnowledgeIcon,
         group: "shortcut",
         active: isKnowledgeApplication(pathname),
       },
@@ -338,7 +353,7 @@ function DesktopFrame({
         id: "observability",
         to: preserveWorkbenchPresentation("/workspace/observability", search),
         label: copy.activity,
-        icon: ListChecksIcon,
+        icon: RailObservabilityIcon,
         group: "shortcut",
         active: pathname === "/workspace/observability",
       },
@@ -349,7 +364,7 @@ function DesktopFrame({
           search,
         ),
         label: t.sidebar.navIntelligence,
-        icon: ZapIcon,
+        icon: RailAutomationIcon,
         group: "shortcut",
         active:
           pathname === "/workspace/intelligence" ||
@@ -414,7 +429,7 @@ function DesktopFrame({
       id: "chat",
       to: preserveWorkbenchPresentation(conversationReturn, search),
       label: copy.chats,
-      icon: MessageSquareIcon,
+      icon: RailChatIcon,
       active: isMainConversationRoute(pathname),
     },
     {
@@ -426,7 +441,7 @@ function DesktopFrame({
         search,
       ),
       label: copy.workbench,
-      icon: LayoutGridIcon,
+      icon: RailWorkbenchIcon,
       active: isWorkbenchApplication(pathname) && !hasActiveLowerItem,
     },
     {
@@ -436,7 +451,7 @@ function DesktopFrame({
         search,
       ),
       label: stringAt(t.sidebar, hrModule?.labelKey ?? "navHR") ?? "HUB",
-      icon: MODULE_ICONS.hr ?? BlocksIcon,
+      icon: MODULE_ICONS.hr ?? RailHubIcon,
       active:
         !isOrgAgentCreation &&
         Boolean(hrModule && moduleMatchesLocation(hrModule, pathname, search)),
@@ -450,7 +465,7 @@ function DesktopFrame({
       label:
         stringAt(t.sidebar, assistantModule?.labelKey ?? "navAssistant") ??
         "Assistant",
-      icon: MODULE_ICONS.assistant ?? BotMessageSquareIcon,
+      icon: MODULE_ICONS.assistant ?? RailAssistantIcon,
       active:
         pathname.startsWith("/workspace/realtime/echo-assistant") &&
         new URLSearchParams(search).get("agent") === "echo",
@@ -459,7 +474,7 @@ function DesktopFrame({
       id: "organizations",
       to: preserveWorkbenchPresentation("/workspace/organizations", search),
       label: copy.organizations,
-      icon: UsersRoundIcon,
+      icon: RailOrganizationsIcon,
       active:
         pathname.startsWith("/workspace/organizations") ||
         pathname.startsWith("/workspace/team") ||
@@ -471,7 +486,7 @@ function DesktopFrame({
     id: "devices",
     to: preserveWorkbenchPresentation("/workspace/devices", search),
     label: copy.devices,
-    icon: MonitorSmartphoneIcon,
+    icon: RailDevicesIcon,
     active: pathname.startsWith("/workspace/devices"),
   };
 
@@ -506,7 +521,7 @@ function DesktopFrame({
               <span
                 data-testid="hub-rail-update-badge"
                 aria-hidden="true"
-                className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-micro font-semibold leading-none text-primary-foreground"
+                className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-micro font-semibold leading-none text-primary-foreground ring-2 ring-[var(--desktop-ground)]"
               >
                 {badgeCount}
               </span>
@@ -526,6 +541,7 @@ function DesktopFrame({
             ref={shellRef}
             className="desktop-workspace-shell"
             data-testid="desktop-workspace-shell"
+            data-workspace-mode={focusView ? "focus" : "team"}
             data-embedded-window={inDesktopWindow ? "true" : undefined}
             style={{ paddingTop: effectiveContentTopInset }}
           >
@@ -681,12 +697,36 @@ function DesktopFrame({
                     <TooltipTrigger asChild>
                       <button
                         type="button"
+                        data-testid="desktop-focus-mode-toggle"
+                        className={cn(
+                          "desktop-rail-button",
+                          focusView && "text-primary bg-primary/12",
+                        )}
+                        aria-pressed={focusView}
+                        aria-label={focusView ? focusCopy.restore : focusCopy.simplify}
+                        onClick={toggleFocusView}
+                      >
+                        {focusView ? (
+                          <SparklesIcon className="size-[18px]" aria-hidden="true" />
+                        ) : (
+                          <LayersIcon className="size-[18px]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" sideOffset={10}>
+                      {`${focusView ? focusCopy.focus : focusCopy.full} · ${focusView ? focusCopy.restore : focusCopy.simplify}`}
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
                         data-testid="desktop-theme-trigger"
                         className="desktop-rail-button"
                         aria-label={appearanceCopy.quickTriggerLabel}
                         onClick={() => setAppearanceOpen(true)}
                       >
-                        <PaletteIcon />
+                        <RailAppearanceIcon />
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right" sideOffset={10}>
@@ -705,7 +745,7 @@ function DesktopFrame({
                         }
                         onClick={() => setPaletteOpenSignal((n) => n + 1)}
                       >
-                        <SearchIcon />
+                        <RailSearchIcon />
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="right" sideOffset={10}>
@@ -738,6 +778,7 @@ function DesktopFrame({
                 embeddedInWindow={inDesktopWindow}
                 openSignal={paletteOpenSignal}
               />
+              <OnboardingGuide autoOpen={false} />
             </Suspense>
             <AppearanceQuickDialog
               open={appearanceOpen}

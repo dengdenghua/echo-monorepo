@@ -228,20 +228,28 @@ function writeAllHandoffs(
   }
 }
 
+export function hasCrossScreenHandoff(id: string, actor = currentActorId()): boolean {
+  return readAllHandoffs(actor).some((item) => item.id === id);
+}
+
 export function pushCrossScreenHandoff(
   input: Omit<CrossScreenHandoff, "id" | "createdAt">,
   actor = currentActorId(),
+  deliveryId?: string,
 ): CrossScreenHandoff {
+  const entries = readAllHandoffs(actor);
+  const duplicate = deliveryId && entries.find((item) => item.id === deliveryId);
+  if (duplicate) return duplicate;
   const entry: CrossScreenHandoff = {
     ...input,
     title: input.title.trim() || "跨端接力任务",
-    id: `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    id: deliveryId ?? `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     createdAt: Date.now(),
   };
   if (entry.direction === "desktop-to-tv" && entry.threadId) {
     registerTVVisibleThread(entry.threadId, actor);
   }
-  const existing = readAllHandoffs(actor).filter(
+  const existing = entries.filter(
     (item) =>
       !(
         item.direction === entry.direction &&

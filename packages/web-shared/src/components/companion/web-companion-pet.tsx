@@ -78,7 +78,7 @@ export function WebCompanionPet({
   const shouldSuppress =
     isElectronShell() ||
     (import.meta.env.MODE === "test" && !forceVisible) ||
-    (!forceVisible && location.pathname.startsWith("/workspace/realtime")) ||
+    (!forceVisible && location.pathname.startsWith("/workspace")) ||
     location.pathname === "/" ||
     HIDDEN_ROUTES.some((prefix) => location.pathname.startsWith(prefix));
 
@@ -448,6 +448,8 @@ export function WebCompanionPet({
 
   const portalActive = portalPhase !== "idle" || Boolean(hoverTargetLabel);
   const isTvRoute = location.pathname.startsWith("/tv");
+  const isDesktopRoute = location.pathname.startsWith("/desktop");
+  const compactWebMascot = !isTvRoute && !isDesktopRoute;
   const mascotZClass = dragging || portalActive || menuOpen ? "z-[95]" : isTvRoute ? "z-[90]" : "z-[35]";
   const mascotAnimClass =
     portalPhase === "portal-out"
@@ -519,7 +521,7 @@ export function WebCompanionPet({
         data-embedded={embeddedFrame ? "true" : "false"}
         data-file-drop={fileDropHover ? "true" : undefined}
         style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-        className={`group fixed ${mascotZClass} flex w-[136px] select-none flex-col items-center`}
+        className={`group fixed ${mascotZClass} flex ${compactWebMascot ? "w-[104px]" : "w-[136px]"} select-none flex-col items-center`}
         onDragEnter={handlePetDragEnter}
         onDragOver={handlePetDragOver}
         onDragLeave={handlePetDragLeave}
@@ -549,7 +551,7 @@ export function WebCompanionPet({
           data-testid="web-companion-trigger"
           aria-label={`和 ${brand} 聊聊，${projection.label}${projection.meta ? `，${projection.meta}` : ""}；可拖动移动`}
           title={`${projection.meta ? `${projection.meta} · ` : ""}点击对话 · 拖入预览窗可穿门 · 右键菜单`}
-          className={`relative h-[104px] w-[104px] appearance-none border-0 bg-transparent p-0 outline-none focus-visible:drop-shadow-[0_0_4px_#448a9f] ${
+          className={`relative ${compactWebMascot ? "h-[76px] w-[76px]" : "h-[104px] w-[104px]"} appearance-none border-0 bg-transparent p-0 outline-none focus-visible:drop-shadow-[0_0_4px_#448a9f] ${
             dragging ? "cursor-grabbing" : "cursor-grab"
           }`}
           onPointerDown={(e) => {
@@ -660,7 +662,7 @@ export function WebCompanionPet({
         {projection.title ? (
           <div
             data-testid="web-companion-detail"
-            className={`max-w-[168px] truncate rounded-md bg-white/88 px-1.5 py-0.5 text-[10px] text-[#315363] shadow-sm transition-opacity duration-150 ${
+            className={`max-w-[168px] truncate rounded-md bg-white/88 px-1.5 py-0.5 text-micro text-[#315363] shadow-sm transition-opacity duration-150 ${
               projection.attention ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           >
@@ -671,7 +673,7 @@ export function WebCompanionPet({
         {projection.meta ? (
           <span
             data-testid="web-companion-meta"
-            className={`mt-0.5 max-w-[168px] truncate rounded-md bg-[#f7fdfd]/90 px-1.5 py-0.5 text-[9.5px] font-medium text-[#456775] shadow-sm transition-opacity duration-150 ${
+            className={`mt-0.5 max-w-[168px] truncate rounded-md bg-[#f7fdfd]/90 px-1.5 py-0.5 text-micro font-medium text-[#456775] shadow-sm transition-opacity duration-150 ${
               projection.attention ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           >
@@ -689,7 +691,7 @@ export function WebCompanionPet({
               e.stopPropagation();
               handlePrimaryClick();
             }}
-            className={`mt-1 inline-flex max-w-[172px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold shadow-sm backdrop-blur-md transition hover:scale-105 ${
+            className={`mt-1 inline-flex max-w-[172px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-micro font-semibold shadow-sm backdrop-blur-md transition hover:scale-105 ${
               projection.attention
                 ? "border-amber-300/85 bg-amber-50/95 text-amber-900"
                 : "border-emerald-300/80 bg-emerald-50/95 text-emerald-900"

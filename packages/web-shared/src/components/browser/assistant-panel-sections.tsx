@@ -455,7 +455,7 @@ export function AssistantFooter({
                 >
                   <LayersIcon className="size-4" />
                   {referencedTabIds.length > 0 ? (
-                    <span className="absolute -right-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">
+                    <span className="absolute -right-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-primary text-micro font-semibold text-primary-foreground">
                       {referencedTabIds.length}
                     </span>
                   ) : null}

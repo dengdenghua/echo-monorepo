@@ -1,5 +1,5 @@
 import { isRecord } from "@/core/utils/guards";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
@@ -24,7 +24,7 @@ import {
   type SessionContextStatus,
   type SessionEnvironment,
 } from "./session-status-sections";
-import { CodeBuddyCreditIndicator, SessionEngineQuotaSection } from "./session-engine-quota";
+import { CodeBuddyCreditIndicator, CodeBuddyLinkedBalanceSection, SessionEngineQuotaSection } from "./session-engine-quota";
 import {
   readSessionStatusRailOpen,
   useSessionStatusRail,
@@ -310,21 +310,22 @@ export function WorkspaceContextMenu({
     if (!panelVisible) setContextExpanded(false);
   }, [panelVisible]);
   useEffect(() => setContextExpanded(false), [threadId]);
-  // Pin the popover's right edge to the viewport's right edge instead of to
-  // the trigger: the trigger sits mid-cluster (share left, workbench right),
-  // so plain align="end" leaves the card floating inboard of the window edge.
-  // The measured gap (trigger right → viewport right) is handed to Radix as a
-  // negative alignOffset; for align="end" a negative offset extends past the
-  // anchor toward the viewport edge (verified against the rendered rect in
-  // the dev preview: wrapper right lands within the shadow radius of the
-  // viewport edge at any window width).
+  // Radix's end offset follows the gap from the trigger to the viewport edge.
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [alignOffset, setAlignOffset] = useState(0);
-  const openMenu = () => {
+  const measureOffset = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) setAlignOffset(-(window.innerWidth - rect.right));
+    if (rect) setAlignOffset(rect.right - window.innerWidth);
+  }, []);
+  const openMenu = () => {
+    measureOffset();
     setOpen(true);
   };
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("resize", measureOffset);
+    return () => window.removeEventListener("resize", measureOffset);
+  }, [open, measureOffset]);
   const setRailActive = rail?.setActive;
   useEffect(() => {
     if (!setRailActive) return;
@@ -608,6 +609,9 @@ export function WorkspaceContextMenu({
         <div
           className={hasEnvironmentSection ? sectionDividerClass : undefined}
         >
+          {environment.engine !== "codebuddy" && (
+            <CodeBuddyLinkedBalanceSection enabled={panelVisible} inMenu={inMenu} />
+          )}
           <SessionEngineQuotaSection
             engine={environment.engine}
             modelLabel={environment.modelLabel}
@@ -779,7 +783,7 @@ export function WorkspaceContextMenu({
               )}
             >
               {triggerGlyph}
-              {environment?.engine === "codebuddy" && <CodeBuddyCreditIndicator />}
+              {environment && <CodeBuddyCreditIndicator showProvider={environment.engine !== "codebuddy"} />}
             </button>
           </HeaderActionTooltip>
           {shouldDock && rail?.slotEl
@@ -811,13 +815,14 @@ export function WorkspaceContextMenu({
                 className={headerActionClass}
               >
                 {triggerGlyph}
-                {environment?.engine === "codebuddy" && <CodeBuddyCreditIndicator />}
+                {environment && <CodeBuddyCreditIndicator showProvider={environment.engine !== "codebuddy"} />}
               </button>
             </DropdownMenuTrigger>
           </HeaderActionTooltip>
           <DropdownMenuContent
             align="end"
             alignOffset={alignOffset}
+            sticky="always"
             side="bottom"
             sideOffset={10}
             collisionPadding={0}

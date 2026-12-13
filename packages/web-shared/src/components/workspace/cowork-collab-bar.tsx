@@ -219,7 +219,7 @@ export function CoworkCollabBar({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.coworkCollab.searchPlaceholder}
             aria-label={t.coworkCollab.searchPlaceholder}
-            className="h-7 w-full rounded-md border border-border-default bg-background/70 pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary/30 focus-visible:outline-none"
+            className="h-7 w-full rounded-md border border-border-default bg-background/70 pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-primary/30 focus-visible:outline-none"
           />
         </div>
       </div>

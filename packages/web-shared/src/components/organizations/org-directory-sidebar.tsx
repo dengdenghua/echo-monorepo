@@ -2,13 +2,8 @@ import {
   BookUserIcon,
   BotIcon,
   Building2Icon,
-  HardDriveIcon,
-  HashIcon,
-  LinkIcon,
-  NetworkIcon,
   PlusCircleIcon,
   RefreshCwIcon,
-  ShieldCheckIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
@@ -62,46 +57,13 @@ const QUICK_VIEWS = [
   },
 ] as const;
 
-const ORG_SUB_ITEMS = [
-  {
-    id: "departments",
-    icon: NetworkIcon,
-    labelKey: "orgStructure",
-  },
-  {
-    id: "members",
-    icon: UsersIcon,
-    labelKey: "members",
-  },
-  {
-    id: "channels",
-    icon: HashIcon,
-    labelKey: "channels",
-  },
-  {
-    id: "drive",
-    icon: HardDriveIcon,
-    labelKey: "orgDrive",
-  },
-  {
-    id: "invites",
-    icon: LinkIcon,
-    labelKey: "orgInvites",
-  },
-  {
-    id: "audit",
-    icon: ShieldCheckIcon,
-    labelKey: "auditLog",
-  },
-] as const;
-
 export function OrgDirectorySidebar({
   organizations,
   selectedOrgId,
   activeView,
-  orgSection,
   copy,
   refreshing,
+  className,
   onRefresh,
   onSelectView,
   onSelectOrg,
@@ -111,9 +73,10 @@ export function OrgDirectorySidebar({
   organizations: Organization[];
   selectedOrgId: string;
   activeView: OrgHubView;
-  orgSection: OrgSection;
+  orgSection?: OrgSection;
   copy: OrgCopy;
   refreshing: boolean;
+  className?: string;
   onRefresh: () => void;
   onSelectView: (view: OrgHubView) => void;
   onSelectOrg: (orgId: string, section?: OrgSection) => void;
@@ -124,7 +87,10 @@ export function OrgDirectorySidebar({
     <aside
       data-testid="org-directory-sidebar"
       aria-label={copy.directory}
-      className="flex w-full shrink-0 flex-col border-b border-border bg-muted/20 md:h-full md:w-64 md:overflow-y-auto md:border-b-0 md:border-r"
+      className={cn(
+        "flex w-full shrink-0 flex-col border-b border-border bg-muted/20 lg:h-full lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-r",
+        className,
+      )}
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -255,34 +221,6 @@ export function OrgDirectorySidebar({
                       {copy.manage}
                     </button>
                   </div>
-
-                  {isSelected && (
-                    <div className="ml-4 space-y-0.5 border-l border-border pl-2.5">
-                      {ORG_SUB_ITEMS.map((sub) => {
-                        const SubIcon = sub.icon;
-                        const activeSub = orgSection === sub.id;
-                        return (
-                          <button
-                            key={sub.id}
-                            type="button"
-                            aria-pressed={activeSub}
-                            onClick={() => onSelectOrg(org.id, sub.id)}
-                            className={cn(
-                              "flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                              activeSub
-                                ? "bg-muted font-medium text-foreground"
-                                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                            )}
-                          >
-                            <SubIcon className="size-3.5 shrink-0" />
-                            <span className="truncate">
-                              {copy[sub.labelKey]}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               );
             })}

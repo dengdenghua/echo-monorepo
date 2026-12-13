@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import {
   CheckCircle2Icon,
   FileCheck2Icon,
@@ -14,15 +16,21 @@ import type {
 } from "@/core/cowork";
 import { cn } from "@/lib/utils";
 
-const ACTION_META: Record<
-  string,
-  { label: string; Icon: typeof CheckCircle2Icon }
-> = {
-  link_milestone: { label: "里程碑已关联", Icon: MilestoneIcon },
-  create_item: { label: "项目事项已创建", Icon: ListPlusIcon },
-  record_decision: { label: "项目决策已记录", Icon: CheckCircle2Icon },
-  publish_artifact: { label: "项目资料已发布", Icon: FileCheck2Icon },
-};
+// Strip only the known, server-generated prefixes. A name or decision can be in any language.
+function displayTitle(card: CoworkRoomSystemCardData) {
+  switch (card.type) {
+    case "record_decision":
+      return card.title === "已记录项目决策" ? "" : card.title;
+    case "link_milestone":
+      return card.title.replace(/^已关联里程碑 · /, "");
+    case "create_item":
+      return card.title.replace(/^已创建事项 · /, "");
+    case "publish_artifact":
+      return card.title.replace(/^已发布资料 · /, "");
+    default:
+      return card.title;
+  }
+}
 
 export function getCoworkRoomSystemCard(
   message: CoworkRoomMessage,
@@ -51,10 +59,17 @@ export function CoworkRoomSystemCard({
   onEntityClick,
   className,
 }: CoworkRoomSystemCardProps) {
-  const meta = ACTION_META[card.type] ?? {
-    label: "项目动态",
-    Icon: Link2Icon,
-  };
+  const copy = roomActionCopy(useI18nContext().locale);
+  const meta = new Map([
+    ["link_milestone", { label: copy.link_milestone, Icon: MilestoneIcon }],
+    ["create_item", { label: copy.create_item, Icon: ListPlusIcon }],
+    ["record_decision", { label: copy.record_decision, Icon: CheckCircle2Icon }],
+    ["publish_artifact", { label: copy.publish_artifact, Icon: FileCheck2Icon }],
+  ]).get(card.type) ?? { label: copy.update, Icon: Link2Icon };
+  const title = displayTitle(card);
+  const redundantStatus =
+    (card.type === "record_decision" && card.status === "recorded") ||
+    (card.type === "publish_artifact" && card.status === "published");
   const target = card.target ?? entityRefs.at(-1);
   const { Icon } = meta;
 
@@ -73,16 +88,16 @@ export function CoworkRoomSystemCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0 text-xs font-medium text-primary">
+            <span className="min-w-0 truncate text-xs font-medium text-primary">
               {meta.label}
             </span>
-            <span className="text-muted-foreground" aria-hidden="true">
+            {title ? <><span className="text-muted-foreground" aria-hidden="true">
               ·
             </span>
             <h4 className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-              {card.title}
-            </h4>
-            {card.status ? (
+              {title}
+            </h4></> : null}
+            {card.status && !redundantStatus ? (
               <Badge
                 variant="outline"
                 className="h-4 shrink-0 bg-background/80 px-1 text-micro"

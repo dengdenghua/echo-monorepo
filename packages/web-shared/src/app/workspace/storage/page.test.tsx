@@ -64,7 +64,7 @@ it("explains a missing storage service cleanly without polling or 503 spam", asy
     initialRoute: "/workspace/storage?library=computer",
   });
   expect(
-    await screen.findByRole("button", { name: "安装并启用" }),
+    await screen.findByRole("button", { name: "安装知识库插件" }),
   ).toBeInTheDocument();
   expect(
     await screen.findByTestId("knowledge-inactive-onboarding"),

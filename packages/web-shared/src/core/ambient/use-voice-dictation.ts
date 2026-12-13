@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { liveCompanionCopy } from "@/core/i18n/locales/live-companion";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -76,21 +77,22 @@ function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null 
   return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 }
 
-function mapSpeechError(code?: string): string {
+function mapSpeechError(lang: string, code?: string): string {
+  const copy = liveCompanionCopy(lang);
   switch (code) {
     case "not-allowed":
     case "service-not-allowed":
-      return "麦克风权限未授权，请在浏览器或系统设置中允许访问麦克风";
+      return copy.micPermission;
     case "audio-capture":
-      return "未检测到可用麦克风设备";
+      return copy.noMic;
     case "network":
-      return "语音识别服务网络不可达，请改用键盘或投喂附件";
+      return copy.network;
     case "no-speech":
-      return "未捕捉到清晰语音，请再试一次";
+      return copy.noSpeech;
     case "aborted":
       return "";
     default:
-      return "语音识别已中断，请重试或直接输入";
+      return copy.interrupted;
   }
 }
 
@@ -228,7 +230,7 @@ export function useVoiceDictation({
   const toggle = useCallback((): boolean => {
     const Ctor = getSpeechRecognitionConstructor();
     if (!Ctor) {
-      setError("当前环境暂不支持本地语音听写，可直接输入或拖入文件附件");
+      setError(liveCompanionCopy(lang).dictationUnavailable);
       return false;
     }
     if (listening && recognitionRef.current) {
@@ -302,7 +304,7 @@ export function useVoiceDictation({
     };
     instance.onerror = (event) => {
       clearAutoSubmitTimer();
-      const msg = mapSpeechError(event.error);
+      const msg = mapSpeechError(lang, event.error);
       if (msg) setError(msg);
       setListening(false);
       setInterimTranscript("");
@@ -322,7 +324,7 @@ export function useVoiceDictation({
     } catch {
       recognitionRef.current = null;
       setListening(false);
-      setError("无法启动语音听写，请检查麦克风占用状态");
+      setError(liveCompanionCopy(lang).dictationFailed);
       return false;
     }
   }, [

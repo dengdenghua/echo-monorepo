@@ -5,8 +5,12 @@ import {
   FileTextIcon,
   type LucideIcon,
 } from "lucide-react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { useAssistantActivity } from "@/core/assistant/activity";
+import { AssistantTaskLink } from "./assistant-task-link";
 import { EchoLockup } from "@/components/brand/echo-wordmark";
 import { type Agent } from "@/core/agents";
 import type { ComposerImageInjectionDetail } from "@/components/workspace/chat-input-box/helpers";
@@ -17,8 +21,6 @@ import {
   welcomeStartersCopy,
 } from "@/core/i18n/locales/welcome-starters";
 import { cn } from "@/lib/utils";
-import { ProactiveBriefingFeed } from "./proactive-briefing-feed";
-import { MemoryAttributionStrip } from "./realtime/memory-attribution-strip";
 
 const STARTERS: Array<{ id: StarterId; Icon: LucideIcon }> = [
   { id: "daily", Icon: BriefcaseIcon },
@@ -42,17 +44,52 @@ function fillComposer(text: string) {
   );
 }
 
+function WelcomeTask({ fallback }: { fallback: string }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const element = slot.current;
+    if (!element) return;
+    const update = () => setVisible(element.getClientRects().length > 0);
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const activity = useAssistantActivity(visible);
+  const data =
+    visible && !activity.isError && !activity.isPlaceholderData
+      ? activity.data
+      : undefined;
+  return (
+    <div
+      className="flex h-full w-full min-w-0 items-center justify-center"
+      ref={slot}
+    >
+      {data?.items.length ? (
+        <AssistantTaskLink activity={data} />
+      ) : (
+        <span className="text-sm text-muted-foreground">{fallback}</span>
+      )}
+    </div>
+  );
+}
+
 export function Welcome({
   className,
   agent,
   agentName,
+  showPersonalTasks = false,
 }: {
+  showPersonalTasks?: boolean;
   className?: string;
   agent?: Agent | null;
   agentName?: string | null;
 }) {
   const { t, locale } = useI18n();
   const starters = welcomeStartersCopy(locale);
+  const client = useContext(QueryClientContext);
   const activeAgentKey = agentName || agent?.name || null;
   const tailoredStarters = personaWelcomeStarters(locale, activeAgentKey);
   const starterItems = tailoredStarters
@@ -96,7 +133,7 @@ export function Welcome({
       ) : (
         // Same "ECHO · AI" / "ECHO · OS" lockup and line as the login page,
         // so signing in continues the brand instead of switching to a different product.
-        <div className="flex flex-col items-center gap-3">
+        <div className="flex w-full min-w-0 flex-col items-center gap-2">
           <h2 className="inline-flex items-center justify-center text-foreground">
             <EchoLockup
               product={product}
@@ -104,12 +141,20 @@ export function Welcome({
               productClassName="text-sm"
             />
           </h2>
-          <p className="text-sm text-muted-foreground">{t.welcome.brandLine}</p>
+          <div className="flex h-11 w-full min-w-0 items-center justify-center">
+            {client && showPersonalTasks && !tailoredStarters ? (
+              <WelcomeTask fallback={t.welcome.brandLine} />
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                {t.welcome.brandLine}
+              </span>
+            )}
+          </div>
           <div
             role="group"
             aria-label={starters.label}
             data-testid="welcome-starters"
-            className="mt-2.5 mb-3 grid w-full max-w-xs grid-cols-2 gap-1.5 sm:flex sm:max-w-none sm:flex-wrap sm:items-center sm:justify-center"
+            className="mb-4 grid w-full max-w-xs grid-cols-2 gap-2 sm:flex sm:max-w-none sm:flex-wrap sm:items-center sm:justify-center"
           >
             {starterItems.map(({ id, label, prompt, Icon }) => (
               <button
@@ -117,15 +162,16 @@ export function Welcome({
                 type="button"
                 onClick={() => fillComposer(prompt)}
                 title={prompt}
-                className="inline-flex h-7 items-center justify-center gap-1.5 rounded-full border border-border/50 bg-transparent px-3 text-xs text-muted-foreground/85 shadow-none transition-colors duration-150 hover:border-border hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-border/65 bg-card/60 px-3 py-1.5 text-xs font-medium text-foreground/80 transition-colors duration-150 hover:border-primary/30 hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none sm:min-h-9 sm:rounded-full sm:px-4"
               >
-                <Icon className="size-3.5" aria-hidden="true" />
+                <Icon
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
                 {label}
               </button>
             ))}
           </div>
-          <ProactiveBriefingFeed />
-          <MemoryAttributionStrip />
         </div>
       )}
     </div>

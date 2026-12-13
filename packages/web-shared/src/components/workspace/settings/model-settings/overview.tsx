@@ -19,8 +19,8 @@ const ENGINE_QUICK_ITEMS: ReadonlyArray<{
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "codebuddy", label: "CodeBuddy", Icon: CodeBuddyIcon },
-  { id: "antigravity", label: "AGY", Icon: AntigravityIcon },
-  { id: "dsh", label: "DSH", Icon: DshIcon },
+  { id: "antigravity", label: "Antigravity", Icon: AntigravityIcon },
+  { id: "dsh", label: "DeepSeek 服务", Icon: DshIcon },
   { id: "codex", label: "Codex", Icon: CodexIcon },
   { id: "opencode", label: "OpenCode", Icon: OpenCodeIcon },
 ];

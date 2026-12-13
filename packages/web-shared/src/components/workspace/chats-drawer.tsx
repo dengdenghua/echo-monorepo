@@ -3,12 +3,12 @@ import { RemovedThreadsButton } from "./removed-threads-button";
 import { ThreadRunStatusLight } from "./thread-run-status-light";
 import { useThreadRunStatusByHref } from "./use-thread-run-status-by-href";
 import { MODULE_ICONS } from "./module-icons";
+import { RailAssistantIcon, RailOrganizationsIcon } from "./rail-icons";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import {
-  BookUserIcon,
   CoinsIcon,
   DatabaseIcon,
   CompassIcon,
@@ -19,7 +19,6 @@ import {
   SearchIcon,
   SettingsIcon,
   StoreIcon,
-  UserRoundPenIcon,
   Trash2Icon,
   ZapIcon,
 } from "lucide-react";
@@ -202,7 +201,7 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
     {
       label: t.sidebar.navAssistant,
       to: "/workspace/realtime/echo-assistant?agent=echo",
-      icon: UserRoundPenIcon,
+      icon: MODULE_ICONS.assistant ?? RailAssistantIcon,
       active: pathname.includes("echo-assistant"),
     },
     {
@@ -441,10 +440,10 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
                           workspacePath:
                             threadWorkspacePath(thread) || undefined,
                         }}
-                        onMouseDown={() => {
+                        onClick={() => {
                           syncThreadAgentSelection(deriveThreadAgents(thread));
+                          onOpenChange(false);
                         }}
-                        onClick={() => onOpenChange(false)}
                         aria-current={active ? "page" : undefined}
                         className={cn(
                           "flex min-h-10 items-center gap-2 rounded-md px-2 py-1.5 text-caption outline-none transition-colors",
@@ -543,7 +542,7 @@ export function ChatsDrawer({ open, onOpenChange }: ChatsDrawerProps) {
               }}
               className="flex h-10 w-full items-center gap-2 rounded-md px-2.5 text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-inset"
             >
-              <BookUserIcon className="size-4" />
+              <RailOrganizationsIcon className="size-4" />
               {ORG_COPY[locale].title}
             </button>
             <button

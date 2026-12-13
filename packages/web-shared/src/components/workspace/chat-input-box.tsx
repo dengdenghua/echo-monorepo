@@ -584,7 +584,7 @@ function ChatInputBoxImpl(props: ChatInputBoxProps) {
     <div
       data-testid="chat-status-strip"
       data-composer-context-strip={statusTrailing ? undefined : "true"}
-      className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-muted-foreground/65 opacity-75 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100"
+      className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-micro text-muted-foreground opacity-75 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100"
     >
       {statusSegmentCount > 0 ? (
         <div className="inline-flex max-w-full flex-wrap items-center gap-0.5 px-0.5 py-0.5 text-muted-foreground/85">
@@ -700,7 +700,7 @@ function ChatInputBoxImpl(props: ChatInputBoxProps) {
         ) : showShortcutHint ? (
           <span
             data-testid="composer-shortcut-hint"
-            className="hidden pr-1 text-xs text-muted-foreground/80 opacity-0 transition-opacity duration-150 group-focus-within/composer:opacity-100 group-hover/composer:opacity-100 md:inline"
+            className="inline pr-1 text-xs text-muted-foreground/80"
           >
             {uxCopy.sendShortcutHint}
           </span>
@@ -730,6 +730,11 @@ function ChatInputBoxImpl(props: ChatInputBoxProps) {
       <FirstModelHint
         executionEngine={props.executionEngine}
         engineReady={props.executionEngineReady}
+        onSwitchToEcho={
+          props.onExecutionEngineChange
+            ? () => props.onExecutionEngineChange?.("echo")
+            : undefined
+        }
       />
       {/* Browser translators can replace text nodes while React switches the
           composer between running and idle. Its controls use the app locale. */}

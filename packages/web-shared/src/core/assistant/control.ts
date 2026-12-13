@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { untypedApi } from "@/core/api/request";
+import { getAuthSessionRevision } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
+import { useAssistantScope } from "./scope";
 
 export type ApprovalPolicyMode =
   | "auto_readonly"
@@ -9,6 +11,7 @@ export type ApprovalPolicyMode =
   | "ask_before_action";
 
 export interface AssistantDuty {
+  last_scheduled_for?: string | null;
   id: string;
   title: string;
   instruction: string;
@@ -36,6 +39,7 @@ export interface AssistantBriefingItem {
 }
 
 export interface AssistantDutiesState {
+  supports_local_patrol?: boolean;
   schema: string;
   global_paused: boolean;
   paused_at?: string | null;
@@ -43,6 +47,87 @@ export interface AssistantDutiesState {
   duties: AssistantDuty[];
   briefing_items: AssistantBriefingItem[];
   updated_at: string;
+}
+
+export type AssistantPulseCategory = "attention" | "briefing" | "goal" | "context";
+export type AssistantPulsePriority = "high" | "normal" | "low";
+
+export interface LocalPatrolReceipt {
+  counts: { pending: number; goals: number };
+  scheduled_for: string | null;
+  catch_up: boolean;
+}
+
+export interface AssistantPulseCitation {
+  title: string;
+  url: string;
+  snippet?: string;
+}
+
+export interface AssistantPulseTopic {
+  id: string;
+  label: string;
+  query: string;
+  enabled: boolean;
+  created_at: string;
+  last_run_at?: string | null;
+}
+
+export interface AssistantPulseNightlyConfig {
+  enabled: boolean;
+  schedule: string;
+}
+
+export interface AssistantVoiceStatus {
+  schema: string;
+  neural_tts_available: boolean;
+  neural_stt_available: boolean;
+  provider: string;
+  config_source?: "env" | "custom_models" | null;
+  tts_model?: string | null;
+  stt_model?: string | null;
+  default_voice: string;
+  voices: Array<{ id: string; label: string; language: string }>;
+}
+
+export interface AssistantPulseCard {
+  patrol?: LocalPatrolReceipt;
+  id: string;
+  kind: string;
+  category: AssistantPulseCategory;
+  priority: AssistantPulsePriority;
+  title: string;
+  summary: string;
+  created_at: string;
+  source_item_id?: string | null;
+  duty_id?: string | null;
+  can_resolve: boolean;
+  follow_up_prompt: string;
+  action_route?: string | null;
+  citations?: AssistantPulseCitation[];
+}
+
+export interface AssistantPulseStats {
+  unread_briefings: number;
+  enabled_duties: number;
+  active_goals: number;
+  connected_channels: number;
+}
+
+export interface AssistantPulseState {
+  schema: string;
+  period: "morning" | "afternoon" | "evening";
+  generated_at: string;
+  global_paused: boolean;
+  stats: AssistantPulseStats;
+  topics?: AssistantPulseTopic[];
+  nightly_research?: AssistantPulseNightlyConfig;
+  cards: AssistantPulseCard[];
+  refreshed?: boolean;
+  researched_topics?: number;
+  created_cards?: number;
+  deduped_cards?: number;
+  push_notified?: boolean;
 }
 
 export interface PrivacyFact {
@@ -111,96 +196,269 @@ async function fetchJson<T>(
 }
 
 export function useAssistantDuties(enabled: boolean) {
+  const { queryKey, available } = useAssistantScope("assistant-duties");
   return useQuery({
-    queryKey: ["assistant-duties", getBackendBaseURL()],
+    queryKey,
     queryFn: () => fetchJson<AssistantDutiesState>("get", "/api/assistant/duties"),
-    enabled,
+    enabled: enabled && available,
+    refetchOnReconnect: "always",
+    refetchInterval: (q) =>
+      !q.state.data?.global_paused &&
+      q.state.data?.duties?.some((d) => d.id === "echo_local_patrol" && d.enabled && !d.paused)
+        ? 30_000 : false,
+    refetchIntervalInBackground: false,
     retry: false,
     staleTime: 10_000,
   });
 }
 
-export function useToggleAssistantPause() {
+export function useAssistantPulse(enabled: boolean) {
+  const { queryKey, available } = useAssistantScope("assistant-pulse");
+  return useQuery({
+    queryKey,
+    queryFn: () => fetchJson<AssistantPulseState>("get", "/api/assistant/pulse"),
+    enabled: enabled && available,
+    refetchOnReconnect: "always",
+    refetchInterval: (query) => query.state.data?.stats?.enabled_duties ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    retry: false,
+    staleTime: 20_000,
+  });
+}
+
+export function useGenerateAssistantPulse() {
+  const qc = useQueryClient();
+  const { queryKey } = useAssistantScope("assistant-pulse");
+  return useMutation({
+    onMutate: () => queryKey,
+    mutationFn: () =>
+      fetchJson<AssistantPulseState>("post", "/api/assistant/pulse/generate"),
+    onSuccess: (next, _variables, originalKey) => {
+      if (originalKey) qc.setQueryData(originalKey, next);
+      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
+      void qc.invalidateQueries({ queryKey: ["assistant-activity"] });
+      void qc.invalidateQueries({ queryKey: ["automations-briefing"] });
+      void qc.invalidateQueries({ queryKey: ["memory"] });
+    },
+  });
+}
+
+export function useRunPulseResearch() {
+  const qc = useQueryClient();
+  const { queryKey } = useAssistantScope("assistant-pulse");
+  return useMutation({
+    onMutate: () => queryKey,
+    mutationFn: (topics?: string[]) =>
+      fetchJson<AssistantPulseState>("post", "/api/assistant/pulse/research", {
+        topics,
+      }),
+    onSuccess: (next, _variables, originalKey) => {
+      if (originalKey) qc.setQueryData(originalKey, next);
+      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
+    },
+  });
+}
+
+export function useAddPulseTopic() {
   const qc = useQueryClient();
   return useMutation({
+    mutationFn: (payload: { label: string; query?: string }) =>
+      fetchJson<{ topic: AssistantPulseTopic }>(
+        "post",
+        "/api/assistant/pulse/topics",
+        payload,
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["assistant-pulse"] });
+    },
+  });
+}
+
+export function useDeletePulseTopic() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (topicId: string) =>
+      fetchJson<{ ok: boolean }>(
+        "delete",
+        `/api/assistant/pulse/topics/${encodeURIComponent(topicId)}`,
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["assistant-pulse"] });
+    },
+  });
+}
+
+export function useSetPulseSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { enabled: boolean; schedule?: string }) =>
+      fetchJson<{
+        state: {
+          nightly_research_enabled: boolean;
+          schedule: string;
+          topics: AssistantPulseTopic[];
+        };
+      }>("post", "/api/assistant/pulse/schedule", payload),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["assistant-pulse"] });
+    },
+  });
+}
+
+export function useAssistantVoiceStatus(enabled: boolean) {
+  const { queryKey, available } = useAssistantScope("assistant-voice-status");
+  return useQuery({
+    queryKey,
+    queryFn: () =>
+      fetchJson<AssistantVoiceStatus>("get", "/api/assistant/voice/status"),
+    enabled: enabled && available,
+    retry: false,
+    staleTime: 300_000,
+  });
+}
+
+export async function requestNeuralSpeechAudio(
+  text: string,
+  opts: { voice?: string; speed?: number; signal?: AbortSignal } = {},
+): Promise<Blob | null> {
+  const clean = text.trim();
+  if (!clean) return null;
+  try {
+    const response = await untypedApi.fetch("post", "/api/assistant/voice/speak", {
+      baseUrl: getBackendBaseURL(),
+      body: {
+        text: clean.slice(0, 1000),
+        voice: opts.voice ?? "nova",
+        speed: opts.speed ?? 1.0,
+      },
+      signal: opts.signal,
+      reason: "assistant neural TTS endpoint pending OpenAPI snapshot regeneration",
+    });
+    return await response.blob();
+  } catch {
+    return null;
+  }
+}
+
+export async function requestNeuralTranscription(
+  audio: Blob,
+  opts: { language?: string; filename?: string; signal?: AbortSignal } = {},
+): Promise<string | null> {
+  if (!audio || audio.size === 0) return null;
+  try {
+    const formData = new FormData();
+    formData.append("file", audio, opts.filename ?? "speech.webm");
+    const langCode = (opts.language ?? "zh").trim().split("-")[0] || "zh";
+    formData.append("language", langCode);
+    const response = await untypedApi.fetch("post", "/api/assistant/voice/transcribe", {
+      baseUrl: getBackendBaseURL(),
+      body: formData,
+      signal: opts.signal,
+      reason: "assistant neural STT endpoint pending OpenAPI snapshot regeneration",
+    });
+    const parsed = (await response.json()) as { text?: unknown };
+    const transcript = typeof parsed?.text === "string" ? parsed.text.trim() : "";
+    return transcript || null;
+  } catch {
+    return null;
+  }
+}
+
+export function useToggleAssistantPause() {
+  const qc = useQueryClient();
+  const { queryKey } = useAssistantScope("assistant-duties");
+  return useMutation({
+    onMutate: () => queryKey,
     mutationFn: (paused: boolean) =>
       fetchJson<AssistantDutiesState>("post", "/api/assistant/pause", { paused }),
-    onSuccess: (next) => {
-      qc.setQueryData(["assistant-duties", getBackendBaseURL()], next);
+    onSuccess: (next, _variables, originalKey) => {
+      if (originalKey) qc.setQueryData(originalKey, next);
+      void qc.invalidateQueries({queryKey: ["assistant-pulse"]});
     },
   });
 }
 
 export function useUpdateJobDescription() {
   const qc = useQueryClient();
+  const { queryKey } = useAssistantScope("assistant-duties");
   return useMutation({
+    onMutate: () => queryKey,
     mutationFn: (job_description: string) =>
       fetchJson<AssistantDutiesState>("put", "/api/assistant/job-description", {
         job_description,
       }),
-    onSuccess: (next) => {
-      qc.setQueryData(["assistant-duties", getBackendBaseURL()], next);
+    onSuccess: (next, _variables, originalKey) => {
+      if (originalKey) qc.setQueryData(originalKey, next);
+    },
+  });
+}
+
+// Do not defer a personal duty or approval to a later, possibly different login.
+function useDutyMutation<Input, Result>(operation: string, execute: (value: Input) => Promise<Result>) {
+  const qc = useQueryClient();
+  const { queryKey, available, baseURL } = useAssistantScope("assistant-duties");
+  const revision = getAuthSessionRevision();
+  return useMutation({
+    mutationKey: [...queryKey, revision, operation],
+    networkMode: "always",
+    retry: false,
+    mutationFn: (value: Input) => {
+      if (!available || revision !== getAuthSessionRevision() || baseURL !== getBackendBaseURL()) {
+        throw new Error("Assistant session unavailable");
+      }
+      return execute(value);
+    },
+    onMutate: () => queryKey,
+    onSuccess: async (_, _input, key) => {
+      if (!key) return;
+      await Promise.all([
+        qc.invalidateQueries({queryKey: key}),
+        qc.invalidateQueries({queryKey: ["assistant-pulse", ...key.slice(1)]}),
+      ]);
     },
   });
 }
 
 export function useUpsertDuty() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: {
+  return useDutyMutation("upsert", (payload: {
+      id?: string;
+      enabled?: boolean;
+      paused?: boolean;
       title: string;
       instruction: string;
       schedule?: string;
       approval_policy?: ApprovalPolicyMode;
-    }) => fetchJson<{ duty: AssistantDuty }>("post", "/api/assistant/duties", payload),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
-    },
-  });
+    }) => fetchJson<{ duty: AssistantDuty }>("post", "/api/assistant/duties", payload));
 }
 
 export function usePatchDuty() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
+  return useDutyMutation("patch", ({
       dutyId,
       patch,
     }: {
       dutyId: string;
-      patch: Partial<Pick<AssistantDuty, "enabled" | "paused" | "approval_policy">>;
+      patch: Partial<Pick<AssistantDuty, "enabled" | "paused" | "approval_policy" | "schedule">>;
     }) =>
       fetchJson<{ duty: AssistantDuty }>(
         "patch",
         `/api/assistant/duties/${encodeURIComponent(dutyId)}`,
         patch,
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
-    },
-  });
+      ));
 }
 
 export function useDeleteDuty() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (dutyId: string) =>
+  return useDutyMutation("delete", (dutyId: string) =>
       fetchJson<{ ok: boolean }>(
         "delete",
         `/api/assistant/duties/${encodeURIComponent(dutyId)}`,
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
-    },
-  });
+      ));
 }
 
 export function useResolveBriefing() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
+  return useDutyMutation("resolve", ({
       itemId,
       status,
-      send_now = true,
+      send_now = false,
       draft_override,
     }: {
       itemId: string;
@@ -212,25 +470,15 @@ export function useResolveBriefing() {
         "post",
         `/api/assistant/briefings/${encodeURIComponent(itemId)}/resolve`,
         { status, send_now, draft_override },
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
-    },
-  });
+      ));
 }
 
 export function useRunDutyNow() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (dutyId: string) =>
+  return useDutyMutation("run", (dutyId: string) =>
       fetchJson<{ duty: AssistantDuty; briefing: AssistantBriefingItem }>(
         "post",
         `/api/assistant/duties/${encodeURIComponent(dutyId)}/run-now`,
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-duties"] });
-    },
-  });
+      ));
 }
 
 export function useReplayTaughtSkill() {
@@ -290,10 +538,11 @@ export function useImportRelayRecording() {
 }
 
 export function useAssistantPrivacy(enabled: boolean) {
+  const { queryKey, available } = useAssistantScope("assistant-privacy");
   return useQuery({
-    queryKey: ["assistant-privacy", getBackendBaseURL()],
+    queryKey,
     queryFn: () => fetchJson<AssistantPrivacyState>("get", "/api/assistant/privacy"),
-    enabled,
+    enabled: enabled && available,
     retry: false,
     staleTime: 10_000,
   });
@@ -308,7 +557,9 @@ export function useDeleteMemoryFact() {
         `/api/assistant/privacy/memories/${encodeURIComponent(factId)}`,
       ),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["assistant-privacy"] });
+      for (const resource of ["memory", "memory-assets", "memory-search", "memory-asset-trace", "assistant-privacy", "assistant-pulse"]) {
+        void qc.invalidateQueries({queryKey:[resource]});
+      }
     },
   });
 }

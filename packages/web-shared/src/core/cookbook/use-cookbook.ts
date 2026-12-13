@@ -8,10 +8,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { EchoAPIError, apiGet, untypedApi } from "@/core/api/request";
-import { jsonAuthHeaders } from "@/core/auth/api";
+import {
+  EchoAPIError,
+  apiFetch,
+  apiGet,
+  readResponseJson,
+  untypedApi,
+  type ApiFailure,
+} from "@/core/api/request";
 import { coderQueryKeys, updateCoderModelProfile } from "@/core/coder/api";
-import { getBackendBaseURL } from "@/core/config";
 import { getLocalSettings, saveLocalSettings } from "@/core/settings/local";
 import { isRecord } from "@/core/utils/guards";
 import { useAuth } from "@/providers/AuthProvider";
@@ -132,22 +137,27 @@ function extractMessage(data: unknown): string | null {
 }
 
 async function postCookbookAction(
-  path: string,
+  path: "/api/cookbook/pull" | "/api/cookbook/verify" | "/api/cookbook/activate",
   tag: string,
   fallbackMessage: string,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`${getBackendBaseURL()}${path}`, {
-    method: "POST",
-    headers: jsonAuthHeaders(),
-    body: JSON.stringify({ tag }),
+  const options = {
+    body: { tag },
+    errorMessage: ({ payload, status }: ApiFailure) =>
+      extractMessage(payload) ?? `${fallbackMessage}: ${status}`,
+  };
+  const response =
+    path === "/api/cookbook/pull"
+      ? await apiFetch("post", path, options)
+      : await untypedApi.fetch("post", path, {
+          ...options,
+          reason: "Cookbook verify and activate are missing from the OpenAPI snapshot",
+        });
+  const data = await readResponseJson<unknown>(response, {
+    nullOnInvalid: true,
   });
-  const data: unknown = await response.json().catch(() => null);
-  const message = extractMessage(data);
-  if (!response.ok) {
-    throw new Error(message ?? `${fallbackMessage}: ${response.status}`);
-  }
   if (isRecord(data) && data.status === "error") {
-    throw new Error(message ?? fallbackMessage);
+    throw new Error(extractMessage(data) ?? fallbackMessage);
   }
   return isRecord(data) ? data : {};
 }

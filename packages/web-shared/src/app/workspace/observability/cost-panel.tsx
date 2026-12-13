@@ -5,6 +5,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { CoinsIcon, RefreshCwIcon } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,17 +17,36 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
+import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 
 import { shortTs } from "./observability-format";
 import type { CostSummary, HeartbeatState } from "./observability-types";
 import { StatTile } from "./observability-ui";
 
+function formatUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
+  if (usd < 0.0001) return "< $0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+export interface TaskCostMeta {
+  title: string;
+  threadId: string | null;
+}
+
 export function CostPanelView({
   heartbeat,
+  taskMetaById,
+  searchParamsString = "",
 }: {
   heartbeat: HeartbeatState<CostSummary>;
+  taskMetaById?: ReadonlyMap<string, TaskCostMeta>;
+  searchParamsString?: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
   const { data, refresh } = heartbeat;
 
   return (
@@ -39,7 +59,7 @@ export function CostPanelView({
         />
         <StatTile
           label={t.observabilityPage.cumulativeUsd}
-          value={`$${data.total_usd.toFixed(4)}`}
+          value={formatUsd(data.total_usd)}
         />
         <StatTile
           testId="cost-commit-count"
@@ -87,43 +107,70 @@ export function CostPanelView({
               <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="py-1">
+                    <th className="py-1.5 pr-3">
                       {t.observabilityPage.costTable.task}
                     </th>
-                    <th className="py-1">
+                    <th className="py-1.5 pr-3">
                       {t.observabilityPage.costTable.tokens}
                     </th>
-                    <th className="py-1">
+                    <th className="py-1.5 pr-3">
                       {t.observabilityPage.costTable.usd}
                     </th>
-                    <th className="py-1">
+                    <th className="py-1.5 pr-3">
                       {t.observabilityPage.costTable.commits}
                     </th>
-                    <th className="py-1">
+                    <th className="py-1.5">
                       {t.observabilityPage.costTable.last}
                     </th>
                   </tr>
                 </thead>
-                <tbody className="font-mono">
-                  {data.tasks.map((tk) => (
-                    <tr
-                      key={tk.task_id}
-                      className="border-b border-border-subtle"
-                    >
-                      <td
-                        className="py-1 max-w-[12rem] truncate"
-                        title={tk.task_id}
+                <tbody>
+                  {data.tasks.map((tk) => {
+                    const meta = taskMetaById?.get(tk.task_id);
+                    const displayTitle =
+                      meta?.title?.trim() ||
+                      (obs.taskName(tk.task_id.slice(0, 8)));
+                    const threadHref = meta?.threadId
+                      ? preserveWorkbenchPresentation(
+                          `/workspace/realtime/${encodeURIComponent(meta.threadId)}`,
+                          searchParamsString,
+                        )
+                      : null;
+                    return (
+                      <tr
+                        key={tk.task_id}
+                        className="border-b border-border-subtle"
                       >
-                        {tk.task_id.slice(0, 18)}
-                      </td>
-                      <td className="py-1">{tk.tokens.toLocaleString()}</td>
-                      <td className="py-1">${tk.usd.toFixed(5)}</td>
-                      <td className="py-1">{tk.commit_count}</td>
-                      <td className="py-1 text-muted-foreground">
-                        {tk.last_ts ? shortTs(tk.last_ts) : "—"}
-                      </td>
-                    </tr>
-                  ))}
+                        <td
+                          className="max-w-[16rem] truncate py-2 pr-3 font-medium"
+                          title={`${displayTitle} (${tk.task_id})`}
+                        >
+                          {threadHref ? (
+                            <Link
+                              to={threadHref}
+                              className="text-foreground underline-offset-4 hover:underline"
+                            >
+                              {displayTitle}
+                            </Link>
+                          ) : (
+                            displayTitle
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-mono tabular-nums">
+                          {tk.tokens.toLocaleString()}
+                        </td>
+                        <td className="py-2 pr-3 font-mono tabular-nums">
+                          {formatUsd(tk.usd)}
+                        </td>
+                        <td className="py-2 pr-3 font-mono tabular-nums">
+                          {tk.commit_count}
+                        </td>
+                        <td className="py-2 text-muted-foreground">
+                          {tk.last_ts ? shortTs(tk.last_ts) : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

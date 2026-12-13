@@ -93,7 +93,7 @@ const COPY: Record<Locale, SettingsUxCopy> = {
       description: "把本机模型共享给同事，或一键连接同事与团队提供的共享模型。",
     },
     observability: {
-      title: "运行可观测性",
+      title: "运行诊断",
       description:
         "集中查看任务执行、操作记录和运行状态。设置窗口只提供入口，完整数据会在独立工作台中展示。",
       activityTitle: "实时活动",
@@ -203,7 +203,7 @@ const COPY: Record<Locale, SettingsUxCopy> = {
         "Share your local models with teammates or connect to shared personal and team models.",
     },
     observability: {
-      title: "Runtime observability",
+      title: "Run diagnostics",
       description:
         "Review task execution, tool calls, and runtime health in one place. Full data opens in a dedicated workspace.",
       activityTitle: "Live activity",
@@ -322,7 +322,7 @@ const COPY: Record<Locale, SettingsUxCopy> = {
         "ローカルモデルを同僚に共有したり、個人・チームの共有モデルへ接続したりします。",
     },
     observability: {
-      title: "実行オブザーバビリティ",
+      title: "実行診断",
       description:
         "タスク実行、ツール呼び出し、実行状態をまとめて確認します。詳細データは専用ワークスペースで開きます。",
       activityTitle: "リアルタイム活動",
@@ -437,7 +437,7 @@ const COPY: Record<Locale, SettingsUxCopy> = {
         "로컬 모델을 동료와 공유하거나 동료 및 팀의 공유 모델에 연결합니다.",
     },
     observability: {
-      title: "실행 관측성",
+      title: "실행 진단",
       description:
         "작업 실행, 도구 호출과 실행 상태를 한곳에서 확인합니다. 전체 데이터는 전용 작업 공간에서 엽니다.",
       activityTitle: "실시간 활동",

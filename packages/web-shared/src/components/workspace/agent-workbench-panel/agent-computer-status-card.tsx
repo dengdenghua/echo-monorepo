@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { BotIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -19,14 +20,17 @@ export function AgentComputerStatusCard({
   statusClassName: string;
   title: string;
 }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(avatarUrl && failedUrl !== avatarUrl);
   return (
     <div className="border-t border-border-subtle px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-border-default bg-muted/20 text-base font-semibold text-foreground">
-          {avatarUrl ? (
+          {showImage && avatarUrl ? (
             <img
               src={avatarUrl}
               alt={label}
+              onError={() => setFailedUrl(avatarUrl)}
               className="size-full object-cover"
             />
           ) : avatar?.trim() ? (

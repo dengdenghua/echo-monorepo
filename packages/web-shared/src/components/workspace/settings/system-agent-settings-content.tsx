@@ -2,6 +2,7 @@ import { lazy, Suspense, useContext } from "react";
 
 import { PanelLoading } from "@/components/ui/progress-line";
 import { I18nContext } from "@/core/i18n/context";
+import { settingsControlsCopy } from "@/core/i18n/locales/settings-controls";
 
 import AppearanceSettingsPage from "./appearance-settings-page";
 import { CodingToolboxPanel } from "./coding-toolbox-panel";
@@ -47,10 +48,6 @@ export const OS_AGENT_SETTINGS_ITEMS = [
 export type OsAgentSettingsSection =
   (typeof OS_AGENT_SETTINGS_ITEMS)[number]["id"];
 
-function SettingsContentLoading() {
-  return <PanelLoading label="正在加载设置" className="min-h-64" />;
-}
-
 export function SystemAgentSettingsContent({
   section,
   onSelectSection,
@@ -62,7 +59,7 @@ export function SystemAgentSettingsContent({
 }) {
   const i18n = useContext(I18nContext);
   const locale = i18n?.locale ?? "zh-CN";
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const labels = settingsControlsCopy(locale);
 
   let content;
   switch (section) {
@@ -80,12 +77,10 @@ export function SystemAgentSettingsContent({
               id="os-settings-coding-title"
               className="text-lg font-semibold tracking-tight"
             >
-              {isZh ? "编码与工作树" : "Coding"}
+              {labels.coding}
             </h2>
             <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-              {isZh
-                ? "管理编码工作流、项目连接、执行环境与并行工作树。"
-                : "Manage coding workflows, project connections, execution environments, and parallel worktrees."}
+              {labels.codingDescription}
             </p>
           </header>
           <CodingToolboxPanel
@@ -130,5 +125,5 @@ export function SystemAgentSettingsContent({
       break;
   }
 
-  return <Suspense fallback={<SettingsContentLoading />}>{content}</Suspense>;
+  return <Suspense fallback={<PanelLoading label={labels.loadingSettings} className="min-h-64" />}>{content}</Suspense>;
 }

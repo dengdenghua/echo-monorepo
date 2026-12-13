@@ -256,7 +256,7 @@ export function ProjectGroup({
                           : undefined,
                       workspacePath: thread.workspacePath,
                     }}
-                    onMouseDown={() => syncThreadAgentSelection(thread.agents)}
+                    onClick={() => syncThreadAgentSelection(thread.agents)}
                     aria-current={active ? "page" : undefined}
                     title={thread.title}
                     className={cn(

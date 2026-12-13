@@ -39,9 +39,14 @@ describe("realtime compact chat header contract", () => {
     expect(header).toContain("!isEchoAssistant ? (");
     expect(header).toContain("<RealtimeGroupHeaderLayout");
     expect(header).not.toContain("isGroupConversation ? (");
-    expect(header).toContain(
-      'className="absolute left-3 top-1/2 -translate-y-1/2 md:hidden"',
-    );
+    // Keep the phone drawer trigger in the leading slot. Absolute positioning
+    // lets it overlap the conversation title at narrow widths.
+    const leading = sourceBetween(header, "leading={", "title={headerTitle}");
+    expect(leading).toContain("!embeddedDesignChat ? (");
+    expect(leading).toContain("<ChatHeaderMenuButton");
+    expect(leading).toContain("setChatsDrawerOpen(true)");
+    expect(leading).toContain("md:hidden");
+    expect(leading).not.toContain("absolute");
     expect(pageSource).toMatch(/embeddedDesignChat\s*\? "px-3"/);
     expect(header).toMatch(
       /members=\{\s*embeddedDesignChat \? null : headerMemberSurface\s*\}/,

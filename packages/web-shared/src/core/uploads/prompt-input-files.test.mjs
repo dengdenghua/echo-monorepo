@@ -71,7 +71,7 @@ test("rewraps the original File when the prompt metadata changes", async () => {
   });
 
   expect(converted).toBeTruthy();
-  assert.notEqual(converted, file);
+  expect(converted).not.toBe(file);
   expect(converted.name).toBe("renamed.txt");
   expect(converted.type).toBe("text/markdown");
   expect(await converted.text()).toBe("hello");

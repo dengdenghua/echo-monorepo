@@ -133,6 +133,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   );
 
   const { size, onResizeStart, onResizeKeyDown } = useSettingsDialogSize();
+  const narrowDialog = Boolean(size && size.w < 720);
   const contentScrollRootRef = useRef<HTMLDivElement>(null);
   const sectionScrollRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -297,7 +298,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   }: SettingsNavSection) => {
     const active = activeSection === id;
     return (
-      <li key={id} className="shrink-0 md:w-full">
+      <li key={id} className={cn("shrink-0", !narrowDialog && "min-[900px]:w-full")}>
         <button
           type="button"
           onClick={() => {
@@ -311,12 +312,17 @@ export function SettingsDialog(props: SettingsDialogProps) {
           className={cn(
             // Keep the nav quiet: one active tint and a
             // slim leading accent are enough for hierarchy.
-            "group/sec relative flex h-12 w-auto min-w-max items-center gap-2 rounded-lg px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-9 md:w-full",
+            "group/sec relative flex h-[44px] w-auto min-w-max items-center gap-2 rounded-lg px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            !narrowDialog && "min-[900px]:h-9 min-[900px]:w-full",
             disabled
               ? "cursor-not-allowed opacity-40"
               : "cursor-pointer text-muted-foreground hover:bg-muted/70 hover:text-foreground",
             active &&
-              "bg-primary/8 font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-primary/75 md:after:hidden md:before:absolute md:before:bottom-2 md:before:left-0 md:before:top-2 md:before:w-[2px] md:before:rounded-r md:before:bg-primary/70",
+              cn(
+                "bg-primary/8 font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-primary/75",
+                !narrowDialog &&
+                  "min-[900px]:after:hidden min-[900px]:before:absolute min-[900px]:before:bottom-2 min-[900px]:before:left-0 min-[900px]:before:top-2 min-[900px]:before:w-[2px] min-[900px]:before:rounded-r min-[900px]:before:bg-primary/70",
+              ),
           )}
         >
           <Icon className="size-4" />
@@ -481,9 +487,21 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </div>
           ) : null}
         </DialogHeader>
-        <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[216px_minmax(0,1fr)] md:grid-rows-[1fr]">
-          <nav className="flex min-h-0 flex-col overflow-hidden border-b border-border/60 bg-sidebar/60 p-2 md:max-h-none md:border-b-0 md:border-r md:p-3">
-            <div className="relative mb-2 hidden md:block">
+        <div
+          className={cn(
+            "grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)]",
+            !narrowDialog &&
+              "min-[900px]:grid-cols-[216px_minmax(0,1fr)] min-[900px]:grid-rows-[1fr]",
+          )}
+        >
+          <nav
+            className={cn(
+              "flex min-h-0 flex-col overflow-hidden border-b border-border/60 bg-sidebar/60 p-2",
+              !narrowDialog &&
+                "min-[900px]:max-h-none min-[900px]:border-b-0 min-[900px]:border-r min-[900px]:p-3",
+            )}
+          >
+            <div className={cn("relative mb-2 hidden", !narrowDialog && "min-[900px]:block")}>
               <SearchIcon className="text-muted-foreground pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
               <Input
                 // This field only filters the section list, but a bare text
@@ -519,7 +537,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 </Button>
               ) : null}
             </div>
-            <div className="mb-1 hidden items-center justify-between px-2 text-ui-caption font-medium text-muted-foreground md:flex">
+            <div
+              className={cn(
+                "mb-1 hidden items-center justify-between px-2 text-ui-caption font-medium text-muted-foreground",
+                !narrowDialog && "min-[900px]:flex",
+              )}
+            >
               <span>{t.settings.dialog.sectionsLabel}</span>
               {normalizedSettingsQuery ? (
                 <span>
@@ -532,16 +555,29 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 ref={sectionScrollRef}
                 data-testid="settings-section-scroll"
                 onScroll={updateSectionScrollEdges}
-                className="h-full min-h-0 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-x-hidden md:overflow-y-auto md:[scrollbar-width:thin]"
+                className={cn(
+                  "h-full min-h-0 overflow-x-auto overflow-y-hidden overscroll-x-contain scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[900px]:[scrollbar-width:thin] min-[900px]:[scrollbar-color:var(--border)_transparent] min-[900px]:[&::-webkit-scrollbar]:block min-[900px]:[&::-webkit-scrollbar]:w-1.5 min-[900px]:[&::-webkit-scrollbar-track]:bg-transparent min-[900px]:[&::-webkit-scrollbar-thumb]:rounded-full min-[900px]:[&::-webkit-scrollbar-thumb]:bg-border/70 hover:min-[900px]:[&::-webkit-scrollbar-thumb]:bg-border",
+                  !narrowDialog &&
+                    "min-[900px]:overflow-x-hidden min-[900px]:overflow-y-auto",
+                )}
               >
-                <ul className="flex w-max min-w-full flex-nowrap gap-0.5 pr-6 md:block md:w-full md:min-w-0 md:space-y-1 md:pr-0">
+                <ul
+                  className={cn(
+                    "flex w-max min-w-full flex-nowrap gap-0.5 pr-6",
+                    !narrowDialog &&
+                      "min-[900px]:block min-[900px]:w-full min-[900px]:min-w-0 min-[900px]:space-y-1 min-[900px]:pb-4 min-[900px]:pr-0",
+                  )}
+                >
                   {primarySections.map((section, index) => (
                     <Fragment key={section.id}>
                       {index === 0 ||
                       primarySections[index - 1]?.group !== section.group ? (
                         <li
                           aria-hidden="true"
-                          className="hidden items-center px-2 pb-1.5 pt-4 text-ui-caption font-medium text-muted-foreground first:pt-1 md:flex"
+                          className={cn(
+                            "hidden items-center px-2 pb-1.5 pt-4 text-ui-caption font-medium text-muted-foreground first:pt-1",
+                            !narrowDialog && "min-[900px]:flex",
+                          )}
                         >
                           <span>{sectionGroupLabels[section.group]}</span>
                         </li>
@@ -551,13 +587,22 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   ))}
                   {advancedSections.length > 0 ? (
                     <>
-                      <li className="shrink-0 md:w-full md:pt-3">
+                      <li
+                        className={cn(
+                          "shrink-0",
+                          !narrowDialog && "min-[900px]:w-full min-[900px]:pt-3",
+                        )}
+                      >
                         <button
                           type="button"
                           data-testid="settings-advanced-toggle"
                           aria-expanded={advancedOpen}
                           onClick={() => setAdvancedOpen((prev) => !prev)}
-                          className="flex h-12 w-auto min-w-max cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-ui-caption font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:h-8 md:w-full md:justify-between"
+                          className={cn(
+                            "flex h-[44px] w-auto min-w-max cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-ui-caption font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                            !narrowDialog &&
+                              "min-[900px]:h-8 min-[900px]:w-full min-[900px]:justify-between",
+                          )}
                         >
                           <span>
                             {dialogCopy.groupAdvanced} ({advancedSections.length})
@@ -585,13 +630,19 @@ export function SettingsDialog(props: SettingsDialogProps) {
               {sectionScrollEdges.before ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 z-10 w-7 bg-gradient-to-r from-sidebar via-sidebar/85 to-transparent md:hidden"
+                  className={cn(
+                    "pointer-events-none absolute inset-y-0 left-0 z-10 w-7 bg-gradient-to-r from-sidebar via-sidebar/85 to-transparent",
+                    !narrowDialog && "min-[900px]:hidden",
+                  )}
                 />
               ) : null}
               {sectionScrollEdges.after ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-gradient-to-l from-sidebar via-sidebar/85 to-transparent md:hidden"
+                  className={cn(
+                    "pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-gradient-to-l from-sidebar via-sidebar/85 to-transparent",
+                    !narrowDialog && "min-[900px]:hidden",
+                  )}
                 />
               ) : null}
             </div>

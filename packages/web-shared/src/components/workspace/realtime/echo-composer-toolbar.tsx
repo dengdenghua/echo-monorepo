@@ -8,6 +8,11 @@ import { useI18n } from "@/core/i18n/hooks";
 import { companionCopy, type CompanionCopy } from "@/core/i18n/locales/companion";
 import type { LiveToolEvent } from "@/components/workspace/live-tool-timeline-types";
 import { extractDelegationDispatches } from "@/components/workspace/realtime/delegation-dispatch-cards";
+import {
+  EchoLiveCompanionPills,
+  EchoLiveCompanionStatusStrip,
+  useEchoLiveCompanion,
+} from "@/components/workspace/realtime/echo-live-companion-controls";
 import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import "./echo-composer-toolbar.css";
@@ -34,6 +39,8 @@ export interface EchoComposerToolbarProps {
   onInsertMention: (text: string) => void;
   onOpenTeamRoster?: () => void;
   ownerName?: string;
+  latestAssistantText?: string;
+  onVoiceAutoSend?: (message: { text: string; images?: File[] }) => void | boolean;
 }
 
 function resolveQuickRoles(agents: Agent[], tags: CompanionCopy["roleTags"]): { id: string; chipLabel: string }[] {
@@ -62,10 +69,18 @@ function EchoComposerToolbarInner({
   onInsertMention,
   onOpenTeamRoster,
   ownerName = "Echo",
+  latestAssistantText,
+  onVoiceAutoSend,
   agents,
 }: EchoComposerToolbarProps & { agents: Agent[] }) {
   const copy = companionCopy(useI18n().locale);
   const roles = useMemo(() => resolveQuickRoles(agents, copy.roleTags), [agents, copy]);
+  const liveCompanion = useEchoLiveCompanion({
+    isLoading,
+    latestAssistantText,
+    onVoiceTranscript: onInsertMention,
+    onVoiceAutoSend,
+  });
   const viewportRef = useRef<HTMLDivElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -118,6 +133,8 @@ function EchoComposerToolbarInner({
 
   return (
     <div className="mb-1.5 space-y-1.5">
+      <EchoLiveCompanionStatusStrip companion={liveCompanion} />
+
       {(isLoading || runningDispatches.length > 0) && (
         <div
           data-testid="echo-live-coordination-strip"
@@ -138,7 +155,7 @@ function EchoComposerToolbarInner({
             <button
               type="button"
               onClick={onOpenTeamRoster}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
+              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/10"
             >
               <UsersIcon className="size-3" aria-hidden="true" />
               <span>{copy.roster}</span>
@@ -158,13 +175,14 @@ function EchoComposerToolbarInner({
             {roles.map(role => <DropdownMenuItem key={role.id} onSelect={() => onInsertMention(`@${role.id} `)}>@{role.chipLabel}</DropdownMenuItem>)}
           </DropdownMenuContent>
         </DropdownMenu>
-        <span className="truncate text-xs text-muted-foreground">{ownerName}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{ownerName}</span>
+        <EchoLiveCompanionPills companion={liveCompanion} compact />
       </div>
       <div
         data-testid="echo-quick-mention-bar"
         className="hidden min-w-0 items-center gap-1.5 pb-0.5 sm:flex"
       >
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
           <AtSignIcon className="size-3" aria-hidden="true" />
           <span>{copy.assignTo}</span>
         </span>
@@ -181,7 +199,7 @@ function EchoComposerToolbarInner({
                   key={role.id}
                   type="button"
                   onClick={() => onInsertMention(`@${role.id} `)}
-                  className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground focus-visible:outline-offset-[-2px]"
+                  className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-micro font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground focus-visible:outline-offset-[-2px]"
                 >
                   @{role.chipLabel}
                 </button>
@@ -209,6 +227,7 @@ function EchoComposerToolbarInner({
             );
           })}
         </div>
+        <EchoLiveCompanionPills companion={liveCompanion} />
       </div>
     </div>
   );

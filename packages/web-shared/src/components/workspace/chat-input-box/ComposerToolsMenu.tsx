@@ -1,5 +1,6 @@
 import {
   BookOpenIcon,
+  FileDiffIcon,
   ExternalLinkIcon,
   FileIcon,
   FlagIcon,
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { AutomationTarget } from "@/core/computer/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { fileComparisonCopy } from "@/core/i18n/locales/file-comparison";
 import type { PluginInfo } from "@/core/plugins/types";
 import type { Skill } from "@/core/skills";
 import type {
@@ -55,6 +57,7 @@ export interface ComposerToolsMenuProps {
   onAddCurrentWindowAppshot: () => void;
   onTriggerUploadImages: () => void;
   onTriggerUploadDeviceFiles: () => void;
+  onCompareFiles?: () => void;
   workDir?: string;
   workspaceLabel: string;
   threadId?: string;
@@ -97,6 +100,7 @@ export function ComposerToolsMenu({
   onAddCurrentWindowAppshot,
   onTriggerUploadImages,
   onTriggerUploadDeviceFiles,
+  onCompareFiles,
   workDir,
   workspaceLabel,
   threadId,
@@ -122,7 +126,7 @@ export function ComposerToolsMenu({
   canUseDeepResearch,
   onToggleResearchConfig,
 }: ComposerToolsMenuProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -168,6 +172,16 @@ export function ComposerToolsMenu({
           <ImageIcon className="size-4" />
           {t.chatInputBox.uploadImages}
         </DropdownMenuItem>
+        {onCompareFiles && !isGroupConversation && (
+          <DropdownMenuItem
+            data-testid="chat-compare-files"
+            onSelect={onCompareFiles}
+            className="gap-2 rounded-lg text-sm"
+          >
+            <FileDiffIcon className="size-4" />
+            {fileComparisonCopy(locale).title}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger
             data-testid="chat-project-files-submenu"

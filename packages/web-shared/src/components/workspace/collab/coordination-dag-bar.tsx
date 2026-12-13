@@ -61,7 +61,7 @@ export function CoordinationDagBar({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
+        <span className="shrink-0 tabular-nums text-micro text-muted-foreground">
           {pct}%
         </span>
       </div>
@@ -82,7 +82,7 @@ export function CoordinationDagBar({
                 key={task.id}
                 type="button"
                 onClick={() => onFocusTask(task.id)}
-                className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary/15"
+                className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-micro text-primary hover:bg-primary/15"
               >
                 <Loader2Icon className="size-2.5 animate-spin" aria-hidden="true" />
                 <span>{memberDisplay(task.member_id, members)}</span>
@@ -104,7 +104,7 @@ export function CoordinationDagBar({
                 key={task.id}
                 type="button"
                 onClick={() => onFocusTask(task.id)}
-                className="inline-flex items-center gap-1 rounded-md bg-muted/50 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                className="inline-flex items-center gap-1 rounded-md bg-muted/50 px-1.5 py-0.5 text-micro text-muted-foreground hover:text-foreground"
               >
                 <ClockIcon className="size-2.5" aria-hidden="true" />
                 <span>{depTitles}</span>

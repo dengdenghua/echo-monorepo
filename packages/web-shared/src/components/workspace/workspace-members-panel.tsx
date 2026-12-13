@@ -48,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { workspaceFilesCopy } from "./workspace-files-copy";
 
 interface WorkspaceMembersPanelProps {
   workspaceId: string | null;
@@ -56,7 +57,7 @@ interface WorkspaceMembersPanelProps {
   className?: string;
 }
 
-const ROLE_OPTIONS: MemberRole[] = ["owner", "editor", "reviewer", "viewer"];
+const ROLE_OPTIONS: MemberRole[] = ["editor", "reviewer", "viewer"];
 
 function roleLabelKey(role: MemberRole) {
   switch (role) {
@@ -85,7 +86,7 @@ function roleBadgeVariant(
 }
 
 function avatarLetter(id: string): string {
-  return (id[0] || "?").toUpperCase();
+  return (id.split(":").pop()?.[0] || id[0] || "?").toUpperCase();
 }
 
 function leaseForMember(
@@ -100,7 +101,7 @@ export function WorkspaceMembersPanel({
   currentMemberId,
   className,
 }: WorkspaceMembersPanelProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tr = t.remoteWorkspace.members;
 
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
@@ -259,11 +260,12 @@ export function WorkspaceMembersPanel({
                       <span className="truncate text-xs font-medium text-foreground">
                         {member.member_id}
                       </span>
-                      {canManage ? (
+                      {canManage && member.role !== "owner" ? (
                         <Select
                           value={member.role}
                           onValueChange={(value) =>
-                            isOneOf(value, ROLE_OPTIONS) && handleChangeRole(member, value)
+                            isOneOf(value, ROLE_OPTIONS) &&
+                            handleChangeRole(member, value)
                           }
                         >
                           <SelectTrigger
@@ -353,11 +355,13 @@ export function WorkspaceMembersPanel({
                 htmlFor="new-member-role"
                 className="text-xs text-muted-foreground"
               >
-                {t.remoteWorkspace.members.roleViewer}
+                {workspaceFilesCopy(locale).role}
               </Label>
               <Select
                 value={newMemberRole}
-                onValueChange={(value) => isOneOf(value, ROLE_OPTIONS) && setNewMemberRole(value)}
+                onValueChange={(value) =>
+                  isOneOf(value, ROLE_OPTIONS) && setNewMemberRole(value)
+                }
               >
                 <SelectTrigger
                   id="new-member-role"

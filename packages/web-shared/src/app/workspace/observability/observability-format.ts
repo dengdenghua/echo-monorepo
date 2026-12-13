@@ -38,26 +38,63 @@ export function eventRowColor(kind: string): string {
   return "";
 }
 
-export type ObservabilityTab = "overview" | "events" | "resources" | "system";
+export type ObservabilityTab = "overview" | "resources" | "system" | "developer";
 
-export function normalizeObservabilityTab(tab: string): ObservabilityTab {
+export type DeveloperSubTab = "evals" | "events" | "internals" | "diagnostics";
+
+const DEVELOPER_DEEP_LINK_TABS = new Set([
+  "developer",
+  "events",
+  "swarm",
+  "blackboard",
+  "journal",
+  "hemolymph",
+  "regeneration",
+  "diagnostics",
+]);
+
+export function isDeveloperDeepLinkTab(tab: string | null | undefined): boolean {
+  return typeof tab === "string" && DEVELOPER_DEEP_LINK_TABS.has(tab);
+}
+
+export function defaultDeveloperSubTabFor(
+  tab: string | null | undefined,
+): DeveloperSubTab {
   switch (tab) {
-    case "overview":
-      return "overview";
     case "events":
-    case "runs":
     case "swarm":
     case "blackboard":
     case "journal":
       return "events";
-    case "resources":
     case "hemolymph":
+    case "regeneration":
+      return "internals";
+    case "diagnostics":
+      return "diagnostics";
+    default:
+      return "evals";
+  }
+}
+
+export function normalizeObservabilityTab(tab: string): ObservabilityTab {
+  switch (tab) {
+    case "overview":
+    case "runs":
+      return "overview";
+    case "resources":
     case "cost":
       return "resources";
     case "system":
+      return "system";
+    case "developer":
+    case "events":
+    case "swarm":
+    case "blackboard":
+    case "journal":
+    case "hemolymph":
     case "regeneration":
     case "diagnostics":
-      return "system";
+      return "developer";
     default:
       return "overview";
   }

@@ -298,7 +298,8 @@ export function clampPosition(x: number, y: number, pathname = ""): { x: number;
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const isTv = pathname.startsWith("/tv");
-  const bottomClearance = isTv ? Math.max(260, Math.round(vh * 0.4)) : 88;
+  const isDesktop = pathname.startsWith("/desktop");
+  const bottomClearance = isTv ? Math.max(260, Math.round(vh * 0.4)) : isDesktop ? 88 : 12;
   const rawMaxY = Math.max(44, vh - PET_HEIGHT - bottomClearance);
   const maxY = isTv ? computeTvDockLimitY(vh, rawMaxY) : rawMaxY;
   const maxX = Math.max(8, vw - PET_WIDTH - 12);
@@ -312,8 +313,13 @@ export function defaultPosition(pathname = ""): { x: number; y: number } {
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
   const isTv = pathname.startsWith("/tv");
-  const bottomOffset = isTv ? Math.max(412, Math.round(vh * 0.4) + PET_HEIGHT) : 248;
-  return clampPosition(vw - 156, vh - bottomOffset, pathname);
+  const isDesktop = pathname.startsWith("/desktop");
+  const bottomOffset = isTv
+    ? Math.max(412, Math.round(vh * 0.4) + PET_HEIGHT)
+    : isDesktop
+      ? 248
+      : PET_HEIGHT + 12;
+  return clampPosition(vw - (isTv || isDesktop ? 156 : 124), vh - bottomOffset, pathname);
 }
 
 export function loadSavedPosition(pathname = ""): { x: number; y: number } {

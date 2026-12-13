@@ -35,6 +35,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useFeatureFlags } from "@/hooks/use-feature-flags";
 import type { MountType, Workspace } from "@/core/workspace/types";
 import { MountPointDialog } from "./mount-point-dialog";
+import { WorkspaceCollaborationButton } from "./workspace-collaboration-provider";
 import { swallow } from "@/core/utils/log";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +85,7 @@ export function WorkspaceSwitcher({
   const tr = t.remoteWorkspace;
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState(false);
@@ -157,8 +159,7 @@ export function WorkspaceSwitcher({
   useEffect(() => {
     const refresh = () => void reload();
     window.addEventListener("echo:workspaces-changed", refresh);
-    return () =>
-      window.removeEventListener("echo:workspaces-changed", refresh);
+    return () => window.removeEventListener("echo:workspaces-changed", refresh);
   }, [reload]);
 
   const updateMenuPosition = useCallback(() => {
@@ -218,7 +219,8 @@ export function WorkspaceSwitcher({
 
   useEffect(() => {
     if (!open) return;
-    requestAnimationFrame(() => searchInputRef.current?.focus());
+    const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open]);
 
   const handlePick = useCallback(
@@ -261,7 +263,8 @@ export function WorkspaceSwitcher({
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-label={tr.switcherAria}
-        aria-haspopup="menu"
+        ref={triggerRef}
+        aria-haspopup="dialog"
         aria-expanded={open}
         title={
           activeWorkspace
@@ -304,6 +307,14 @@ export function WorkspaceSwitcher({
         ? createPortal(
             <div
               ref={menuRef}
+              role="dialog"
+              aria-label={tr.switcherTitle}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
               className="fixed z-[100]"
               style={{
                 top:
@@ -360,14 +371,14 @@ export function WorkspaceSwitcher({
                         const typeLabel =
                           tr[MOUNT_TYPE_LABEL_KEY[ws.mount_type]];
                         return (
-                          <li key={ws.id}>
+                          <li key={ws.id} className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => handlePick(ws)}
                               aria-label={tr.switchWorkspaceAria(ws.name)}
                               title={ws.mount_target}
                               className={cn(
-                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
+                                "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
                                 isActive
                                   ? "bg-primary/10 text-primary"
                                   : "text-foreground hover:bg-muted/60",
@@ -402,6 +413,11 @@ export function WorkspaceSwitcher({
                                 <CheckIcon className="size-3 shrink-0 text-primary" />
                               )}
                             </button>
+                            <WorkspaceCollaborationButton
+                              workspace={ws}
+                              onOpen={() => setOpen(false)}
+                              onClose={() => triggerRef.current?.focus()}
+                            />
                           </li>
                         );
                       })}

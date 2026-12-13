@@ -554,10 +554,15 @@
   font-size: 12px;
 }
 @media (max-width: 1050px) {
-  .mail-sidebar {
-    width: 175px;
-    padding-left: 8px;
-    padding-right: 8px;
+  .mail-sidebar-drawer {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 40;
+    width: 220px;
+    background: var(--background);
+    box-shadow: var(--shadow-lg, 0 10px 30px rgba(0, 0, 0, 0.12));
   }
   .mail-list {
     width: 280px;
@@ -567,28 +572,32 @@
   }
 }
 @media (max-width: 760px) {
-  .mail-sidebar {
+  .mail-sidebar:not(.mail-sidebar-drawer) {
     width: 64px;
     padding: 20px 6px;
   }
-  .mail-brand {
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-brand {
     padding: 0 12px 24px;
   }
-  .mail-brand strong,
-  .mail-brand-sub,
-  .mail-sidebar-toggle,
-  .mail-account-label,
-  .mail-account,
-  .mail-sidebar-hint {
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-brand strong,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-brand-sub,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-sidebar-toggle,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-account-label,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-account,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-sidebar-hint {
     display: none;
   }
-  .mail-sidebar nav button,
-  .mail-compose,
-  .mail-settings {
+  .mail-sidebar:not(.mail-sidebar-drawer) nav button,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-compose,
+  .mail-sidebar:not(.mail-sidebar-drawer) .mail-settings {
     font-size: 0;
     gap: 0;
     justify-content: center;
     padding: 12px;
+  }
+  .mail-sidebar.mail-sidebar-drawer {
+    width: 240px;
+    padding: 20px 14px 16px;
   }
   .mail-sidebar svg {
     flex-shrink: 0;

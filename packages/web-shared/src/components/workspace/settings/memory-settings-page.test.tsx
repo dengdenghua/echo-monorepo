@@ -22,6 +22,10 @@ const mocks = vi.hoisted(() => ({
   updateFact: { isPending: false, mutateAsync: vi.fn() },
   searchMemory: vi.fn(),
   exportMemory: vi.fn(),
+  consolidateMemory: vi.fn(),
+  togglePinMemoryFact: vi.fn(),
+  runMemoryBenchmark: vi.fn(),
+  getMemoryStatus: vi.fn(),
 }));
 
 vi.mock("@/core/memory/hooks", () => ({
@@ -38,6 +42,10 @@ vi.mock("@/core/memory/hooks", () => ({
 vi.mock("@/core/memory/api", () => ({
   searchMemory: mocks.searchMemory,
   exportMemory: mocks.exportMemory,
+  consolidateMemory: mocks.consolidateMemory,
+  togglePinMemoryFact: mocks.togglePinMemoryFact,
+  runMemoryBenchmark: mocks.runMemoryBenchmark,
+  getMemoryStatus: mocks.getMemoryStatus,
 }));
 
 vi.mock("@/core/streamdown", () => ({
@@ -136,8 +144,37 @@ describe("MemorySettingsPage", () => {
     // type=search keeps browser autofill out of this field, which also makes
     // its a11y role searchbox rather than textbox.
     expect(screen.getByRole("searchbox", { name: "搜索记忆" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "筛选记忆类型" })).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "筛选记忆类型" })).toBeVisible();
     expect(screen.getByRole("button", { name: "清空所有记忆" })).toBeDisabled();
+  });
+
+  it("loads diagnostics on demand and refreshes facts after consolidation", async () => {
+    mocks.getMemoryStatus.mockResolvedValue({
+      active_facts: 5,
+      pinned_l0_facts: 2,
+      superseded_facts: 1,
+      embedding: { dense_available: false, cached_vectors: 2 },
+      knowledge_graph: { active_triples: 3, superseded_triples: 1 },
+      mobile_sync_ready: true,
+    });
+    mocks.consolidateMemory.mockResolvedValue({
+      active_count: 5, archived_count: 1, superseded_count: 1,
+    });
+    mocks.runMemoryBenchmark.mockResolvedValue({
+      total: 4, baseline_passed: 2, v2_passed: 3, grade: "B",
+      baseline_pass_rate: 0.5, v2_pass_rate: 0.75, improvement_pp: 25, scenarios: [],
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<MemorySettingsPage />, { locale: "en-US" });
+    expect(mocks.getMemoryStatus).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Show diagnostics" }));
+    expect(await screen.findByText("Mobile sync ready")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Consolidate memories" }));
+    expect(mocks.memoryState.refetch).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Memory quality evaluation" }));
+    expect(await screen.findByTestId("memory-benchmark-card")).toHaveTextContent("Enhanced 3/4");
+    await user.click(screen.getByTestId("toggle-memory-advanced-diag"));
+    expect(screen.queryByTestId("memory-benchmark-card")).not.toBeInTheDocument();
   });
 
   it("explains fact editing and only enables save for valid input", async () => {

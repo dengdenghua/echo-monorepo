@@ -81,7 +81,7 @@ export function CompanionPetMenu({
 
       {projection.roles.length > 0 ? (
         <div className="my-1 border-t border-black/5 pt-1 dark:border-white/10">
-          <div className="px-2.5 py-0.5 text-[10px] font-semibold opacity-60">切换角色</div>
+          <div className="px-2.5 py-0.5 text-micro font-semibold opacity-60">切换角色</div>
           {projection.roles.slice(0, 6).map((role) => (
             <button
               key={role.id}
@@ -98,7 +98,7 @@ export function CompanionPetMenu({
 
       {projection.engines.length > 0 ? (
         <div className="my-1 border-t border-black/5 pt-1 dark:border-white/10">
-          <div className="px-2.5 py-0.5 text-[10px] font-semibold opacity-60">执行引擎</div>
+          <div className="px-2.5 py-0.5 text-micro font-semibold opacity-60">执行引擎</div>
           {projection.engines.map((engine) => (
             <button
               key={engine.id}

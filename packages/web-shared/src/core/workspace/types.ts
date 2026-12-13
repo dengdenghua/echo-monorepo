@@ -10,7 +10,7 @@ export type MountType = "local" | "smb" | "nfs" | "webdav" | "sftp" | "s3";
 
 export type MemberRole = "owner" | "editor" | "reviewer" | "viewer";
 
-export type LeaseKind = "write" | "read" | "exclusive";
+export type LeaseKind = "shared" | "exclusive";
 
 export interface Workspace {
   id: string;
@@ -37,8 +37,9 @@ export interface FileLease {
   workspace_id: string;
   file_path: string;
   holder_id: string;
-  acquired_at: string;
-  expires_at: string;
+  acquired_at: string | number;
+  expires_at: string | number;
+  takeover_requested_by?: string | null;
   kind: LeaseKind;
 }
 

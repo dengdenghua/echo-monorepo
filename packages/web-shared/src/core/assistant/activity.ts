@@ -4,7 +4,7 @@ import { assistantActivityCopy } from "@/core/i18n/locales/assistant-activity";
 
 import { apiFetch, EchoAPIError } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
-import { useOptionalAuth } from "@/providers/AuthProvider";
+import { useAssistantScope } from "./scope";
 
 export type AssistantActivityState = "working" | "attention" | "completed";
 
@@ -24,6 +24,9 @@ export interface AssistantActivityItem {
   project_name: string | null;
   room_name: string | null;
   reason: string | null;
+  linked_run_status?: string | null;
+  approval_expires_at?: string | null;
+  approval_required?: boolean | null;
 }
 
 export interface AssistantActivity {
@@ -77,6 +80,11 @@ function isItem(value: unknown): value is AssistantActivityItem {
     ["working", "attention", "completed"].includes(value.state) &&
     ["title", "status", "updated_at"].every(
       (key) => typeof value[key] === "string",
+    ) &&
+    (value.approval_required == null ||
+      typeof value.approval_required === "boolean") &&
+    ["approval_expires_at", "linked_run_status"].every(
+      (key) => value[key] == null || typeof value[key] === "string",
     ) &&
     [
       "thread_id",
@@ -152,25 +160,7 @@ export async function listAssistantActivity({
 }
 
 export function useAssistantActivityScope() {
-  const auth = useOptionalAuth();
-  const baseURL = getBackendBaseURL();
-  const account = auth?.isLoading
-    ? "auth-loading"
-    : auth?.user?.actor_id ||
-      auth?.user?.user_id ||
-      (auth?.authStatus?.enabled ? "signed-out" : "local");
-  return {
-    baseURL,
-    queryKey: [
-      "assistant-activity",
-      baseURL,
-      auth?.user?.provider ?? "",
-      account,
-    ] as const,
-    available:
-      !auth?.isLoading &&
-      (!auth?.authStatus?.enabled || !!auth?.isAuthenticated),
-  };
+  return useAssistantScope("assistant-activity");
 }
 
 export function useAssistantActivity(open: boolean) {
@@ -190,7 +180,8 @@ export function useAssistantActivity(open: boolean) {
 export function assistantActivityRoute(
   item: Pick<AssistantActivityItem, "thread_id">,
 ): string | null {
-  const threadId = item.thread_id;
-  if (!threadId?.trim() || threadId === "new") return null;
+  const threadId = item.thread_id?.trim();
+  if (!threadId || threadId === "new" || threadId === "." || threadId === "..")
+    return null;
   return `/workspace/realtime/${encodeURIComponent(threadId)}`;
 }

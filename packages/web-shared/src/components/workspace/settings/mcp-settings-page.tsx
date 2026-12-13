@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import {
   approveMCPTrust,
   forgetMCPOAuth,
@@ -51,6 +52,7 @@ export function McpSettingsPage() {
   const { t, locale } = useI18n();
   const { confirm, confirmDialog } = useConfirmDialog();
   const copy = getSettingsUxCopy(locale).mcp;
+  const dialogCopy = settingsPagesCopy(locale).dialog;
   const [servers, setServers] = useState<McpServer[]>([]);
   const [serversLoadState, setServersLoadState] =
     useState<LoadState>("loading");
@@ -304,9 +306,20 @@ export function McpSettingsPage() {
     !adding;
 
   return (
-    <div className="space-y-6">
+    <section aria-labelledby="settings-tools-title" className="space-y-6">
       {confirmDialog}
-      <SettingsSection title={copy.title} description={copy.description}>
+      <header className="space-y-1.5">
+        <h2
+          id="settings-tools-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {dialogCopy.tools}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {copy.description}
+        </p>
+      </header>
+      <SettingsSection title={copy.title}>
         {serversLoadState === "loading" ? (
           <McpStateNotice state="loading" copy={copy} />
         ) : serversLoadState === "error" ? (
@@ -316,7 +329,7 @@ export function McpSettingsPage() {
             onRetry={() => void fetchServers()}
           />
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {trustLoadState === "error" && (
               <div
                 role="alert"
@@ -325,111 +338,114 @@ export function McpSettingsPage() {
                 {copy.trustLoadFailed}
               </div>
             )}
-            {servers.map((server) => {
-              const trust = trustOf(server.name);
-              const trustKnown = trustLoadState === "ready";
-              const trusted = trustKnown && !!trust?.approved;
-              const pending = pendingServer === server.name;
-              return (
-                <div
-                  key={server.name}
-                  className="flex min-w-0 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <div className="font-medium flex flex-wrap items-center gap-2">
-                        {server.name}
-                        {!trustKnown ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                            <ShieldAlertIcon className="size-3" />{" "}
-                            {copy.trustUnknown}
-                          </span>
-                        ) : trusted ? (
-                          <span className="inline-flex items-center gap-1 rounded bg-success/10 px-1.5 py-0.5 text-xs text-success dark:bg-success/40 dark:text-success">
-                            <ShieldCheckIcon className="size-3" />{" "}
-                            {t.mcpSettings.trustedTag}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded bg-warning/10 px-1.5 py-0.5 text-xs text-warning dark:bg-warning/40 dark:text-warning">
-                            <ShieldAlertIcon className="size-3" />{" "}
-                            {t.mcpSettings.untrustedTag}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted-foreground break-words">
-                        {server.type}{" "}
-                        {server.command
-                          ? `· ${server.command}`
-                          : server.url
-                            ? `· ${server.url}`
-                            : ""}
-                      </div>
-                      {server.description && (
-                        <div className="text-xs text-muted-foreground break-words">
-                          {server.description}
-                        </div>
-                      )}
-                      {server.error && (
-                        <div
-                          role="alert"
-                          className="mt-1 text-xs text-destructive"
-                        >
-                          {copy.runtimeError(server.error)}
-                        </div>
-                      )}
-                      {trustKnown && !trusted && server.enabled && (
-                        <div className="text-xs text-warning mt-1">
-                          {t.mcpSettings.unapprovedHint}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {trusted ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => revoke(server.name)}
-                        disabled={pendingServer !== null || !trustKnown}
-                        aria-label={copy.revokeLabel(server.name)}
-                      >
-                        {t.mcpSettings.revokeButton}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => approve(server.name)}
-                        disabled={pendingServer !== null || !trustKnown}
-                        aria-label={copy.trustLabel(server.name)}
-                      >
-                        {pending ? t.common.loading : t.mcpSettings.trustButton}
-                      </Button>
-                    )}
-                    <Switch
-                      aria-label={copy.toggleLabel(server.name)}
-                      checked={server.enabled}
-                      disabled={pendingServer !== null}
-                      onCheckedChange={(v) => toggleServer(server.name, v)}
-                    />
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="size-9 text-muted-foreground hover:text-destructive"
-                      disabled={pendingServer !== null}
-                      onClick={() => setServerToRemove(server.name)}
-                      aria-label={copy.removeLabel(server.name)}
+            {servers.length > 0 ? (
+              <div className="divide-y rounded-xl border border-border-default bg-card/45">
+                {servers.map((server) => {
+                  const trust = trustOf(server.name);
+                  const trustKnown = trustLoadState === "ready";
+                  const trusted = trustKnown && !!trust?.approved;
+                  const pending = pendingServer === server.name;
+                  return (
+                    <div
+                      key={server.name}
+                      className="flex min-w-0 flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <Trash2Icon className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-            {servers.length === 0 && (
-              <div className="flex flex-col items-center rounded-lg border border-dashed bg-muted/15 px-4 py-7 text-center">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0">
+                          <div className="font-medium flex flex-wrap items-center gap-2">
+                            {server.name}
+                            {!trustKnown ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                                <ShieldAlertIcon className="size-3" />{" "}
+                                {copy.trustUnknown}
+                              </span>
+                            ) : trusted ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-success/10 px-1.5 py-0.5 text-xs text-success dark:bg-success/40 dark:text-success">
+                                <ShieldCheckIcon className="size-3" />{" "}
+                                {t.mcpSettings.trustedTag}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded bg-warning/10 px-1.5 py-0.5 text-xs text-warning dark:bg-warning/40 dark:text-warning">
+                                <ShieldAlertIcon className="size-3" />{" "}
+                                {t.mcpSettings.untrustedTag}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-muted-foreground break-words">
+                            {server.type}{" "}
+                            {server.command
+                              ? `· ${server.command}`
+                              : server.url
+                                ? `· ${server.url}`
+                                : ""}
+                          </div>
+                          {server.description && (
+                            <div className="text-xs text-muted-foreground break-words">
+                              {server.description}
+                            </div>
+                          )}
+                          {server.error && (
+                            <div
+                              role="alert"
+                              className="mt-1 text-xs text-destructive"
+                            >
+                              {copy.runtimeError(server.error)}
+                            </div>
+                          )}
+                          {trustKnown && !trusted && server.enabled && (
+                            <div className="text-xs text-warning mt-1">
+                              {t.mcpSettings.unapprovedHint}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {trusted ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => revoke(server.name)}
+                            disabled={pendingServer !== null || !trustKnown}
+                            aria-label={copy.revokeLabel(server.name)}
+                          >
+                            {t.mcpSettings.revokeButton}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => approve(server.name)}
+                            disabled={pendingServer !== null || !trustKnown}
+                            aria-label={copy.trustLabel(server.name)}
+                          >
+                            {pending ? t.common.loading : t.mcpSettings.trustButton}
+                          </Button>
+                        )}
+                        <Switch
+                          aria-label={copy.toggleLabel(server.name)}
+                          checked={server.enabled}
+                          disabled={pendingServer !== null}
+                          onCheckedChange={(v) => toggleServer(server.name, v)}
+                        />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="size-9 text-muted-foreground hover:text-destructive"
+                          disabled={pendingServer !== null}
+                          onClick={() => setServerToRemove(server.name)}
+                          aria-label={copy.removeLabel(server.name)}
+                        >
+                          <Trash2Icon className="size-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center rounded-xl border border-dashed bg-muted/15 px-4 py-7 text-center">
                 <span className="mb-2 grid size-9 place-items-center rounded-full bg-muted text-muted-foreground">
                   <ServerIcon aria-hidden="true" className="size-4" />
                 </span>
@@ -443,7 +459,7 @@ export function McpSettingsPage() {
       </SettingsSection>
       <SettingsSection title={t.mcpSettings.addRemoteTitle}>
         <form
-          className="grid gap-3 sm:grid-cols-[minmax(8rem,0.7fr)_minmax(12rem,1.4fr)_minmax(10rem,1fr)_auto] sm:items-start"
+          className="grid gap-3 rounded-xl border border-border-default bg-card/45 p-4 sm:grid-cols-[minmax(8rem,0.7fr)_minmax(12rem,1.4fr)_minmax(10rem,1fr)_auto] sm:items-start"
           onSubmit={(event) => {
             event.preventDefault();
             void addServer();
@@ -518,7 +534,7 @@ export function McpSettingsPage() {
               autoComplete="new-password"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder={t.mcpSettings.addAuthPlaceholder}
+              placeholder={copy.tokenLabel}
               value={addAuth}
               onChange={(e) => setAddAuth(e.target.value)}
               disabled={adding || serversLoadState !== "ready"}
@@ -583,7 +599,7 @@ export function McpSettingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }
 

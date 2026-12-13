@@ -310,7 +310,7 @@ export function RangeSliderField({
           onChange={(event) => onChange(Number(event.target.value))}
           className="min-w-0 flex-1 accent-foreground"
         />
-        <span className="w-12 rounded-lg border px-2 py-1 text-right text-[10px]">
+        <span className="w-12 rounded-lg border px-2 py-1 text-right text-micro">
           {value}
           {suffix}
         </span>
@@ -725,7 +725,7 @@ export function DirectorSceneInspector({
         onChange={(event) => onChangeSceneScale(Number(event.target.value))}
         className="mt-2 w-full accent-foreground"
       />
-      <div className="mt-1 text-right text-[10px]">{sceneScale}%</div>
+      <div className="mt-1 text-right text-micro">{sceneScale}%</div>
       <Vector3Fields
         label={translationLabel}
         value={scenePosition}
@@ -748,7 +748,7 @@ export function DirectorSceneInspector({
           onChange={(event) => onChangeSky(event.target.value)}
           className="size-6 border-0 bg-transparent"
         />
-        <span className="text-[11px]">{sky.toUpperCase()}</span>
+        <span className="text-micro">{sky.toUpperCase()}</span>
       </div>
       <BackgroundImagePicker
         label={backgroundLabel}

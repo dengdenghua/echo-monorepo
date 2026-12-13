@@ -10,6 +10,8 @@ import type { SquareCopy } from "@/core/i18n/locales/square";
 import type {
   SquareFeed,
   SquareMarketItem,
+  SquareMarketKindKey,
+  SquareMarketSortKey,
   SquarePost,
   SquareTopicKey,
 } from "./square-types";
@@ -49,9 +51,21 @@ export function postImages(post: SquarePost): string[] {
   return post.cover_url ? [post.cover_url] : [];
 }
 
+const LEGACY_SQUARE_OFFICIAL_RE = /(?:octopus|八爪鱼)\s*官方/gi;
+const LEGACY_SQUARE_BRAND_RE = /\boctopus\b/gi;
+
+/** Normalize any leftover Octopus / 八爪鱼 copy in cached/fallback strings to Echo. */
+export function rebrandSquareText(value: string): string {
+  if (!value) return value;
+  return value
+    .replace(LEGACY_SQUARE_OFFICIAL_RE, "Echo 官方")
+    .replace(LEGACY_SQUARE_BRAND_RE, "Echo")
+    .replace(/八爪鱼/g, "Echo");
+}
+
 /** Plain-text summary for cards: strips Markdown/HTML syntax and collapses whitespace. */
 export function excerpt(text: string): string {
-  return text
+  return rebrandSquareText(text)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/```[\s\S]*?```/g, " ")
@@ -184,6 +198,59 @@ export function writeCachedFeed(
     window.localStorage.setItem(
       cacheKey(topic, sort),
       JSON.stringify({ posts: feed.posts }),
+    );
+  } catch {
+    // Storage full or disabled: the cache is a convenience only.
+  }
+}
+
+const MARKET_CACHE_PREFIX = "echo.square.market.v1";
+
+function marketCacheKey(
+  kind: SquareMarketKindKey,
+  sort: SquareMarketSortKey,
+): string {
+  return `${MARKET_CACHE_PREFIX}:${kind}:${sort}`;
+}
+
+function isMarketItemArray(value: unknown): value is SquareMarketItem[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        typeof item.name === "string" &&
+        Array.isArray(item.platforms),
+    )
+  );
+}
+
+export function readCachedMarket(
+  kind: SquareMarketKindKey,
+  sort: SquareMarketSortKey,
+): SquareMarketItem[] | null {
+  try {
+    const raw = window.localStorage.getItem(marketCacheKey(kind, sort));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    const items = isRecord(parsed) ? parsed.items : undefined;
+    return isMarketItemArray(items) && items.length > 0 ? items : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedMarket(
+  kind: SquareMarketKindKey,
+  sort: SquareMarketSortKey,
+  items: readonly SquareMarketItem[],
+): void {
+  if (items.length === 0) return;
+  try {
+    window.localStorage.setItem(
+      marketCacheKey(kind, sort),
+      JSON.stringify({ items }),
     );
   } catch {
     // Storage full or disabled: the cache is a convenience only.

@@ -41,7 +41,7 @@ describe("CommandPalette", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeInTheDocument();
-    await user.click(await screen.findByText("可观测性"));
+    await user.click(await screen.findByRole("option", { name: /运行中心/ }));
 
     expect(screen.getByTestId("palette-location")).toHaveTextContent(
       "/workspace/observability?presentation=workbench",

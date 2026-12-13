@@ -601,7 +601,7 @@ export function DesignCanvasStage({
         </button>
         <button
           onClick={fitCanvas}
-          className="min-w-10 px-1 text-[10px] text-muted-foreground"
+          className="min-w-10 px-1 text-micro text-muted-foreground"
         >
           {Math.round(zoom * 100)}%
         </button>

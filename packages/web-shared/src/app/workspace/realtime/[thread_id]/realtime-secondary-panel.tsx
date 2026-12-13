@@ -62,9 +62,12 @@ const LazyDeepResearchPanel = lazy(() =>
 function SecondaryPanelLoadingFallback() {
   return (
     <div
-      className="flex size-full min-h-0 items-center justify-center p-4 text-xs text-muted-foreground"
+      className="flex size-full min-h-0 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground"
       aria-busy="true"
-    />
+    >
+      <span className="size-4 animate-spin rounded-full border-2 border-border border-t-foreground" />
+      <span>正在准备智能体工作台…</span>
+    </div>
   );
 }
 

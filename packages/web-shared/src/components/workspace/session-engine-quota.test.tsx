@@ -1,14 +1,16 @@
-import { screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 import { accountApi } from "@/core/account/api";
+import { EchoAPIError } from "@/core/api/request";
 import type * as AccountApiModule from "@/core/account/api";
 import { fetchAntigravityQuota } from "@/core/agents/antigravity-status";
 import type * as AntigravityStatusModule from "@/core/agents/antigravity-status";
 import { fetchDshQuota } from "@/core/agents/dsh-status";
-import { claimCodeBuddyCredits, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
+import { claimCodeBuddyCredits, claimWorkBuddyDaily, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
 import type * as DshStatusModule from "@/core/agents/dsh-status";
 import { getCoderAccount, getCoderRateLimits } from "@/core/coder/api";
 import type * as CoderApiModule from "@/core/coder/api";
@@ -16,7 +18,13 @@ import { openEngineAccountSetup } from "@/core/models/setup";
 import { octApi } from "@/core/oct/api";
 import type * as OctApiModule from "@/core/oct/api";
 
-import { CodeBuddyCreditIndicator, SessionEngineQuotaSection } from "./session-engine-quota";
+import { CodeBuddyCreditIndicator, CodeBuddyLinkedBalanceSection, SessionEngineQuotaSection } from "./session-engine-quota";
+
+const optionalAuth = vi.hoisted(() => vi.fn());
+vi.mock("@/providers/AuthProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/providers/AuthProvider")>()),
+  useOptionalAuth: optionalAuth,
+}));
 
 vi.mock("@/core/account/api", async () => {
   const actual = await vi.importActual<typeof AccountApiModule>(
@@ -81,11 +89,13 @@ vi.mock("@/core/agents/codebuddy-status", () => ({
   fetchCodeBuddyCredits: vi.fn(),
   connectCodeBuddyCredits: vi.fn(),
   claimCodeBuddyCredits: vi.fn(),
+  claimWorkBuddyDaily: vi.fn(),
 }));
 
 describe("SessionEngineQuotaSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    optionalAuth.mockReset();
     vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({ status: "sign_in", balance: null });
   });
 
@@ -100,10 +110,33 @@ describe("SessionEngineQuotaSection", () => {
       { locale: "en-US" },
     );
     const connect = await screen.findByRole("button", { name: "Connect website account" });
+    expect(screen.queryByRole("button", { name: "Read WorkBuddy balance" })).toBeNull();
+    expect(screen.queryByText(/Open your profile menu in WorkBuddy, then select/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Open WorkBuddy" })).toHaveAttribute("href", "workbuddy://home");
     expect(screen.getByText("Credits left").parentElement).toHaveTextContent("—");
     await userEvent.click(connect);
     await waitFor(() => expect(screen.getByText("Credits left").parentElement).toHaveTextContent(String(balance)));
     expect(screen.getByText("No usage recorded")).toBeInTheDocument();
+  });
+
+  it.each(["sign_in", "unavailable"] as const)("offers a read from the local desktop to its verified owner when %s", async (status) => {
+    vi.mocked(fetchCodeBuddyCredits).mockImplementation(async (_signal, refresh) => refresh
+      ? { status: "ready", balance: 108.75, source: "workbuddy_desktop", desktop_account: "Desk User", observed_at: 1796832000 }
+      : { status, balance: null, desktop_available: true });
+    renderWithProviders(
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />,
+      { locale: "en-US" },
+    );
+    const read = await screen.findByRole("button", { name: "Read WorkBuddy balance" });
+    const hint = "Open your profile menu in WorkBuddy, then select “Read WorkBuddy balance” here.";
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(fetchCodeBuddyCredits).not.toHaveBeenCalledWith(undefined, true);
+    await userEvent.click(read);
+    expect(await screen.findByText("108.75", { selector: "strong" })).toBeInTheDocument();
+    expect(fetchCodeBuddyCredits).toHaveBeenCalledWith(undefined, true);
+    expect(connectCodeBuddyCredits).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Read WorkBuddy balance" })).toBeNull();
+    expect(screen.queryByText(hint)).toBeNull();
   });
 
   it("claims only the selected reward and shows the fresh official balance", async () => {
@@ -130,11 +163,169 @@ describe("SessionEngineQuotaSection", () => {
     expect(screen.queryByRole("button", { name: /Claim credits/ })).toBeNull();
   });
 
+  it("does not expose cached account credits or controls to an anonymous workspace", async () => {
+    optionalAuth.mockReturnValue({ user: null, authStatus: { enabled: false } });
+    const client = new QueryClient();
+    client.setQueryData(["session-quota", "codebuddy-portal", "local"], { status: "ready", balance: 1234 });
+    const empty = { requests: 0, total_tokens: 0, input_tokens: 0, output_tokens: 0, cost_usd: "0" };
+    vi.mocked(accountApi.getEngineUsageSummary).mockResolvedValueOnce({
+      engine: "codebuddy", today: empty, last_5h: empty, last_7d: empty, thread: empty,
+    });
+    renderWithProviders(<>
+      <CodeBuddyCreditIndicator showProvider />
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />
+    </>, { queryClient: client, locale: "en-US" });
+    expect(await screen.findByText("No usage recorded")).toBeInTheDocument();
+    expect(screen.queryByText(/1,234/)).toBeNull();
+    expect(screen.queryByText("CodeBuddy account credits")).toBeNull();
+    expect(fetchCodeBuddyCredits).not.toHaveBeenCalled();
+  });
+
   it("shows the balance on the conversation header before opening the panel", async () => {
     vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({ status: "ready", balance: 1234 });
     renderWithProviders(<CodeBuddyCreditIndicator />, { locale: "en-US" });
     expect(await screen.findByText("1,234")).toBeInTheDocument();
     expect(connectCodeBuddyCredits).not.toHaveBeenCalled();
+    expect(claimCodeBuddyCredits).not.toHaveBeenCalled();
+  });
+
+  it("shows only the linked account and names its provider on other engine surfaces", async () => {
+    const client = new QueryClient();
+    renderWithProviders(<>
+      <CodeBuddyCreditIndicator showProvider />
+      <CodeBuddyLinkedBalanceSection enabled inMenu={false} />
+    </>, { queryClient: client });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByText("CodeBuddy account credits")).toBeNull();
+    expect(screen.queryByText("Connect website account")).toBeNull();
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({ status: "ready", source: "workbuddy_desktop", balance: 0 });
+    await act(() => client.invalidateQueries({ queryKey: ["session-quota", "codebuddy-portal"] }));
+    expect(await screen.findByText("WorkBuddy")).toBeInTheDocument();
+    expect(screen.getAllByText("0")).toHaveLength(2);
+    expect(screen.getByText("CodeBuddy account credits")).toBeInTheDocument();
+    expect(screen.queryByText("Local usage")).toBeNull();
+    expect(accountApi.getEngineUsageSummary).not.toHaveBeenCalled();
+    client.clear();
+  });
+
+  it.each(["available", "claimed", "unknown"] as const)("shows the desktop balance and its observation time when daily status is %s", async (state) => {
+    const now = new Date();
+    const day = new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({
+      status: "ready", balance: 361.89, source: "workbuddy_desktop", desktop_account: "Desk User",
+      observed_at: Math.floor(now.getTime() / 1000),
+      daily: state === "unknown" ? null : { date: day, amount: 100, state },
+    });
+    renderWithProviders(<>
+      <CodeBuddyCreditIndicator />
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />
+    </>, { locale: "en-US" });
+    const note = `WorkBuddy Desktop · Desk User · Last read ${now.toLocaleTimeString("en-US", {
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    })}`;
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(screen.getByTitle(note)).toHaveTextContent("361.89");
+    expect(screen.getByText("361.89", { selector: "strong" })).toBeInTheDocument();
+    if (state === "claimed") {
+      expect(screen.getByText("Claimed today")).toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("link", { name: "Open WorkBuddy" })).toHaveAttribute("href", "workbuddy://home");
+    }
+    expect(screen.queryByRole("button", { name: "Claim today’s gift" })).toBeNull();
+    expect(screen.queryByText("Credit rewards are unavailable")).toBeNull();
+    expect(connectCodeBuddyCredits).not.toHaveBeenCalled();
+    expect(claimWorkBuddyDaily).not.toHaveBeenCalled();
+  });
+
+  it("preserves the last desktop reading and explains a failed manual refresh", async () => {
+    vi.mocked(fetchCodeBuddyCredits).mockImplementation(async (_signal, refresh) => ({
+      status: "ready", balance: 321.50, source: "workbuddy_desktop", desktop_account: "Desk User",
+      observed_at: 1796832000, desktop_refresh_unavailable: refresh === true,
+    }));
+    renderWithProviders(
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />,
+      { locale: "en-US" },
+    );
+    const message = "Couldn’t refresh the balance. Showing the last reading from WorkBuddy Desktop. Open your profile menu in WorkBuddy, then refresh here.";
+    expect(await screen.findByText("321.5", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.queryByText(message)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh quota" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByText("321.5", { selector: "strong" })).toBeInTheDocument();
+  });
+
+  it("keeps the timestamped portal balance after a temporary server failure and allows a retry", async () => {
+    const credits = vi.mocked(fetchCodeBuddyCredits);
+    credits.mockResolvedValue({ status: "unavailable", balance: 0, observed_at: 1796832000 });
+    renderWithProviders(<>
+      <CodeBuddyCreditIndicator showProvider />
+      <CodeBuddyLinkedBalanceSection enabled inMenu={false} />
+    </>, { locale: "en-US" });
+    expect(await screen.findByText(/Showing the last known balance/)).toBeInTheDocument();
+    expect(screen.getByText(/Last read/)).toBeInTheDocument();
+    expect(screen.getAllByText("0")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Connect website account" })).toBeNull();
+    credits.mockResolvedValue({ status: "ready", balance: 12.25 });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh quota" }));
+    await waitFor(() => expect(screen.getAllByText("12.25")).toHaveLength(2));
+    expect(screen.queryByText(/Showing the last known balance/)).toBeNull();
+  });
+
+  it.each(["poll", "button"] as const)("keeps the known balance when a %s fails and recovers on retry", async (method) => {
+    const client = new QueryClient();
+    const credits = vi.mocked(fetchCodeBuddyCredits);
+    credits.mockResolvedValue({ status: "ready", balance: 351.30, source: "workbuddy_desktop", observed_at: 1796832000 });
+    renderWithProviders(<>
+      <CodeBuddyCreditIndicator />
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />
+    </>, { queryClient: client });
+    await waitFor(() => expect(screen.getAllByText("351.3")).toHaveLength(2));
+    credits.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    if (method === "poll") {
+      await act(() => client.refetchQueries({ queryKey: ["session-quota", "codebuddy-portal"] }));
+    } else {
+      await userEvent.click(screen.getByRole("button", { name: "Refresh quota" }));
+    }
+    expect(await screen.findByText(/Showing the last known balance/)).toBeInTheDocument();
+    expect(screen.getAllByText("351.3")).toHaveLength(2);
+    credits.mockResolvedValue({ status: "ready", balance: 350 });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh quota" }));
+    await waitFor(() => expect(screen.getAllByText("350")).toHaveLength(2));
+    expect(screen.queryByText(/Showing the last known balance/)).toBeNull();
+    credits.mockRejectedValueOnce(new EchoAPIError("Forbidden", 403, null));
+    await act(() => client.refetchQueries({ queryKey: ["session-quota", "codebuddy-portal"] }));
+    await waitFor(() => expect(screen.queryAllByText("350")).toHaveLength(0));
+    credits.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(() => client.refetchQueries({ queryKey: ["session-quota", "codebuddy-portal"] }));
+    expect(screen.queryAllByText("350")).toHaveLength(0);
+    client.clear();
+  });
+
+  it.each(["available", "claimed"] as const)("keeps the daily station separate from growth rewards when %s", async (state) => {
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+    vi.mocked(fetchCodeBuddyCredits).mockResolvedValue({
+      status: "ready", balance: 361.89, rewards: [], daily: { date: day, amount: 100, state },
+    });
+    vi.mocked(claimWorkBuddyDaily).mockResolvedValue({
+      status: "ready", balance: 458.24, rewards: [],
+      daily: { date: day, amount: 100, state: "claimed" }, claim_result: "claimed",
+    });
+    renderWithProviders(
+      <SessionEngineQuotaSection engine="codebuddy" threadId="cb" enabled sectionLabelClass="text-xs" />,
+      { locale: "en-US" },
+    );
+    expect(await screen.findByText("100 credits per day")).toBeInTheDocument();
+    expect(screen.getByText("Credits left").parentElement).toHaveTextContent("361.89");
+    expect(claimWorkBuddyDaily).not.toHaveBeenCalled();
+    if (state === "available") {
+      await userEvent.click(screen.getByRole("button", { name: "Claim today’s gift" }));
+      expect(await screen.findByText("Claimed today")).toBeInTheDocument();
+      expect(claimWorkBuddyDaily).toHaveBeenCalledExactlyOnceWith(day);
+      expect(screen.getByText("Credits left").parentElement).toHaveTextContent("458.24");
+    } else {
+      expect(screen.getByText("Claimed today")).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: "Claim today’s gift" })).toBeNull();
     expect(claimCodeBuddyCredits).not.toHaveBeenCalled();
   });
 

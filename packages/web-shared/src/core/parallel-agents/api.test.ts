@@ -11,7 +11,7 @@ vi.mock("@/core/auth/api", () => ({
     authState.token ? { Authorization: `Bearer ${authState.token}` } : {},
 }));
 
-import { fetchBatchRecoverySnapshot, streamBatch, toBackendURL } from "./api";
+import { cancelTask, fetchBatchRecoverySnapshot, streamBatch, toBackendURL } from "./api";
 
 describe("parallel agents backend URLs", () => {
   afterEach(() => {
@@ -23,6 +23,20 @@ describe("parallel agents backend URLs", () => {
     expect(toBackendURL("/api/agents/parallel/status")).toBe(
       "http://127.0.0.1:8000/api/agents/parallel/status",
     );
+  });
+
+  test("targets the selected batch when cancelling a reusable workflow task", async () => {
+    const send = vi.fn(async (_url: string, _options?: RequestInit) =>
+      Response.json({ ok: true, task_id: "report" }),
+    );
+    vi.stubGlobal("fetch", send);
+    await expect(cancelTask("report", "batch_first")).resolves.toBe(true);
+    await expect(cancelTask("report")).resolves.toBe(true);
+    const base = "http://127.0.0.1:8000/api/agents/parallel/cancel/report";
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      base + "?batch_id=batch_first",
+      base,
+    ]);
   });
 
   test("does not double-prefix absolute URLs", () => {

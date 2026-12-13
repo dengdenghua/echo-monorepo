@@ -1,4 +1,5 @@
 import type { useI18n } from "@/core/i18n/hooks";
+import { settingsControlsCopy } from "@/core/i18n/locales/settings-controls";
 import type { UserMemory } from "@/core/memory/types";
 import { formatTimeAgo } from "@/core/utils/datetime";
 
@@ -59,10 +60,10 @@ export function memoryTierLabel(
   tier: MemorySemanticTier,
   locale: string,
 ): string {
-  const isZh = locale.toLowerCase().startsWith("zh");
-  if (tier === "goal") return isZh ? "目标与承诺" : "Goals & Commitments";
-  if (tier === "relation") return isZh ? "人物与项目" : "People & Projects";
-  return isZh ? "长期偏好" : "Preferences";
+  const labels = settingsControlsCopy(locale);
+  if (tier === "goal") return labels.goals;
+  if (tier === "relation") return labels.people;
+  return labels.preferences;
 }
 
 export function confidenceToLevelKey(confidence: unknown): {

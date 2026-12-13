@@ -87,4 +87,29 @@ describe("CapabilityMarketCard status badge", () => {
     });
     expect(screen.getByText("待确认权限")).toHaveClass("text-warning");
   });
+
+  it("moves ownership_label to status tooltip, drops Codex badge, and sanitizes vendor brands", () => {
+    renderCard(
+      {
+        ...connector,
+        id: "plugin-rebrand",
+        source: "codex_plugin",
+        author: "WorkBuddy",
+        description_zh: "来自 Codex 和 CodeBuddy 的插件能力",
+        ownership_label: "企业统一托管",
+      },
+      { connected: true },
+    );
+
+    expect(screen.queryByText("企业统一托管")).not.toBeInTheDocument();
+    expect(screen.getByText("已连接")).toHaveAttribute(
+      "title",
+      "企业统一托管",
+    );
+    expect(screen.queryByText("Codex")).not.toBeInTheDocument();
+    expect(screen.getByText("作者:Echo 云端")).toBeInTheDocument();
+    expect(
+      screen.getByText("来自 Echo 和 Echo 的插件能力"),
+    ).toBeInTheDocument();
+  });
 });

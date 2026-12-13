@@ -8,6 +8,7 @@ import { OPEN_ARTIFACT_EVENT } from "@/core/artifacts/open-artifact";
 
 afterEach(() => vi.unstubAllGlobals());
 vi.mock("@/core/auth/api", () => ({
+  currentActorId: () => "qa-reader",
   getToken: () => "qa-token",
   authHeaders: () => ({ Authorization: "Bearer qa-token" }),
 }));

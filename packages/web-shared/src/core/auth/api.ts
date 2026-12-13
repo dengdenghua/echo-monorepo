@@ -429,8 +429,15 @@ export async function refreshToken(): Promise<LoginResponse> {
   });
   if (!res.ok) throw new Error(`Failed to refresh token: ${res.statusText}`);
   const data = looseBody(await res.json(), isLoginResponse);
-  if (data.access_token && data.user) {
-    _writeToken(data.access_token, data.user);
+  if (data.access_token) {
+    const persistedUser = data.user ?? getUser();
+    if (persistedUser) {
+      _writeToken(data.access_token, persistedUser);
+    } else if (canUseBrowserStorage()) {
+      authSessionRevision += 1;
+      window.sessionStorage.setItem(TOKEN_KEY, data.access_token);
+      window.sessionStorage.setItem(TOKEN_TIMESTAMP_KEY, String(Date.now()));
+    }
   }
   return data;
 }

@@ -20,6 +20,9 @@ describe("Echo session-reference URI encoding", () => {
     expect(encodeSessionReferenceUri("中文会话")).toBe(
       "echo-session:Ilx1NGUyZFx1NjU4N1x1NGYxYVx1OGJkZCI",
     );
+    expect(encodeSessionReferenceUri("A📈")).toBe(
+      "echo-session:IkFcdWQ4M2RcdWRjYzgi",
+    );
   });
 
   it("encodes ids with punctuation and spaces", () => {

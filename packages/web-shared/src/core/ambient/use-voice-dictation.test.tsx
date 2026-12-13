@@ -73,6 +73,19 @@ describe("useVoiceDictation (full-duplex + barge-in)", () => {
       .SpeechRecognition;
   });
 
+  it.each([
+    ["en-US", "No microphone detected."],
+    ["ja-JP", "使用できるマイクが見つかりません。"],
+    ["ko-KR", "사용 가능한 마이크를 찾을 수 없습니다."],
+    ["zh-CN", "未检测到可用麦克风设备"],
+  ])("uses the active locale for recognition and errors in %s", (lang, message) => {
+    const { result } = renderHook(() => useVoiceDictation({ lang, onTranscript: vi.fn() }));
+    act(() => { result.current.toggle(); });
+    expect(latestInstance?.lang).toBe(lang);
+    act(() => latestInstance?.onerror?.({ error: "audio-capture" }));
+    expect(result.current.error).toBe(message);
+  });
+
   it("detects voice control commands", () => {
     expect(detectVoiceControlCommand("圈选屏幕。")).toBe("region_capture");
     expect(detectVoiceControlCommand("停止聆听")).toBe("stop");

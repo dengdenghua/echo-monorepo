@@ -31,12 +31,35 @@ function failedWithBody(label: string) {
     `${label}: ${failure.status}${failure.text ? ` ${failure.text}` : ""}`;
 }
 
-export async function listPermissionRules(): Promise<ApprovalRule[]> {
-  const data = await apiGet("/api/permissions", {
-    errorMessage: (failure) =>
-      `Failed to load permission rules: ${failure.statusText}`,
-  });
-  return data.rules ?? [];
+const PERMISSIONS_TIMEOUT_MS = 10_000;
+
+export async function listPermissionRules(
+  signal?: AbortSignal,
+): Promise<ApprovalRule[]> {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(
+    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    PERMISSIONS_TIMEOUT_MS,
+  );
+  const onParentAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  try {
+    const data = await apiGet("/api/permissions", {
+      signal: controller.signal,
+      errorMessage: (failure) =>
+        `Failed to load permission rules: ${failure.statusText}`,
+    });
+    return Array.isArray(data?.rules) ? data.rules : [];
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", onParentAbort);
+  }
 }
 
 export async function addPermissionRule(

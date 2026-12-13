@@ -133,7 +133,10 @@ describe("placeTimelineEntries", () => {
       { locale: "zh-CN", initialRoute: "/workspace/realtime/thread-room-only" },
     );
 
-    expect(screen.getByText("已创建事项 · 发布检查清单")).toBeInTheDocument();
+    const card = screen.getByTestId("cowork-system-card");
+    expect(card).toHaveTextContent("项目事项已创建");
+    expect(card).toHaveTextContent("发布检查清单");
+    expect(card).not.toHaveTextContent("已创建事项 ·");
     expect(screen.queryByText("还没有消息")).not.toBeInTheDocument();
     expect(screen.getAllByRole("log")).toHaveLength(1);
   });

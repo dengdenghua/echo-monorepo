@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workspacePlaybookCopy } from "@/core/i18n/locales/workspace-playbook";
 import { basename } from "@/lib/path-utils";
 import { cn } from "@/lib/utils";
 
@@ -165,7 +166,7 @@ export function WorkdirFolderBrowser({
   onChoose: (dir: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const isZh = locale.startsWith("zh");
+  const labels = workspacePlaybookCopy(locale);
   return (
     <details
       className="group border-t border-border-default px-2.5 py-2"
@@ -184,7 +185,7 @@ export function WorkdirFolderBrowser({
             className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground/80"
             title={browsePath}
           >
-            {browsePath || (isZh ? "盘符与常用目录" : "Drives & shortcuts")}
+            {browsePath || (labels.drives)}
           </div>
           {browsePath ? (
             <button
@@ -193,7 +194,7 @@ export function WorkdirFolderBrowser({
               onClick={() => onChoose(browsePath)}
               className="shrink-0 rounded-md bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              {isZh ? "选择当前目录" : "Select folder"}
+              {labels.selectFolder}
             </button>
           ) : null}
         </div>
@@ -211,7 +212,7 @@ export function WorkdirFolderBrowser({
             onClick={() => onBrowse("")}
             className="block w-full rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
-            .. / {isZh ? "返回盘符与常用目录" : "Drives & shortcuts"}
+            .. / {labels.backToDrives}
           </button>
         ) : null}
         {browseLoading ? (

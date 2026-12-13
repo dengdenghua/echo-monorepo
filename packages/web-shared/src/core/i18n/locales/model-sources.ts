@@ -177,17 +177,23 @@ export function antigravityConnectionCopy(locale: string) {
         signedInDetected: "已检测到本机 Antigravity 授权配置",
         notSignedIn: "尚未检测到 Antigravity 授权，点击下方按钮完成 Google 登录。",
         autoRefreshing: "等待授权中，完成登录后状态会自动刷新…",
+        authHintOAuth: (account?: string | null) =>
+          account
+            ? `已通过 Google OAuth 登录：${account}`
+            : "已通过 Google OAuth 登录 Antigravity CLI。",
+        authHintNotSignedIn:
+          "本机 agy 尚未登录 Google 账号；点击下方按钮将直接打开系统浏览器完成授权。",
         authHintConfigured:
           "当前检测到本机 Antigravity CLI 配置（~/.gemini/antigravity-cli/settings.json）。",
         authHintApiKey: "当前检测到环境变量 GEMINI_API_KEY 或 Gemini 提供方配置。",
         authHintUnknown:
-          "授权是否有效，以实际调用为准；若尚未登录，请在终端运行 agy 完成 Google 账号登录。",
+          "授权是否有效，以实际调用为准；若尚未登录，可点击下方按钮在浏览器完成 Google 账号登录。",
         callFailed: "最近调用失败，请检查 Antigravity 登录状态、配额或网络代理",
         opening: "正在打开…",
         signIn: "登录 / 重新授权",
         refresh: "刷新连接状态",
         loginOpened:
-          "已打开 Antigravity CLI 终端。请按提示完成 Google 登录，完成后状态会自动刷新。",
+          "已拉起系统浏览器进行 Google 账号授权，完成登录后状态会自动刷新。",
         loginFailed: "无法打开登录窗口",
         adminHint: "本机账号授权由实例管理员管理。",
         platformHint:
@@ -213,19 +219,25 @@ export function antigravityConnectionCopy(locale: string) {
           "No Antigravity authorization detected yet. Sign in with Google below.",
         autoRefreshing:
           "Waiting for sign-in; status refreshes automatically when you finish…",
+        authHintOAuth: (account?: string | null) =>
+          account
+            ? `Signed in via Google OAuth (${account}).`
+            : "Signed in to Antigravity CLI via Google OAuth.",
+        authHintNotSignedIn:
+          "No active Google session detected on this machine; click below to sign in via your browser.",
         authHintConfigured:
           "Detected local Antigravity CLI config (~/.gemini/antigravity-cli/settings.json).",
         authHintApiKey:
           "Detected GEMINI_API_KEY or Gemini provider configuration.",
         authHintUnknown:
-          "Login validity is confirmed on first call; run agy in your terminal if you haven't signed in yet.",
+          "Login validity is confirmed on first call; click below or run agy login in your terminal to sign in.",
         callFailed:
           "Recent call failed; check Antigravity auth, quota, or proxy settings",
         opening: "Opening…",
         signIn: "Sign in / Reauthorize",
         refresh: "Refresh connection",
         loginOpened:
-          "Antigravity CLI is open in a terminal window. Complete Google login there; status refreshes automatically.",
+          "Opened your system browser for Google OAuth sign-in. Status refreshes automatically once completed.",
         loginFailed: "Could not open the login window",
         adminHint: "The instance administrator manages the machine account.",
         platformHint:

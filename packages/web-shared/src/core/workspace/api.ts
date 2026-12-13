@@ -26,7 +26,7 @@ import type {
 import { looseBody } from "@/core/api/response";
 import {
   hasReady,
-  isFileLease,
+  unwrapLease,
   isFileLeaseList,
   isWorkspaceBody,
   isWorkspaceList,
@@ -137,11 +137,11 @@ export async function acquireLease(
   workspaceId: string,
   params: AcquireLeaseParams,
 ): Promise<FileLease> {
-  return looseBody(await apiPost("/api/workspaces/{workspace_id}/lease", {
+  return unwrapLease(await apiPost("/api/workspaces/{workspace_id}/lease", {
     path: { workspace_id: workspaceId },
     body: params,
     errorMessage: workspaceError("Failed to acquire file lease"),
-  }), isFileLease);
+  }));
 }
 
 export async function releaseLease(
@@ -165,14 +165,14 @@ export async function renewLease(
 ): Promise<FileLease> {
   const body: { ttl_seconds?: number } = {};
   if (typeof ttl === "number") body.ttl_seconds = ttl;
-  return looseBody(await apiPost(
+  return unwrapLease(await apiPost(
     "/api/workspaces/{workspace_id}/lease/{lease_id}/renew",
     {
       path: { workspace_id: workspaceId, lease_id: leaseId },
       body,
       errorMessage: workspaceError("Failed to renew file lease"),
     },
-  ), isFileLease);
+  ));
 }
 
 export async function listLeases(workspaceId: string): Promise<FileLease[]> {

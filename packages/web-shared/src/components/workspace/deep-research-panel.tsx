@@ -144,7 +144,7 @@ export function DeepResearchPanel({
     setCanceling(true);
     try {
       await Promise.all(
-        cancellableTasks.map((task) => cancelTask(task.task_id)),
+        cancellableTasks.map((task) => cancelTask(task.task_id, task.batch_id)),
       );
       await refreshBatch();
       await refreshJob();

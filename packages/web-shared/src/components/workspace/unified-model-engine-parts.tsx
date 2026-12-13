@@ -180,7 +180,7 @@ export function UnifiedEngineTabs({
             )}
           >
             <span className="relative inline-flex shrink-0" aria-hidden="true">
-              <EngineBrandIcon engine={source} className="size-3 shrink-0" />
+              <EngineBrandIcon engine={source} className="size-3.5 shrink-0" />
               <span
                 className={cn(
                   "absolute -right-0.5 -top-0.5 size-1.5 rounded-full ring-1 ring-popover",
@@ -383,7 +383,7 @@ export function UnifiedModelRowMeta({
     >
       {free ? <span className="font-medium text-core">{freeBadge}</span> : null}
       {isSharedKey ? (
-        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-micro font-medium text-primary">
           {sharedSourceLabel}
         </span>
       ) : null}

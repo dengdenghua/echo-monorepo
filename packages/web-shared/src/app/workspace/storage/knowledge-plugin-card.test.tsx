@@ -28,7 +28,9 @@ it("requires an explicit install and reports failures without changing state", a
   renderWithProviders(<KnowledgePluginCard onChange={onChange} />, {
     locale: "zh-CN",
   });
-  const install = await screen.findByRole("button", { name: "安装并启用" });
+  const install = await screen.findByRole("button", { name: "安装知识库插件" });
+  expect(screen.getByText("知识库插件未安装")).toBeInTheDocument();
+  expect(screen.getAllByText(/未安装/)).toHaveLength(1);
   expect(hubChangeLifecycle).not.toHaveBeenCalled();
   expect(startNASService).not.toHaveBeenCalled();
   fireEvent.click(install);

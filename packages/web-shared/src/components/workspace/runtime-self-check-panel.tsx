@@ -1,5 +1,5 @@
 import { RefreshCwIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiGet } from "@/core/api/request";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
+import { FIRST_TASK_COPY } from "@/core/i18n/locales/first-task";
 
 interface RuntimeCheckRow {
   id: string;
@@ -131,11 +132,12 @@ function normalizeBaseUrl(baseUrl?: string) {
 }
 
 export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [data, setData] = useState<RuntimeSelfCheckPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const endpoint = useMemo(() => {
     const base = normalizeBaseUrl(baseUrl ?? getBackendBaseURL());
@@ -148,6 +150,15 @@ export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
 
   const load = useCallback(
     async ({ refresh = false }: { refresh?: boolean } = {}) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      let timedOut = false;
+      const timer = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 10_000);
+
       if (refresh) {
         setRefreshing(true);
       } else {
@@ -157,24 +168,43 @@ export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
       try {
         const payload = (await apiGet("/api/runtime/self-check", {
           baseUrl: clientBackendBaseUrl,
+          signal: controller.signal,
           errorMessage: (f) => `HTTP ${f.status}`,
-        })) as RuntimeSelfCheckPayload;
+        })) as RuntimeSelfCheckPayload | null;
+        if (controller.signal.aborted) return;
+        if (!payload || typeof payload !== "object") {
+          throw new Error(FIRST_TASK_COPY[locale].runtimeUnavailable);
+        }
         setData(payload);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (controller.signal.aborted && !timedOut) return;
+        setError(
+          timedOut
+            ? FIRST_TASK_COPY[locale].timeout
+            : err instanceof Error
+              ? err.message
+              : String(err),
+        );
       } finally {
-        if (refresh) {
-          setRefreshing(false);
-        } else {
-          setLoading(false);
+        window.clearTimeout(timer);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          if (refresh) {
+            setRefreshing(false);
+          } else {
+            setLoading(false);
+          }
         }
       }
     },
-    [clientBackendBaseUrl],
+    [clientBackendBaseUrl, locale],
   );
 
   useEffect(() => {
     void load();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [load]);
 
   const versions = data?.version_drift?.version_sources ?? {};
@@ -253,8 +283,20 @@ export function RuntimeSelfCheckPanel({ baseUrl }: RuntimeSelfCheckPanelProps) {
           </div>
         )}
         {error && (
-          <div role="alert" className="text-destructive text-sm">
-            {t.runtimeSelfCheckPanel.loadFailed(error)}
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-sm text-destructive"
+          >
+            <span>{t.runtimeSelfCheckPanel.loadFailed(error)}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void load()}
+            >
+              <RefreshCwIcon className="size-3.5" aria-hidden="true" />
+              {FIRST_TASK_COPY[locale].retry}
+            </Button>
           </div>
         )}
         {!loading && !error && data && (

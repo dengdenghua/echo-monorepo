@@ -202,13 +202,13 @@ export function FeaturePacksSection({
                         {preset.name}
                       </span>
                       {isDefault ? (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-micro">
                           <SparklesIcon className="mr-1 size-2.5" />
                           当前推荐
                         </Badge>
                       ) : null}
                     </div>
-                    <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                    <p className="mt-1 text-micro leading-4 text-muted-foreground">
                       {preset.description}
                     </p>
                   </div>
@@ -238,7 +238,7 @@ export function FeaturePacksSection({
             if (tierPacks.length === 0) return null;
             return (
               <div key={tier} className="space-y-2">
-                <div className="text-[11px] font-medium text-muted-foreground">
+                <div className="text-micro font-medium text-muted-foreground">
                   {TIER_LABELS[tier]}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -259,20 +259,20 @@ export function FeaturePacksSection({
                             <span className="text-xs font-semibold">
                               {pack.name}
                             </span>
-                            <Badge variant={badge.variant} className="text-[10px]">
+                            <Badge variant={badge.variant} className="text-micro">
                               {badge.label}
                             </Badge>
                             {pack.requires_elevated_permissions ? (
                               <Badge
                                 variant="outline"
-                                className="border-warning/50 text-[10px] text-warning"
+                                className="border-warning/50 text-micro text-warning"
                               >
                                 <ShieldAlertIcon className="mr-0.5 size-2.5" />
                                 高权限
                               </Badge>
                             ) : null}
                           </div>
-                          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                          <p className="mt-1 text-micro leading-4 text-muted-foreground">
                             {pack.description}
                           </p>
                         </div>
@@ -283,7 +283,7 @@ export function FeaturePacksSection({
                               <Button
                                 type="button"
                                 size="sm"
-                                variant="ghost"
+                                variant="outline"
                                 className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
                                 disabled={packMutation.isPending}
                                 onClick={() =>

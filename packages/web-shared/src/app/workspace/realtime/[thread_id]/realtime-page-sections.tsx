@@ -122,6 +122,22 @@ export function buildComposerSectionProps(args: {
       thread,
       isNewThread,
       mounted,
+      // Route hints and selected IDs arrive before the workspace and roster
+      // resolve. Do not mount a personal activity query during that gap.
+      showPersonalTasks:
+        isNewThread &&
+        !pageState.embeddedDesign.embeddedDesignChat &&
+        pageState.searchParams.get("mode") !== "skill" &&
+        !pageState.agentRoute.hintedWorkspacePath &&
+        !pageState.routeState?.openProjectWorkbench &&
+        !pageState.isProjectHomeThread &&
+        !workspace.isProjectCodeMode &&
+        !workspace.boundProjectState &&
+        !welcomeTeamId &&
+        !collab.isGroupConversation &&
+        !collab.hasPersistedCollaboration &&
+        collab.teamModeIntent === "chat" &&
+        collab.selectedCollaboratorIds.length === 0,
       membershipNotice: collab.membershipNotice,
       setMembershipNotice: collab.setMembershipNotice,
       selectedCollaborators: collab.selectedCollaborators,

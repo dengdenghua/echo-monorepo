@@ -42,6 +42,36 @@ const messages: CoworkRoomMessage[] = [
 ];
 
 describe("CoworkRoomTimeline", () => {
+  test.each([
+    ["en-US", "Project decision recorded"],
+    ["zh-CN", "项目决策已记录"],
+    ["ja-JP", "プロジェクトの決定を記録しました"],
+    ["ko-KR", "프로젝트 결정 기록됨"],
+  ] as const)("localizes stored decision cards in %s without rewriting the decision", (locale, label) => {
+    renderWithProviders(
+      <CoworkRoomTimelineEntry
+        message={{
+          seq: 12,
+          text: "已记录项目决策",
+          metadata: {
+            message_type: "system_card",
+            system_card: {
+              type: "record_decision",
+              title: "已记录项目决策",
+              status: "recorded",
+              summary: "发布 Echo on Friday",
+            },
+          },
+        }}
+      />,
+      { locale },
+    );
+    const card = screen.getByTestId("cowork-system-card");
+    expect(card).toHaveTextContent(label);
+    expect(card).toHaveTextContent("发布 Echo on Friday");
+    expect(card).not.toHaveTextContent("已记录项目决策");
+  });
+
   test("renders member mentions, entity refs and Project OS system cards", async () => {
     const user = userEvent.setup();
     const onEntityClick = vi.fn();
@@ -61,7 +91,7 @@ describe("CoworkRoomTimeline", () => {
       "title",
       "@agent:researcher",
     );
-    expect(screen.getByText("已创建事项 · 完成竞品调研")).toBeInTheDocument();
+    expect(screen.getByText("项目事项已创建")).toBeInTheDocument();
     expect(screen.getByTestId("cowork-system-card")).toHaveAttribute(
       "data-density",
       "compact",

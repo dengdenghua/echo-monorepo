@@ -40,6 +40,94 @@ export interface EngineUsageSummary {
   thread: EngineUsageBucket;
 }
 
+export type UsageAnalyticsPeriod = "5h" | "today" | "7d" | "30d" | "all";
+
+export interface UsageAnalyticsTotals {
+  input_tokens: number;
+  uncached_input_tokens: number;
+  cached_tokens: number;
+  thinking_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  cache_hit_rate: number;
+  estimated_cache_savings_usd: number;
+  total_requests: number;
+  task_count: number;
+  avg_tokens_per_request: number;
+  avg_cost_per_request: number;
+}
+
+export interface UsageWindowSummary {
+  total_tokens: number;
+  cost_usd: number;
+  requests: number;
+}
+
+export interface UsageTrendPoint {
+  key: string;
+  label: string;
+  input_tokens: number;
+  cached_tokens: number;
+  thinking_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  requests: number;
+}
+
+export interface UsageEngineBreakdown {
+  engine: string;
+  requests: number;
+  input_tokens: number;
+  cached_tokens: number;
+  thinking_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  share_pct: number;
+}
+
+export interface UsageModelBreakdown extends UsageEngineBreakdown {
+  model: string;
+  avg_cost_usd: number;
+}
+
+export interface UsageTaskBreakdown {
+  task_id: string;
+  thread_id?: string | null;
+  engine: string;
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_tokens: number;
+  thinking_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cache_hit_rate: number;
+  last_ts?: string | null;
+}
+
+export interface UsageInsight {
+  kind: "good" | "tip" | "warn" | string;
+  code: string;
+  title: string;
+  detail: string;
+}
+
+export interface UsageAnalyticsResponse {
+  user_id: string;
+  period: UsageAnalyticsPeriod | string;
+  totals: UsageAnalyticsTotals;
+  windows: Record<"5h" | "today" | "7d" | "30d", UsageWindowSummary>;
+  trend: UsageTrendPoint[];
+  by_engine: UsageEngineBreakdown[];
+  by_model: UsageModelBreakdown[];
+  by_task: UsageTaskBreakdown[];
+  insights: UsageInsight[];
+}
+
 interface EnvelopePayload<T> {
   success?: boolean;
   data?: T;
@@ -158,6 +246,21 @@ export const accountApi = {
     >(`/api/account/usage/engine-summary?${params.toString()}`, {
       reason:
         "Engine usage summary route is newer than the frozen OpenAPI snapshot",
+      signal,
+    });
+    return unwrapEnvelope(payload);
+  },
+
+  getUsageAnalytics: async (
+    period: UsageAnalyticsPeriod = "7d",
+    signal?: AbortSignal,
+  ): Promise<UsageAnalyticsResponse> => {
+    const params = new URLSearchParams({ period });
+    const payload = await untypedApi.get<
+      UsageAnalyticsResponse | EnvelopePayload<UsageAnalyticsResponse>
+    >(`/api/account/usage/analytics?${params.toString()}`, {
+      reason:
+        "Unified usage analytics endpoint added after frozen OpenAPI snapshot",
       signal,
     });
     return unwrapEnvelope(payload);

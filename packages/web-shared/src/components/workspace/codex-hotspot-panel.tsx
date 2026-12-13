@@ -153,7 +153,7 @@ export function CodexHotspotPanel({
           {status && (
             <Badge
               variant={status.enabled ? "secondary" : "outline"}
-              className="h-5 px-1.5 text-[11px] font-normal"
+              className="h-5 px-1.5 text-micro font-normal"
             >
               {status.enabled ? copy.statusActive(hostPort) : copy.statusInactive}
             </Badge>
@@ -285,7 +285,7 @@ export function CodexHotspotPanel({
                   <summary className="cursor-pointer text-xs text-muted-foreground">
                     {copy.allowedModelsSummary(selectedModels.length)}
                   </summary>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
+                  <p className="mt-1 text-micro text-muted-foreground">
                     {copy.allowedModelsHint}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-2">
@@ -370,7 +370,7 @@ export function CodexHotspotPanel({
                       {copiedKey === "ssh" ? copy.copied : copy.copySshCommand}
                     </Button>
                   </div>
-                  <code className="block break-all font-mono text-[11px] text-muted-foreground">
+                  <code className="block break-all font-mono text-micro text-muted-foreground">
                     {sshCommand}
                   </code>
                 </div>

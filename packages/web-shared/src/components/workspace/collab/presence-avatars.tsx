@@ -1,5 +1,5 @@
 import { BotIcon, UsersIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import {
   Tooltip,
@@ -27,6 +27,31 @@ interface PresenceAvatarsProps {
 
 const MAX_HUMANS = 4;
 const MAX_AGENTS = 5;
+
+function PresenceAgentAvatar({
+  agent,
+  name,
+}: {
+  agent: PresenceAgent;
+  name: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (agent.avatar_url && failedSrc !== agent.avatar_url) {
+    return (
+      <img
+        src={agent.avatar_url}
+        alt={name}
+        onError={() => setFailedSrc(agent.avatar_url ?? null)}
+        className="size-5 rounded object-cover opacity-90"
+      />
+    );
+  }
+  return (
+    <span className="flex size-5 items-center justify-center rounded bg-muted text-xs">
+      <PersonaGlyph agentId={agent.name} name={name} />
+    </span>
+  );
+}
 
 export function PresenceAvatars({
   className,
@@ -101,17 +126,7 @@ export function PresenceAvatars({
             <Tooltip key={agent.name}>
               <TooltipTrigger asChild>
                 <div className="relative flex h-8 shrink-0 items-center">
-                  {agent.avatar_url ? (
-                    <img
-                      src={agent.avatar_url}
-                      alt={name}
-                      className="size-5 rounded object-cover opacity-90"
-                    />
-                  ) : (
-                    <span className="flex size-5 items-center justify-center rounded bg-muted text-xs">
-                      <PersonaGlyph agentId={agent.name} name={name} />
-                    </span>
-                  )}
+                  <PresenceAgentAvatar agent={agent} name={name} />
                   <span className="absolute -bottom-0.5 -right-0.5 flex size-2.5 items-center justify-center rounded-full bg-background">
                     <BotIcon className="size-2 text-muted-foreground" />
                   </span>

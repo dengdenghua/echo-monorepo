@@ -69,7 +69,7 @@ export function CompanionHandoffCard({
   return (
     <div
       data-testid="web-companion-handoff-card"
-      className="mb-1.5 flex items-center gap-1.5 rounded-full border border-cyan-300/80 bg-[#0d2636]/92 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-cyan-50 shadow-lg backdrop-blur-md"
+      className="mb-1.5 flex items-center gap-1.5 rounded-full border border-cyan-300/80 bg-[#0d2636]/92 px-2.5 py-1 text-micro font-medium whitespace-nowrap text-cyan-50 shadow-lg backdrop-blur-md"
     >
       <span>{`已暂存 ${fileCount} 个文件`}</span>
       <button
@@ -78,7 +78,7 @@ export function CompanionHandoffCard({
           e.stopPropagation();
           onOpenDesktop();
         }}
-        className="rounded-full bg-cyan-400/25 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 transition hover:bg-cyan-400/40"
+        className="rounded-full bg-cyan-400/25 px-2 py-0.5 text-micro font-semibold text-cyan-100 transition hover:bg-cyan-400/40"
       >
         带回意图桌面
       </button>
@@ -89,7 +89,7 @@ export function CompanionHandoffCard({
           e.stopPropagation();
           clearCompanionFiles();
         }}
-        className="rounded-full px-1 text-[11px] text-cyan-200/80 hover:bg-white/10 hover:text-white"
+        className="rounded-full px-1 text-micro text-cyan-200/80 hover:bg-white/10 hover:text-white"
       >
         ×
       </button>
@@ -118,7 +118,7 @@ export function CompanionStatusBubble({
     return (
       <div
         data-testid="web-companion-portal-hint"
-        className="pointer-events-none mb-1 flex items-center gap-1 rounded-full border border-cyan-200/85 bg-[#0e3044]/90 px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-cyan-50 shadow-lg backdrop-blur-md"
+        className="pointer-events-none mb-1 flex items-center gap-1 rounded-full border border-cyan-200/85 bg-[#0e3044]/90 px-2.5 py-0.5 text-micro font-medium whitespace-nowrap text-cyan-50 shadow-lg backdrop-blur-md"
       >
         <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_6px_#67e8f9]" />
         <span>{`松手穿入${hoverTargetLabel}`}</span>
@@ -129,7 +129,7 @@ export function CompanionStatusBubble({
     return (
       <div
         data-testid="web-companion-file-drop-hint"
-        className="pointer-events-none mb-1 flex items-center gap-1 rounded-full border border-cyan-300/85 bg-[#0e3044]/92 px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-cyan-50 shadow-[0_6px_18px_rgba(34,211,238,0.35)] backdrop-blur-md"
+        className="pointer-events-none mb-1 flex items-center gap-1 rounded-full border border-cyan-300/85 bg-[#0e3044]/92 px-2.5 py-0.5 text-micro font-medium whitespace-nowrap text-cyan-50 shadow-[0_6px_18px_rgba(34,211,238,0.35)] backdrop-blur-md"
       >
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-300 shadow-[0_0_6px_#67e8f9]" />
         <span>松手喂给回芽处理</span>
@@ -140,7 +140,7 @@ export function CompanionStatusBubble({
     <div
       role="status"
       aria-live="polite"
-      className={`mb-1 flex max-w-[190px] items-center gap-1.5 rounded-full border border-white/85 bg-[#f7fdfd]/95 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[#273942] shadow-md backdrop-blur-md transition-all duration-150 ${
+      className={`mb-1 flex max-w-[190px] items-center gap-1.5 rounded-full border border-white/85 bg-[#f7fdfd]/95 px-2.5 py-1 text-micro font-medium whitespace-nowrap text-[#273942] shadow-md backdrop-blur-md transition-all duration-150 ${
         projection.attention || menuOpen
           ? "pointer-events-auto translate-y-0 opacity-100"
           : "pointer-events-none translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
@@ -154,7 +154,7 @@ export function CompanionStatusBubble({
         {projection.label}
       </span>
       {voiceListening ? (
-        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-rose-700">
+        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-micro font-semibold text-rose-700">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
           聆听中
         </span>
@@ -167,13 +167,13 @@ export function CompanionStatusBubble({
             e.stopPropagation();
             onOpenAttention();
           }}
-          className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-500/35"
+          className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-micro font-semibold text-amber-900 hover:bg-amber-500/35"
         >
           处理
         </button>
       ) : null}
       {projection.activeCount > 1 ? (
-        <span className="text-[10px] opacity-75">· {projection.activeCount}</span>
+        <span className="text-micro opacity-75">· {projection.activeCount}</span>
       ) : null}
       <button
         type="button"
@@ -182,7 +182,7 @@ export function CompanionStatusBubble({
           e.stopPropagation();
           onToggleMenu();
         }}
-        className="ml-0.5 rounded px-1 text-[11px] text-[#456775] hover:bg-black/5"
+        className="ml-0.5 rounded px-1 text-micro text-[#456775] hover:bg-black/5"
       >
         ⋮
       </button>
@@ -210,7 +210,7 @@ export function CompanionOrganBar({
   return (
     <div
       data-testid="web-companion-organ-bar"
-      className={`mt-1 flex items-center gap-1 rounded-full border border-white/75 bg-[#f7fdfd]/92 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#2c4b59] shadow-sm backdrop-blur-md transition-opacity duration-150 ${
+      className={`mt-1 flex items-center gap-1 rounded-full border border-white/75 bg-[#f7fdfd]/92 px-1.5 py-0.5 text-micro font-medium whitespace-nowrap text-[#2c4b59] shadow-sm backdrop-blur-md transition-opacity duration-150 ${
         attention || menuOpen || voiceListening
           ? "pointer-events-auto opacity-100"
           : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"

@@ -19,6 +19,53 @@ export interface OneShotClip {
   since: number;
 }
 
+function hasVisiblePixels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): boolean {
+  if (typeof ctx.getImageData !== "function") return true;
+  try {
+    const { data } = ctx.getImageData(0, 0, width, height);
+    if (!data || data.length < 4) return false;
+    // Sample every 16th pixel first for fast center/edge detection, then full scan.
+    for (let i = 3; i < data.length; i += 64) {
+      if (data[i]! > 0) return true;
+    }
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i]! > 0) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => prefersReducedMotion());
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReduced(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      setReduced(event.matches);
+    };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    }
+    return;
+  }, []);
+
+  return reduced;
+}
+
 export function useCompanionSpriteCanvas({
   canvasRef,
   active,
@@ -33,6 +80,7 @@ export function useCompanionSpriteCanvas({
   greetNonce?: number;
 }): boolean {
   const [canvasReady, setCanvasReady] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     if (greetNonce > 0 && oneShotRef) {
@@ -41,12 +89,12 @@ export function useCompanionSpriteCanvas({
   }, [greetNonce, oneShotRef]);
 
   useEffect(() => {
-    if (!active) {
+    if (!active || reducedMotion || prefersReducedMotion()) {
       setCanvasReady(false);
       return;
     }
     const canvas = canvasRef.current;
-    if (!canvas || prefersReducedMotion()) {
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
       setCanvasReady(false);
       return;
     }
@@ -89,7 +137,11 @@ export function useCompanionSpriteCanvas({
       if (failed.has(file)) return null;
       const existing = cache.get(file);
       if (existing) {
-        return existing.complete && existing.naturalWidth > 0 ? existing : null;
+        return existing.complete &&
+          existing.naturalWidth > 0 &&
+          existing.naturalHeight > 0
+          ? existing
+          : null;
       }
       const img = new Image();
       cache.set(file, img);
@@ -107,6 +159,14 @@ export function useCompanionSpriteCanvas({
 
     const drawFrame = () => {
       if (disposed || !ctx) return;
+      if (
+        prefersReducedMotion() ||
+        canvas.width <= 0 ||
+        canvas.height <= 0
+      ) {
+        setCanvasReady(false);
+        return;
+      }
       const clipName = targetClipName();
       if (clipName !== activeClip) {
         activeClip = clipName;
@@ -114,7 +174,7 @@ export function useCompanionSpriteCanvas({
       }
       const spec = COMPANION_CLIPS[clipName] ?? COMPANION_CLIPS.idle;
       const img = loadImage(spec.file);
-      if (img) {
+      if (img && spec.size > 0) {
         const framePos = Math.max(
           0,
           Math.floor(((performance.now() - startedAt) * 24) / 1000),
@@ -125,19 +185,31 @@ export function useCompanionSpriteCanvas({
         const spriteIndex = spec.sequence[idx] ?? 0;
         const sx = (spriteIndex % spec.columns) * spec.size;
         const sy = Math.floor(spriteIndex / spec.columns) * spec.size;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(
-          img,
-          sx,
-          sy,
-          spec.size,
-          spec.size,
-          0,
-          0,
-          canvas.width,
-          canvas.height,
-        );
-        setCanvasReady(true);
+        if (
+          sx + spec.size <= img.naturalWidth &&
+          sy + spec.size <= img.naturalHeight
+        ) {
+          try {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(
+              img,
+              sx,
+              sy,
+              spec.size,
+              spec.size,
+              0,
+              0,
+              canvas.width,
+              canvas.height,
+            );
+            const painted = hasVisiblePixels(ctx, canvas.width, canvas.height);
+            setCanvasReady(painted);
+          } catch {
+            setCanvasReady(false);
+          }
+        } else {
+          setCanvasReady(false);
+        }
       }
       timer = window.setTimeout(drawFrame, 1000 / 24);
     };
@@ -152,7 +224,7 @@ export function useCompanionSpriteCanvas({
       }
       cache.clear();
     };
-  }, [active, canvasRef, mood, oneShotRef]);
+  }, [active, canvasRef, mood, oneShotRef, reducedMotion]);
 
-  return canvasReady;
+  return !reducedMotion && canvasReady;
 }

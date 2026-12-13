@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getBackendBaseURL } from "@/core/config";
 
 const POLL_MS = 1500;
 const PROBE_TIMEOUT_MS = 2000;
@@ -29,7 +30,8 @@ export function useStartupGate(enabled: boolean) {
       setChecking(true);
       let ok = false;
       try {
-        const response = await fetch("/readyz", {
+        const base = window.echo?.isEchoShell ? getBackendBaseURL() : "";
+        const response = await fetch(`${base}/readyz`, {
           method: "GET",
           cache: "no-store",
           signal: AbortSignal.any([

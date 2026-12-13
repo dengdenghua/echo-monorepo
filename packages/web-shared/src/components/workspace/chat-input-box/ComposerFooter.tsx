@@ -15,6 +15,7 @@ import type {
   ComposerCommandMode,
 } from "@/core/threads/composer-capability-refs";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { composerActionsCopy } from "@/core/i18n/locales/composer-actions";
 import { cn } from "@/lib/utils";
 import type { ChatInputBoxProps } from "../chat-input-box";
@@ -35,6 +36,7 @@ export interface ComposerFooterProps {
   imageInputRef: RefObject<HTMLInputElement | null>;
   handleUploadMaterials: (files: FileList | null) => Promise<void>;
   handleSelectFiles: (files: FileList | null | undefined) => void;
+  onCompareFiles?: () => void;
   addPendingImages: (
     files: File[] | FileList | null | undefined,
     options?: { sourceLabel?: string | null },
@@ -118,6 +120,7 @@ export function ComposerFooter({
   imageInputRef,
   handleUploadMaterials,
   handleSelectFiles,
+  onCompareFiles,
   addPendingImages,
   toolsMenuOpen,
   setToolsMenuOpen,
@@ -188,6 +191,7 @@ export function ComposerFooter({
   uploadsFailed,
 }: ComposerFooterProps) {
   const { t, locale } = useI18n();
+  const { attachFiles } = workspaceInteractionsCopy(locale);
   const sendLabel = t.chatInputBox.send;
   const stopLabel = t.chatInputBox.stop;
   const activeStopLabel = isStopping ? t.chatInputBox.stopping : stopLabel;
@@ -248,6 +252,7 @@ export function ComposerFooter({
             capturingAppshot={capturingAppshot}
             onAddCurrentWindowAppshot={() => void addCurrentWindowAppshot()}
             onTriggerUploadImages={() => imageInputRef.current?.click()}
+            onCompareFiles={onCompareFiles}
             onTriggerUploadDeviceFiles={() =>
               contextFileInputRef.current?.click()
             }
@@ -287,16 +292,8 @@ export function ComposerFooter({
                 (status === "streaming" && !isGroupConversation)
               }
               onClick={() => contextFileInputRef.current?.click()}
-              title={
-                locale.startsWith("zh")
-                  ? "上传文件或图片"
-                  : "Attach files or images"
-              }
-              aria-label={
-                locale.startsWith("zh")
-                  ? "上传文件或图片"
-                  : "Attach files or images"
-              }
+              title={attachFiles}
+              aria-label={attachFiles}
               className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-70 outline-none transition-all duration-150 hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40 sm:size-7"
             >
               <PaperclipIcon className="size-4" aria-hidden="true" />

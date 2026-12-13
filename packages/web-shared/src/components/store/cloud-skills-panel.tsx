@@ -1,3 +1,5 @@
+import { useI18n } from "@/core/i18n/hooks";
+import { SKILL_CATALOG_COPY } from "@/core/i18n/locales/skill-catalog";
 import { CreateAssetButton } from "./create-asset-button";
 import { skillDescription } from "@/core/utils/display-value";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -30,7 +32,7 @@ import {
   ALL_SKILL_SOURCE_OPTIONS,
   ECHO_SKILL_SOURCE_OPTIONS,
   SKILL_INSTALL_FILTERS,
-  SKILL_NAMES,
+  skillDisplayName,
   authorLabel,
   entryCategories,
   isBuiltinSkillEntry,
@@ -59,6 +61,16 @@ export function CloudSkillsPanel({
   onClearSearch?: () => void;
   includeExternal?: boolean;
 }) {
+  const { locale } = useI18n();
+  const copy = SKILL_CATALOG_COPY[locale];
+  const categoryNames: Record<string, string> = {
+    "开发工具": copy.development,
+    "设计创意": copy.design,
+    "影视音频": copy.media,
+    "营销电商": copy.marketing,
+    "教育学习": copy.education,
+    "其他技能": copy.other,
+  };
   const navigate = useNavigate();
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -167,13 +179,7 @@ export function CloudSkillsPanel({
     [entry.name, ...(entry.cloud?.aliases ?? [])].some((name) =>
       installedNames.has(normalizeSkillName(name)),
     );
-  const displayName = (entry: SkillEntry) =>
-    entry.local?.name_zh ||
-    SKILL_NAMES[entry.cloud?.display_name?.replace(/[_ ]+/g, "-") ?? ""] ||
-    SKILL_NAMES[entry.name] ||
-    entry.cloud?.aliases?.map((alias) => SKILL_NAMES[alias]).find(Boolean) ||
-    entry.cloud?.display_name ||
-    entry.name.replace(/[-_]+/g, " ");
+  const displayName = (entry: SkillEntry) => skillDisplayName(entry, locale);
   const skillIconProps = (entry: SkillEntry) => ({
     id:
       entry.local?.name ||
@@ -255,11 +261,11 @@ export function CloudSkillsPanel({
         entry.description,
         entry.author,
         entry.source,
-        authorLabel(entry.author, entry.source),
-        sourceLabel(entry.source),
+        authorLabel(entry.author, entry.source, locale),
+        sourceLabel(entry.source, locale),
         ...usersFor(entry).map((user) => user.name),
         ...(entry.cloud?.tags ?? []),
-        ...entryCategories(entry),
+        ...entryCategories(entry).flatMap((key) => [key, categoryNames[key]]),
       ]
         .filter(Boolean)
         .join(" ")
@@ -280,7 +286,7 @@ export function CloudSkillsPanel({
       entry.name;
     const prompt = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)
       ? serializeComposerDraft({ refs: [{ type: "skill", id }], body: "" })
-      : `请使用「${displayName(entry)}」技能，`;
+      : copy.prompt(displayName(entry));
     void navigate(`/workspace/realtime/new?${new URLSearchParams({ prompt })}`);
   };
 
@@ -302,7 +308,10 @@ export function CloudSkillsPanel({
       }
       await load();
       toast.success(
-        `技能「${displayName(entry)}」已${action === "uninstall" ? "卸载" : action === "disable" ? "停用" : "启用"}`,
+        copy.skillAction(
+          displayName(entry),
+          action === "uninstall" ? copy.uninstalled : action === "disable" ? copy.disabled : copy.enabled,
+        ),
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -323,7 +332,7 @@ export function CloudSkillsPanel({
     const key = normalizeSkillName(skill.name);
     setProgress((current) => ({
       ...current,
-      [key]: { phase: "resolving", progress: 2, message: "正在启动安装" },
+      [key]: { phase: "resolving", progress: 2, message: copy.startInstall },
     }));
     try {
       await streamInstallCloudSkill(skill.name, (event) => {
@@ -331,7 +340,7 @@ export function CloudSkillsPanel({
       });
       const status = await fetchCloudInstalled().catch(() => null);
       markInstalled(skill.name, status);
-      toast.success(`技能「${skill.name}」已安装`);
+      toast.success(copy.skillAction(skill.name, copy.installed));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setProgress((current) => ({
@@ -344,79 +353,79 @@ export function CloudSkillsPanel({
 
   return (
     <div className="space-y-3">
-      <div className="sticky top-0 z-20 -mx-1 space-y-3 border-b border-border/60 bg-background px-1 py-3">
+      <div className="sm:sticky top-0 z-20 -mx-1 space-y-3 border-b border-border/60 bg-background px-1 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="mr-auto text-sm font-medium">技能目录</h3>
+          <h3 className="mr-auto text-sm font-medium">{copy.catalog}</h3>
           <CreateAssetButton kind="skill" />
           <span className="text-xs text-muted-foreground">
-            已安装 {installedGroupCount} · 当前目录 {groups.length}
+            {copy.total(installedGroupCount, groups.length)}
           </span>
           {builtinGroupCount > 0 ? (
             <span data-testid="skills-installed-breakdown" className="text-xs text-muted-foreground">
-              （自定义 {userInstalledGroupCount} · 系统内置 {builtinGroupCount}）
+              {copy.breakdown(`${copy.customShort} ${userInstalledGroupCount} · ${copy.builtin} ${builtinGroupCount}`)}
             </span>
           ) : null}
           <Button
             variant="ghost"
             size="icon"
             className="size-8"
-            aria-label="目录说明"
+            aria-label={copy.catalogInfo}
             onClick={() => setInfoOpen(true)}
           >
             <InfoIcon className="size-4" />
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1" role="group" aria-label="技能安装状态">
-            {SKILL_INSTALL_FILTERS.map(([mode, label]) => (
+          <div className="flex flex-wrap gap-1" role="group" aria-label={copy.statusFilter}>
+            {SKILL_INSTALL_FILTERS.map(([mode]) => (
               <Button
                 key={mode}
                 size="sm"
                 variant={installFilter === mode ? "secondary" : "ghost"}
                 aria-pressed={installFilter === mode}
                 onClick={() => setInstallFilter(mode)}
-                className="h-8 text-xs"
+                className="h-11 px-2 text-xs sm:h-8"
               >
-                {label}
+                {copy[mode]}
               </Button>
             ))}
           </div>
           <select
-            aria-label="技能源"
+            aria-label={copy.sourceFilter}
             value={sourceFilter}
             onChange={(event) => {
               setSourceFilter(event.target.value);
               setTagFilter("");
             }}
-            className="ml-auto h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-auto h-11 max-w-full appearance-none sm:h-8 rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {(includeExternal
               ? ALL_SKILL_SOURCE_OPTIONS
               : ECHO_SKILL_SOURCE_OPTIONS
             ).map(([id, label]) => (
               <option key={id} value={id}>
-                {label}
+                {id === "" ? copy.allSources : id === "echo" ? copy.builtinShort : id === "local" ? copy.local : id === "minimax-design" ? copy.minimax : label}
               </option>
             ))}
           </select>
           <select
-            aria-label="角色关联"
+            aria-label={copy.linkedFilter}
             value={roleFilter}
             disabled={skillUsers === undefined}
             onChange={(event) => setRoleFilter(event.target.value)}
-            className="h-8 max-w-full appearance-none rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-11 max-w-full appearance-none sm:h-8 rounded-md border border-input bg-background pl-2.5 pr-7 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <option value="">全部关联状态</option>
-            <option value="linked">已关联角色</option>
-            <option value="unlinked">未关联角色</option>
+            <option value="">{copy.allLinks}</option>
+            <option value="linked">{copy.linked}</option>
+            <option value="unlinked">{copy.unlinked}</option>
           </select>
           <span className="text-xs text-muted-foreground" role="status">
-            {filteredEntries.length} 个结果
+            {copy.results(filteredEntries.length)}
           </span>
           {externalLoading && (
             <Loader2Icon
               className="size-3.5 animate-spin text-muted-foreground"
-              aria-label="正在加载远程技能源"
+              aria-label={copy.loadingRemote}
             />
           )}
         </div>
@@ -424,7 +433,7 @@ export function CloudSkillsPanel({
           <div
             className="flex flex-wrap items-center gap-1"
             role="group"
-            aria-label="技能分类"
+            aria-label={copy.categories}
           >
             {["", ...tags].map((tag) => (
               <Button
@@ -433,9 +442,9 @@ export function CloudSkillsPanel({
                 variant={tagFilter === tag ? "secondary" : "ghost"}
                 aria-pressed={tagFilter === tag}
                 onClick={() => setTagFilter(tag)}
-                className="h-8 px-2.5 text-xs shadow-none"
+                className="h-11 px-2.5 text-xs shadow-none sm:h-8"
               >
-                {tag || "全部分类"}
+                {tag ? categoryNames[tag] ?? tag : copy.allCategories}
               </Button>
             ))}
           </div>
@@ -443,7 +452,7 @@ export function CloudSkillsPanel({
       </div>
       {sourceFilter === "skills.sh" && query.length < 2 && (
         <p className="text-xs text-muted-foreground" role="status">
-          在上方输入至少 2 个字，搜索 Skills.sh 社区技能。
+          {copy.searchCommunity}
         </p>
       )}
       {sourceStates?.some((item) =>
@@ -454,24 +463,24 @@ export function CloudSkillsPanel({
             .filter((item) => ["unavailable", "stale"].includes(item.state))
             .map(
               (item) =>
-                `${sourceLabel(item.source)}：${item.state === "stale" ? "使用缓存" : "暂不可用"}`,
+                `${sourceLabel(item.source, locale)}${copy.sourceSeparator}${item.state === "stale" ? copy.cached : copy.unavailable}`,
             )
-            .join("；")}
+            .join(" · ")}
         </p>
       )}
 
       {cloudError ? (
         <div className="rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-xs text-muted-foreground">
-          云端目录同步失败，仍可查看本地与其他来源的技能：{cloudError}
+          {copy.cloudError} {cloudError}
         </div>
       ) : null}
       {installedPending && !loading ? (
         <p role="status" className="text-xs text-muted-foreground">
-          正在核对已安装的技能…
+          {copy.checking}
         </p>
       ) : installedError ? (
         <p role="status" className="text-xs text-muted-foreground">
-          暂时读不到安装状态，列表里的“已安装”标记可能不全。
+          {copy.statusError}
         </p>
       ) : null}
 
@@ -486,17 +495,17 @@ export function CloudSkillsPanel({
           <SearchIcon className="mx-auto mb-3 size-6" aria-hidden="true" />
           <p>
             {externalLoading
-              ? "正在查找技能…"
+              ? copy.searching
               : installFilter === "custom" && !query && !tagFilter && !sourceFilter
-                ? "还没有自定义安装的技能，可从「全部」浏览并安装。"
+                ? copy.noCustom
                 : installFilter === "installed" && !query && !tagFilter && !sourceFilter
-                  ? "还没有已安装的技能。"
-                  : "没有匹配的技能。"}
+                  ? copy.noInstalled
+                  : copy.noMatches}
           </p>
           <p className="mt-2 text-xs">
             {includeExternal
-              ? "可调整关键词或清除筛选；输入至少 2 个字会同时搜索远程市场。"
-              : "可调整关键词或清除筛选。"}
+              ? copy.searchExternalHint
+              : copy.searchHint}
           </p>
           <Button
             variant="ghost"
@@ -504,7 +513,7 @@ export function CloudSkillsPanel({
             className="mt-3"
             onClick={clearFilters}
           >
-            查看全部技能
+            {copy.viewAll}
           </Button>
         </div>
       ) : (
@@ -512,7 +521,7 @@ export function CloudSkillsPanel({
           <div
             className="grid gap-x-6 sm:grid-cols-2"
             role="list"
-            aria-label="技能列表"
+            aria-label={copy.list}
           >
             {filteredEntries
               .slice(0, visibleCount)
@@ -543,24 +552,27 @@ export function CloudSkillsPanel({
                             {displayName(entry)}
                           </span>
                           {isBuiltinEntry(entry) && (
-                            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
-                              内置
+                            <Badge variant="secondary" className="h-4 px-1.5 text-micro font-normal">
+                              {copy.builtinShort}
                             </Badge>
                           )}
                           {installed && (
                             <CheckIcon
                               className="size-3.5 shrink-0 text-success"
-                              aria-label="已安装"
+                              aria-label={copy.installed}
                             />
                           )}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground">
+                        <span
+                          title={entry.description || undefined}
+                          className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground"
+                        >
                           {entry.description}
                         </span>
                         <span className="block truncate text-xs text-muted-foreground">
-                          {sourceLabel(entry.source)}
+                          {sourceLabel(entry.source, locale)}
                           {variants.length > 1
-                            ? ` · ${variants.length} 个来源版本`
+                            ? ` · ${copy.versions(variants.length)}`
                             : ""}
                         </span>
                       </button>
@@ -569,7 +581,7 @@ export function CloudSkillsPanel({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-8 shrink-0 px-2 text-xs"
+                            className="h-11 shrink-0 sm:h-8 px-2 text-xs"
                             asChild
                           >
                             <a
@@ -577,7 +589,7 @@ export function CloudSkillsPanel({
                               target="_blank"
                               rel="noopener noreferrer"
                             >
-                              查看原平台
+                              {copy.openPlatform}
                             </a>
                           </Button>
                         ) : null
@@ -585,24 +597,24 @@ export function CloudSkillsPanel({
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-8 shrink-0 px-2.5 text-xs"
+                          className="h-11 shrink-0 sm:h-8 px-2.5 text-xs"
                           disabled={managing}
                           onClick={() =>
                             stateFor(entry)?.enabled === false
                               ? void manage(entry, "enable")
                               : handleUseSkill(entry)
                           }
-                          aria-label={`${stateFor(entry)?.enabled === false ? "启用" : "使用"} ${displayName(entry)}`}
+                          aria-label={`${stateFor(entry)?.enabled === false ? copy.enable : copy.use} ${displayName(entry)}`}
                         >
                           {stateFor(entry)?.enabled === false
-                            ? "已停用 · 启用"
-                            : "使用"}
+                            ? copy.disabledEnable
+                            : copy.use}
                         </Button>
                       ) : (
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-8 shrink-0 gap-1 px-2.5 text-xs"
+                          className="h-11 shrink-0 sm:h-8 gap-1 px-2.5 text-xs"
                           disabled={Boolean(installing) || installedPending}
                           onClick={() =>
                             variants.length > 1
@@ -618,10 +630,10 @@ export function CloudSkillsPanel({
                           {installing
                             ? `${state.progress}%`
                             : state?.phase === "failed"
-                              ? "重试"
+                              ? copy.retry
                               : variants.length > 1
-                                ? "选择来源"
-                                : "安装"}
+                                ? copy.chooseSource
+                                : copy.install}
                         </Button>
                       )}
                       {installed &&
@@ -630,14 +642,14 @@ export function CloudSkillsPanel({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-8 shrink-0 px-2 text-xs text-muted-foreground"
-                            aria-label={`管理 ${displayName(entry)}`}
+                            className="h-11 shrink-0 sm:h-8 px-2 text-xs text-muted-foreground"
+                            aria-label={`${copy.manage} ${displayName(entry)}`}
                             onClick={() => {
                               setConfirmRemoval(null);
                               setDetail(entry);
                             }}
                           >
-                            管理
+                            {copy.manage}
                           </Button>
                         )}
                     </div>
@@ -645,13 +657,13 @@ export function CloudSkillsPanel({
                       <div className="mt-1 flex min-w-0 justify-end pl-[50px]">
                         {skillUsers === undefined ? (
                           <span className="text-xs text-muted-foreground">
-                            角色关联未加载
+                            {copy.linksUnavailable}
                           </span>
                         ) : usersFor(entry).length ? (
                           <button
                             type="button"
                             className="flex max-w-full items-center rounded-md p-0.5 text-xs text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                            aria-label={`查看 ${displayName(entry)} 的使用角色：${usersFor(entry)
+                            aria-label={`${copy.users(displayName(entry))}${usersFor(entry)
                               .slice(0, 4)
                               .map((user) => user.name)
                               .join("、")} ${usersFor(entry)
@@ -708,7 +720,7 @@ export function CloudSkillsPanel({
                           </button>
                         ) : (
                           <span className="text-xs text-muted-foreground">
-                            未关联角色
+                            {copy.unlinked}
                           </span>
                         )}
                       </div>
@@ -734,7 +746,7 @@ export function CloudSkillsPanel({
           </div>
           <div className="flex items-center justify-center gap-3 py-4">
             <span className="text-xs text-muted-foreground" role="status">
-              已显示 {Math.min(visibleCount, filteredEntries.length)} /{" "}
+              {copy.shown} {Math.min(visibleCount, filteredEntries.length)} /{" "}
               {filteredEntries.length}
             </span>
             {visibleCount < filteredEntries.length && (
@@ -743,7 +755,7 @@ export function CloudSkillsPanel({
                 variant="outline"
                 onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
               >
-                加载更多
+                {copy.more}
               </Button>
             )}
           </div>

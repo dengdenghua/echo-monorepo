@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link2Icon, PinIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -125,22 +127,23 @@ function initials(label: string): string {
  * legacy rows.
  */
 function senderAttributionLabel(
+  copy: ReturnType<typeof roomActionCopy>,
   attribution: Required<CoworkSenderAttribution>,
   participant?: CoworkRoomParticipant,
 ): { label: string; takeover: boolean } | null {
   const { sender_kind: kind, sender_driver: driver } = attribution;
   if (kind === "human") return null;
-  if (kind === "unknown") return { label: "来源未标注", takeover: false };
+  if (kind === "unknown") return { label: copy.unknown, takeover: false };
   const owner = participant?.accountable_owner;
   if (driver === "human") {
     return {
-      label: owner ? `真人接管 · ${owner}` : "真人接管",
+      label: owner ? `${copy.human} · ${owner}` : copy.human,
       takeover: true,
     };
   }
   if (kind === "role") {
     return {
-      label: owner ? `数字员工 · ${owner} 负责` : "数字员工 · AI 托管",
+      label: owner ? copy.owner(owner) : copy.managed,
       takeover: false,
     };
   }
@@ -232,6 +235,7 @@ function ReplyReference({
   reply: CoworkRoomReplyReference;
   participantById: Map<string, CoworkRoomParticipant>;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const author =
     reply.display_name?.trim() ||
     (reply.participant_id
@@ -239,13 +243,13 @@ function ReplyReference({
           participantById.get(reply.participant_id),
           reply.participant_id,
         )
-      : "原消息");
+      : copy.original);
   const preview = reply.text?.replace(/\s+/g, " ").trim();
   if (!preview && !reply.seq) return null;
   const content = (
     <>
       <span className="shrink-0 font-medium text-foreground/70">
-        回复 {author}
+        {copy.replyTo(author)}
       </span>
       {reply.seq ? (
         <span className="shrink-0 text-muted-foreground">
@@ -293,6 +297,7 @@ function CoworkRoomTimelineEntryContent({
 }: Omit<CoworkRoomTimelineEntryProps, "participants"> & {
   participantById: Map<string, CoworkRoomParticipant>;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const collab = useOptionalCollab();
   const [showAnnotations, setShowAnnotations] = useState(false);
   // Must run before the system-message early return below: a hook called after
@@ -398,7 +403,7 @@ function CoworkRoomTimelineEntryContent({
           participant?.kind === "role"
             ? participant.driver === "human"
               ? "数字员工 · 真人接管"
-              : "数字员工 · AI 托管"
+              : copy.managed
             : participant?.kind === "agent"
               ? "AI 成员"
               : "协作成员"
@@ -442,7 +447,7 @@ function CoworkRoomTimelineEntryContent({
           <button
             type="button"
             className="mt-0.5 shrink-0 rounded-lg outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label={`${displayName} · 查看成员信息`}
+            aria-label={`${displayName} · ${copy.profile}`}
           >
             <Avatar className="size-8 rounded-lg">
               {avatarUrl ? (
@@ -472,6 +477,7 @@ function CoworkRoomTimelineEntryContent({
           </span>
           {(() => {
             const badge = senderAttributionLabel(
+              copy,
               senderAttribution(message),
               participant,
             );
@@ -522,7 +528,7 @@ function CoworkRoomTimelineEntryContent({
             )}
           >
             <PinIcon className="size-3" />
-            <span>已置顶</span>
+            <span>{copy.pinned}</span>
           </div>
         ) : null}
         <MessageReactionCounts messageId={annotationMessageId} own={own} />
@@ -538,7 +544,7 @@ function CoworkRoomTimelineEntryContent({
             <MessageReactionPicker messageId={annotationMessageId} />
             <button
               type="button"
-              aria-label={isPinned ? "取消置顶消息" : "置顶消息"}
+              aria-label={isPinned ? copy.unpin : copy.pin}
               disabled={collab.canWrite === false}
               onClick={() =>
                 void collab
@@ -561,7 +567,7 @@ function CoworkRoomTimelineEntryContent({
             {annotationCount > 0 ? (
               <button
                 type="button"
-                aria-label={`查看 ${annotationCount} 条批注`}
+                aria-label={annotationCount === 1 ? copy.comment : copy.comments(annotationCount)}
                 onClick={() => setShowAnnotations((current) => !current)}
                 className="rounded-full bg-primary/10 px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/15"
               >
@@ -619,9 +625,10 @@ export function CoworkRoomTimeline({
   threadId,
   messageActions,
   onEntityClick,
-  emptyLabel = "还没有协作消息",
+  emptyLabel,
   className,
 }: CoworkRoomTimelineProps) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const participantById = useMemo(
     () => buildParticipantMap(participants),
     [participants],
@@ -635,7 +642,7 @@ export function CoworkRoomTimeline({
           className,
         )}
       >
-        {emptyLabel}
+        {emptyLabel ?? copy.empty}
       </div>
     );
   }
@@ -644,7 +651,7 @@ export function CoworkRoomTimeline({
     <div
       role="log"
       aria-live="polite"
-      aria-label="协作房间消息"
+      aria-label={copy.room}
       className={cn("space-y-3 px-3 py-4", className)}
     >
       {messages.map((message, index) => (

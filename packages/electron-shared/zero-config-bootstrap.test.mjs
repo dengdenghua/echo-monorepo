@@ -53,6 +53,11 @@ describe("zero-config-bootstrap", () => {
       assert.equal(second.firstRun, false);
       assert.equal(second.configCreated, false);
       assert.equal(fs.readFileSync(first.configPath, "utf8"), "custom_marker: true\n");
+      fs.truncateSync(path.join(bundleDir, "lean-browser", "Chrome-bin", "chrome.exe"));
+      fs.unlinkSync(path.join(bundleDir, "manifest.json"));
+      const incomplete = ensureFirstRunBootstrap({ appKind: "ai", bundleDir, dataDir, platform: "win32" });
+      assert.equal(incomplete.ok, false);
+      assert.deepEqual(incomplete.missing, ["chrome", "manifest"]);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

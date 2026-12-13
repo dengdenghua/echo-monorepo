@@ -2,6 +2,7 @@ import { ArrowUpRightIcon, ChevronDownIcon, ChevronRightIcon, FileTextIcon, XIco
 import { useState } from "react";
 
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { cn } from "@/lib/utils";
 
 export const PASTE_CLIP_MIN_CHARS = 2000;
@@ -65,7 +66,7 @@ export function PastedTextClips({
   onRemoveClip: (id: string) => void;
 }) {
   const { locale } = useI18n();
-  const isZh = locale.startsWith("zh");
+  const copy = workspaceInteractionsCopy(locale);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   if (clips.length === 0) return null;
@@ -77,9 +78,7 @@ export function PastedTextClips({
       <div className="flex flex-wrap items-center gap-1.5">
         {clips.map((clip) => {
           const isOpen = clip.id === expandedId;
-          const summary = isZh
-            ? `粘贴文本 · ${clip.lineCount} 行`
-            : `Pasted text · ${clip.lineCount} lines`;
+          const summary = copy.pastedLines(clip.lineCount);
           return (
             <div
               key={clip.id}
@@ -109,8 +108,8 @@ export function PastedTextClips({
               <button
                 type="button"
                 onClick={() => onInlineClip(clip.id)}
-                title={isZh ? "展开到输入框" : "Move to input"}
-                aria-label={isZh ? "展开到输入框" : "Move to input"}
+                title={copy.moveSnippet}
+                aria-label={copy.moveSnippet}
                 className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-background/70 hover:text-foreground"
               >
                 <ArrowUpRightIcon className="size-3" aria-hidden="true" />
@@ -121,8 +120,8 @@ export function PastedTextClips({
                   if (expandedId === clip.id) setExpandedId(null);
                   onRemoveClip(clip.id);
                 }}
-                title={isZh ? "移除粘贴片段" : "Remove pasted snippet"}
-                aria-label={isZh ? "移除粘贴片段" : "Remove pasted snippet"}
+                title={copy.removeSnippet}
+                aria-label={copy.removeSnippet}
                 className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-background/70 hover:text-foreground"
               >
                 <XIcon className="size-3" aria-hidden="true" />
@@ -137,7 +136,7 @@ export function PastedTextClips({
           className="mt-1.5 rounded-lg border border-border-default bg-background/80 p-2"
         >
           <textarea
-            aria-label={isZh ? "编辑粘贴文本片段" : "Edit pasted snippet"}
+            aria-label={copy.editSnippet}
             value={expandedClip.text}
             onChange={(event) => onUpdateClip(expandedClip.id, event.target.value)}
             rows={6}

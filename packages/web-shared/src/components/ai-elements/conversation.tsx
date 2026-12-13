@@ -256,7 +256,7 @@ export const ConversationScrollButton = ({
     !isAtBottom && (
       <Button
         className={cn(
-          "absolute bottom-2.5 right-4 z-40 flex h-7 items-center gap-1 rounded-full border-border-default bg-background/92 px-2.5 text-[11px] shadow-[var(--shadow-md)] shadow-black/10 backdrop-blur-md transition-all duration-base hover:bg-background hover:scale-105 active:scale-95",
+          "absolute bottom-2.5 right-4 z-40 flex h-7 items-center gap-1 rounded-full border-border-default bg-background/92 px-2.5 text-micro shadow-[var(--shadow-md)] shadow-black/10 backdrop-blur-md transition-all duration-base hover:bg-background hover:scale-105 active:scale-95",
           className,
         )}
         onClick={handleScrollToBottom}

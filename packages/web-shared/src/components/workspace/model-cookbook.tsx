@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { modelVerificationCopy } from "@/core/i18n/locales/model-verification";
 import {
   workspaceControlsCopy,
   type WorkspaceControlsCopy,
@@ -20,11 +21,13 @@ import {
 } from "@/core/cookbook/use-cookbook";
 import { LocalAiDeployment } from "./local-ai-deployment";
 
+type VerificationCopy = ReturnType<typeof modelVerificationCopy>;
+
 const CONTEXT_OPTIONS = [4096, 8192, 16384, 32768] as const;
 
 function hardwareLine(
   hw: NonNullable<ReturnType<typeof useCookbook>["snapshot"]>["hardware"],
-  isZh: boolean,
+  copy: VerificationCopy,
 ): string {
   if (!hw) return "";
   const parts: string[] = [];
@@ -34,13 +37,7 @@ function hardwareLine(
     parts.push(`${hw.unified_memory ? "≈" : ""}${hw.vram_gb} GB`);
   else
     parts.push(
-      hw.backend.toLowerCase() === "cpu"
-        ? isZh
-          ? "未检测到独立显存"
-          : "No dedicated VRAM"
-        : isZh
-          ? "显存未读取"
-          : "VRAM unknown",
+      hw.backend.toLowerCase() === "cpu" ? copy.noVram : copy.unknownVram,
     );
   if (hw.bandwidth_gbps) parts.push(`${hw.bandwidth_gbps} GB/s`);
   return parts.join(" · ");
@@ -54,18 +51,18 @@ function verdictTone(verdict: string): string {
 
 function verificationSummary(
   verification: CookbookVerification,
-  isZh: boolean,
+  copy: VerificationCopy,
 ): string {
   const parts: string[] = [];
   if (verification.supports_tool_use === false) {
-    parts.push(isZh ? "工具未通过" : "Tools failed");
+    parts.push(copy.toolsFailed);
   } else if (verification.supports_tool_use === true) {
-    parts.push(isZh ? "工具通过" : "Tools passed");
+    parts.push(copy.toolsPassed);
   }
   if (verification.supports_vision === false) {
-    parts.push(isZh ? "视觉未通过" : "Vision failed");
+    parts.push(copy.visionFailed);
   } else if (verification.supports_vision === true) {
-    parts.push(isZh ? "视觉通过" : "Vision passed");
+    parts.push(copy.visionPassed);
   }
   if (typeof verification.latency_ms === "number") {
     parts.push(`${verification.latency_ms} ms`);
@@ -76,7 +73,7 @@ function verificationSummary(
 function RecRow({
   rec,
   t,
-  isZh,
+  copy,
   pulls,
   verification,
   pendingTag,
@@ -88,7 +85,7 @@ function RecRow({
 }: {
   rec: CookbookRec;
   t: WorkspaceControlsCopy["cookbook"];
-  isZh: boolean;
+  copy: VerificationCopy;
   pulls: Record<string, string>;
   verification: CookbookVerification | undefined;
   pendingTag: string | null;
@@ -135,7 +132,7 @@ function RecRow({
         </div>
         {verification && (
           <div className="mt-0.5 text-xs text-muted-foreground">
-            {verificationSummary(verification, isZh)}
+            {verificationSummary(verification, copy)}
           </div>
         )}
         {pullError && (
@@ -151,7 +148,7 @@ function RecRow({
           className="h-7 shrink-0 text-xs"
           disabled
         >
-          {isZh ? "验证中…" : "Verifying…"}
+          {copy.verifying}
         </Button>
       ) : isPulling ? (
         <Button
@@ -170,13 +167,7 @@ function RecRow({
           disabled={disabled}
           onClick={() => onActivate(rec.tag)}
         >
-          {isActivated
-            ? isZh
-              ? "已设为默认"
-              : "Default"
-            : isZh
-              ? "设为默认"
-              : "Set as default"}
+          {isActivated ? copy.activated : copy.activate}
         </Button>
       ) : rec.installed ? (
         <Button
@@ -186,7 +177,7 @@ function RecRow({
           disabled={disabled}
           onClick={() => onVerify(rec.tag)}
         >
-          {isZh ? "本机验证" : "Verify locally"}
+          {copy.verify}
         </Button>
       ) : (
         <Button
@@ -196,7 +187,7 @@ function RecRow({
           disabled={disabled}
           onClick={() => onPull(rec.tag)}
         >
-          {isZh ? "下载并验证" : "Download & verify"}
+          {copy.download}
         </Button>
       )}
     </div>
@@ -205,7 +196,7 @@ function RecRow({
 
 export function ModelCookbook() {
   const { locale } = useI18n();
-  const isZh = locale.startsWith("zh");
+  const copy = modelVerificationCopy(locale);
   const t = workspaceControlsCopy(locale).cookbook;
   const [contextTokens, setContextTokens] = useState<number>(8192);
   const { snapshot, isLoading } = useCookbook(contextTokens);
@@ -224,7 +215,7 @@ export function ModelCookbook() {
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <select
-            aria-label={isZh ? "估算上下文" : "Estimated context"}
+            aria-label={copy.context}
             value={String(contextTokens)}
             onChange={(event) => setContextTokens(Number(event.target.value))}
             className="h-7 rounded-md border border-border-default bg-background px-2 text-xs text-foreground outline-none"
@@ -237,7 +228,7 @@ export function ModelCookbook() {
           </select>
           {snapshot?.hardware && (
             <span className="max-w-full truncate text-left text-xs text-muted-foreground sm:shrink-0 sm:text-right">
-              {hardwareLine(snapshot.hardware, isZh)}
+              {hardwareLine(snapshot.hardware, copy)}
             </span>
           )}
         </div>
@@ -263,7 +254,7 @@ export function ModelCookbook() {
                 key={rec.tag}
                 rec={rec}
                 t={t}
-                isZh={isZh}
+                copy={copy}
                 pulls={snapshot?.pulls ?? {}}
                 verification={snapshot?.verifications?.[rec.tag]}
                 pendingTag={pendingTag}

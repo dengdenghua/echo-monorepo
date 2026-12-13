@@ -14,6 +14,7 @@ import {
   type OrgRole,
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
+import { formatOrgActorLabel } from "@/core/organizations/copy";
 import { membershipPermissions } from "@/core/organizations/permissions";
 import type { OrgAction } from "./use-org-action";
 
@@ -95,11 +96,11 @@ export function MembershipList({
                   {meta?.display_name &&
                     meta.display_name !== entry.member_id && (
                       <span className="truncate text-sm font-medium">
-                        {meta.display_name}
+                        {formatOrgActorLabel(meta.display_name)}
                       </span>
                     )}
                   <span className="break-all text-sm text-foreground">
-                    {entry.member_id}
+                    {formatOrgActorLabel(entry.member_id)}
                   </span>
                   {meta && (
                     <Badge variant="outline" className="text-xs font-normal">

@@ -6,8 +6,8 @@ import {
   ChevronDownIcon,
   KeyRoundIcon,
   Loader2Icon,
-  UserRoundIcon,
 } from "lucide-react";
+import { CodexIcon } from "@/components/workspace/execution-engine-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -384,6 +384,7 @@ export function CoderEngineControl({
         align="end"
         side="top"
         sideOffset={6}
+        collisionPadding={12}
         className="w-72 p-1.5"
         onKeyDown={moveTabFocusWithin}
       >
@@ -433,7 +434,7 @@ export function CoderEngineControl({
               </button>
             </div>
 
-            <div className="mt-1 max-h-52 space-y-0.5 overflow-y-auto">
+            <div className="mt-1 max-h-52 space-y-0.5 overflow-y-auto pb-1.5 scroll-pb-1.5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
               {viewSource === "follow_system" ? (
                 <>
                   {visibleSystemModels.length === 0 && (
@@ -540,7 +541,7 @@ export function CoderEngineControl({
                   onClick={openModelSettings}
                   className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 >
-                  <UserRoundIcon className="size-3.5" />
+                  <CodexIcon className="size-3.5 shrink-0" />
                   {copy.signInToChoose}
                 </button>
               )}

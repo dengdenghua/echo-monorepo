@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { useMemo, useState } from "react";
 import {
   AtSignIcon,
@@ -39,16 +41,17 @@ export interface CoworkMilestoneOption {
 }
 
 interface ActionContext {
+  fallbackTitle?: string;
   projectId?: string;
   milestoneId?: string;
 }
 
-function messageTitle(message: CoworkRoomMessage): string {
+function messageTitle(message: CoworkRoomMessage, fallback: string): string {
   const line = message.text
     .split(/\r?\n/)
     .map((item) => item.trim())
     .find(Boolean);
-  return (line || "群聊事项").slice(0, 160);
+  return (line || fallback).slice(0, 160);
 }
 
 /** Deterministic defaults keep menu actions useful without opening a form.
@@ -70,7 +73,7 @@ export function buildCoworkMessageProjectActionInput(
       return {
         ...base,
         milestone_id: context.milestoneId,
-        title: messageTitle(message),
+        title: messageTitle(message, context.fallbackTitle ?? roomActionCopy("en").item),
         description: message.text.trim(),
         task_type: "analysis",
         priority: "P2",
@@ -86,7 +89,7 @@ export function buildCoworkMessageProjectActionInput(
       return {
         ...base,
         artifact: {
-          title: messageTitle(message),
+          title: messageTitle(message, context.fallbackTitle ?? roomActionCopy("en").item),
           summary: message.text.trim(),
           source: "cowork_room_message",
           source_message_seq: message.seq,
@@ -131,6 +134,7 @@ export function CoworkRoomMessageActions({
   onActionError,
   className,
 }: CoworkRoomMessageActionsProps) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const mutation = useApplyCollabRoomMessageProjectAction();
   const [localPending, setLocalPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,9 +149,9 @@ export function CoworkRoomMessageActions({
   const milestoneOptions = useMemo(() => {
     if (milestones.length > 0) return milestones;
     return defaultMilestoneId
-      ? [{ id: defaultMilestoneId, name: "当前里程碑" }]
+      ? [{ id: defaultMilestoneId, name: copy.current }]
       : [];
-  }, [defaultMilestoneId, milestones]);
+  }, [defaultMilestoneId, milestones, copy]);
   const projectActionDisabled =
     disabled || pending || (!threadId && !onActionRequest);
   const showProjectActions = Boolean(threadId || onActionRequest);
@@ -159,6 +163,7 @@ export function CoworkRoomMessageActions({
     const input = buildCoworkMessageProjectActionInput(action, message, {
       projectId,
       milestoneId,
+      fallbackTitle: copy.item,
     });
     setError(null);
     try {
@@ -176,7 +181,7 @@ export function CoworkRoomMessageActions({
       onActionApplied?.(response, input);
     } catch (cause) {
       const nextError =
-        cause instanceof Error ? cause : new Error("项目动作执行失败");
+        cause instanceof Error ? cause : new Error(copy.failed);
       setError(nextError.message);
       onActionError?.(nextError);
     } finally {
@@ -194,7 +199,7 @@ export function CoworkRoomMessageActions({
         <DropdownMenuItem disabled>
           <Icon />
           {label}
-          <span className="ml-auto text-xs">需里程碑</span>
+          <span className="ml-auto text-xs">{copy.required}</span>
         </DropdownMenuItem>
       );
     }
@@ -235,7 +240,7 @@ export function CoworkRoomMessageActions({
           variant="ghost"
           size="icon-sm"
           className="size-7"
-          aria-label="回复消息"
+          aria-label={copy.reply}
           disabled={disabled}
           onClick={() => onReply(message)}
         >
@@ -248,7 +253,7 @@ export function CoworkRoomMessageActions({
           variant="ghost"
           size="icon-sm"
           className="size-7"
-          aria-label={`提及 ${message.display_name || message.participant_id}`}
+          aria-label={copy.mention(message.display_name || message.participant_id || copy.member)}
           disabled={disabled}
           onClick={() => onMentionAuthor(message)}
         >
@@ -263,7 +268,7 @@ export function CoworkRoomMessageActions({
               variant="ghost"
               size="icon-sm"
               className="size-7"
-              aria-label="消息项目操作"
+              aria-label={copy.operations}
               disabled={projectActionDisabled}
             >
               {pending ? (
@@ -274,15 +279,15 @@ export function CoworkRoomMessageActions({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-48">
-            {milestoneAction("link_milestone", "关联里程碑", Link2Icon)}
-            {milestoneAction("create_item", "创建项目事项", ListPlusIcon)}
+            {milestoneAction("link_milestone", copy.link, Link2Icon)}
+            {milestoneAction("create_item", copy.create, ListPlusIcon)}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               disabled={projectActionDisabled}
               onSelect={() => void requestAction("record_decision")}
             >
               <CheckCircle2Icon />
-              记录为项目决策
+              {copy.record}
               {applied.has("record_decision") ? (
                 <CheckIcon className="ml-auto" />
               ) : null}
@@ -292,7 +297,7 @@ export function CoworkRoomMessageActions({
               onSelect={() => void requestAction("publish_artifact")}
             >
               <FileUpIcon />
-              发布为项目资料
+              {copy.publish}
               {applied.has("publish_artifact") ? (
                 <CheckIcon className="ml-auto" />
               ) : null}

@@ -257,7 +257,7 @@ export function DesignCanvasDialogs({
               ].map(([label, shortcut]) => (
                 <div key={label} className="contents">
                   <span>{label}</span>
-                  <kbd className="rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                  <kbd className="rounded bg-muted px-2 py-0.5 text-micro text-muted-foreground">
                     {shortcut}
                   </kbd>
                 </div>

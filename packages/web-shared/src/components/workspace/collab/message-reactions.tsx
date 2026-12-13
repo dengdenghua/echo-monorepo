@@ -1,3 +1,5 @@
+import { useI18nContext } from "@/core/i18n/context";
+import { roomActionCopy } from "@/core/i18n/locales/room-actions";
 import { useState } from "react";
 import { SmilePlusIcon } from "lucide-react";
 
@@ -12,6 +14,7 @@ export function MessageReactionCounts({
   messageId: string;
   own: boolean;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const collab = useOptionalCollab();
   const reactions = collab?.messageReactions.filter(
     (item) => item.message_id === messageId,
@@ -28,7 +31,7 @@ export function MessageReactionCounts({
           <button
             key={reaction.emoji}
             type="button"
-            aria-label={`${reaction.emoji} ${reaction.count} 人回应`}
+            aria-label={`${reaction.emoji} ${reaction.count === 1 ? copy.reaction : copy.reactions(reaction.count)}`}
             aria-pressed={active}
             disabled={!collab.canWrite}
             onClick={() =>
@@ -58,6 +61,7 @@ export function MessageReactionPicker({
   messageId: string;
   alignEnd?: boolean;
 }) {
+  const copy = roomActionCopy(useI18nContext().locale);
   const collab = useOptionalCollab();
   const [open, setOpen] = useState(false);
   if (!collab) return null;
@@ -65,7 +69,7 @@ export function MessageReactionPicker({
     <div className="relative">
       <button
         type="button"
-        aria-label="添加消息回应"
+        aria-label={copy.addReaction}
         disabled={!collab.canWrite}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -84,7 +88,7 @@ export function MessageReactionPicker({
             <button
               key={emoji}
               type="button"
-              aria-label={`用 ${emoji} 回应`}
+              aria-label={copy.react(emoji)}
               onClick={() => {
                 setOpen(false);
                 void collab

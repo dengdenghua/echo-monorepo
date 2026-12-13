@@ -292,11 +292,12 @@ export async function fetchBatchRecoverySnapshot(
   }
 }
 
-export async function cancelTask(taskId: string): Promise<boolean> {
+export async function cancelTask(taskId: string, batchId?: string): Promise<boolean> {
   try {
     await apiFetch("post", "/api/agents/parallel/cancel/{task_id}", {
       ...WITH_COOKIES,
       path: { task_id: taskId },
+      query: { batch_id: batchId },
     });
     return true;
   } catch (e) {

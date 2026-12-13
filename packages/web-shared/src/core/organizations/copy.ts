@@ -1,6 +1,19 @@
 import type { Locale } from "@/core/i18n/locale";
+import { DRIVE_COPY } from "./drive-copy";
+
+/** Map raw internal local guest ID to user-facing Chinese label without altering API IDs. */
+export function formatOrgActorLabel(
+  id: string | null | undefined,
+  fallback = "",
+): string {
+  const trimmed = typeof id === "string" ? id.trim() : "";
+  if (!trimmed) return fallback;
+  if (trimmed === "local:guest") return "本机用户";
+  return trimmed;
+}
 
 const en = {
+  drive: DRIVE_COPY["en-US"],
   title: "Organization",
   intro: "Manage people, agents, departments and internal channel access.",
   create: "Create organization",
@@ -112,6 +125,7 @@ const en = {
   jobTitle: "Title",
   selectAiEmployee: "Pick AI digital employee",
   launchCollabRoom: "Open collab room",
+  channelFiles: "Channel files",
   syncDeptAccess: "Grant whole department",
   blueprintLabel: "Organization blueprint",
   blankOrg: "Blank organization",
@@ -150,11 +164,24 @@ const en = {
   driveAskAi: "Analyze with AI",
   driveDownload: "Download",
   driveSearchPlaceholder: "Search files in current space…",
+  drivePreview: "Preview",
+  driveVersions: "Versions",
+  driveVersionRestore: "Restore version",
+  driveTrash: "Trash",
+  driveTrashRestore: "Restore",
+  driveTrashPurge: "Purge permanently",
+  driveShare: "Share",
+  driveRename: "Rename",
+  driveContentSearch: "Content search",
+  driveReindex: "Reindex",
+  auditExportJson: "Export JSON",
+  auditExportCsv: "Export CSV",
 };
 export type OrgCopy = typeof en;
 export const ORG_COPY: Record<Locale, OrgCopy> = {
   "en-US": en,
   "zh-CN": {
+    drive: DRIVE_COPY["zh-CN"],
     title: "组织",
     intro: "管理人员、Agent、部门和内部频道权限。",
     create: "创建组织",
@@ -259,6 +286,7 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     jobTitle: "岗位头衔",
     selectAiEmployee: "从 AI 数字员工目录选择",
     launchCollabRoom: "发起协作群聊",
+    channelFiles: "群文件",
     syncDeptAccess: "按部门批量授权",
     blueprintLabel: "组织蓝图模板",
     blankOrg: "空白组织",
@@ -297,8 +325,21 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     driveAskAi: "交给 AI 分析",
     driveDownload: "下载",
     driveSearchPlaceholder: "搜索当前空间文件名或路径…",
+    drivePreview: "在线预览",
+    driveVersions: "历史版本",
+    driveVersionRestore: "恢复此版本",
+    driveTrash: "回收站",
+    driveTrashRestore: "还原",
+    driveTrashPurge: "彻底删除",
+    driveShare: "外链分享",
+    driveRename: "重命名",
+    driveContentSearch: "全文检索",
+    driveReindex: "重建索引",
+    auditExportJson: "导出合规 JSON",
+    auditExportCsv: "导出 CSV",
   },
   "ja-JP": {
+    drive: DRIVE_COPY["ja-JP"],
     title: "組織",
     intro: "メンバー、エージェント、部署、内部チャンネルの権限を管理します。",
     create: "組織を作成",
@@ -408,6 +449,7 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     jobTitle: "役職",
     selectAiEmployee: "AI デジタル社員を選択",
     launchCollabRoom: "コラボチャットを開く",
+    channelFiles: "チャンネルファイル",
     syncDeptAccess: "部署メンバーを一括許可",
     blueprintLabel: "組織ブループリント",
     blankOrg: "空の組織",
@@ -446,8 +488,21 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     driveAskAi: "AI で分析",
     driveDownload: "ダウンロード",
     driveSearchPlaceholder: "ファイルを検索…",
+    drivePreview: "プレビュー",
+    driveVersions: "履歴バージョン",
+    driveVersionRestore: "この版を復元",
+    driveTrash: "ゴミ箱",
+    driveTrashRestore: "復元",
+    driveTrashPurge: "完全削除",
+    driveShare: "共有リンク",
+    driveRename: "名前変更",
+    driveContentSearch: "全文検索",
+    driveReindex: "再インデックス",
+    auditExportJson: "JSON 出力",
+    auditExportCsv: "CSV 出力",
   },
   "ko-KR": {
+    drive: DRIVE_COPY["ko-KR"],
     title: "조직",
     intro: "사람, 에이전트, 부서 및 내부 채널 권한을 관리합니다.",
     create: "조직 만들기",
@@ -558,6 +613,7 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     jobTitle: "직책",
     selectAiEmployee: "AI 디지털 직원 선택",
     launchCollabRoom: "협업 채팅 열기",
+    channelFiles: "채널 파일",
     syncDeptAccess: "부서 일괄 권한 부여",
     blueprintLabel: "조직 청사진",
     blankOrg: "빈 조직",
@@ -596,5 +652,17 @@ export const ORG_COPY: Record<Locale, OrgCopy> = {
     driveAskAi: "AI로 분석",
     driveDownload: "다운로드",
     driveSearchPlaceholder: "현재 공간에서 파일 검색…",
+    drivePreview: "미리보기",
+    driveVersions: "버전 기록",
+    driveVersionRestore: "이 버전 복원",
+    driveTrash: "휴지통",
+    driveTrashRestore: "복원",
+    driveTrashPurge: "영구 삭제",
+    driveShare: "공유 링크",
+    driveRename: "이름 바꾸기",
+    driveContentSearch: "전문 검색",
+    driveReindex: "재색인",
+    auditExportJson: "JSON 내보내기",
+    auditExportCsv: "CSV 내보내기",
   },
 };

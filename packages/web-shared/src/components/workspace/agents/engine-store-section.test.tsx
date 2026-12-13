@@ -420,8 +420,15 @@ it("renders newly added store-managed ACP engines with brand icons, ACP badge, a
         engine({
           id: "hermes",
           name: "Hermes Agent",
-          version: "0.23.4",
+          version: "1.0.2",
           download_size: null,
+          state: "not_installed",
+        }),
+        engine({
+          id: "opencode-v2",
+          name: "OpenCode v2",
+          version: "2.5.1",
+          download_size: 135_743_746,
           state: "not_installed",
         }),
       ],
@@ -446,6 +453,11 @@ it("renders newly added store-managed ACP engines with brand icons, ACP badge, a
       within(row).getByRole("button", { name: `Install ${label}` }),
     ).toBeVisible();
   }
+  const opencodeV2Row = await screen.findByTestId("engine-opencode-v2");
+  expect(within(opencodeV2Row).getByText("ACP")).toBeVisible();
+  expect(
+    within(opencodeV2Row).getByRole("button", { name: "Install OpenCode v2" }),
+  ).toBeVisible();
 });
 
 it("shows managed ACP account status and handles login and API key actions in detail dialog", async () => {
@@ -730,4 +742,77 @@ it("excludes fresh installs from installed filter until ready, keeps in-progress
   expect(detail).toHaveTextContent(
     "engine version smoke test failed (exit 3221225794 (0xC0000142))",
   );
+});
+
+it("renders codex and antigravity brand logos inside their engine cards", async () => {
+  vi.mocked(apiGet).mockImplementation(async (url: string) => {
+    if (url.includes("/api/engines/custom-acp")) return { engines: [] };
+    return {
+      engines: [
+        engine({ id: "codex", name: "Codex", state: "ready" }),
+        engine({ id: "antigravity", name: "Antigravity CLI", state: "not_installed" }),
+      ],
+    };
+  });
+
+  renderWithProviders(<EngineStoreSection statusFilter="all" />);
+  const codexCard = await screen.findByTestId("engine-codex");
+  const agyCard = await screen.findByTestId("engine-antigravity");
+  expect(
+    codexCard.querySelector('[data-testid="codex-logo"]'),
+  ).toBeInTheDocument();
+  expect(
+    agyCard.querySelector('[data-testid="antigravity-logo"]'),
+  ).toBeInTheDocument();
+});
+
+it("renders OpenCode v2 managed ACP auth panel in its detail dialog", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") return { engines: [], presets: [] };
+    if (path === "/api/engines/acp/managed/auth") {
+      return {
+        engines: {
+          "opencode-v2": {
+            engine_id: "opencode-v2",
+            authenticated: false,
+            method: "none",
+            detail: null,
+            oauth_supported: true,
+            api_key_env: "GEMINI_API_KEY",
+            api_key_configured: false,
+            api_key_masked: null,
+            api_key_placeholder: "AIza...",
+            hint_zh: "支持官方 OAuth 登录 Google AI Ultra",
+            login_supported: true,
+          },
+        },
+      };
+    }
+    return {
+      engines: [
+        engine({
+          id: "opencode-v2",
+          name: "OpenCode v2",
+          version: "2.5.1",
+          tier: "acp_preset",
+          state: "ready",
+          source: "installed",
+          installed_version: "2.5.1",
+        }),
+      ],
+    };
+  });
+
+  renderWithProviders(<EngineStoreSection statusFilter="all" />);
+  await user.click(
+    await within(await screen.findByTestId("engine-opencode-v2")).findByRole(
+      "button",
+      { name: /View OpenCode v2 details/i },
+    ),
+  );
+  const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+  const panel = within(dialog).getByTestId("managed-acp-auth-panel");
+  expect(panel).toHaveTextContent("Google AI Ultra");
+  expect(within(panel).getByTestId("managed-acp-login-btn")).toBeVisible();
 });

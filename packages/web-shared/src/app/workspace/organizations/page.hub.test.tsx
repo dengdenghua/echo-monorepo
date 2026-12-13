@@ -236,10 +236,11 @@ describe("DingTalk unified organization hub UI", () => {
     const sidebar = screen.getByRole("complementary", {
       name: "Organization directory",
     });
+    const orgArticle = screen.getByRole("article", { name: "Echo Corp" });
 
-    // Filter down via sidebar subtree: Org structure only.
+    // Switch sub-sections via the main panel tabs (not duplicated in sidebar): Org structure only.
     await user.click(
-      within(sidebar).getByRole("button", { name: "Org structure" }),
+      within(orgArticle).getByRole("button", { name: "Org structure" }),
     );
     expect(
       screen.getByRole("region", { name: "Departments" }),
@@ -248,15 +249,15 @@ describe("DingTalk unified organization hub UI", () => {
       screen.queryByRole("region", { name: "Members" }),
     ).not.toBeInTheDocument();
 
-    // Switch to Internal channels via sidebar subtree.
+    // Switch to Internal channels via main panel tabs.
     await user.click(
-      within(sidebar).getByRole("button", { name: "Internal channels" }),
+      within(orgArticle).getByRole("button", { name: "Internal channels" }),
     );
     expect(
       screen.getByRole("region", { name: "Internal channels" }),
     ).toBeInTheDocument();
 
-    // Switch to Manage (all overview sections restored).
+    // Switch to Manage in sidebar (all overview sections restored).
     await user.click(within(sidebar).getByRole("button", { name: "Manage" }));
     expect(screen.getByRole("region", { name: "Members" })).toBeInTheDocument();
     expect(

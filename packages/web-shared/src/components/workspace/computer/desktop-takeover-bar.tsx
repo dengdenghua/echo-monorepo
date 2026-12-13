@@ -60,7 +60,7 @@ export function DesktopTakeoverBar() {
           {lease?.held ? `${owner} 正在操作桌面${waiterText}` : `桌面待确认队列（${pendingCount}）`}
         </span>
         {lastCompleted && (
-          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+          <span className="hidden truncate text-micro text-muted-foreground sm:inline">
             · 上一步：{lastCompleted}
           </span>
         )}
@@ -70,7 +70,7 @@ export function DesktopTakeoverBar() {
           type="button"
           size="sm"
           variant="destructive"
-          className="h-6 px-2 text-[11px]"
+          className="h-6 px-2 text-micro"
           disabled={emergencyMutation.isPending}
           onClick={() => emergencyMutation.mutate()}
         >

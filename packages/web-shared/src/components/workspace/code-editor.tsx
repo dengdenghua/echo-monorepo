@@ -1,7 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { CheckIcon, SaveIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/theme-provider";
 import {
   lazy,
   Suspense,

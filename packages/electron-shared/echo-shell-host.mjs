@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
 import zlib from "node:zlib";
 
 const require = createRequire(import.meta.url);
@@ -15,7 +16,10 @@ const {
   resolveEchoChromiumExecutable,
   resolveEchoShellExecutable,
 } = require("./echo-shell-launcher.cjs");
-const { terminateBackendChild } = require("./backend-process.cjs");
+const {
+  terminateBackendChild, probeBackendHealth, startManagedBackend, shutdownManagedBackend,
+  loginManagedDesktopOwner,
+} = require("./backend-process.cjs");
 
 function _requireOptionalCjs(filePath) {
   try {
@@ -724,13 +728,110 @@ export function createClipboardManager(options = {}) {
     }
   };
 
+  const clearHistory = () => {
+    const cleared = history.length;
+    history.length = 0;
+    lastHash = "";
+    return { ok: true, cleared };
+  };
+
   return {
     record,
     pollOnce,
     getHistory: () => history.map((item) => ({ ...item })),
     getState: () => ({ autoSync, count: history.length, lastHash }),
     setAutoSync,
+    clearHistory,
     stop,
+  };
+}
+
+function _defaultWhichFn(binName) {
+  try {
+    const cmd = process.platform === "win32" ? "where.exe" : "which";
+    const res = spawnSync(cmd, [binName], {
+      encoding: "utf8",
+      timeout: 1500,
+      windowsHide: true,
+    });
+    if (res.status === 0 && res.stdout) {
+      return res.stdout.trim().split(/\r?\n/)[0] || null;
+    }
+  } catch {}
+  return null;
+}
+
+export function probeNativeMediaTooling({ whichFn = _defaultWhichFn } = {}) {
+  const mpvPath = whichFn("mpv");
+  const ffmpegPath = whichFn("ffmpeg");
+  const ffprobePath = whichFn("ffprobe");
+  const mpvAvailable = Boolean(mpvPath);
+  const ffmpegAvailable = Boolean(ffmpegPath);
+  const ffprobeAvailable = Boolean(ffprobePath);
+  return {
+    mpvAvailable,
+    ffmpegAvailable,
+    ffprobeAvailable,
+    hwDecodeCapable: mpvAvailable || ffmpegAvailable,
+  };
+}
+
+export function normalizeWindowControlAction(payload) {
+  const obj = payload && typeof payload === "object" ? payload : {};
+  const action = String(obj.action || "").trim();
+  if (!["bounds", "alwaysOnTop", "snap", "focus"].includes(action)) {
+    return { ok: false, error: "unsupported_window_action" };
+  }
+  if (action === "snap") {
+    const zone = String(obj.zone || "").trim();
+    if (!["left", "right", "maximize", "restore", "minimize"].includes(zone)) {
+      return { ok: false, error: "unsupported_snap_zone" };
+    }
+    return { ok: true, action, zone };
+  }
+  if (action === "alwaysOnTop") {
+    return { ok: true, action, enabled: Boolean(obj.enabled) };
+  }
+  if (action === "bounds") {
+    const bounds = obj.bounds && typeof obj.bounds === "object" ? obj.bounds : {};
+    const next = {};
+    for (const key of ["x", "y", "width", "height"]) {
+      const val = Number(bounds[key]);
+      if (Number.isFinite(val)) next[key] = Math.round(val);
+    }
+    if (next.width !== undefined && next.width < 200) next.width = 200;
+    if (next.height !== undefined && next.height < 160) next.height = 160;
+    return { ok: true, action, bounds: next };
+  }
+  return { ok: true, action };
+}
+
+export function buildShellCapabilityPosture({
+  platform = process.platform,
+  arch = process.arch,
+  nativeShell = false,
+  clipboardState = {},
+  kvmState = {},
+  trayActive = false,
+  hasEchoBrowserPipe = false,
+  mediaPipeline = null,
+} = {}) {
+  return {
+    runtime: "echo-shell",
+    platform: String(platform || process.platform),
+    arch: String(arch || process.arch),
+    nativeShell: Boolean(nativeShell),
+    nativeWindowBridge: true,
+    clipboardAutoSync: Boolean(clipboardState?.autoSync),
+    clipboardCount: Number(clipboardState?.count || 0),
+    kvmActive: Boolean(kvmState?.serverRunning || kvmState?.connectedPeer),
+    timeMachineReady: true,
+    trayActive: Boolean(trayActive),
+    browserPipeReady: Boolean(hasEchoBrowserPipe),
+    globalSpotlightReady: Boolean(trayActive),
+    mediaPipeline: mediaPipeline || probeNativeMediaTooling(),
+    hostCpuCount: os.cpus().length,
+    totalMemGb: Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10,
   };
 }
 
@@ -2685,41 +2786,22 @@ export function discoverLocalApps(options = {}) {
   return apps;
 }
 
-export function probeBackendHealth(baseURL, timeoutMs = 1500) {
-  if (!baseURL) {
-    return Promise.resolve({ running: false, healthy: false, baseURL: "", statusCode: null });
+export { probeBackendHealth };
+
+// echo-sdk resolves both fields from its own window registry. Unlike Electron
+// it has no senderFrame, so owner IPC requires the packaged app's main window
+// and the native bridge's default app-only origin policy.
+export function isDesktopOwnerSender(event, win, { devUrl, allowDevOrigin, extraArgs = [], rendererOrigin }) {
+  if (devUrl || allowDevOrigin || extraArgs.some((arg) => /^--?allow-dev-origin(?:=|$)/i.test(arg))) {
+    return false;
   }
-  let targetUrl;
-  try {
-    targetUrl = new URL("/health", String(baseURL));
-  } catch {
-    return Promise.resolve({ running: false, healthy: false, baseURL: String(baseURL), statusCode: null });
+  if (!win?.webContents || win.id == null || event?.sender !== win.webContents ||
+      event.windowId !== win.id) return false;
+  if ("senderFrame" in event || "mainFrame" in event.sender) {
+    return Boolean(event.senderFrame && event.senderFrame === event.sender.mainFrame &&
+      event.senderFrame.url?.startsWith((rendererOrigin || "app://app") + "/"));
   }
-  const client = targetUrl.protocol === "https:" ? https : http;
-  return new Promise((resolve) => {
-    const req = client.request(
-      targetUrl,
-      { method: "GET", timeout: timeoutMs },
-      (res) => {
-        res.resume();
-        const code = res.statusCode ?? 0;
-        resolve({
-          running: code > 0,
-          healthy: code >= 200 && code < 400,
-          baseURL: String(baseURL),
-          statusCode: code,
-        });
-      },
-    );
-    req.on("timeout", () => {
-      req.destroy();
-      resolve({ running: false, healthy: false, baseURL: String(baseURL), statusCode: null });
-    });
-    req.on("error", () => {
-      resolve({ running: false, healthy: false, baseURL: String(baseURL), statusCode: null });
-    });
-    req.end();
-  });
+  return true;
 }
 
 /**
@@ -2739,7 +2821,7 @@ export async function launchEchoShellApp(options = {}) {
     ozonePlatform = process.env.OZONE_PLATFORM || "",
     extraArgs = [],
     smoke = false,
-    smokeTimeoutMs = 20000,
+    smokeTimeoutMs = 45000,
     userDataDir = "",
     exePath = "",
     searchRoots = [],
@@ -2772,7 +2854,18 @@ export async function launchEchoShellApp(options = {}) {
   fs.mkdirSync(effectiveUserDataDir, { recursive: true });
 
   const sdkUrl = resolveEchoSdkUrl();
-  const { app, BrowserWindow, ipcMain, dialog, Tray, protocol } = await import(sdkUrl);
+  const { app, BrowserWindow, ipcMain: nativeIPC, dialog, Tray, protocol } = await import(sdkUrl);
+  const pendingInvokes = new Set();
+  const ipcMain = {
+    on: nativeIPC.on.bind(nativeIPC),
+    handle(channel, handler) {
+      nativeIPC.handle(channel, (...args) => {
+        const pending = Promise.resolve().then(() => handler(...args));
+        pendingInvokes.add(pending);
+        return pending.finally(() => pendingInvokes.delete(pending));
+      });
+    },
+  };
 
   let win = null;
   let companionWin = null;
@@ -2781,6 +2874,7 @@ export async function launchEchoShellApp(options = {}) {
   let tvHomeRegion = null;
   let tray = null;
   let managedBackendChild = null;
+  let assets = null;
   const nativeModules = loadNativeSystemModules();
   const nativeShell = process.env.ECHO_NATIVE_SHELL === "1";
   const echoBrowser = createEchoBrowserController({
@@ -2822,20 +2916,28 @@ export async function launchEchoShellApp(options = {}) {
     },
   });
 
-  if (autoStartBackend && backendCommand) {
-    const health = await probeBackendHealth(backendBaseURL, 800);
-    if (!health.healthy) {
-      managedBackendChild = spawn(backendCommand, backendArgs, {
-        stdio: "ignore",
-        windowsHide: true,
-        env: { ...process.env },
-      });
-    }
-  }
+  let shutdown = Promise.resolve();
+  const stopBackend = () => {
+    const child = managedBackendChild;
+    managedBackendChild = null;
+    if (child) shutdown = shutdownManagedBackend(child);
+    return shutdown;
+  };
 
-  const companionUrl = devUrl
-    ? `${String(devUrl).replace(/#.*$/, "")}#/companion`
-    : "app://app/#/companion";
+  const entryURL = () => devUrl || (assets?.origin || "app://app") + "/index.html";
+  const companionUrl = () => entryURL().replace(/#.*$/, "") + "#/companion";
+  let quitting;
+  const quitShell = () => (quitting ??= (async () => {
+    try {
+      // Let the SDK finish pending renderer replies (for instance a system
+      // status probe) before it closes the native transport.
+      if (pendingInvokes.size) await Promise.allSettled([...pendingInvokes]);
+      await new Promise((resolve) => setImmediate(resolve));
+      await app.quit();
+    } finally {
+      await assets?.close();
+    }
+  })());
 
   const ensureCompanionWindow = async (enabled) => {
     companionEnabled = Boolean(enabled);
@@ -2856,7 +2958,7 @@ export async function launchEchoShellApp(options = {}) {
           companionWin = null;
           companionEnabled = false;
         });
-        await companionWin.loadURL(companionUrl);
+        await companionWin.loadURL(companionUrl());
       } else {
         await companionWin.show();
       }
@@ -2910,11 +3012,12 @@ export async function launchEchoShellApp(options = {}) {
     reason: "optional deps are managed by host runtime in echo-shell",
     runtime: "echo-shell",
   }));
-  ipcMain.handle("auth:desktopOwnerLogin", async () => ({
-    ok: false,
-    reason: "backend-not-owned",
-    runtime: "echo-shell",
-  }));
+  ipcMain.handle("auth:desktopOwnerLogin", async (event) => {
+    if (!isDesktopOwnerSender(event, win, { devUrl, allowDevOrigin, extraArgs, rendererOrigin: assets?.origin })) {
+      return { ok: false, reason: "forbidden" };
+    }
+    return loginManagedDesktopOwner(managedBackendChild, backendBaseURL);
+  });
   ipcMain.on("app:check-for-update", () => {
     void autoUpdater.checkForUpdates();
   });
@@ -2948,6 +3051,55 @@ export async function launchEchoShellApp(options = {}) {
   ipcMain.handle("clipboard:setAutoSync", async (_evt, enabled) =>
     clipboardManager.setAutoSync(Boolean(enabled)),
   );
+  ipcMain.handle("clipboard:clearHistory", async () => clipboardManager.clearHistory());
+  ipcMain.handle("shell:getCapabilityPosture", async () =>
+    buildShellCapabilityPosture({
+      platform: process.platform,
+      arch: process.arch,
+      nativeShell,
+      clipboardState: clipboardManager.getState(),
+      kvmState: lanKvm.getState(),
+      trayActive: Boolean(tray),
+      hasEchoBrowserPipe: Boolean(_defaultEgoPipeName()),
+      mediaPipeline: probeNativeMediaTooling(),
+    }),
+  );
+  ipcMain.handle("shell:windowControl", async (_evt, payload) => {
+    const parsed = normalizeWindowControlAction(payload);
+    if (!parsed.ok) return parsed;
+    if (!win) return { ok: false, error: "window_not_ready" };
+    if (parsed.action === "focus") {
+      win.focus?.();
+      return { ok: true, action: "focus" };
+    }
+    if (parsed.action === "alwaysOnTop") {
+      win.setAlwaysOnTop?.(parsed.enabled);
+      return { ok: true, action: "alwaysOnTop", enabled: parsed.enabled };
+    }
+    if (parsed.action === "snap") {
+      if (parsed.zone === "maximize") win.maximize?.();
+      else if (parsed.zone === "restore") win.restore?.();
+      else if (parsed.zone === "minimize") win.minimize?.();
+      else if (win.getBounds && win.setBounds) {
+        const cur = win.getBounds();
+        const scrW = Number(cur?.width || 1280);
+        const scrH = Number(cur?.height || 800);
+        const halfW = Math.floor(scrW / 2);
+        win.setBounds(
+          parsed.zone === "left"
+            ? { x: 0, y: 0, width: halfW, height: scrH }
+            : { x: halfW, y: 0, width: scrW - halfW, height: scrH },
+        );
+      }
+      return { ok: true, action: "snap", zone: parsed.zone };
+    }
+    if (parsed.action === "bounds" && win.setBounds) {
+      const cur = win.getBounds ? win.getBounds() : {};
+      win.setBounds({ ...cur, ...parsed.bounds });
+      return { ok: true, action: "bounds", bounds: win.getBounds?.() || parsed.bounds };
+    }
+    return { ok: true, action: parsed.action };
+  });
   ipcMain.handle("desktop:listItems", async () =>
     listLocalDesktopItems(desktopDir || undefined),
   );
@@ -3227,7 +3379,7 @@ export async function launchEchoShellApp(options = {}) {
   }));
   ipcMain.handle("desktopCompanion:refresh", async () => {
     if (companionWin) {
-      await companionWin.loadURL(companionUrl);
+      await companionWin.loadURL(companionUrl());
     }
     return { ok: true, enabled: companionEnabled };
   });
@@ -3284,24 +3436,50 @@ export async function launchEchoShellApp(options = {}) {
     }
   })();
 
-  await app.whenReady({
-    exePath: resolvedExe,
-    appRoot: distDir,
-    userDataDir: effectiveUserDataDir,
-    allowDevOrigin: effectiveAllowDevOrigin,
-    ozonePlatform,
-    extraArgs,
-  });
-  await protocol.registerAppRoot(distDir);
-
-  win = new BrowserWindow({
-    width,
-    height,
-    title: appName,
-    frame,
-    show: !smoke || process.env.ECHO_SHELL_SHOW_SMOKE === "1",
-    backgroundColor: "#090a0c",
-  });
+  try {
+    if (autoStartBackend) {
+      if (!backendCommand) throw new Error("Missing managed backend command");
+      if (!devUrl && process.env.ECHO_DESKTOP === "1" && !process.env.ECHO_BACKEND_URL) {
+        // The native shell has no permission delegate for app: -> loopback
+        // fetch. Keep untrusted API responses off the privileged UI origin.
+        if (allowDevOrigin || process.env.ECHO_SHELL_EXTRA_ARGS?.trim() || extraArgs.length) {
+          throw new Error("Managed desktop cannot accept custom shell arguments or origins");
+        }
+        const { startDesktopAssets } = require("./desktop-assets.cjs");
+        assets = await startDesktopAssets({
+          distDir, userDataDir: effectiveUserDataDir, excludePort: new URL(backendBaseURL).port,
+        });
+      }
+      managedBackendChild = await startManagedBackend({
+        command: backendCommand, args: backendArgs, baseURL: backendBaseURL,
+        rendererOrigin: assets?.origin,
+      });
+      if (assets && !managedBackendChild) throw new Error("Desktop gateway port is already in use");
+      managedBackendChild?.once("exit", () => { managedBackendChild = null; });
+    }
+    await app.whenReady({
+      exePath: resolvedExe,
+      appRoot: distDir,
+      userDataDir: effectiveUserDataDir,
+      allowDevOrigin: assets?.origin || effectiveAllowDevOrigin,
+      ozonePlatform,
+      extraArgs,
+    });
+    await app.setQuitOnAllWindowsClosed(false);
+    await protocol.registerAppRoot(distDir);
+    win = new BrowserWindow({
+      width,
+      height,
+      title: appName,
+      frame,
+      show: !smoke || process.env.ECHO_SHELL_SHOW_SMOKE === "1",
+      backgroundColor: "#090a0c",
+    });
+  } catch (error) {
+    await stopBackend();
+    await quitShell().catch(() => {});
+    throw error;
+  }
 
   if (process.env.ECHO_RENDERER_READY_FILE) {
     const readyFilePath = process.env.ECHO_RENDERER_READY_FILE;
@@ -3326,7 +3504,7 @@ export async function launchEchoShellApp(options = {}) {
           loadedUrl = payload?.url || "";
           resolve();
         });
-        win.loadURL(devUrl || "app://app/index.html").catch((err) => {
+        win.loadURL(entryURL()).catch((err) => {
           clearTimeout(timer);
           reject(err);
         });
@@ -3342,18 +3520,137 @@ export async function launchEchoShellApp(options = {}) {
           resolve(data);
         });
 
+        // Only installer tests with an explicit synthetic ID can write a
+        // draft. A developer URL or an external gateway never receives one.
+        const verifyOwner = Boolean(managedBackendChild && !devUrl);
+        const trialId = process.env.ECHO_PACKAGE_SMOKE_DRAFT || "";
+        const trialMode = process.env.ECHO_PACKAGE_SMOKE_MODE || "";
+        if (trialId && (!verifyOwner || !/^t[A-Za-z0-9_-]{21}$/.test(trialId) ||
+            !["create", "read", "isolated"].includes(trialMode))) {
+          clearTimeout(timer);
+          reject(new Error("Invalid local smoke draft configuration"));
+          return;
+        }
         const pollScript = `
+          async function checkOwnerAndDraft(base) {
+            if (!${verifyOwner}) return false;
+            const id = ${JSON.stringify(trialId)};
+            if (!id) {
+              const session = await window.echo.auth.desktopOwnerLogin();
+              return Boolean(session?.ok && session.access_token);
+            }
+            // Use the same sign-in flow and request interceptor as a user.
+            // Never pass IPC credentials directly into the task API.
+            const isOS = ${JSON.stringify(appName === "Echo OS")};
+            let clicked = false;
+            let ready = false;
+            for (let i = 0; i < 250; i++) {
+              const button = document.querySelector('[data-testid="desktop-owner-login"]');
+              if (isOS && button && !button.disabled && !clicked) {
+                button.click();
+                clicked = true;
+              }
+              const surface = isOS ? '[data-desktop-authenticated="true"]' : '[data-testid="chat-composer"]';
+              if (sessionStorage.getItem("echo_auth_token") && document.querySelector(surface)) {
+                ready = true;
+                break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 100));
+            }
+            if (!ready) throw new Error("UI sign-in timed out (clicked=" + clicked + ")");
+            const readiness = await fetch(base + "/readyz", { cache: "no-store", redirect: "error" });
+            if (!readiness.ok) throw new Error("Desktop not ready: HTTP " + readiness.status);
+            const me = await fetch("/api/auth/me", { cache: "no-store", redirect: "error" });
+            if (!me.ok || (await me.json()).actor_id !== "local:owner") {
+              throw new Error("UI owner check failed: HTTP " + me.status);
+            }
+            if (isOS) {
+              const pending = await fetch("/api/appliance/tv-os/commands/pending", { cache: "no-store", redirect: "error" });
+              if (!pending.ok) throw new Error("TV handoff check failed: HTTP " + pending.status);
+              if (!document.querySelector('[data-desktop-authenticated="true"]')) {
+                throw new Error("Desktop disappeared after sign-in");
+              }
+            }
+            const mode = ${JSON.stringify(trialMode)};
+            const url = base + "/api/threads";
+            const tasksUrl = "/api/collab/" + id + "/tasks";
+            const headers = { "Content-Type": "application/json" };
+            const title = "Echo delivery " + id;
+            const message = { id, type: "human", content: "Verify " + id };
+            const options = { redirect: "error", cache: "no-store" };
+            if (mode === "create") {
+              const created = await fetch(url, {
+                ...options, method: "POST",
+                headers,
+                body: JSON.stringify({ draft_id: id, values: { title, messages: [message] } }),
+              });
+              if (!created.ok) throw new Error("Create draft failed: HTTP " + created.status);
+              const task = await fetch(tasksUrl, {
+                ...options, method: "POST",
+                headers,
+                body: JSON.stringify({
+                  title, description: message.content, run: false,
+                  room: { name: title, members: [{ name: "general" }], leaderId: "general" },
+                }),
+              });
+              if (!task.ok) throw new Error("Create task failed: HTTP " + task.status);
+            }
+            const response = await fetch(url + "/" + id, options);
+            if (mode === "isolated") {
+              if (response.status !== 404) throw new Error("Expected a clean profile");
+              // The thread access guard hides the task list until the user
+              // owns the parent thread. Reuse its ID in the clean profile
+              // and make sure no detached tasks can reappear there.
+              const hidden = await fetch(tasksUrl, options);
+              if (hidden.status !== 404) throw new Error("Expected the old task to be hidden");
+              const blank = await fetch(url, {
+                ...options, method: "POST", headers,
+                body: JSON.stringify({ draft_id: id, values: { title: "Fresh " + id, messages: [] } }),
+              });
+              if (!blank.ok) throw new Error("Create draft failed: HTTP " + blank.status);
+              const tasks = await fetch(tasksUrl, options);
+              if (!tasks.ok || (await tasks.json()).tasks?.length !== 0) {
+                throw new Error("Expected an empty task list in another profile");
+              }
+              return true;
+            }
+            if (!response.ok) throw new Error("Read draft failed: HTTP " + response.status);
+            const saved = await response.json();
+            if (saved.thread_id !== id || saved.values?.title !== title ||
+                saved.values?.messages?.[0]?.content !== message.content) {
+              throw new Error("Draft contents changed");
+            }
+            const tasks = await fetch(tasksUrl, options);
+            if (!tasks.ok) throw new Error("Read tasks failed: HTTP " + tasks.status);
+            const { tasks: rows } = await tasks.json();
+            if (rows?.length !== 1 || rows[0].title !== title || !rows[0].id) {
+              throw new Error("Task not persisted exactly once");
+            }
+            return true;
+          }
           (function poll(attempt) {
-            if (window.echo && window.echo.app && typeof window.echo.app.getVersion === "function") {
+            const root = document.getElementById("root");
+            if (root?.childElementCount && window.echo && window.echo.app && typeof window.echo.app.getVersion === "function") {
               Promise.all([
                 window.echo.app.getVersion(),
                 window.echo.backend.getBaseURL(),
                 window.echo.system.getCapabilities(),
                 window.echo.systemControls.getState(),
                 window.echo.echoBrowser ? window.echo.echoBrowser.getStatus() : Promise.resolve(null),
-              ]).then(([ver, base, sysCaps, ctrlState, browserStatus]) => {
+              ]).then(async ([ver, base, sysCaps, ctrlState, browserStatus]) => {
+                if (base !== ${JSON.stringify(backendBaseURL)}) throw new Error("Wrong gateway");
+                const managedOrigin = ${JSON.stringify(assets?.origin || "")};
+                if (managedOrigin && (location.origin !== managedOrigin ||
+                    !document.querySelector('meta[name="echo-desktop"][content="managed"]'))) {
+                  throw new Error("Expected the packaged desktop page");
+                }
+                const ownerReady = await checkOwnerAndDraft(base);
                 window.echoIPC.send("echo:smoke:report", {
                   ok: true,
+                  ownerReady,
+                  uiSessionVerified: ownerReady && ${Boolean(trialId)},
+                  rendererOrigin: location.origin,
+                  draftCheck: ${JSON.stringify(trialId ? trialMode : null)},
                   href: String(location.href),
                   hasEchoIPC: Boolean(window.echoIPC),
                   hasWindowEcho: Boolean(window.echo),
@@ -3362,7 +3659,7 @@ export async function launchEchoShellApp(options = {}) {
                   backendBaseURL: window.echo.backendBaseURL,
                   ipcBackendBaseURL: base,
                   ipcVersionRoundTrip: ver,
-                  rootMounted: Boolean(document.getElementById("root")),
+                  rootMounted: Boolean(root.childElementCount),
                   systemCapabilities: sysCaps,
                   systemControlsReady: Boolean(
                     ctrlState &&
@@ -3385,7 +3682,7 @@ export async function launchEchoShellApp(options = {}) {
                 href: String(location.href),
                 hasEchoIPC: Boolean(window.echoIPC),
                 hasWindowEcho: Boolean(window.echo),
-                error: "Timed out waiting for installEchoShellBridge()",
+                error: "Timed out waiting for the renderer and Echo shell bridge",
               });
               return;
             }
@@ -3403,12 +3700,18 @@ export async function launchEchoShellApp(options = {}) {
         echoShellExecutable: resolvedExe,
         url: loadedUrl || report.href,
         ...report,
+        managedBackend: Boolean(managedBackendChild),
+        backendReady: (await probeBackendHealth(backendBaseURL)).healthy,
       };
       if (
         !fullReport.ok ||
         !fullReport.hasEchoIPC ||
         !fullReport.hasWindowEcho ||
+        !fullReport.rootMounted ||
         !fullReport.isEchoShell ||
+        (fullReport.managedBackend && !devUrl && !fullReport.ownerReady) ||
+        (autoStartBackend && !fullReport.backendReady) ||
+        fullReport.ipcBackendBaseURL !== backendBaseURL ||
         fullReport.isElectron !== false ||
         fullReport.backendBaseURL !== backendBaseURL ||
         fullReport.ipcVersionRoundTrip !== appVersion
@@ -3435,13 +3738,10 @@ export async function launchEchoShellApp(options = {}) {
         }
       } catch {}
       try {
-        if (managedBackendChild) {
-          terminateBackendChild(managedBackendChild);
-          managedBackendChild = null;
-        }
+        await stopBackend();
       } catch {}
       try {
-        await app.quit();
+        await quitShell();
       } catch {}
     }
   }
@@ -3450,8 +3750,20 @@ export async function launchEchoShellApp(options = {}) {
     tray = new Tray("", appName);
     await tray.setContextMenu([
       { label: `Show ${appName}`, click: () => win.show() },
+      {
+        label: "唤起 Spotlight 聚焦搜索",
+        click: () => {
+          win.show();
+          win.focus();
+          win.webContents?.send?.("shell:open-spotlight");
+        },
+      },
+      {
+        label: "切换剪贴板自动同步",
+        click: () => clipboardManager.setAutoSync(!clipboardManager.getState().autoSync),
+      },
       { type: "separator" },
-      { label: "Quit", click: () => app.quit() },
+      { label: "Quit", click: async () => { await stopBackend(); return quitShell(); } },
     ]);
     tray.on("click", () => win.focus());
   } catch {
@@ -3471,19 +3783,20 @@ export async function launchEchoShellApp(options = {}) {
     try {
       nativePlayer?.stop();
     } catch {}
-    try {
-      if (managedBackendChild) {
-        terminateBackendChild(managedBackendChild);
-        managedBackendChild = null;
-      }
-    } catch {}
     Promise.allSettled([
+      stopBackend(),
       companionWin ? companionWin.close() : Promise.resolve(),
       tray ? tray.destroy() : Promise.resolve(),
-    ]).finally(() => app.quit());
+    ]).finally(() => quitShell());
   });
 
-  await win.loadURL(devUrl || "app://app/index.html");
+  try {
+    await win.loadURL(entryURL());
+  } catch (error) {
+    await stopBackend();
+    await quitShell().catch(() => {});
+    throw error;
+  }
   if (process.platform === "win32" && !smoke) {
     setTimeout(() => {
       void applyWindowsDwmStyling("echo_shell", { darkMode: true, backdrop: "mica" });

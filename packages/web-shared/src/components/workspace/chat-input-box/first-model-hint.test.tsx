@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
 }));
 const addModel = vi.hoisted(() => vi.fn());
 const connectOpencode = vi.hoisted(() => vi.fn());
+const openSettings = vi.hoisted(() => vi.fn());
 
 vi.mock("@/core/models/hooks", () => ({
   useModels: () => ({
@@ -28,6 +29,10 @@ vi.mock("@/core/models/hooks", () => ({
 vi.mock("@/core/models/setup", () => ({
   openCustomModelSetup: addModel,
   openOpencodeSetup: connectOpencode,
+}));
+vi.mock("@/core/events/event-bus", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/events/event-bus")>()),
+  emitOpenSettings: openSettings,
 }));
 
 const mix: Model = { id: "echo-mix", name: "echo-mix", display_name: "mix" };
@@ -44,6 +49,7 @@ describe("FirstModelHint", () => {
     state.isLoading = false;
     addModel.mockReset();
     connectOpencode.mockReset();
+    openSettings.mockReset();
   });
 
   it("treats routing-only rows as no model", () => {
@@ -117,5 +123,40 @@ describe("FirstModelHint", () => {
     expect(opencodeServesSelection([mix, stub], "stub-chat")).toBe(true);
     expect(opencodeServesSelection([mix, stub], "echo-mix")).toBe(false);
     expect(opencodeServesSelection([mix], "deleted-model")).toBe(false);
+  });
+
+  it("guides users to switch back to Echo when an external engine is unready and a custom model exists", () => {
+    state.models = [mix, stub];
+    const onSwitchToEcho = vi.fn();
+    renderWithProviders(
+      <FirstModelHint
+        executionEngine="codebuddy"
+        engineReady={false}
+        onSwitchToEcho={onSwitchToEcho}
+      />,
+      { locale: "zh-CN" },
+    );
+    const hint = screen.getByTestId("first-model-hint");
+    expect(hint).toHaveAttribute("data-hint-kind", "engine-unready");
+    expect(hint).toHaveTextContent("CodeBuddy 尚未就绪");
+    fireEvent.click(screen.getByTestId("first-model-hint-switch-echo"));
+    expect(onSwitchToEcho).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("first-model-hint-open-settings"));
+    expect(openSettings).toHaveBeenCalledWith("models");
+  });
+
+  it("offers Add Model and Model Settings when an external engine is unready without Echo models", () => {
+    state.models = [mix];
+    renderWithProviders(
+      <FirstModelHint executionEngine="codex" engineReady={false} />,
+      { locale: "zh-CN" },
+    );
+    const hint = screen.getByTestId("first-model-hint");
+    expect(hint).toHaveAttribute("data-hint-kind", "engine-unready");
+    expect(hint).toHaveTextContent("Codex 尚未就绪");
+    fireEvent.click(screen.getByTestId("first-model-hint-add-model"));
+    expect(addModel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("first-model-hint-open-settings"));
+    expect(openSettings).toHaveBeenCalledWith("models");
   });
 });

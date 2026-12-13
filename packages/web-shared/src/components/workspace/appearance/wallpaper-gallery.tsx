@@ -9,6 +9,7 @@ import {
 import { getAppearanceThemeCopy } from "@/core/i18n/locales/appearance-theme";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+import "./wallpaper-gallery.css";
 
 export function WallpaperGallery({
   wallpaperId,
@@ -30,8 +31,37 @@ export function WallpaperGallery({
   const uploadRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [loadedUrls, setLoadedUrls] = useState<Record<string, boolean>>({});
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
 
   const options = listWallpaperOptions(customWallpaper);
+
+  const previewClassFor = (id: WallpaperId): string => {
+    switch (id) {
+      case "echo-cosmos":
+        return "browser-start-wallpaper-preview-cosmos";
+      case "theme-minimal":
+        return "browser-start-wallpaper-preview-theme";
+      case "ocean":
+        return "browser-start-wallpaper-preview-ocean";
+      case "forest":
+        return "browser-start-wallpaper-preview-forest";
+      case "sky":
+        return "browser-start-wallpaper-preview-sky";
+      case "aurora":
+        return "browser-start-wallpaper-preview-aurora";
+      case "nocturne":
+        return "browser-start-wallpaper-preview-nocturne";
+      case "ember":
+        return "browser-start-wallpaper-preview-ember";
+      case "mist":
+        return "browser-start-wallpaper-preview-mist";
+      case "clear":
+        return "browser-start-wallpaper-preview-clear";
+      default:
+        return "browser-start-wallpaper-preview-cosmos";
+    }
+  };
 
   const handleFileChange = async (file?: File) => {
     if (!file) return;
@@ -59,6 +89,9 @@ export function WallpaperGallery({
       >
         {options.map((item) => {
           const active = wallpaperId === item.id;
+          const imgUrl = item.kind === "image" ? item.url : undefined;
+          const isLoaded = Boolean(imgUrl && loadedUrls[imgUrl]);
+          const isFailed = Boolean(imgUrl && failedUrls[imgUrl]);
           return (
             <button
               type="button"
@@ -71,12 +104,37 @@ export function WallpaperGallery({
                 <span className="browser-start-wallpaper-preview-cosmos" />
               ) : item.kind === "theme" ? (
                 <span className="browser-start-wallpaper-preview-theme" />
-              ) : item.url ? (
-                <img src={item.url} alt="" />
               ) : (
-                <span className="browser-start-wallpaper-preview-cosmos" />
+                <span
+                  className={cn(
+                    "browser-start-wallpaper-frame",
+                    previewClassFor(item.id),
+                  )}
+                >
+                  {imgUrl && !isFailed ? (
+                    <img
+                      src={imgUrl}
+                      alt=""
+                      decoding="async"
+                      onLoad={() =>
+                        setLoadedUrls((prev) =>
+                          prev[imgUrl] ? prev : { ...prev, [imgUrl]: true },
+                        )
+                      }
+                      onError={() =>
+                        setFailedUrls((prev) =>
+                          prev[imgUrl] ? prev : { ...prev, [imgUrl]: true },
+                        )
+                      }
+                      className={cn(
+                        "transition-opacity duration-200",
+                        isLoaded ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                  ) : null}
+                </span>
               )}
-              <span>{copy.wallpapers[item.id]}</span>
+              <span className="text-foreground">{copy.wallpapers[item.id]}</span>
             </button>
           );
         })}

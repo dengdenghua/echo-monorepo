@@ -11,6 +11,10 @@ import {
 import { CollaborationRealtimeBridge } from "@/components/workspace/collab";
 import { ArtifactsProvider } from "@/components/workspace/artifacts";
 import { ChatPageLayout } from "@/components/workspace/chat-page-layout";
+import {
+  ComposerChannelContext,
+  useNewComposerChannel,
+} from "@/components/workspace/chat-input-box/composer-channel";
 import { ChatBox, useThreadChat } from "@/components/workspace/chats";
 import {
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
@@ -26,6 +30,7 @@ import { FinalArtifactCompletionNotice } from "@/components/workspace/realtime/f
 import { ProjectProposalNotice } from "@/components/workspace/realtime/project-proposal-notice";
 import { RightPanelMenu } from "@/components/workspace/realtime/right-panel-menu";
 import { canAccessGlobalControlPlane } from "@/core/auth/control-plane-access";
+import { currentActorScope } from "@/core/auth/api";
 import { eventBus, useEvent } from "@/core/events";
 import { useI18n } from "@/core/i18n/hooks";
 import { FileReferenceScope } from "@/core/navigation/file-reference";
@@ -552,6 +557,10 @@ function RealtimePageContent({
     session,
   });
 
+  const composerChannel = useNewComposerChannel(
+    threadId,
+    JSON.stringify([currentActorScope(user), workspace.composerSeed]),
+  );
   return (
     <SubtasksProvider>
       {collab.resolvedHumanInviteRoomId && (
@@ -713,12 +722,9 @@ function RealtimePageContent({
                         !thread.isLoading ? (
                           isEchoAssistant && !thread.error ? (
                             <EchoAssistantEmptyHub
+                              commands={composerChannel.commands}
                               onSelectPrompt={(text) => {
-                                window.dispatchEvent(
-                                  new CustomEvent("echo:inject-composer-images", {
-                                    detail: { text },
-                                  }),
-                                );
+                                composerChannel.inject({ text });
                               }}
                               onOpenTeamRoster={() => {
                                 requestAutomationPanelTab("team-roster");
@@ -730,6 +736,13 @@ function RealtimePageContent({
                           ) : (
                             <ConversationEmptyState
                               isGroupConversation={collab.isGroupConversation}
+                              comparisonThread={
+                                !pageState.isProjectHomeThread &&
+                                pageState.threadIdentity.threadIdentityQuery.data?.metadata?.file_comparison === true
+                                  ? threadId
+                                  : undefined
+                              }
+                              openComparison={pageState.location.state?.showFileComparison === threadId}
                               hasError={Boolean(thread.error)}
                               onRetry={() => {
                                 void thread.refresh();
@@ -789,7 +802,11 @@ function RealtimePageContent({
                       }
                     />
                   }
-                  inputArea={<RealtimeComposerSection {...composerProps} />}
+                  inputArea={
+                    <ComposerChannelContext.Provider value={composerChannel}>
+                      <RealtimeComposerSection {...composerProps} />
+                    </ComposerChannelContext.Provider>
+                  }
                   secondaryPanel={
                     session.hasSecondaryPanel ? (
                       <Suspense fallback={null}>

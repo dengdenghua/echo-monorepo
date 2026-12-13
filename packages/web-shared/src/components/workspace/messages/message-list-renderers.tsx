@@ -50,9 +50,11 @@ import {
   type MessageListProjectActions,
 } from "./message-list-item";
 import {
+  formatMessageTimestamp,
   hasLaterProcessActivity,
   isLastAssistantGroupOfTurn,
   isLatestMessageGroup,
+  messageCreatedAt,
   takeUnseenTaskIds,
   turnMessagesForGroup,
   type AgentIdentity,
@@ -153,6 +155,7 @@ export function createGroupRenderers({
     agentModel,
     agentToolGroups,
     replyTo,
+    createdAt,
     headerMeta,
     quickActions,
     children,
@@ -168,11 +171,13 @@ export function createGroupRenderers({
     agentToolGroups?: string[];
     /** ③ @因果链：本气泡回应/反驳的成员名，显示"回应 @谁"。 */
     replyTo?: string;
+    createdAt?: string | null;
     /** Compact execution state; detailed task/event streams live in workbench. */
     headerMeta?: ReactNode;
     quickActions?: ReactNode;
     children: ReactNode;
   }) => {
+    const formattedTime = formatMessageTimestamp(createdAt, locale);
     const displayName =
       builtinPersonaDisplayName(agentName) ||
       (isEchoAgentId(agentName) ? getAssistantDisplayName() : agentName) ||
@@ -280,7 +285,7 @@ export function createGroupRenderers({
               {!isTeam ? avatarTrigger : null}
               {speakerLabel}
               {isTeam && agentRole === "tl" && (
-                <span className="text-[11px] leading-4 font-normal text-muted-foreground/70">
+                <span className="text-micro leading-4 font-normal text-muted-foreground">
                   {member.teamLead}
                 </span>
               )}
@@ -295,6 +300,15 @@ export function createGroupRenderers({
               <span className="opacity-0 transition-opacity duration-150 group-hover/assistant-frame:opacity-100 group-focus-within/assistant-frame:opacity-100">
                 <ExecutionEngineBadge engine={executionEngine} />
               </span>
+              {formattedTime ? (
+                <time
+                  dateTime={formattedTime.iso}
+                  title={formattedTime.full}
+                  className="select-none text-micro leading-4 tabular-nums text-muted-foreground transition-colors group-hover/assistant-frame:text-muted-foreground"
+                >
+                  {formattedTime.short}
+                </time>
+              ) : null}
               {headerMeta ? (
                 <span className="ml-auto flex shrink-0 items-center">
                   {headerMeta}
@@ -468,6 +482,7 @@ export function createGroupRenderers({
       agentDescription: description,
       agentModel: model,
       agentToolGroups: toolGroups,
+      createdAt: messageCreatedAt(msg),
       headerMeta,
       quickActions,
       replyTo:
@@ -525,6 +540,10 @@ export function createGroupRenderers({
       return <div className="ml-11 w-auto">{content}</div>;
     }
     if (!agentName) return content;
+    const groupCreatedAt =
+      (aiMessage ? messageCreatedAt(aiMessage) : null) ??
+      group.messages.map(messageCreatedAt).find(Boolean) ??
+      null;
     return renderAssistantFrame({
       key: `agent-frame/${group.id ?? agentName}`,
       executionEngine: aiMessage?.additional_kwargs?.execution_engine,
@@ -535,6 +554,7 @@ export function createGroupRenderers({
       agentDescription,
       agentModel,
       agentToolGroups,
+      createdAt: groupCreatedAt,
       replyTo:
         typeof aiMessage?.additional_kwargs?.reply_to === "string"
           ? aiMessage.additional_kwargs.reply_to

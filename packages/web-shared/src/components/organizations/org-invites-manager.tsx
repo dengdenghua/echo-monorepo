@@ -155,18 +155,18 @@ export function OrgInvitesManager({
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-micro">
                       {inv.token}
                     </code>
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-micro">
                       {copy[inv.role]}
                     </Badge>
                     {deptName && (
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-micro">
                         {deptName}
                       </Badge>
                     )}
-                    <Badge variant={inv.revoked ? "destructive" : "secondary"} className="text-[10px]">
+                    <Badge variant={inv.revoked ? "destructive" : "secondary"} className="text-micro">
                       {inv.revoked ? copy.revoke : `${inv.uses}/${inv.max_uses}`}
                     </Badge>
                   </div>

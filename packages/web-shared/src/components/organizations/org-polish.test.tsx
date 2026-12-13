@@ -14,6 +14,7 @@ const orgMocks = vi.hoisted(() => ({
   updateOrgChannel: vi.fn(),
   syncDepartmentToChannel: vi.fn(),
   getOrgAudit: vi.fn(),
+  exportOrgAuditBundle: vi.fn(),
   listOrgBlueprints: vi.fn(),
   applyOrgBlueprint: vi.fn(),
   listOrgInvites: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@/core/organizations/api", async (original) => ({
   updateOrgChannel: orgMocks.updateOrgChannel,
   syncDepartmentToChannel: orgMocks.syncDepartmentToChannel,
   getOrgAudit: orgMocks.getOrgAudit,
+  exportOrgAuditBundle: orgMocks.exportOrgAuditBundle,
   listOrgBlueprints: orgMocks.listOrgBlueprints,
   applyOrgBlueprint: orgMocks.applyOrgBlueprint,
   listOrgInvites: orgMocks.listOrgInvites,
@@ -209,7 +211,13 @@ describe("Organization Full Polish", () => {
       />,
     );
     expect(await screen.findByText(copy.hmacVerified)).toBeInTheDocument();
-    expect(screen.getAllByText("org_member_add").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("添加组织成员").length).toBeGreaterThanOrEqual(2);
+
+    orgMocks.exportOrgAuditBundle.mockResolvedValue(new Blob(["{}"], { type: "application/json" }));
+    fireEvent.click(screen.getByRole("button", { name: copy.auditExportJson }));
+    await waitFor(() =>
+      expect(orgMocks.exportOrgAuditBundle).toHaveBeenCalledWith("org-1", "json"),
+    );
   });
 
   it("creates organization with a prebuilt blueprint and redeems org invite tokens", async () => {

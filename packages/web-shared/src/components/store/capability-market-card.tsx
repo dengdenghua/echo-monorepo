@@ -33,6 +33,10 @@ import {
   type CapabilityInfo,
 } from "@/core/agents/agent-world-api";
 import { getBackendBaseURL } from "@/core/config";
+import {
+  capabilityAuthorLabel,
+  sanitizeCapabilityDescription,
+} from "@/core/utils/display-value";
 import { cn } from "@/lib/utils";
 
 import {
@@ -103,7 +107,9 @@ function CapabilityIcon({
       id={capability.id}
       name={capability.name_zh || capability.name}
       category={capability.category}
-      description={capability.description_zh || capability.description}
+      description={sanitizeCapabilityDescription(
+        capability.description_zh || capability.description,
+      )}
       kind={
         capability.source === "codex_plugin"
           ? "plugin"
@@ -226,8 +232,11 @@ export function CapabilityMarketCard({
     cap.auth_mode !== "none" ||
     Boolean(cap.model_provider || cap.has_cli_auth || cap.oauth_supported);
   const needsModelConfiguration = Boolean(cap.model_provider) && !connected;
-  const isPlugin = cap.source === "codex_plugin";
   const isCodexMarketplace = cap.is_codex_marketplace === true;
+  const displayDescription = sanitizeCapabilityDescription(
+    cap.description_zh || cap.description,
+  );
+  const displayAuthor = capabilityAuthorLabel(cap.author);
   const [statusLabel, statusTone] = installedStatus(cap, {
     connected,
     statusError,
@@ -257,21 +266,16 @@ export function CapabilityMarketCard({
           </CardTitle>
           <CardDescription className="truncate text-xs">
             {compact
-              ? cap.description_zh || cap.description
+              ? displayDescription
               : isFeaturedView
-                ? `来自 ${cap.author || "ECHO"}`
+                ? `来自 ${displayAuthor || "ECHO"}`
                 : `${cap.id} · ${AUTH_LABEL[cap.auth_mode] ?? cap.auth_mode}`}
           </CardDescription>
-          {compact && cap.author ? (
+          {compact && displayAuthor ? (
             <p className="truncate text-xs text-muted-foreground">
-              来自 {cap.author}
+              来自 {displayAuthor}
             </p>
           ) : null}
-          {cap.ownership_label && (
-            <p className="text-xs text-muted-foreground">
-              {cap.ownership_label}
-            </p>
-          )}
         </div>
       </CardHeader>
       <div
@@ -283,11 +287,6 @@ export function CapabilityMarketCard({
         <Badge className={cn("border-transparent text-xs", typeMeta.badge)}>
           {typeMeta.label}
         </Badge>
-        {isPlugin ? (
-          <Badge className="border-transparent bg-muted text-xs text-muted-foreground">
-            Codex
-          </Badge>
-        ) : null}
         {isCodexMarketplace && cap.marketplace_name ? (
           <Badge
             variant="outline"
@@ -322,6 +321,7 @@ export function CapabilityMarketCard({
         )}
         {cap.installed && (
           <Badge
+            title={cap.ownership_label || undefined}
             className={cn(
               "border-transparent text-xs",
               STATUS_TONE[statusTone],
@@ -346,11 +346,11 @@ export function CapabilityMarketCard({
             compact ? "line-clamp-1" : "line-clamp-2",
           )}
         >
-          {cap.description_zh || cap.description}
+          {displayDescription}
         </p>
-        {cap.author && !isFeaturedView ? (
+        {displayAuthor && !isFeaturedView ? (
           <p className="mt-0.5 text-xs text-muted-foreground">
-            作者:{cap.author}
+            作者:{displayAuthor}
           </p>
         ) : null}
       </div>

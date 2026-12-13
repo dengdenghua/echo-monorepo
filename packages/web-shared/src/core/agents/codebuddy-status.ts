@@ -11,6 +11,11 @@ const CODEBUDDY_ACCOUNT_REASON =
 export interface CodeBuddyCredits {
   status: "sign_in" | "connecting" | "loading" | "claiming" | "ready" | "unavailable" | "unsupported";
   balance: number | null;
+  source?: "workbuddy_desktop";
+  desktop_account?: string;
+  desktop_available?: boolean;
+  desktop_refresh_unavailable?: boolean;
+  observed_at?: number;
   daily?: { state: "claimed" | "available"; amount: number; date: string } | { state: "inactive"; date: string } | null;
   rewards?: { id: string; title: string; credits: number }[] | null;
   claim_result?: "claimed" | "unconfirmed" | "no_longer_available" | null;

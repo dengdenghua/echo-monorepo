@@ -87,7 +87,7 @@ export function SubagentSessionProcessDrawer({
                       </span>
                       <Badge
                         variant={turn.success ? "secondary" : "destructive"}
-                        className="text-[10px]"
+                        className="text-micro"
                       >
                         {turn.success ? "完成" : "失败"}
                       </Badge>
@@ -112,7 +112,7 @@ export function SubagentSessionProcessDrawer({
                       key={idx}
                       className="rounded border border-border/60 bg-muted/20 p-2 text-muted-foreground"
                     >
-                      <span className="mr-1.5 font-mono text-[10px] uppercase text-foreground">
+                      <span className="mr-1.5 font-mono text-micro uppercase text-foreground">
                         [{report.delivery}]
                       </span>
                       {report.content}

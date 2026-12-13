@@ -1,4 +1,9 @@
-import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CopyIcon,
+  Maximize2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import DOMPurify from "dompurify";
 import {
   type CSSProperties,
@@ -11,6 +16,13 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { mermaidCopy } from "@/core/i18n/locales/mermaid";
@@ -57,6 +69,7 @@ export function MermaidBlock({
       : false,
   );
   const [exportFailed, setExportFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bindFunctions, setBindFunctions] = useState<
     ((element: Element) => void) | null
@@ -79,20 +92,20 @@ export function MermaidBlock({
   // DOMPurify sanitizes the rendered SVG before insertion (audit C3/M4):
   // Mermaid's strict security mode is good, but this is an independent layer
   // against injected <script>/event handlers surviving render.
-  const sanitizedSvg = useMemo(() => {
+  const { sanitizedSvg, naturalWidth } = useMemo(() => {
     const clean = DOMPurify.sanitize(svg, {
       USE_PROFILES: { svg: true, svgFilters: true },
     });
-    if (!clean) return "";
+    if (!clean) return { sanitizedSvg: "", naturalWidth: 0 };
     const element = new DOMParser().parseFromString(
       clean,
       "image/svg+xml",
     ).documentElement;
-    if (element.tagName !== "svg") return "";
+    if (element.tagName !== "svg") return { sanitizedSvg: "", naturalWidth: 0 };
     // Persist sizing in the markup: React may replace innerHTML on any render.
     // Fill the column, but never grow past the diagram's natural width times
     // the zoom: a three-node flowchart must not blow up to full width.
-    const naturalWidth = Number(
+    const parsedWidth = Number(
       (element.getAttribute("viewBox") || "").trim().split(/[\s,]+/)[2],
     );
     const ownStyle = (element.getAttribute("style") || "").replace(
@@ -100,14 +113,17 @@ export function MermaidBlock({
       "",
     );
     const maxWidth =
-      Number.isFinite(naturalWidth) && naturalWidth > 0
-        ? `min(100%, calc(${naturalWidth}px * var(--mermaid-zoom, 1)))`
+      Number.isFinite(parsedWidth) && parsedWidth > 0
+        ? `min(100%, calc(${parsedWidth}px * var(--mermaid-zoom, 1)))`
         : "100%";
     element.setAttribute(
       "style",
       `${ownStyle};max-width:${maxWidth};width:100%;height:auto`,
     );
-    return element.outerHTML;
+    return {
+      sanitizedSvg: element.outerHTML,
+      naturalWidth: Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : 0,
+    };
   }, [svg]);
 
   useEffect(() => {
@@ -212,90 +228,166 @@ export function MermaidBlock({
     );
   }
 
+  const readableFloorPx =
+    naturalWidth > 420 ? Math.round(Math.min(naturalWidth, 540) * zoom) : 0;
   const zoomStyle: CSSProperties & { "--mermaid-zoom": number } = {
     "--mermaid-zoom": zoom,
     width: `${zoom * 100}%`,
-    minWidth: `${zoom * 100}%`,
+    minWidth: readableFloorPx
+      ? `max(${zoom * 100}%, ${readableFloorPx}px)`
+      : `${zoom * 100}%`,
     color: dark ? "var(--foreground, #eef1f4)" : "var(--foreground, #111317)",
   };
-
-  return (
-    <div
-      className={cn(
-        "not-prose my-3 overflow-hidden rounded-lg border bg-background text-foreground",
-        className,
-      )}
-    >
-      <MermaidBlockHeader code={code} />
-      <div className="flex flex-wrap items-center gap-3 border-b px-3 py-1 text-xs">
-        <button
-          type="button"
-          aria-label={copy.zoomOut}
-          onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
-        >
-          −
-        </button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button
-          type="button"
-          aria-label={copy.zoomIn}
-          onClick={() => setZoom((value) => Math.min(4, value + 0.25))}
-        >
-          +
-        </button>
-        <button type="button" onClick={() => setZoom(1)}>
-          {copy.fitWidth}
-        </button>
-        <button type="button" onClick={() => setDark((value) => !value)}>
-          {dark ? copy.lightTheme : copy.darkTheme}
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            downloadVisual(sanitizedSvg, "image/svg+xml", "diagram.svg")
-          }
-        >
-          SVG
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setExportFailed(false);
-            void downloadMermaidPng(sanitizedSvg).catch(() =>
-              setExportFailed(true),
-            );
-          }}
-        >
-          PNG
-        </button>
-      </div>
-      {exportFailed && (
-        <p role="alert" className="px-3 text-xs">
-          {copy.pngExportFailed}
-        </p>
-      )}
-      <div
-        className="max-h-[720px] overflow-auto transition-colors duration-fast"
-        style={{
-          background: dark
-            ? "var(--card, #171a1f)"
-            : "var(--background, #ffffff)",
+  const lightboxZoomStyle: CSSProperties & { "--mermaid-zoom": number } = {
+    "--mermaid-zoom": zoom,
+    width: `${zoom * 100}%`,
+    minWidth: naturalWidth > 0 ? `max(${zoom * 100}%, ${Math.round(naturalWidth * zoom)}px)` : `${zoom * 100}%`,
+    color: dark ? "var(--foreground, #eef1f4)" : "var(--foreground, #111317)",
+  };
+  const toolbarButtonClass =
+    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  const renderToolbar = (inDialog = false) => (
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 py-1.5 text-xs">
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        aria-label={copy.zoomOut}
+        onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+      >
+        −
+      </button>
+      <span className="min-w-9 text-center tabular-nums text-foreground">
+        {Math.round(zoom * 100)}%
+      </span>
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        aria-label={copy.zoomIn}
+        onClick={() => setZoom((value) => Math.min(4, value + 0.25))}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        onClick={() => setZoom(1)}
+      >
+        {copy.fitWidth}
+      </button>
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        onClick={() => setDark((value) => !value)}
+      >
+        {dark ? copy.lightTheme : copy.darkTheme}
+      </button>
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        onClick={() =>
+          downloadVisual(sanitizedSvg, "image/svg+xml", "diagram.svg")
+        }
+      >
+        SVG
+      </button>
+      <button
+        type="button"
+        className={toolbarButtonClass}
+        onClick={() => {
+          setExportFailed(false);
+          void downloadMermaidPng(sanitizedSvg).catch(() =>
+            setExportFailed(true),
+          );
         }}
       >
-        <div
-          ref={containerRef}
-          style={zoomStyle}
-          className={cn(
-            "overflow-auto bg-muted/15 p-4 animate-fade-in transition-colors duration-fast",
-            "[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full",
-          )}
-          // Mermaid returns SVG markup after applying its own strict security mode,
-          // and DOMPurify sanitizes it again before insertion (audit C3/M4).
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify.
-          dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
-        />
-      </div>
+        PNG
+      </button>
+      {!inDialog && (
+        <button
+          type="button"
+          className={cn(toolbarButtonClass, "ml-auto")}
+          aria-label={copy.expand}
+          title={copy.expand}
+          onClick={() => setExpanded(true)}
+        >
+          <Maximize2Icon className="size-3.5" />
+          <span className="hidden sm:inline">{copy.expand}</span>
+        </button>
+      )}
     </div>
+  );
+
+  return (
+    <>
+      <div
+        className={cn(
+          "not-prose my-3 overflow-hidden rounded-lg border bg-background text-foreground",
+          className,
+        )}
+      >
+        <MermaidBlockHeader code={code} />
+        {renderToolbar(false)}
+        {exportFailed && (
+          <p role="alert" className="px-3 py-1 text-xs text-destructive">
+            {copy.pngExportFailed}
+          </p>
+        )}
+        <div
+          onDoubleClick={() => setExpanded(true)}
+          className="max-h-[720px] overflow-auto transition-colors duration-fast"
+          style={{
+            background: dark
+              ? "var(--card, #171a1f)"
+              : "var(--background, #ffffff)",
+          }}
+        >
+          <div
+            ref={containerRef}
+            style={zoomStyle}
+            className={cn(
+              "overflow-auto bg-muted/15 p-4 animate-fade-in transition-colors duration-fast",
+              "[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full",
+            )}
+            // Mermaid returns SVG markup after applying its own strict security mode,
+            // and DOMPurify sanitizes it again before insertion (audit C3/M4).
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify.
+            dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
+          />
+        </div>
+      </div>
+
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent
+          closeLabel={copy.closeFullscreen}
+          className="flex h-[min(88vh,860px)] w-[min(1200px,95vw)] max-w-[95vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[95vw]"
+        >
+          <DialogHeader className="shrink-0 border-b border-border/70 px-4 py-3 pr-12 text-left">
+            <DialogTitle className="font-mono text-xs font-semibold uppercase text-muted-foreground">
+              Mermaid
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              {copy.diagramPreview}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="shrink-0 bg-muted/20">{renderToolbar(true)}</div>
+          <div
+            className="min-h-0 flex-1 overflow-auto p-6"
+            style={{
+              background: dark
+                ? "var(--card, #171a1f)"
+                : "var(--background, #ffffff)",
+            }}
+          >
+            <div
+              style={lightboxZoomStyle}
+              className="mx-auto flex min-h-full items-center justify-center [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+              // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify.
+              dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

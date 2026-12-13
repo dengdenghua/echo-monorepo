@@ -136,7 +136,7 @@ export function TeamDutyRosterTab() {
             <UsersIcon className="size-3.5 text-primary" />
             <span>团队值班状态 ({roster.length})</span>
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-micro text-muted-foreground">
             8 位主角色 + 自定义角色
           </span>
         </div>
@@ -186,17 +186,17 @@ export function TeamDutyRosterTab() {
                         </span>
                         <Badge
                           variant="outline"
-                          className={cn("h-4 px-1.5 text-[10px]", dutyClass)}
+                          className={cn("h-4 px-1.5 text-micro", dutyClass)}
                         >
                           {dutyLabel}
                         </Badge>
                         {agent.model && (
-                          <span className="hidden truncate text-[10px] text-muted-foreground sm:inline">
+                          <span className="hidden truncate text-micro text-muted-foreground sm:inline">
                             {agent.model}
                           </span>
                         )}
                       </div>
-                      <p className="truncate text-[11px] text-muted-foreground">
+                      <p className="truncate text-micro text-muted-foreground">
                         {agent.description || agent.name}
                       </p>
                     </div>
@@ -205,7 +205,7 @@ export function TeamDutyRosterTab() {
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+                    className="h-7 shrink-0 gap-1 px-2 text-micro"
                     onClick={() => {
                       void navigate(taskWorkspaceRoute({ agentId: agent.name }));
                     }}
@@ -225,7 +225,7 @@ export function TeamDutyRosterTab() {
           <RouteIcon className="size-3.5 text-primary" />
           <span>默认派工路由偏好</span>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-micro text-muted-foreground">
           告诉小怪兽某类事务默认优先交给哪位角色，每轮对话会自动注入上下文。
         </p>
 
@@ -241,12 +241,12 @@ export function TeamDutyRosterTab() {
                   <div className="flex items-center gap-1.5">
                     <span className="font-medium text-foreground">{rule.topic}</span>
                     <span className="text-muted-foreground">→</span>
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                    <Badge variant="secondary" className="h-4 px-1.5 text-micro">
                       @{rule.agent_id}
                     </Badge>
                   </div>
                   {(rule.keywords.length > 0 || rule.note) && (
-                    <div className="truncate text-[11px] text-muted-foreground">
+                    <div className="truncate text-micro text-muted-foreground">
                       {rule.keywords.join(" / ")}
                       {rule.keywords.length > 0 && rule.note ? " · " : ""}
                       {rule.note}
@@ -267,7 +267,7 @@ export function TeamDutyRosterTab() {
             ))}
           </div>
         ) : (
-          <div className="rounded-lg border border-dashed border-border-subtle px-2.5 py-2 text-[11px] text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-border-subtle px-2.5 py-2 text-micro text-muted-foreground">
             暂无自定义路由偏好，可在下方直接添加。
           </div>
         )}
@@ -342,7 +342,7 @@ export function TeamDutyRosterTab() {
 
         <div className="grid grid-cols-2 gap-2 text-xs">
           <label className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">单轮最大并行数</span>
+            <span className="text-micro text-muted-foreground">单轮最大并行数</span>
             <select
               value={guardrails.max_parallel_delegations}
               aria-label="单轮最大并行数"
@@ -361,7 +361,7 @@ export function TeamDutyRosterTab() {
             </select>
           </label>
           <label className="space-y-1">
-            <span className="text-[11px] text-muted-foreground">单轮派工预算上限</span>
+            <span className="text-micro text-muted-foreground">单轮派工预算上限</span>
             <select
               value={String(guardrails.max_turn_usd)}
               aria-label="单轮派工预算上限"

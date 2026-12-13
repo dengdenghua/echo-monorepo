@@ -37,8 +37,17 @@ describe("CompactedSummaryCard", () => {
     expect(isCompactedSummaryMessage({ id: "msg-2" }, "normal response")).toBe(false);
   });
 
+  it.each([
+    ["en-US", "2 constraints"],
+    ["ja-JP", "制約 2 件"],
+    ["ko-KR", "제약 조건 2개"],
+  ])("localizes constraint counts in %s", (locale, count) => {
+    render(<CompactedSummaryCard rawText={SAMPLE_COMPACTED} locale={locale} />);
+    expect(screen.getByRole("button", { expanded: false }).textContent).toContain(count);
+  });
+
   it("renders collapsed by default without leaking XML tags and reveals details on click", () => {
-    render(<CompactedSummaryCard rawText={SAMPLE_COMPACTED} isZh />);
+    render(<CompactedSummaryCard rawText={SAMPLE_COMPACTED} locale="zh-CN" />);
 
     const toggle = screen.getByRole("button", { expanded: false });
     expect(toggle.textContent).toContain("已压缩历史上下文");

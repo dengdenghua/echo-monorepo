@@ -171,3 +171,35 @@ it("toggles the knowledge navigation sidebar on button click and Ctrl/Cmd+B even
   expect(nav).not.toHaveClass("md:hidden");
   expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
+
+it("shows 本地数据库 header on storage route and auto-collapses sidebar below 1024px", () => {
+  const prevWidth = window.innerWidth;
+  try {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 768,
+    });
+    renderWithProviders(
+      <KnowledgeApplicationLayout returnTo="/workspace/realtime/new">
+        <div>storage content</div>
+      </KnowledgeApplicationLayout>,
+      { locale: "zh-CN", initialRoute: "/workspace/storage" },
+    );
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "本地数据库" }),
+    ).toBeVisible();
+    const nav = screen.getByRole("navigation", { name: "知识库导航" });
+    expect(nav).toHaveAttribute("data-collapsed", "true");
+
+    fireEvent.click(screen.getByTestId("knowledge-sidebar-toggle"));
+    expect(nav).toHaveAttribute("data-collapsed", "false");
+  } finally {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: prevWidth,
+    });
+  }
+});

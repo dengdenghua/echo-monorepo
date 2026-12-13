@@ -322,12 +322,8 @@ describe("type size floor", () => {
     expect(hits).toEqual([]);
   }, 120_000);
 
-  // 396 hard-coded 10/11px sizes became `text-xs` (12px) on 2026-10-13.
-  // The ones left are numerals in tiny count badges, kbd hints, zoom/angle
-  // readouts and mono telemetry. Anything that can hold Chinese or prose
-  // uses text-xs or larger; this ratchet only goes down.
-  const BASELINE_10_11PX = 23;
-  it("keeps 10–11px text to numerals, kbd hints and mono telemetry", () => {
+  // Badges, keyboard hints and telemetry use text-micro (12px) too.
+  it("keeps hard-coded 10–11px text out of shared surfaces", () => {
     const srcDir = join(root, "src");
     const re = /\btext-\[(?:10|11)(?:\.\d+)?px\]/g;
     let total = 0;
@@ -341,7 +337,7 @@ describe("type size floor", () => {
       }
     }
     scanDir(srcDir);
-    expect(total).toBeLessThanOrEqual(BASELINE_10_11PX);
+    expect(total).toBe(0);
   }, 120_000);
 });
 

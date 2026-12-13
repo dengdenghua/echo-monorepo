@@ -90,12 +90,12 @@ export function MessageListScrollButton({
       activityLabel={t.message.newUpdates}
       aria-label={t.message.backToLatest}
       title={t.message.backToLatest}
+      className="right-auto -translate-x-1/2"
       style={{
-        // Keep the affordance in the reading surface, not on top of the
-        // absolutely-positioned composer. The layout publishes its measured
-        // height, including expanded todos, approvals and multiline input.
+        // Keep the affordance centered in the reading surface above the
+        // absolutely-positioned composer, avoiding overlap with wide tables.
         bottom: "calc(var(--chat-input-overlay-height, 160px) + 12px)",
-        right: "calc(var(--chat-controls-right-inset, 0px) + 1rem)",
+        left: "calc(50% - var(--chat-controls-right-inset, 0px) / 2)",
       }}
     >
       {t.message.latest}

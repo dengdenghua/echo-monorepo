@@ -13,9 +13,10 @@ import {
   updateMemoryConfig,
   updateMemoryFact,
 } from "./api";
-import { currentActorId } from "../auth/api";
+import { useAssistantScope } from "../assistant/scope";
+import { currentActorId, getAuthSessionRevision } from "../auth/api";
+import { getBackendBaseURL } from "../config";
 import type {
-  MemoryConfig,
   MemoryAssetQuery,
   MemoryConfigPatch,
   MemoryFactInput,
@@ -54,26 +55,80 @@ export function memoryConfigQueryKey(actor = currentActorId()) {
   return ["memory-config", actor] as const;
 }
 
+// Every personal cache is scoped to the selected host and the signed-in actor.
+// Invalidate derived views as well, including inactive search and briefing caches.
+function useMemoryWrite<T, Result>(
+  resource: string,
+  write: (input: T) => Promise<Result>,
+) {
+  const client = useQueryClient();
+  const { queryKey, available, baseURL } = useAssistantScope(resource);
+  const revision = getAuthSessionRevision();
+  return useMutation({
+    mutationKey: queryKey,
+    // A queued offline mutation must never be replayed under a different login.
+    networkMode: "always",
+    retry: false,
+    onMutate: () => queryKey,
+    mutationFn: (input: T) => {
+      if (
+        !available ||
+        baseURL !== getBackendBaseURL() ||
+        revision !== getAuthSessionRevision()
+      ) {
+        throw new Error("Memory session unavailable");
+      }
+      return write(input);
+    },
+    onSuccess: async (result, _, originalKey) => {
+      if (!originalKey) return;
+      await client.cancelQueries({ queryKey: originalKey });
+      client.setQueryData(originalKey, result);
+      const [, host, provider, actor] = originalKey;
+      const derived = [
+        "memory-assets",
+        "memory-search",
+        "memory-asset-trace",
+        "assistant-privacy",
+        "assistant-pulse",
+      ];
+      if (resource === "memory-config") derived.push("memory");
+      await Promise.all(
+        derived.map((name) =>
+          client.invalidateQueries({ queryKey: [name, host, provider, actor] }),
+        ),
+      );
+    },
+  });
+}
+
 export function useMemoryAssets(query: MemoryAssetQuery) {
+  const scope = useAssistantScope("memory-assets");
   return useQuery({
-    queryKey: ["memory-assets", query],
+    queryKey: [...scope.queryKey, query],
+    enabled: scope.available,
+    retry: false,
     queryFn: () => listMemoryAssets(query),
   });
 }
 
 export function useMemoryAssetTrace(assetId: string | null) {
+  const scope = useAssistantScope("memory-asset-trace");
   return useQuery({
-    queryKey: ["memory-asset-trace", assetId],
+    queryKey: [...scope.queryKey, assetId],
+    retry: false,
     queryFn: () => getMemoryAssetTrace(assetId as string),
-    enabled: Boolean(assetId),
+    enabled: scope.available && Boolean(assetId),
   });
 }
 
 export function useSearchMemory(query: string, limit = 50) {
+  const scope = useAssistantScope("memory-search");
   const { data, isLoading, error } = useQuery({
-    queryKey: ["memory-search", query, limit],
+    queryKey: [...scope.queryKey, query, limit],
+    retry: false,
     queryFn: () => searchMemory(query, limit),
-    enabled: query.trim().length > 0,
+    enabled: scope.available && query.trim().length > 0,
   });
   return {
     results: data ?? ([] as MemorySearchResult[]),
@@ -83,8 +138,11 @@ export function useSearchMemory(query: string, limit = 50) {
 }
 
 export function useMemory() {
+  const scope = useAssistantScope("memory");
   const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ["memory"],
+    queryKey: scope.queryKey,
+    enabled: scope.available,
+    retry: false,
     queryFn: () => loadMemory(),
   });
   return {
@@ -97,8 +155,11 @@ export function useMemory() {
 }
 
 export function useMemoryConfig() {
+  const scope = useAssistantScope("memory-config");
   const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ["memory-config"],
+    queryKey: scope.queryKey,
+    enabled: scope.available,
+    retry: false,
     queryFn: () => getMemoryConfig(),
   });
   return {
@@ -111,78 +172,33 @@ export function useMemoryConfig() {
 }
 
 export function useUpdateMemoryConfig() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (patch: MemoryConfigPatch) => updateMemoryConfig(patch),
-    onSuccess: (config) => {
-      queryClient.setQueryData<MemoryConfig>(["memory-config"], config);
-    },
-  });
+  return useMemoryWrite("memory-config", (patch: MemoryConfigPatch) =>
+    updateMemoryConfig(patch),
+  );
 }
 
 export function useClearMemory() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: () => clearMemory(),
-    onSuccess: (memory) => {
-      queryClient.setQueryData<UserMemory>(["memory"], memory);
-      void queryClient.invalidateQueries({ queryKey: ["memory-assets"] });
-    },
-  });
+  return useMemoryWrite("memory", (_: void) => clearMemory());
 }
 
 export function useDeleteMemoryFact() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (factId: string) => deleteMemoryFact(factId),
-    onSuccess: (memory) => {
-      queryClient.setQueryData<UserMemory>(["memory"], memory);
-      void queryClient.invalidateQueries({ queryKey: ["memory-assets"] });
-    },
-  });
+  return useMemoryWrite("memory", (factId: string) => deleteMemoryFact(factId));
 }
 
 export function useImportMemory() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (memory: UserMemory) => importMemory(memory),
-    onSuccess: (memory) => {
-      queryClient.setQueryData<UserMemory>(["memory"], memory);
-      void queryClient.invalidateQueries({ queryKey: ["memory-assets"] });
-    },
-  });
+  return useMemoryWrite("memory", (memory: UserMemory) => importMemory(memory));
 }
 
 export function useCreateMemoryFact() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (input: MemoryFactInput) => createMemoryFact(input),
-    onSuccess: (memory) => {
-      queryClient.setQueryData<UserMemory>(["memory"], memory);
-      void queryClient.invalidateQueries({ queryKey: ["memory-assets"] });
-    },
-  });
+  return useMemoryWrite("memory", (input: MemoryFactInput) =>
+    createMemoryFact(input),
+  );
 }
 
 export function useUpdateMemoryFact() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({
-      factId,
-      input,
-    }: {
-      factId: string;
-      input: MemoryFactPatchInput;
-    }) => updateMemoryFact(factId, input),
-    onSuccess: (memory) => {
-      queryClient.setQueryData<UserMemory>(["memory"], memory);
-      void queryClient.invalidateQueries({ queryKey: ["memory-assets"] });
-    },
-  });
+  return useMemoryWrite(
+    "memory",
+    ({ factId, input }: { factId: string; input: MemoryFactPatchInput }) =>
+      updateMemoryFact(factId, input),
+  );
 }

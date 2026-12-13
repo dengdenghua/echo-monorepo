@@ -233,7 +233,7 @@ export function TaskCollaboratorControl({
                 aria-keyshortcuts="Shift+Enter"
                 title={avatarCopy.agentTitle(entry.display_name)}
                 className={cn(
-                  "relative size-6 shrink-0 cursor-pointer overflow-visible rounded-full border border-background bg-muted text-[10px] font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:scale-110 hover:ring-2 hover:ring-primary/50 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "relative size-6 shrink-0 cursor-pointer overflow-visible rounded-full border border-background bg-muted text-micro font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:scale-110 hover:ring-2 hover:ring-primary/50 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isInspected &&
                     "z-10 ring-2 ring-primary ring-offset-1 ring-offset-background",
                 )}
@@ -287,7 +287,7 @@ export function TaskCollaboratorControl({
                   .map((entry) => entry.display_name)
                   .join(avatarCopy.nameSeparator),
               )}
-              className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full border border-background bg-muted text-[10px] font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:bg-muted/80 hover:text-foreground focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full border border-background bg-muted text-micro font-semibold text-muted-foreground shadow-xs transition-all duration-150 hover:z-10 hover:bg-muted/80 hover:text-foreground focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               +{overflowHeaderMembers.length}
             </button>
@@ -389,8 +389,8 @@ export function TaskCollaboratorControl({
                     <button
                       type="button"
                       onClick={handleInspect}
-                      aria-label={`查看 ${entry.display_name} 独立进程`}
-                      title="查看独立进程"
+                      aria-label={avatarCopy.viewRun(entry.display_name)}
+                      title={avatarCopy.viewRunTitle}
                       className="group flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <span className="grid size-6 shrink-0 place-items-center overflow-hidden rounded-md bg-background text-xs font-semibold text-muted-foreground">
@@ -422,8 +422,8 @@ export function TaskCollaboratorControl({
                         type="button"
                         onClick={handleRemove}
                         disabled={disabled}
-                        aria-label={`移除 ${entry.display_name}`}
-                        title="移除成员"
+                        aria-label={avatarCopy.remove(entry.display_name)}
+                        title={avatarCopy.removeMember}
                         className="shrink-0 rounded p-0.5 text-muted-foreground opacity-70 transition-colors hover:bg-destructive/10 hover:text-destructive hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         <XIcon className="size-3.5" />
@@ -571,22 +571,22 @@ export function TaskCollaboratorControl({
           ) : null}
         </div>
         <div className="flex items-center justify-between gap-2 border-t p-3">
-          <span className="text-xs text-muted-foreground">已选 {effectiveIds.length} 位成员</span>
+          <span className="text-xs text-muted-foreground">{avatarCopy.selected(effectiveIds.length)}</span>
           <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => changeOpen(false)}>取消</Button>
+            <Button size="sm" variant="outline" onClick={() => changeOpen(false)}>{t.common.cancel}</Button>
               <Button size="sm" disabled={disabled || !changed} onClick={() => {
                 if (!changed || disabled) return;
                 if (selectedAgentIds.length === 0 && effectiveIds.length > 0) onTeamModeChange("cluster");
                 onSelectedAgentIdsChange(effectiveIds);
                 changeOpen(false);
-              }}>{selectedAgentIds.length === 0 && effectiveIds.length > 0 ? "创建群聊" : "确认成员"}</Button>
+              }}>{selectedAgentIds.length === 0 && effectiveIds.length > 0 ? avatarCopy.createGroup : avatarCopy.confirm}</Button>
             </div>
           </div>
           </>
         )}
         {onOpenCoordination && (
           <button type="button" className="mt-2 w-full rounded-md border-t px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { onOpenChange?.(false); onOpenCoordination(); }}>
-            查看协作记录
+            {avatarCopy.history}
           </button>
         )}
       </DropdownMenuContent>

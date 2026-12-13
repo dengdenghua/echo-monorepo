@@ -25,26 +25,24 @@ import type { DiffEntry } from "@/components/workspace/agent-workbench-utils";
 import type { ComposerImageInjectionDetail } from "@/components/workspace/chat-input-box/helpers";
 import { createAutomation } from "@/core/automation/agent-automations-api";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspacePlaybookCopy } from "@/core/i18n/locales/workspace-playbook";
 
 const CADENCE_OPTIONS = [
   {
     id: "daily-morning",
-    labelZh: "每天 09:00",
-    labelEn: "Daily 09:00",
+    labelKey: "dailyMorning",
     scheduleKind: "daily",
     cron: "0 9 * * *",
   },
   {
     id: "weekly-monday",
-    labelZh: "每周一 09:00",
-    labelEn: "Weekly Mon 09:00",
+    labelKey: "weeklyMonday",
     scheduleKind: "weekly",
     cron: "0 9 * * 1",
   },
   {
     id: "weekly-friday",
-    labelZh: "每周五 17:00",
-    labelEn: "Weekly Fri 17:00",
+    labelKey: "weeklyFriday",
     scheduleKind: "weekly",
     cron: "0 17 * * 5",
   },
@@ -60,7 +58,7 @@ export function PlaybookDistillDialog({
   entries: DiffEntry[];
 }) {
   const { locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith("zh");
+  const labels = workspacePlaybookCopy(locale);
   const navigate = useNavigate();
 
   const deliverableNames = entries
@@ -69,12 +67,10 @@ export function PlaybookDistillDialog({
     .slice(0, 5);
   const defaultTitle = deliverableNames[0]
     ? deliverableNames[0].split(/[\\/]/).pop() || deliverableNames[0]
-    : isZh
-      ? "我的自动流程"
-      : "Automated Workflow";
+    : labels.playbookDefault;
 
   const [name, setName] = useState(() =>
-    isZh ? `定期执行 · ${defaultTitle}` : `Recurring · ${defaultTitle}`,
+    labels.playbookRecurring(defaultTitle),
   );
   const [cadenceId, setCadenceId] = useState<string>(CADENCE_OPTIONS[0].id);
   const [savingAutomation, setSavingAutomation] = useState(false);
@@ -82,9 +78,7 @@ export function PlaybookDistillDialog({
   const selectedCadence =
     CADENCE_OPTIONS.find((item) => item.id === cadenceId) ?? CADENCE_OPTIONS[0];
 
-  const distilledPrompt = isZh
-    ? `复刻本次任务产出的标准流程，自动汇总最新进展并更新成果文件（参考产物：${deliverableNames.join("、") || "当前工作成果"}）。`
-    : `Repeat this completed workflow and update deliverables (${deliverableNames.join(", ") || "latest outputs"}).`;
+  const distilledPrompt = labels.automationPrompt(deliverableNames);
 
   const handleSaveAutomation = async () => {
     if (!name.trim()) return;
@@ -105,9 +99,7 @@ export function PlaybookDistillDialog({
         enabled: true,
       });
       toast.success(
-        isZh
-          ? `已沉淀为自动任务「${name.trim()}」`
-          : `Saved automation "${name.trim()}"`,
+        labels.automationSaved(name.trim()),
       );
       onOpenChange(false);
     } catch (err) {
@@ -118,9 +110,7 @@ export function PlaybookDistillDialog({
   };
 
   const handleCreateSkill = () => {
-    const skillPrompt = isZh
-      ? `请把刚才完成的工作沉淀为一个可复用 Skill（名称建议：${name.trim()}），参考本次产物：${deliverableNames.join("、") || "对话产物"}，明确触发场景、输入参数与执行步骤：`
-      : `Distill this completed workflow into a reusable Skill named "${name.trim()}" referencing ${deliverableNames.join(", ") || "recent deliverables"}:`;
+    const skillPrompt = labels.skillPrompt(name.trim(), deliverableNames);
     onOpenChange(false);
     void navigate("/workspace/realtime/new?mode=skill");
     window.setTimeout(() => {
@@ -137,19 +127,17 @@ export function PlaybookDistillDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <SparklesIcon className="size-4 text-primary" aria-hidden="true" />
-            {isZh ? "沉淀为可复用流程" : "Distill into Reusable Playbook"}
+            {labels.playbookTitle}
           </DialogTitle>
           <DialogDescription className="text-xs">
-            {isZh
-              ? "把本次成功交付一键保存为定时自动任务，或提炼成后续随时调用的 Skill。"
-              : "Turn this completed result into a recurring automation or reusable skill."}
+            {labels.playbookDescription}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3 py-1">
           <div className="space-y-1">
             <Label htmlFor="playbook-name" className="text-xs">
-              {isZh ? "流程 / 技能名称" : "Playbook / Skill name"}
+              {labels.playbookName}
             </Label>
             <Input
               id="playbook-name"
@@ -160,7 +148,7 @@ export function PlaybookDistillDialog({
 
           <div className="space-y-1">
             <Label htmlFor="playbook-cadence" className="text-xs">
-              {isZh ? "定时巡检频率" : "Automation schedule"}
+              {labels.playbookSchedule}
             </Label>
             <Select value={cadenceId} onValueChange={setCadenceId}>
               <SelectTrigger id="playbook-cadence">
@@ -169,7 +157,7 @@ export function PlaybookDistillDialog({
               <SelectContent>
                 {CADENCE_OPTIONS.map((option) => (
                   <SelectItem key={option.id} value={option.id}>
-                    {isZh ? option.labelZh : option.labelEn}
+                    {labels[option.labelKey]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -179,7 +167,7 @@ export function PlaybookDistillDialog({
           {deliverableNames.length > 0 ? (
             <div className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               <span className="font-medium text-foreground">
-                {isZh ? "关联成果：" : "Outputs: "}
+                {labels.outputs}
               </span>
               {deliverableNames.join(" · ")}
             </div>
@@ -194,7 +182,7 @@ export function PlaybookDistillDialog({
             className="gap-1.5"
           >
             <Wand2Icon className="size-3.5" aria-hidden="true" />
-            {isZh ? "提炼为 Skill" : "Create Skill"}
+            {labels.createSkill}
           </Button>
           <Button
             type="button"
@@ -204,12 +192,8 @@ export function PlaybookDistillDialog({
           >
             <ClockIcon className="size-3.5" aria-hidden="true" />
             {savingAutomation
-              ? isZh
-                ? "保存中…"
-                : "Saving…"
-              : isZh
-                ? "存为定时任务"
-                : "Save Automation"}
+              ? labels.savingAutomation
+              : labels.saveAutomation}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -521,4 +521,34 @@ describe("DesktopWorkspaceShell", () => {
     const toolbar = screen.getByRole("banner", { name: "Echo AI" });
     expect(toolbar).toHaveAttribute("data-surface", "browser");
   });
+
+  it("toggles between Personal Focus mode and Team Workbench from the left rail", async () => {
+    const user = userEvent.setup();
+    renderShell("/workspace/workbench");
+
+    const shell = screen.getByTestId("desktop-workspace-shell");
+    const topCore = screen.getByTestId("desktop-rail-core");
+    const toggle = screen.getByTestId("desktop-focus-mode-toggle");
+
+    expect(shell).toHaveAttribute("data-workspace-mode", "team");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(within(topCore).getByRole("link", { name: "组织" })).toBeVisible();
+    expect(screen.getByTestId("desktop-rail-custom")).toBeVisible();
+
+    await user.click(toggle);
+
+    expect(shell).toHaveAttribute("data-workspace-mode", "focus");
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(within(topCore).queryByRole("link", { name: "组织" })).toBeNull();
+    expect(within(topCore).queryByRole("link", { name: "HUB" })).toBeNull();
+    expect(within(topCore).getByRole("link", { name: "对话" })).toBeVisible();
+    expect(within(topCore).getByRole("link", { name: "助手" })).toBeVisible();
+    expect(screen.queryByTestId("desktop-rail-custom")).toBeNull();
+
+    await user.click(toggle);
+
+    expect(shell).toHaveAttribute("data-workspace-mode", "team");
+    expect(within(topCore).getByRole("link", { name: "组织" })).toBeVisible();
+    expect(screen.getByTestId("desktop-rail-custom")).toBeVisible();
+  });
 });

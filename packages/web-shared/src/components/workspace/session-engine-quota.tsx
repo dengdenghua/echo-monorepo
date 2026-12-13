@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CoinsIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
@@ -17,7 +17,6 @@ import {
   type AntigravityQuotaGroup,
 } from "@/core/agents/antigravity-status";
 import { fetchDshQuota } from "@/core/agents/dsh-status";
-import { claimCodeBuddyCredits, claimWorkBuddyDaily, connectCodeBuddyCredits, fetchCodeBuddyCredits } from "@/core/agents/codebuddy-status";
 import {
   getCoderAccount,
   getCoderRateLimits,
@@ -34,14 +33,18 @@ import { octApi, type OctLink } from "@/core/oct/api";
 import type { ExecutionEngine } from "@/core/realtime/execution-policy";
 import { cn } from "@/lib/utils";
 import { useOptionalAuth } from "@/providers/AuthProvider";
+import { CodeBuddyBalance } from "./session-codebuddy-balance";
+import {
+  ENGINE_QUOTA_URLS,
+  formatResetEpoch,
+  formatResetIso,
+  formatWindowMinutes,
+} from "./session-quota-windows";
 
-const ENGINE_QUOTA_URLS: Partial<Record<ExecutionEngine, string>> = {
-  antigravity: "https://antigravity.google/",
-  codebuddy: "https://www.codebuddy.cn/profile/plans-usage",
-  dsh: "https://platform.deepseek.com/usage",
-  opencode: "https://opencode.ai/auth",
-  codex: "https://platform.openai.com/usage",
-};
+export {
+  CodeBuddyCreditIndicator,
+  CodeBuddyLinkedBalanceSection,
+} from "./session-codebuddy-balance";
 
 const EMPTY_BUCKET: EngineUsageBucket = {
   input_tokens: 0,
@@ -73,47 +76,6 @@ function resolveOctSurplus(link: OctLink | null | undefined): number | null {
   if (!hasSplit) return null;
   const total = (c.paidCredits ?? 0) + (c.giftCredits ?? 0);
   return Number.isFinite(total) ? total : null;
-}
-
-function formatWindowMinutes(mins: number, copy: SessionStatusCopy): string {
-  if (mins >= 290 && mins <= 310) return copy.fiveHourWindow;
-  if (mins >= 10000 && mins <= 10200) return copy.weeklyWindow;
-  if (mins >= 1440 && mins % 1440 === 0) {
-    return copy.quotaWindowDays(mins / 1440);
-  }
-  if (mins >= 60 && mins % 60 === 0) {
-    return copy.quotaWindowHours(mins / 60);
-  }
-  return copy.quotaWindowMinutes(mins);
-}
-
-function formatResetEpoch(epochSec: number, locale: string): string {
-  const target = new Date(epochSec * 1000);
-  const now = new Date();
-  const timeText = target.toLocaleTimeString(locale, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  if (
-    target.getFullYear() === now.getFullYear() &&
-    target.getMonth() === now.getMonth() &&
-    target.getDate() === now.getDate()
-  ) {
-    return timeText;
-  }
-  const dateText = target.toLocaleDateString(locale, {
-    month: "numeric",
-    day: "numeric",
-  });
-  return `${dateText} ${timeText}`;
-}
-
-function formatResetIso(iso: string | null, locale: string): string | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  return formatResetEpoch(ms / 1000, locale);
 }
 
 function formatCostSuffix(costUsd: string): string {
@@ -219,7 +181,7 @@ function QuotaProgressBar({
         />
       </div>
       {resetText ? (
-        <div className="text-right text-micro leading-tight text-muted-foreground/80 tabular-nums">
+        <div className="text-right text-micro leading-tight text-muted-foreground tabular-nums">
           {copy.resetsAtShort(resetText)}
         </div>
       ) : null}
@@ -258,133 +220,6 @@ function LocalWindowRows({
         />
       ) : null}
     </>
-  );
-}
-
-function useCodeBuddyCredits(principal: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["session-quota", "codebuddy-portal", principal],
-    queryFn: ({ signal }) => fetchCodeBuddyCredits(signal),
-    enabled,
-    retry: false,
-    staleTime: 0,
-    refetchInterval: ({ state }) => {
-      if (!enabled) return false;
-      if (["connecting", "loading", "claiming"].includes(state.data?.status ?? "")) return 1500;
-      const day = state.data?.daily?.date;
-      if (!day) return false;
-      return Math.max(1000, Date.parse(`${day}T00:00:00+08:00`) + 86_400_000 - Date.now());
-    },
-  });
-}
-
-export function CodeBuddyCreditIndicator() {
-  const auth = useOptionalAuth();
-  const { locale } = useI18n();
-  const { data, isError } = useCodeBuddyCredits(auth?.user?.actor_id || auth?.user?.user_id || "local", true);
-  if (isError || data?.status !== "ready" || typeof data.balance !== "number" || !Number.isFinite(data.balance)) return null;
-  const value = data.balance.toLocaleString(locale, { maximumFractionDigits: 8 });
-  return <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs tabular-nums">
-    <CoinsIcon aria-hidden="true" className="size-3 lg:hidden" />
-    <span className="hidden lg:inline">{sessionStatusCopy(locale).creditsRemaining}</span>{value}
-  </span>;
-}
-
-function CodeBuddyBalance({ enabled, principal, copy, locale, inMenu }: {
-  enabled: boolean; principal: string; copy: SessionStatusCopy; locale: string; inMenu: boolean;
-}) {
-  const client = useQueryClient();
-  const queryKey = ["session-quota", "codebuddy-portal", principal];
-  const query = useCodeBuddyCredits(principal, enabled);
-  const update = useMutation({
-    mutationFn: (action: "connect" | "refresh" | { rewardId: string } | { day: string }) => {
-      if (typeof action === "object") {
-        return "day" in action ? claimWorkBuddyDaily(action.day) : claimCodeBuddyCredits(action.rewardId);
-      }
-      return action === "connect" ? connectCodeBuddyCredits() : fetchCodeBuddyCredits(undefined, true);
-    },
-    retry: false,
-    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
-    onSuccess: (data) => client.setQueryData(queryKey, data),
-  });
-  const status = query.isError || update.isError ? "unavailable" : query.data?.status;
-  const balance = query.data?.balance;
-  const ready = status === "ready" && typeof balance === "number" && Number.isFinite(balance);
-  const needsLogin = status === "sign_in" || status === "unavailable" || query.data?.rewards_login_required;
-  const rewards = ready ? query.data?.rewards : null;
-  const daily = ready ? query.data?.daily : null;
-  const outcome = query.data?.claim_result;
-  const feedback = status === "claiming" ? copy.claimingCredits
-    : status === "connecting" ? copy.portalPending
-    : outcome === "unconfirmed" || (update.isError && typeof update.variables === "object") ? copy.claimUnconfirmed
-    : outcome === "claimed" ? copy.creditsClaimed
-    : outcome === "no_longer_available" ? copy.rewardExpired
-    : status === "unavailable" ? copy.usageUnavailable
-    : ready && !needsLogin && !rewards ? copy.rewardsUnavailable
-    : null;
-  function control(button: React.ReactElement) {
-    return inMenu ? (
-      <DropdownMenuItem asChild disabled={update.isPending} onSelect={(event) => event.preventDefault()}>
-        {button}
-      </DropdownMenuItem>
-    ) : button;
-  }
-  return (
-    <div className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <div className="text-muted-foreground">{copy.creditsRemaining}</div>
-          <strong className="text-lg tabular-nums leading-tight">
-            {ready ? balance.toLocaleString(locale, { maximumFractionDigits: 8 }) : "—"}
-          </strong>
-        </div>
-        {needsLogin ? control(
-          <button type="button" disabled={update.isPending} onClick={() => update.mutate("connect")}
-            className="min-h-8 rounded-md px-2 font-medium hover:bg-muted">{copy.connectPortal}</button>
-        ) : ready ? control(
-          <button type="button" aria-label={copy.refreshQuota} title={copy.refreshQuota}
-            disabled={update.isPending} onClick={() => update.mutate("refresh")} className="rounded-md p-2 hover:bg-muted">
-            <RefreshCwIcon aria-hidden="true" className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
-        <div className="min-w-0">
-          <div className="font-medium">{copy.buddyStation}</div>
-          {daily && daily.state !== "inactive" && (
-            <div className="text-muted-foreground">{copy.dailyCredits(daily.amount.toLocaleString(locale))}</div>
-          )}
-        </div>
-        {daily?.state === "claimed" ? (
-          <span className="text-muted-foreground">{copy.claimedToday}</span>
-        ) : daily?.state === "inactive" ? (
-          <span className="text-muted-foreground">{copy.stationInactive}</span>
-        ) : daily?.state === "available" ? control(
-          <button type="button" disabled={update.isPending}
-            className="shrink-0 rounded-md bg-primary px-2 py-1.5 text-primary-foreground"
-            onClick={() => update.mutate({ day: daily.date })}>{copy.claimToday}</button>
-        ) : control(
-          <a href="workbuddy://home" title={copy.stationPath} className="shrink-0 rounded-md px-1.5 py-1.5 hover:underline">
-            {copy.openWorkBuddy}
-          </a>
-        )}
-      </div>
-      {Boolean(rewards?.length) && <div className="mt-2 text-muted-foreground">{copy.growthRewards}</div>}
-      {rewards?.map((reward) => (
-        <div key={reward.id} className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
-          <span className="min-w-0 break-words">{reward.title}</span>
-          {control(
-            <button type="button" disabled={update.isPending}
-              aria-label={`${copy.claimCredits} +${reward.credits} · ${reward.title}`}
-              className="shrink-0 rounded-md bg-primary px-2 py-1.5 text-primary-foreground"
-              onClick={() => update.mutate({ rewardId: reward.id })}>
-              {copy.claimCredits} +{reward.credits.toLocaleString(locale)}
-            </button>
-          )}
-        </div>
-      ))}
-      {feedback ? <p role="status" className="mt-1 text-muted-foreground">{feedback}</p> : null}
-    </div>
   );
 }
 
@@ -756,18 +591,6 @@ export function SessionEngineQuotaSection({
   );
 
   if (isCodeBuddy) {
-    const link = (
-      <RoutedWebLink
-        href={ENGINE_QUOTA_URLS.codebuddy}
-        className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 text-xs font-medium hover:bg-muted focus-visible:ring-2"
-      >
-        {copy.accountCredits}
-        <ExternalLinkIcon
-          className="size-3.5 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      </RoutedWebLink>
-    );
     const refresh = (
       <button
         type="button"
@@ -785,7 +608,6 @@ export function SessionEngineQuotaSection({
     );
     return (
       <div data-testid="session-engine-quota" data-engine={engine}>
-        {inMenu ? <DropdownMenuItem asChild>{link}</DropdownMenuItem> : link}
         <CodeBuddyBalance enabled={enabled} principal={principal} copy={copy} locale={locale} inMenu={inMenu} />
         {threadId && !engineUsageQuery.isError && typeof engineUsageQuery.data?.thread?.last_charge_credits === "number" ? (
           <div className="px-2"><MetricRow label={copy.lastTaskCharge}
@@ -843,7 +665,7 @@ export function SessionEngineQuotaSection({
               aria-label={copy.viewQuota}
               title={copy.viewQuota}
               onPointerDown={(event) => event.stopPropagation()}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <ExternalLinkIcon className="size-3" aria-hidden="true" />
             </RoutedWebLink>
@@ -860,7 +682,7 @@ export function SessionEngineQuotaSection({
                 event.stopPropagation();
                 refreshMutation.mutate();
               }}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
             >
               <RefreshCwIcon
                 className={cn("size-3", isRefreshing && "animate-spin")}

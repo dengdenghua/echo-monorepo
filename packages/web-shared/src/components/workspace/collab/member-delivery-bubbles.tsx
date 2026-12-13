@@ -75,14 +75,14 @@ export function MemberDeliveryBubbles({
               {displayName}
             </span>
             {inlinePreview ? (
-              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground/80">
+              <span className="min-w-0 flex-1 truncate text-micro text-muted-foreground/80">
                 {inlinePreview}
               </span>
             ) : (
               <span className="min-w-0 flex-1" />
             )}
             <ArrowUpRightIcon
-              className="size-3 shrink-0 text-muted-foreground/50 transition-colors group-hover:text-foreground"
+              className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
               aria-hidden="true"
             />
           </button>

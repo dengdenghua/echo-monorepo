@@ -234,13 +234,15 @@ export interface OrgInvite {
 }
 
 export interface OrgAuditEvent {
-  event_id: string;
+  id?: string;
+  event_id?: string;
   event_type: string;
   actor: string;
   org_id: string;
   target: string;
   channel_id?: string;
-  timestamp: string;
+  applied_at?: string;
+  timestamp?: string;
   detail?: Record<string, unknown>;
 }
 
@@ -320,6 +322,22 @@ export function getOrgAudit(
       reason: ORG_EXTRA_REASON,
     },
   );
+}
+
+export async function exportOrgAuditBundle(
+  org_id: string,
+  format: "json" | "csv" = "json",
+): Promise<Blob> {
+  const res = await untypedApi.fetch(
+    "get",
+    `/api/orgs/${encodeURIComponent(org_id)}/audit/export`,
+    {
+      baseUrl: getBackendBaseURL(),
+      query: { format },
+      reason: ORG_EXTRA_REASON,
+    },
+  );
+  return res.blob();
 }
 
 export function listOrgBlueprints() {
@@ -507,228 +525,4 @@ export function registerOrgSshAsRemote(org_id: string, binding_id: string) {
   );
 }
 
-export type OrgDriveSpace = "shared" | "department" | "channel";
-export type OrgDriveMountType =
-  | "local"
-  | "sftp"
-  | "s3"
-  | "webdav"
-  | "smb"
-  | "nfs";
-
-export interface OrgDriveMount {
-  id: string;
-  org_id: string;
-  name: string;
-  mount_type: OrgDriveMountType;
-  mount_target: string;
-  mount_options: Record<string, unknown>;
-  secrets_set?: string[];
-  scope: OrgDriveSpace;
-  department_id: string | null;
-  channel_id: string | null;
-  last_status: string;
-  last_detail: string;
-  last_checked_at: number;
-  created_by: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface OrgDriveEntry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-  size: number;
-  modified: number;
-  uploaded_by: string;
-}
-
-export interface CreateOrgDriveMountInput {
-  name: string;
-  mount_type: OrgDriveMountType;
-  mount_target: string;
-  mount_options?: Record<string, unknown>;
-  scope?: OrgDriveSpace;
-  department_id?: string | null;
-  channel_id?: string | null;
-}
-
-export function listOrgDriveMounts(org_id: string) {
-  return untypedApi.get<{
-    builtin: {
-      id: string;
-      name: string;
-      mount_type: "local";
-      local_root: string;
-    };
-    mounts: OrgDriveMount[];
-  }>(`/api/orgs/${encodeURIComponent(org_id)}/drive/mounts`, {
-    baseUrl: getBackendBaseURL(),
-    reason: ORG_EXTRA_REASON,
-  });
-}
-
-export function createOrgDriveMount(
-  org_id: string,
-  input: CreateOrgDriveMountInput,
-) {
-  return untypedApi.post<{ mount: OrgDriveMount }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/mounts`,
-    {
-      baseUrl: getBackendBaseURL(),
-      body: input,
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
-
-export function deleteOrgDriveMount(org_id: string, mount_id: string) {
-  return untypedApi.delete<{ ok: boolean; id: string }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/mounts/${encodeURIComponent(mount_id)}`,
-    {
-      baseUrl: getBackendBaseURL(),
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
-
-export function testOrgDriveMount(org_id: string, mount_id: string) {
-  return untypedApi.post<{
-    ok: boolean;
-    status: "ok" | "error";
-    detail: string;
-    mount: OrgDriveMount;
-  }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/mounts/${encodeURIComponent(mount_id)}/test`,
-    {
-      baseUrl: getBackendBaseURL(),
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
-
-export function listOrgDriveFiles(
-  org_id: string,
-  params: {
-    drive_id?: string;
-    space?: OrgDriveSpace;
-    scope_id?: string;
-    path?: string;
-    q?: string;
-  } = {},
-) {
-  return untypedApi.get<{
-    drive_id: string;
-    space: OrgDriveSpace;
-    scope_id: string;
-    path: string;
-    local_root: string | null;
-    entries: OrgDriveEntry[];
-  }>(`/api/orgs/${encodeURIComponent(org_id)}/drive/files`, {
-    baseUrl: getBackendBaseURL(),
-    query: {
-      drive_id: params.drive_id ?? "builtin",
-      space: params.space ?? "shared",
-      scope_id: params.scope_id ?? "",
-      path: params.path ?? "",
-      q: params.q ?? "",
-    },
-    reason: ORG_EXTRA_REASON,
-  });
-}
-
-export function createOrgDriveFolder(
-  org_id: string,
-  input: {
-    drive_id?: string;
-    space?: OrgDriveSpace;
-    scope_id?: string;
-    path: string;
-  },
-) {
-  return untypedApi.post<{ ok: boolean; path: string }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/folders`,
-    {
-      baseUrl: getBackendBaseURL(),
-      body: input,
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
-
-export function uploadOrgDriveFile(
-  org_id: string,
-  input: {
-    file: File;
-    drive_id?: string;
-    space?: OrgDriveSpace;
-    scope_id?: string;
-    path?: string;
-  },
-) {
-  const form = new FormData();
-  form.append("file", input.file);
-  form.append("drive_id", input.drive_id ?? "builtin");
-  form.append("space", input.space ?? "shared");
-  form.append("scope_id", input.scope_id ?? "");
-  form.append("path", input.path ?? "");
-  return untypedApi.post<{ ok: boolean; file: Record<string, unknown> }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/upload`,
-    {
-      baseUrl: getBackendBaseURL(),
-      body: form,
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
-
-export async function downloadOrgDriveFile(
-  org_id: string,
-  params: {
-    drive_id?: string;
-    space?: OrgDriveSpace;
-    scope_id?: string;
-    path: string;
-  },
-): Promise<Blob> {
-  const res = await untypedApi.fetch(
-    "get",
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/download`,
-    {
-      baseUrl: getBackendBaseURL(),
-      query: {
-        drive_id: params.drive_id ?? "builtin",
-        space: params.space ?? "shared",
-        scope_id: params.scope_id ?? "",
-        path: params.path,
-      },
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-  return res.blob();
-}
-
-export function deleteOrgDriveFile(
-  org_id: string,
-  params: {
-    drive_id?: string;
-    space?: OrgDriveSpace;
-    scope_id?: string;
-    path: string;
-  },
-) {
-  return untypedApi.delete<{ ok: boolean; path: string }>(
-    `/api/orgs/${encodeURIComponent(org_id)}/drive/files`,
-    {
-      baseUrl: getBackendBaseURL(),
-      query: {
-        drive_id: params.drive_id ?? "builtin",
-        space: params.space ?? "shared",
-        scope_id: params.scope_id ?? "",
-        path: params.path,
-      },
-      reason: ORG_EXTRA_REASON,
-    },
-  );
-}
+export * from "./drive-api";

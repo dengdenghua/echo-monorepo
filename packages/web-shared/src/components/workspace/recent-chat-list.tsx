@@ -332,7 +332,7 @@ export function RecentChatList() {
               workspacePath: workspacePathForThread(thread) || undefined,
             }}
             title={titleOfThread(thread)}
-            onMouseDown={() => {
+            onClick={() => {
               syncThreadAgentSelection(deriveThreadAgents(thread));
             }}
           >

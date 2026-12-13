@@ -2,24 +2,22 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "rea
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
-  CheckCircle2Icon,
   ChevronRightIcon,
   DownloadIcon,
+  EyeIcon,
   FileIcon,
   FolderIcon,
   FolderPlusIcon,
-  HardDriveIcon,
-  HashIcon,
+  HistoryIcon,
+  Link2Icon,
   Loader2Icon,
-  NetworkIcon,
-  PlusIcon,
+  PencilIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SearchIcon,
   SparklesIcon,
   Trash2Icon,
   UploadIcon,
-  UsersIcon,
-  WifiOffIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -28,24 +26,38 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   createOrgDriveFolder,
-  createOrgDriveMount,
   deleteOrgDriveFile,
-  deleteOrgDriveMount,
   downloadOrgDriveFile,
   listOrgDriveFiles,
   listOrgDriveMounts,
-  testOrgDriveMount,
+  listOrgDriveTrash,
+  purgeOrgDriveTrash,
+  reindexOrgDrive,
+  restoreOrgDriveTrash,
+  searchOrgDrive,
   uploadOrgDriveFile,
   type OrgChannel,
   type OrgDepartment,
   type OrgDriveEntry,
   type OrgDriveMount,
-  type OrgDriveMountType,
+  type OrgDriveSearchHit,
   type OrgDriveSpace,
 } from "@/core/organizations/api";
 import type { OrgCopy } from "@/core/organizations/copy";
+import { formatDriveReferenceMention } from "@/core/organizations/drive-mention";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { cn } from "@/lib/utils";
+import {
+  OrgDriveRenameDialog,
+  OrgDriveShareDialog,
+  OrgDriveVersionsDialog,
+  type DriveFileTarget,
+} from "./org-drive-dialogs";
+import {
+  OrgDrivePreviewModal,
+  type PreviewTarget,
+} from "./org-drive-preview-modal";
+import { OrgDriveNavigation } from "./org-drive-navigation";
 import type { OrgAction } from "./use-org-action";
 
 function formatBytes(size: number): string {
@@ -80,6 +92,7 @@ export function OrgDrivePanel({
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [viewMode, setViewMode] = useState<"files" | "trash">("files");
   const [driveId, setDriveId] = useState<string>("builtin");
   const [space, setSpace] = useState<OrgDriveSpace>(
     initialChannelId ? "channel" : "shared",
@@ -87,23 +100,22 @@ export function OrgDrivePanel({
   const [scopeId, setScopeId] = useState<string>(initialChannelId);
   const [currentPath, setCurrentPath] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchMode, setSearchMode] = useState<"content" | "filename">("content");
+  const [reindexing, setReindexing] = useState(false);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
 
-  const [mountFormOpen, setMountFormOpen] = useState(false);
-  const [mountName, setMountName] = useState("");
-  const [mountType, setMountType] = useState<OrgDriveMountType>("s3");
-  const [mountTarget, setMountTarget] = useState("");
-  const [mountUser, setMountUser] = useState("");
-  const [mountSecret, setMountSecret] = useState("");
-  const [mountBucketOrPath, setMountBucketOrPath] = useState("");
-  const [testingMountId, setTestingMountId] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [versionsTarget, setVersionsTarget] = useState<DriveFileTarget | null>(null);
+  const [shareTarget, setShareTarget] = useState<DriveFileTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<DriveFileTarget | null>(null);
 
   useEffect(() => {
     if (initialChannelId) {
+      setViewMode("files");
       setDriveId("builtin");
       setSpace("channel");
       setScopeId(initialChannelId);
@@ -125,9 +137,14 @@ export function OrgDrivePanel({
         : "";
 
   const canQueryFiles =
-    driveId !== "builtin" ||
-    space === "shared" ||
-    Boolean(effectiveScopeId);
+    viewMode === "files" &&
+    (driveId !== "builtin" || space === "shared" || Boolean(effectiveScopeId));
+
+  const useContentSearch =
+    viewMode === "files" &&
+    driveId === "builtin" &&
+    searchMode === "content" &&
+    searchQuery.trim().length > 0;
 
   const filesQuery = useQuery({
     queryKey: [
@@ -137,7 +154,7 @@ export function OrgDrivePanel({
       space,
       effectiveScopeId,
       currentPath,
-      searchQuery,
+      searchMode === "filename" ? searchQuery : "",
     ],
     queryFn: () =>
       listOrgDriveFiles(orgId, {
@@ -145,22 +162,52 @@ export function OrgDrivePanel({
         space,
         scope_id: effectiveScopeId,
         path: currentPath,
-        q: searchQuery,
+        q: searchMode === "filename" ? searchQuery : "",
       }),
-    enabled: canQueryFiles,
+    enabled: canQueryFiles && !useContentSearch,
+    retry: false,
+  });
+
+  const searchResultsQuery = useQuery({
+    queryKey: ["org-drive-search", orgId, searchQuery.trim()],
+    queryFn: () =>
+      searchOrgDrive(orgId, {
+        q: searchQuery.trim(),
+        mode: "hybrid",
+        limit: 40,
+      }),
+    enabled: useContentSearch,
+    retry: false,
+  });
+
+  const trashQuery = useQuery({
+    queryKey: ["org-drive-trash", orgId],
+    queryFn: () => listOrgDriveTrash(orgId),
+    enabled: viewMode === "trash",
     retry: false,
   });
 
   const mounts = mountsQuery.data?.mounts ?? [];
   const entries = filesQuery.data?.entries ?? [];
+  const searchHits = searchResultsQuery.data?.hits ?? [];
+  const trashItems = trashQuery.data?.items ?? [];
   const localRoot = filesQuery.data?.local_root ?? null;
   const breadcrumbs = currentPath.split("/").filter(Boolean);
 
   const refreshAll = async () => {
-    await Promise.all([mountsQuery.refetch(), filesQuery.refetch()]);
+    const tasks: Promise<unknown>[] = [mountsQuery.refetch()];
+    if (viewMode === "trash") {
+      tasks.push(trashQuery.refetch());
+    } else if (useContentSearch) {
+      tasks.push(searchResultsQuery.refetch());
+    } else {
+      tasks.push(filesQuery.refetch());
+    }
+    await Promise.all(tasks);
   };
 
   const selectBuiltinSpace = (nextSpace: OrgDriveSpace, nextScopeId = "") => {
+    setViewMode("files");
     setDriveId("builtin");
     setSpace(nextSpace);
     setScopeId(nextScopeId);
@@ -168,10 +215,12 @@ export function OrgDrivePanel({
   };
 
   const selectExternalMount = (mount: OrgDriveMount) => {
+    setViewMode("files");
     setDriveId(mount.id);
     setSpace(mount.scope);
     setScopeId(mount.department_id || mount.channel_id || "");
     setCurrentPath("");
+    setSearchMode("filename");
   };
 
   const handleUploadFiles = async (fileList: FileList | null) => {
@@ -188,7 +237,7 @@ export function OrgDrivePanel({
           path: currentPath,
         });
       }
-      toast.success(`已上传 ${files.length} 个文件`);
+      toast.success(copy.drive.uploaded(files.length));
       await filesQuery.refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : copy.failed);
@@ -222,18 +271,24 @@ export function OrgDrivePanel({
     });
   };
 
-  const handleDownload = async (entry: OrgDriveEntry) => {
+  const handleDownloadByPath = async (
+    targetDriveId: string,
+    targetSpace: OrgDriveSpace,
+    targetScopeId: string,
+    path: string,
+    name: string,
+  ) => {
     try {
       const blob = await downloadOrgDriveFile(orgId, {
-        drive_id: driveId,
-        space,
-        scope_id: effectiveScopeId,
-        path: entry.path,
+        drive_id: targetDriveId,
+        space: targetSpace,
+        scope_id: targetScopeId,
+        path,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = entry.name;
+      a.download = name;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -245,20 +300,65 @@ export function OrgDrivePanel({
 
   const handleDeleteEntry = async (entry: OrgDriveEntry) => {
     await action.run(async () => {
-      await deleteOrgDriveFile(orgId, {
+      const res = await deleteOrgDriveFile(orgId, {
         drive_id: driveId,
         space,
         scope_id: effectiveScopeId,
         path: entry.path,
       });
-      await filesQuery.refetch();
+      if (res.trashed) {
+        toast.success(copy.drive.trashed);
+      }
+      await Promise.all([filesQuery.refetch(), trashQuery.refetch()]);
     });
   };
 
+  const handleRestoreTrash = async (trashId: string) => {
+    await action.run(async () => {
+      const res = await restoreOrgDriveTrash(orgId, trashId);
+      toast.success(copy.drive.restored(res.path));
+      await Promise.all([trashQuery.refetch(), filesQuery.refetch()]);
+    });
+  };
+
+  const handlePurgeTrash = async (trashId: string) => {
+    await action.run(async () => {
+      await purgeOrgDriveTrash(orgId, trashId);
+      toast.success(copy.drive.deleted);
+      await trashQuery.refetch();
+    });
+  };
+
+  const handleReindex = async () => {
+    setReindexing(true);
+    try {
+      const res = await reindexOrgDrive(orgId);
+      toast.success(copy.drive.indexed(res.indexed));
+      if (useContentSearch) await searchResultsQuery.refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : copy.failed);
+    } finally {
+      setReindexing(false);
+    }
+  };
+
   const handleAskAi = (entry: OrgDriveEntry) => {
+    const refTag =
+      !entry.is_dir && driveId === "builtin"
+        ? `${formatDriveReferenceMention(
+            {
+              org_id: orgId,
+              drive_id: driveId,
+              space,
+              scope_id: effectiveScopeId,
+              path: entry.path,
+            },
+            entry.name,
+          )} `
+        : "";
     const prompt = entry.is_dir
-      ? `请梳理并分析企业云盘目录「${entry.path}」下的文档与关键内容。`
-      : `请读取并分析企业云盘文件「${entry.path}」，提炼核心要点与可执行建议。`;
+      ? copy.drive.askFolder(entry.path)
+      : copy.drive.askFile(refTag, entry.path);
     navigate(
       taskWorkspaceRoute({
         prompt,
@@ -267,397 +367,132 @@ export function OrgDrivePanel({
     );
   };
 
-  const handleCreateMount = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!mountName.trim() || !mountTarget.trim()) return;
-    const options: Record<string, unknown> = {};
-    if (mountType === "sftp") {
-      if (mountUser.trim()) options.username = mountUser.trim();
-      if (mountSecret.trim()) options.password = mountSecret.trim();
-    } else if (mountType === "webdav") {
-      if (mountUser.trim()) options.username = mountUser.trim();
-      if (mountSecret.trim()) options.password = mountSecret.trim();
-    } else if (mountType === "s3") {
-      if (mountUser.trim()) options.access_key = mountUser.trim();
-      if (mountSecret.trim()) options.secret_key = mountSecret.trim();
-      if (mountBucketOrPath.trim()) options.endpoint_url = mountBucketOrPath.trim();
-    } else if (mountType === "smb") {
-      if (mountUser.trim()) options.username = mountUser.trim();
-      if (mountSecret.trim()) options.password = mountSecret.trim();
-    } else if (mountType === "nfs" && mountBucketOrPath.trim()) {
-      options.mount_point = mountBucketOrPath.trim();
-    }
-
-    await action.run(async () => {
-      const res = await createOrgDriveMount(orgId, {
-        name: mountName.trim(),
-        mount_type: mountType,
-        mount_target: mountTarget.trim(),
-        mount_options: options,
-        scope: "shared",
-      });
-      setMountName("");
-      setMountTarget("");
-      setMountUser("");
-      setMountSecret("");
-      setMountBucketOrPath("");
-      setMountFormOpen(false);
-      await mountsQuery.refetch();
-      selectExternalMount(res.mount);
-    });
+  const handleAskAiHit = (hit: OrgDriveSearchHit) => {
+    const refTag =
+      hit.drive_id === "builtin"
+        ? `${formatDriveReferenceMention(
+            {
+              org_id: hit.org_id || orgId,
+              drive_id: hit.drive_id,
+              space: hit.space,
+              scope_id: hit.scope_id,
+              path: hit.rel_path,
+            },
+            hit.file_name,
+          )} `
+        : "";
+    const excerpt = hit.snippet ? `\n${copy.drive.excerpt} · ${hit.snippet}` : "";
+    const prompt = copy.drive.askFile(refTag, hit.rel_path) + excerpt;
+    navigate(
+      taskWorkspaceRoute({
+        prompt,
+        ...(hit.local_root ? { workspacePath: hit.local_root } : {}),
+      }),
+    );
   };
 
-  const handleTestMount = async (mount: OrgDriveMount) => {
-    setTestingMountId(mount.id);
-    try {
-      const res = await testOrgDriveMount(orgId, mount.id);
-      await mountsQuery.refetch();
-      if (res.ok) {
-        toast.success(`${mount.name}：${copy.sshStatusOk}`);
-      } else {
-        toast.warning(`${mount.name}：${res.detail || copy.sshStatusError}`);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : copy.failed);
-    } finally {
-      setTestingMountId(null);
-    }
-  };
-
-  const handleDeleteMount = async (mount: OrgDriveMount) => {
-    await action.run(async () => {
-      await deleteOrgDriveMount(orgId, mount.id);
-      if (driveId === mount.id) {
-        selectBuiltinSpace("shared");
-      }
-      await mountsQuery.refetch();
-    });
-  };
+  const toTarget = (entry: OrgDriveEntry): DriveFileTarget => ({
+    driveId,
+    space,
+    scopeId: effectiveScopeId,
+    path: entry.path,
+    name: entry.name,
+  });
 
   return (
     <section aria-label={copy.orgDrive} className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5">
-          <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <HardDriveIcon className="size-4 text-primary" />
-            {copy.orgDrive}
-          </h2>
-          <p className="text-xs text-muted-foreground">{copy.driveHint}</p>
-        </div>
-        {manage ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setMountFormOpen((v) => !v)}
-          >
-            <PlusIcon className="mr-1 size-3.5" />
-            {copy.driveMountAdd}
-          </Button>
-        ) : null}
-      </div>
+      <OrgDriveNavigation
+        key={orgId}
+        orgId={orgId}
+        departments={departments}
+        channels={channels}
+        manage={manage}
+        copy={copy}
+        action={action}
+        viewMode={viewMode}
+        driveId={driveId}
+        space={space}
+        effectiveScopeId={effectiveScopeId}
+        mounts={mounts}
+        refreshMounts={mountsQuery.refetch}
+        selectBuiltinSpace={selectBuiltinSpace}
+        selectExternalMount={selectExternalMount}
+        openTrash={() => setViewMode("trash")}
+      />
 
-      {/* Space switcher: Shared / Department / Channel */}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card p-2">
-        <button
-          type="button"
-          onClick={() => selectBuiltinSpace("shared")}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
-            driveId === "builtin" && space === "shared"
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <UsersIcon className="size-3.5" />
-          {copy.driveSharedSpace}
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            selectBuiltinSpace("department", departments[0]?.id ?? "")
-          }
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
-            driveId === "builtin" && space === "department"
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <NetworkIcon className="size-3.5" />
-          {copy.driveDeptSpace}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => selectBuiltinSpace("channel", channels[0]?.id ?? "")}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
-            driveId === "builtin" && space === "channel"
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <HashIcon className="size-3.5" />
-          {copy.driveChannelSpace}
-        </button>
-
-        {mounts.map((mount) => (
-          <button
-            key={mount.id}
-            type="button"
-            onClick={() => selectExternalMount(mount)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
-              driveId === mount.id
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <HardDriveIcon className="size-3.5" />
-            <span>{mount.name}</span>
-            <Badge variant="secondary" className="px-1 py-0 text-[10px] uppercase">
-              {mount.mount_type}
-            </Badge>
-          </button>
-        ))}
-      </div>
-
-      {/* Sub-scope selector for Department / Channel */}
-      {driveId === "builtin" && space === "department" ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {departments.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              暂无部门，请先在「组织架构」中创建部门。
-            </p>
-          ) : (
-            departments.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => {
-                  setScopeId(d.id);
-                  setCurrentPath("");
-                }}
-                className={cn(
-                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
-                  effectiveScopeId === d.id
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {d.name}
-              </button>
-            ))
-          )}
-        </div>
-      ) : null}
-
-      {driveId === "builtin" && space === "channel" ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {channels.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              暂无内部频道 / 群聊，请先在「内部频道」中创建。
-            </p>
-          ) : (
-            channels.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => {
-                  setScopeId(ch.id);
-                  setCurrentPath("");
-                }}
-                className={cn(
-                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
-                  effectiveScopeId === ch.id
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
-                )}
-              >
-                # {ch.name}
-              </button>
-            ))
-          )}
-        </div>
-      ) : null}
-
-      {/* Add external cloud / NAS mount form */}
-      {manage && mountFormOpen ? (
-        <form
-          onSubmit={handleCreateMount}
-          className="space-y-3 rounded-xl border border-border bg-card p-4"
-        >
+      {/* Trash View */}
+      {viewMode === "trash" ? (
+        <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">{copy.driveMountAdd}</span>
-            <button
+            <h3 className="text-sm font-medium">{copy.driveTrash}</h3>
+            <Button
               type="button"
-              onClick={() => setMountFormOpen(false)}
-              className="text-xs text-muted-foreground hover:text-foreground"
+              size="sm"
+              variant="ghost"
+              onClick={() => void trashQuery.refetch()}
+              className="h-7 px-2 text-xs"
             >
-              {copy.cancel}
-            </button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">挂载盘名称</span>
-              <Input
-                value={mountName}
-                onChange={(e) => setMountName(e.target.value)}
-                placeholder="例如：阿里云 OSS / 部门 NAS / Nextcloud"
-                required
-              />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">存储协议</span>
-              <select
-                value={mountType}
-                onChange={(e) =>
-                  setMountType(e.target.value as OrgDriveMountType)
-                }
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-              >
-                <option value="s3">S3 / 阿里云 OSS / 腾讯云 COS / MinIO</option>
-                <option value="webdav">WebDAV（Nextcloud / 坚果云 / Alist）</option>
-                <option value="sftp">SFTP / SSH 文件盘</option>
-                <option value="smb">SMB 企业内网共享盘</option>
-                <option value="nfs">NFS 挂载目录</option>
-                <option value="local">本机共享目录</option>
-              </select>
-            </label>
-            <label className="space-y-1 text-xs sm:col-span-2">
-              <span className="font-medium text-muted-foreground">目标地址</span>
-              <Input
-                value={mountTarget}
-                onChange={(e) => setMountTarget(e.target.value)}
-                placeholder={
-                  mountType === "s3"
-                    ? "s3://my-bucket/org-docs"
-                    : mountType === "webdav"
-                      ? "https://pan.example.com/dav/"
-                      : mountType === "sftp"
-                        ? "sftp://10.0.1.24:22/srv/shared"
-                        : mountType === "smb"
-                          ? "smb://nas.internal/company-share"
-                          : "/mnt/org-shared"
-                }
-                required
-              />
-            </label>
-            {mountType !== "local" && mountType !== "nfs" ? (
-              <>
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-muted-foreground">
-                    {mountType === "s3" ? "Access Key（可选）" : "账号 / 用户名（可选）"}
-                  </span>
-                  <Input
-                    value={mountUser}
-                    onChange={(e) => setMountUser(e.target.value)}
-                  />
-                </label>
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium text-muted-foreground">
-                    {mountType === "s3" ? "Secret Key（可选）" : "密码 / Token（可选）"}
-                  </span>
-                  <Input
-                    type="password"
-                    value={mountSecret}
-                    onChange={(e) => setMountSecret(e.target.value)}
-                  />
-                </label>
-              </>
-            ) : null}
-            {mountType === "s3" || mountType === "nfs" ? (
-              <label className="space-y-1 text-xs sm:col-span-2">
-                <span className="font-medium text-muted-foreground">
-                  {mountType === "s3"
-                    ? "Endpoint URL（OSS / COS / MinIO 必填）"
-                    : "本机挂载点路径"}
-                </span>
-                <Input
-                  value={mountBucketOrPath}
-                  onChange={(e) => setMountBucketOrPath(e.target.value)}
-                  placeholder={
-                    mountType === "s3"
-                      ? "https://oss-cn-hangzhou.aliyuncs.com"
-                      : "/mnt/nas"
-                  }
-                />
-              </label>
-            ) : null}
-          </div>
-          <div className="flex justify-end">
-            <Button type="submit" size="sm" disabled={action.busy}>
-              保存并挂载
+              <RefreshCwIcon className="mr-1 size-3" />
+              {copy.refresh}
             </Button>
           </div>
-        </form>
+          {trashQuery.isPending ? (
+            <p role="status" className="py-6 text-center text-xs text-muted-foreground">
+              {copy.loading}
+            </p>
+          ) : trashItems.length === 0 ? (
+            <p className="py-8 text-center text-xs text-muted-foreground">
+              {copy.none}
+            </p>
+          ) : (
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {trashItems.map((it) => (
+                <li
+                  key={it.trash_id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className="text-xs">
+                        {it.space}
+                      </Badge>
+                      <span className="truncate font-medium">{it.rel_path}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {formatBytes(it.size)} · {copy.drive.deletedBy} {it.deleted_by || "system"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={action.busy}
+                      onClick={() => void handleRestoreTrash(it.trash_id)}
+                      className="h-7 px-2 text-xs"
+                    >
+                      <RotateCcwIcon className="mr-1 size-3" />
+                      {copy.driveTrashRestore}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={action.busy}
+                      onClick={() => void handlePurgeTrash(it.trash_id)}
+                      className="h-7 px-2 text-xs text-destructive"
+                    >
+                      {copy.driveTrashPurge}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       ) : null}
 
-      {/* Selected external mount status bar */}
-      {driveId !== "builtin" ? (
-        (() => {
-          const activeMount = mounts.find((m) => m.id === driveId);
-          if (!activeMount) return null;
-          return (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-muted-foreground">
-                  {activeMount.mount_target}
-                </span>
-                {activeMount.last_status === "ok" ? (
-                  <Badge
-                    variant="outline"
-                    className="gap-1 border-emerald-500/40 px-1.5 py-0 text-[10px] text-emerald-600 dark:text-emerald-400"
-                  >
-                    <CheckCircle2Icon className="size-2.5" />
-                    {copy.sshStatusOk}
-                  </Badge>
-                ) : activeMount.last_status === "error" ? (
-                  <Badge variant="destructive" className="gap-1 px-1.5 py-0 text-[10px]">
-                    <WifiOffIcon className="size-2.5" />
-                    {copy.sshStatusError}
-                  </Badge>
-                ) : null}
-                {activeMount.last_detail ? (
-                  <span className="text-[11px] text-muted-foreground">
-                    {activeMount.last_detail}
-                  </span>
-                ) : null}
-              </div>
-              {manage ? (
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={testingMountId === activeMount.id}
-                    onClick={() => void handleTestMount(activeMount)}
-                    className="h-7 px-2 text-xs"
-                  >
-                    {testingMountId === activeMount.id ? (
-                      <Loader2Icon className="mr-1 size-3 animate-spin" />
-                    ) : null}
-                    {copy.sshTest}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void handleDeleteMount(activeMount)}
-                    className="h-7 px-2 text-xs text-destructive"
-                  >
-                    卸载
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          );
-        })()
-      ) : null}
-
-      {/* File browser toolbar */}
+      {/* File browser / Content Search */}
       {canQueryFiles ? (
         <div
           onDragOver={(e) => {
@@ -682,7 +517,7 @@ export function OrgDrivePanel({
                 onClick={() => setCurrentPath("")}
                 className="font-medium text-primary hover:underline"
               >
-                根目录
+                {copy.drive.root}
               </button>
               {breadcrumbs.map((seg, idx) => {
                 const target = breadcrumbs.slice(0, idx + 1).join("/");
@@ -708,9 +543,38 @@ export function OrgDrivePanel({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={copy.driveSearchPlaceholder}
-                  className="h-8 w-44 pl-7 text-xs"
+                  className="h-8 w-56 sm:w-64 pl-7 text-xs"
                 />
               </div>
+
+              {driveId === "builtin" ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={searchMode === "content" ? "secondary" : "ghost"}
+                    onClick={() =>
+                      setSearchMode((m) => (m === "content" ? "filename" : "content"))
+                    }
+                    className="h-8 px-2 text-xs"
+                  >
+                    {copy.driveContentSearch}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={reindexing}
+                    onClick={() => void handleReindex()}
+                    className="h-8 px-2 text-xs"
+                  >
+                    {reindexing ? (
+                      <Loader2Icon className="mr-1 size-3 animate-spin" />
+                    ) : null}
+                    {copy.driveReindex}
+                  </Button>
+                </>
+              ) : null}
 
               <Button
                 type="button"
@@ -764,23 +628,115 @@ export function OrgDrivePanel({
               <Input
                 value={folderName}
                 onChange={(e) => setFolderName(e.target.value)}
-                placeholder="输入新文件夹名称，例如：产品需求 / 周报归档"
+                placeholder={copy.drive.folderHint}
                 className="h-8 text-xs"
                 required
               />
               <Button type="submit" size="sm" disabled={action.busy} className="h-8">
-                创建
+                {copy.drive.create}
               </Button>
             </form>
           ) : null}
 
-          {filesQuery.isPending ? (
+          {useContentSearch ? (
+            searchResultsQuery.isPending ? (
+              <p role="status" className="py-6 text-center text-xs text-muted-foreground">
+                {copy.loading}
+              </p>
+            ) : searchHits.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
+                {copy.drive.noResults}
+              </div>
+            ) : (
+              <ul className="divide-y divide-border rounded-lg border border-border">
+                {searchHits.map((hit) => (
+                  <li
+                    key={`${hit.space}-${hit.scope_id}-${hit.rel_path}`}
+                    className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5 text-xs hover:bg-muted/30"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className="text-xs">
+                          {hit.space}
+                        </Badge>
+                        {hit.match_mode === "semantic" ? (
+                          <Badge variant="secondary" className="text-xs text-primary">
+                            {copy.drive.semantic}
+                            {typeof hit.semantic_score === "number" && hit.semantic_score > 0
+                              ? ` ${Math.round(hit.semantic_score * 100)}%`
+                              : ""}
+                          </Badge>
+                        ) : hit.match_mode === "hybrid" ? (
+                          <Badge variant="secondary" className="text-xs text-primary">
+                            {copy.drive.hybrid}
+                            {typeof hit.semantic_score === "number" && hit.semantic_score > 0
+                              ? ` ${Math.round(hit.semantic_score * 100)}%`
+                              : ""}
+                          </Badge>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewTarget({
+                              driveId: hit.drive_id,
+                              space: hit.space,
+                              scopeId: hit.scope_id,
+                              path: hit.rel_path,
+                              name: hit.file_name,
+                            })
+                          }
+                          className="truncate font-medium text-primary hover:underline"
+                        >
+                          {hit.rel_path}
+                        </button>
+                      </div>
+                      {hit.snippet ? (
+                        <p className="line-clamp-2 text-xs text-muted-foreground">
+                          {hit.snippet}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setPreviewTarget({
+                            driveId: hit.drive_id,
+                            space: hit.space,
+                            scopeId: hit.scope_id,
+                            path: hit.rel_path,
+                            name: hit.file_name,
+                          })
+                        }
+                        className="h-7 px-2 text-xs"
+                      >
+                        <EyeIcon className="mr-1 size-3" />
+                        {copy.drivePreview}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleAskAiHit(hit)}
+                        className="h-7 px-2 text-xs text-primary"
+                      >
+                        <SparklesIcon className="mr-1 size-3" />
+                        {copy.driveAskAi}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : filesQuery.isPending ? (
             <p role="status" className="py-6 text-center text-xs text-muted-foreground">
               {copy.loading}
             </p>
           ) : entries.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-              当前目录暂无文件，可点击「{copy.driveUpload}」或将本地文件拖拽到此处。
+              {copy.drive.empty}
             </div>
           ) : (
             <ul className="divide-y divide-border rounded-lg border border-border">
@@ -803,25 +759,42 @@ export function OrgDrivePanel({
                             setSearchQuery("");
                             setCurrentPath(entry.path);
                           }}
-                          className="block truncate font-medium text-left hover:text-primary hover:underline"
+                          className="block truncate text-left font-medium hover:text-primary hover:underline"
                         >
                           {entry.name}
                         </button>
                       ) : (
-                        <span className="block truncate font-medium">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewTarget(toTarget(entry))}
+                          className="block truncate text-left font-medium hover:text-primary hover:underline"
+                        >
                           {searchQuery ? entry.path : entry.name}
-                        </span>
+                        </button>
                       )}
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {!entry.is_dir ? <span>{formatBytes(entry.size)}</span> : null}
                         {entry.uploaded_by ? (
-                          <span>上传者：{entry.uploaded_by}</span>
+                          <span>{copy.drive.uploadedBy} {entry.uploaded_by}</span>
                         ) : null}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">
+                    {!entry.is_dir ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`${copy.drivePreview} ${entry.name}`}
+                        onClick={() => setPreviewTarget(toTarget(entry))}
+                        className="h-7 px-2 text-xs"
+                      >
+                        <EyeIcon className="mr-1 size-3" />
+                        {copy.drivePreview}
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       size="sm"
@@ -833,17 +806,61 @@ export function OrgDrivePanel({
                       {copy.driveAskAi}
                     </Button>
                     {!entry.is_dir ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`${copy.driveDownload} ${entry.name}`}
-                        onClick={() => void handleDownload(entry)}
-                        className="h-7 px-2 text-xs"
-                      >
-                        <DownloadIcon className="mr-1 size-3" />
-                        {copy.driveDownload}
-                      </Button>
+                      <>
+                        {driveId === "builtin" ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`${copy.driveVersions} ${entry.name}`}
+                              onClick={() => setVersionsTarget(toTarget(entry))}
+                              className="size-7 text-muted-foreground"
+                            >
+                              <HistoryIcon className="size-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`${copy.driveShare} ${entry.name}`}
+                              onClick={() => setShareTarget(toTarget(entry))}
+                              className="size-7 text-muted-foreground"
+                            >
+                              <Link2Icon className="size-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`${copy.driveRename} ${entry.name}`}
+                              onClick={() => setRenameTarget(toTarget(entry))}
+                              className="size-7 text-muted-foreground"
+                            >
+                              <PencilIcon className="size-3.5" />
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`${copy.driveDownload} ${entry.name}`}
+                          onClick={() =>
+                            void handleDownloadByPath(
+                              driveId,
+                              space,
+                              effectiveScopeId,
+                              entry.path,
+                              entry.name,
+                            )
+                          }
+                          className="h-7 px-2 text-xs"
+                        >
+                          <DownloadIcon className="mr-1 size-3" />
+                          {copy.driveDownload}
+                        </Button>
+                      </>
                     ) : null}
                     <Button
                       type="button"
@@ -863,6 +880,76 @@ export function OrgDrivePanel({
           )}
         </div>
       ) : null}
+
+      <OrgDrivePreviewModal
+        orgId={orgId}
+        target={previewTarget}
+        copy={copy}
+        onClose={() => setPreviewTarget(null)}
+        onSaved={async () => {
+          await filesQuery.refetch();
+        }}
+        onDownload={(path, name) => {
+          if (!previewTarget) return;
+          void handleDownloadByPath(
+            previewTarget.driveId,
+            previewTarget.space,
+            previewTarget.scopeId,
+            path,
+            name,
+          );
+        }}
+        onAskAi={(path) => {
+          const currentTarget = previewTarget;
+          setPreviewTarget(null);
+          const refTag =
+            currentTarget && currentTarget.driveId === "builtin"
+              ? `${formatDriveReferenceMention(
+                  {
+                    org_id: orgId,
+                    drive_id: currentTarget.driveId,
+                    space: currentTarget.space,
+                    scope_id: currentTarget.scopeId,
+                    path,
+                  },
+                  currentTarget.name,
+                )} `
+              : "";
+          navigate(
+            taskWorkspaceRoute({
+              prompt: copy.drive.askFile(refTag, path),
+              ...(localRoot ? { workspacePath: localRoot } : {}),
+            }),
+          );
+        }}
+      />
+
+      <OrgDriveVersionsDialog
+        orgId={orgId}
+        target={versionsTarget}
+        copy={copy}
+        onClose={() => setVersionsTarget(null)}
+        onRestored={async () => {
+          await filesQuery.refetch();
+        }}
+      />
+
+      <OrgDriveShareDialog
+        orgId={orgId}
+        target={shareTarget}
+        copy={copy}
+        onClose={() => setShareTarget(null)}
+      />
+
+      <OrgDriveRenameDialog
+        orgId={orgId}
+        target={renameTarget}
+        copy={copy}
+        onClose={() => setRenameTarget(null)}
+        onRenamed={async () => {
+          await filesQuery.refetch();
+        }}
+      />
     </section>
   );
 }

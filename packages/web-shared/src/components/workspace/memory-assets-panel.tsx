@@ -53,11 +53,30 @@ import { BrandLoadingPanel } from "@/components/brand/brand-progress";
 const LAYERS: Array<{ value: "" | MemoryLayer; label: string; hint: string }> =
   [
     { value: "", label: "全部层级", hint: "" },
-    { value: "L0", label: "L0 原文", hint: "对话与原始证据" },
-    { value: "L1", label: "L1 事实", hint: "偏好、约束与事件" },
-    { value: "L2", label: "L2 场景", hint: "项目与任务经验" },
-    { value: "L3", label: "L3 核心", hint: "稳定认知与画像" },
+    { value: "L0", label: "置顶", hint: "对话与原始证据" },
+    { value: "L1", label: "常规", hint: "偏好、约束与事件" },
+    { value: "L2", label: "场景", hint: "项目与任务经验" },
+    { value: "L3", label: "核心", hint: "稳定认知与画像" },
   ];
+
+const LAYER_LABELS: Record<MemoryLayer, string> = {
+  L0: "置顶",
+  L1: "常规",
+  L2: "场景",
+  L3: "核心",
+};
+
+const SOURCE_TYPE_LABELS: Record<string, string> = {
+  manual: "手动",
+  conversation: "对话",
+  chat: "对话",
+};
+
+function formatSourceType(value?: string | null): string {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!trimmed) return "手动";
+  return SOURCE_TYPE_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
 
 const TYPE_LABELS: Record<MemoryAssetType, string> = {
   conversation: "对话",
@@ -80,6 +99,8 @@ const VISIBILITY_LABELS: Record<MemoryVisibility, string> = {
 function LayerMark({ layer }: { layer: MemoryLayer }) {
   return (
     <div
+      title={layer}
+      data-layer={layer}
       className={cn(
         "grid size-9 shrink-0 place-items-center rounded-lg border text-mini font-semibold",
         layer === "L0" && "border-border bg-background text-muted-foreground",
@@ -88,7 +109,7 @@ function LayerMark({ layer }: { layer: MemoryLayer }) {
         layer === "L3" && "border-chart-1/30 bg-chart-1/10 text-chart-1",
       )}
     >
-      {layer}
+      {LAYER_LABELS[layer] ?? layer}
     </div>
   );
 }
@@ -224,10 +245,10 @@ function AssetDetail({
                 <>
                   <DetailLine
                     label="来源类型"
-                    value={
+                    value={formatSourceType(
                       trace.data?.source.source_type ??
-                      asset.provenance.source_type
-                    }
+                        asset.provenance.source_type,
+                    )}
                   />
                   <DetailLine
                     label="来源记录"
@@ -455,15 +476,18 @@ export function MemoryAssetsPanel() {
                         {TYPE_LABELS[asset.asset_type]}
                       </Badge>
                     </div>
-                    <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {asset.content}
-                    </div>
+                    {asset.content &&
+                    asset.content.trim() !== asset.title.trim() ? (
+                      <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {asset.content}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
                   <FileClockIcon className="size-3.5 shrink-0" />
                   <span className="truncate">
-                    {asset.provenance.source_type || "手动"}
+                    {formatSourceType(asset.provenance.source_type)}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

@@ -161,7 +161,7 @@ export function ModelContextSetting({
               className={cn(
                 "flex h-7 min-w-0 items-center justify-center gap-1 rounded px-1.5 text-ui transition-colors",
                 optionSelected
-                  ? "bg-background text-foreground shadow-[var(--shadow-xs)]"
+                  ? "bg-background text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border/70 dark:bg-card dark:ring-border"
                   : "text-muted-foreground hover:text-foreground",
                 "disabled:cursor-not-allowed disabled:opacity-45",
               )}
@@ -267,7 +267,7 @@ export function ReasoningEffortSetting({
               className={cn(
                 "h-5 rounded-md px-1 text-ui transition-colors",
                 selected
-                  ? "bg-background text-foreground shadow-[var(--shadow-xs)]"
+                  ? "bg-background text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border/70 dark:bg-card dark:ring-border"
                   : "text-muted-foreground hover:text-foreground",
                 "disabled:cursor-not-allowed disabled:opacity-45",
               )}
@@ -467,7 +467,7 @@ export function ModelPickerList({
   return (
     <div
       ref={resultsRef}
-      className="flex max-h-60 flex-col gap-0.5 overflow-y-auto"
+      className="flex max-h-60 flex-col gap-0.5 overflow-y-auto pb-1.5 scroll-pb-1.5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]"
     >
       {searchResults ? (
         searchResults.length ? (

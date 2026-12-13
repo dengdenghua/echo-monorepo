@@ -60,8 +60,8 @@ function KnowledgePageContent({
   return (
     <WorkspaceContainer>
       <WorkspaceBody>
-        <div className="flex h-full min-h-0 w-full flex-col bg-card">
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-muted px-3">
+        <div className="flex h-full min-h-0 w-full flex-col bg-background">
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/24 px-3 py-2 sm:h-12 sm:flex-nowrap sm:py-0">
             <div className="min-w-0">
               <h1 className="truncate text-sm font-semibold">{wsCopy.title}</h1>
               <div className="truncate text-xs text-muted-foreground">
@@ -111,7 +111,7 @@ function KnowledgePageContent({
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto border-0 bg-card p-3">
+          <div className="min-h-0 flex-1 overflow-auto border-0 bg-background p-3">
             {tabs.map((tab) => (
               <div
                 key={tab.value}

@@ -45,6 +45,12 @@ import { ORG_COPY } from "@/core/organizations/copy";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { agentHudHref } from "@/core/workspace/sidebar-routing";
+import { useOptionalSidebar } from "@/components/ui/sidebar";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useOctLink } from "@/core/oct/hooks";
 import { useAuth } from "@/providers/AuthProvider";
 import { CreditsCenterDialog } from "@/components/workspace/credits-center";
@@ -92,6 +98,8 @@ export function AgentFooter({
   variant?: "sidebar" | "rail";
 }) {
   const compact = variant === "rail";
+  const sidebar = useOptionalSidebar();
+  const showCustomAvatarTooltip = compact || sidebar?.state === "collapsed";
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
   const {
     agents,
@@ -116,6 +124,7 @@ export function AgentFooter({
     : rawCredits;
   const [creditsOpen, setCreditsOpen] = useState(false);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [avatarTooltipOpen, setAvatarTooltipOpen] = useState(false);
   const [activeName, setActiveName] = useState<string | null>(() =>
     readActiveAgentName(),
   );
@@ -324,101 +333,123 @@ export function AgentFooter({
     .filter(Boolean)
     .join(listSeparatorForLocale(locale));
 
+  const avatarTooltipText = compact
+    ? roleLine
+    : lock
+      ? t.sidebar.lockedAgentTooltip(
+          displayAgent?.display_name || displayAgent?.name || "",
+        )
+      : displayAgent?.description || agentTriggerLabel;
+
+  const avatarTriggerButton = (
+    <button
+      ref={accountTriggerRef}
+      type="button"
+      disabled={!compact && Boolean(lock)}
+      data-testid={compact ? "desktop-account-menu" : undefined}
+      title={showCustomAvatarTooltip ? undefined : avatarTooltipText}
+      className={cn(
+        "group/agent flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left",
+        "transition-[background-color] duration-fast",
+        "hover:bg-muted/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45",
+        "group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0",
+        compact && "size-9 flex-none justify-center rounded-full p-0",
+      )}
+    >
+      <span className="sr-only">{accountMenuLabel}</span>
+      <span className="relative shrink-0" aria-hidden="true">
+        {displayAgent ? (
+          <AgentAvatar
+            key={displayAgent.name}
+            agent={displayAgent}
+            className="size-8 rounded-full border-0 text-sm ring-1 ring-foreground/10"
+          />
+        ) : (
+          <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            {showAgentLoading ? (
+              <LoaderCircleIcon className="size-4 animate-spin" />
+            ) : showAgentError ? (
+              <AlertCircleIcon className="size-4 text-destructive" />
+            ) : (
+              <UserCircleIcon className="size-5" />
+            )}
+          </span>
+        )}
+      </span>
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden",
+          compact && "hidden",
+        )}
+      >
+        <span className="truncate text-xs font-medium leading-tight">
+          {accountLabel}
+        </span>
+        <span
+          className={cn(
+            "truncate text-xs leading-tight text-muted-foreground",
+            showAgentError && "text-destructive",
+          )}
+        >
+          {roleLine}
+        </span>
+      </span>
+      <span className="sr-only">
+        {t.sidebar.accountMenuLabel(accountLabel, agentTriggerLabel)}
+      </span>
+      {!compact &&
+        (lock ? (
+          <span
+            className="shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden"
+            aria-hidden
+          >
+            <LockIcon className="size-3" />
+          </span>
+        ) : (
+          <span className="shrink-0 text-muted-foreground group-hover/agent:text-muted-foreground group-data-[collapsible=icon]:hidden">
+            <svg
+              viewBox="0 0 24 24"
+              className="size-3"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <polyline points="6 15 12 9 18 15" />
+            </svg>
+          </span>
+        ))}
+    </button>
+  );
+
   return (
     <div
       className={cn("flex items-center gap-1", compact && "desktop-account")}
     >
       <DropdownMenu open={agentMenuOpen} onOpenChange={setAgentMenuOpen}>
-        <DropdownMenuTrigger asChild disabled={!compact && Boolean(lock)}>
-          <button
-            ref={accountTriggerRef}
-            type="button"
-            disabled={!compact && Boolean(lock)}
-            data-testid={compact ? "desktop-account-menu" : undefined}
-            title={
-              compact
-                ? roleLine
-                : lock
-                  ? t.sidebar.lockedAgentTooltip(
-                      displayAgent?.display_name || displayAgent?.name || "",
-                    )
-                  : displayAgent?.description || agentTriggerLabel
+        {showCustomAvatarTooltip ? (
+          <Tooltip
+            open={agentMenuOpen ? false : avatarTooltipOpen}
+            onOpenChange={(next) =>
+              setAvatarTooltipOpen(agentMenuOpen ? false : next)
             }
-            className={cn(
-              "group/agent flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left",
-              "transition-[background-color] duration-fast",
-              "hover:bg-muted/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45",
-              "group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0",
-              compact && "size-9 flex-none justify-center rounded-full p-0",
-            )}
           >
-            <span className="sr-only">{accountMenuLabel}</span>
-            <span className="relative shrink-0" aria-hidden="true">
-              {displayAgent ? (
-                <AgentAvatar
-                  key={displayAgent.name}
-                  agent={displayAgent}
-                  className="size-8 rounded-full border-0 text-sm ring-1 ring-foreground/10"
-                />
-              ) : (
-                <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                  {showAgentLoading ? (
-                    <LoaderCircleIcon className="size-4 animate-spin" />
-                  ) : showAgentError ? (
-                    <AlertCircleIcon className="size-4 text-destructive" />
-                  ) : (
-                    <UserCircleIcon className="size-5" />
-                  )}
-                </span>
-              )}
-            </span>
-            <span
-              className={cn(
-                "flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden",
-                compact && "hidden",
-              )}
-            >
-              <span className="truncate text-xs font-medium leading-tight">
-                {accountLabel}
-              </span>
-              <span
-                className={cn(
-                  "truncate text-xs leading-tight text-muted-foreground",
-                  showAgentError && "text-destructive",
-                )}
-              >
-                {roleLine}
-              </span>
-            </span>
-            <span className="sr-only">
-              {t.sidebar.accountMenuLabel(accountLabel, agentTriggerLabel)}
-            </span>
-            {!compact &&
-              (lock ? (
-                <span
-                  className="shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden"
-                  aria-hidden
-                >
-                  <LockIcon className="size-3" />
-                </span>
-              ) : (
-                <span className="shrink-0 text-muted-foreground group-hover/agent:text-muted-foreground group-data-[collapsible=icon]:hidden">
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="size-3"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden
-                  >
-                    <polyline points="6 15 12 9 18 15" />
-                  </svg>
-                </span>
-              ))}
-          </button>
-        </DropdownMenuTrigger>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild disabled={!compact && Boolean(lock)}>
+                {avatarTriggerButton}
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={10}>
+              {avatarTooltipText}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <DropdownMenuTrigger asChild disabled={!compact && Boolean(lock)}>
+            {avatarTriggerButton}
+          </DropdownMenuTrigger>
+        )}
         <DropdownMenuContent
           onPointerDownOutside={(event) => {
             // A closing menu can still receive the next trigger press while

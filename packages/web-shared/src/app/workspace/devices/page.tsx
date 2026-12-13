@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { PhoneMirrorApp } from "@/components/device-interconnect/phone-mirror-app";
@@ -110,14 +111,20 @@ export default function DevicesPage() {
             在电脑上操作手机，拖入文件即可发送。
           </p>
         </div>
-        <button
-          className={button}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 shrink-0 gap-1.5 rounded-lg px-3 text-xs"
           aria-label="刷新设备列表"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          <RefreshCw size={16} />
-        </button>
+          <RefreshCw
+            className={cn("size-3.5", query.isFetching && "animate-spin")}
+          />
+          <span>刷新</span>
+        </Button>
       </header>
       {query.isPending && (
         <p role="status" className="text-sm text-muted-foreground">

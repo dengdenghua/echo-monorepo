@@ -39,6 +39,7 @@
   --desktop-sidebar: var(--sidebar, #f8f8f6);
   --desktop-paper: var(--card, #ffffff);
   --desktop-line: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --rail-accent: var(--echo-core, var(--primary));
   --conversation-column: 780px;
   position: relative;
   isolation: isolate;
@@ -48,6 +49,9 @@
   overflow: hidden;
   background: var(--desktop-ground);
   color: var(--foreground);
+}
+:root[data-theme] .desktop-workspace-shell {
+  --rail-accent: var(--primary);
 }
 .desktop-workspace-shell[data-embedded-window="true"] {
   height: 100%;
@@ -154,7 +158,7 @@
 .desktop-rail-pins {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   align-items: center;
   width: 100%;
 }
@@ -167,10 +171,10 @@
   scrollbar-width: none;
 }
 .desktop-rail-divider {
-  width: 22px;
+  width: 20px;
   height: 1px;
   flex-shrink: 0;
-  margin: 2px 0;
+  margin: 3px 0;
   background: var(--desktop-line);
 }
 .desktop-rail-subdivider {
@@ -288,20 +292,26 @@
   color: white;
 }
 .desktop-rail-add-slot {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px dashed var(--desktop-line);
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--foreground) 55%, transparent);
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.desktop-rail-add-slot > svg {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .desktop-rail-add-slot:hover {
   border-color: color-mix(in srgb, var(--foreground) 32%, transparent);
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--foreground);
+}
+.desktop-rail-add-slot:hover > svg {
+  transform: scale(1.06);
 }
 .desktop-rail-button {
   position: relative;
@@ -311,51 +321,84 @@
   display: grid;
   place-items: center;
   border-radius: 10px;
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--foreground) 60%, transparent);
   transition:
     background-color 140ms ease,
     box-shadow 140ms ease,
     color 140ms ease;
 }
 .desktop-rail-button:hover {
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  background: color-mix(in srgb, var(--foreground) 6.5%, transparent);
   color: var(--foreground);
 }
 .desktop-rail-button > svg {
-  width: 18px;
-  height: 18px;
-  stroke-width: 1.75;
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.7;
   transition:
-    transform 140ms ease,
-    stroke-width 140ms ease,
-    fill 140ms ease;
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-width 150ms ease;
+}
+.desktop-rail-button:hover > svg {
+  transform: scale(1.04);
+}
+.desktop-rail-button:active > svg {
+  transform: scale(0.95);
 }
 .desktop-rail-button[data-state="open"] {
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
   color: var(--foreground);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 .desktop-rail-button[aria-current="page"] {
-  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  background: var(--desktop-paper);
   color: var(--foreground);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+.dark .desktop-rail-button[aria-current="page"] {
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
+  color: var(--foreground);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.28),
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
 }
 .desktop-rail-button[aria-current="page"]::before {
   content: "";
   position: absolute;
-  left: -2px;
-  top: 8px;
-  bottom: 8px;
+  left: -3px;
+  top: 9px;
+  bottom: 9px;
   width: 3px;
   border-radius: 9999px;
-  background: var(--foreground);
+  background: var(--rail-accent);
 }
 .desktop-rail-button.desktop-rail-tab[aria-current="page"]::before {
   background: var(--primary);
 }
 .desktop-rail-button[aria-current="page"] > svg {
-  stroke-width: 2;
-  fill: color-mix(in srgb, currentColor 11%, transparent);
+  stroke-width: 1.85;
+}
+.desktop-rail-button svg [data-rail-duotone="true"] {
+  fill-opacity: 0.08;
+  transition: fill-opacity 160ms ease, fill 160ms ease;
+}
+.desktop-rail-button:hover svg [data-rail-duotone="true"] {
+  fill-opacity: 0.15;
+}
+.desktop-rail-button[aria-current="page"] svg [data-rail-duotone="true"],
+.desktop-rail-button[data-state="open"] svg [data-rail-duotone="true"] {
+  fill: var(--rail-accent);
+  fill-opacity: 0.22;
+}
+.desktop-rail-button[aria-current="page"] svg [data-rail-accent="fill"],
+.desktop-rail-button[data-state="open"] svg [data-rail-accent="fill"] {
+  fill: var(--rail-accent);
+}
+.desktop-rail-button[aria-current="page"] svg [data-rail-accent="stroke"],
+.desktop-rail-button[data-state="open"] svg [data-rail-accent="stroke"] {
+  stroke: var(--rail-accent);
 }
 .desktop-rail-bottom {
   flex-shrink: 0;
@@ -611,7 +654,12 @@
   height: 48px;
 }
 .desktop-workspace-shell [data-workspace-start="true"] {
-  top: clamp(48px, 32%, 280px);
+  /* Center the starting prompt without pushing the composer below a short
+     window or the on-screen keyboard. Long drafts can still scroll. */
+  top: max(12px, min(32%, 280px, calc(100% - var(--chat-input-overlay-height, 160px) - 8px)));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  align-items: flex-start;
 }
 .desktop-workspace-shell [data-composer-welcome="true"] {
   background: none;
@@ -709,9 +757,17 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .desktop-rail-button,
+  .desktop-rail-button > svg,
+  .desktop-rail-button svg [data-rail-duotone="true"],
+  .desktop-rail-add-slot > svg,
   .desktop-app-tile,
   .desktop-workspace-shell [data-testid="chat-composer"] {
     transition: none;
+  }
+  .desktop-rail-button:hover > svg,
+  .desktop-rail-button:active > svg,
+  .desktop-rail-add-slot:hover > svg {
+    transform: none;
   }
 }
 @media (max-height: 640px) {

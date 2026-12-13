@@ -133,7 +133,17 @@ export function SquareInspiration({
   useEffect(() => {
     const controller = new AbortController();
     moreController.current?.abort();
-    setState({ status: "loading" });
+    const initialCached = query ? null : readCachedFeed(topic, sort);
+    setState(
+      initialCached
+        ? {
+            status: "ready",
+            posts: initialCached.posts,
+            hasMore: false,
+            stale: false,
+          }
+        : { status: "loading" },
+    );
     setMoreFailed(false);
     fetchSquareFeed(
       { topic, sort, q: query, offset: 0, limit: FEED_PAGE_SIZE },
@@ -341,7 +351,7 @@ export function SquareInspiration({
                   className={cn(
                     "inline-flex items-center gap-1 rounded-xs px-2 py-1 text-xs transition-colors duration-150",
                     kindFilter === kind
-                      ? "bg-background font-medium text-foreground shadow-xs"
+                      ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70 dark:bg-card dark:ring-border"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >

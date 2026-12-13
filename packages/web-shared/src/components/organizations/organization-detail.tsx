@@ -127,10 +127,10 @@ export function OrganizationDetail({
     >
       <header className="space-y-3 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-sm font-semibold text-primary-foreground">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-primary/20 bg-primary/12 text-sm font-semibold text-foreground dark:border-border dark:bg-muted dark:text-foreground">
             {initial}
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[180px] flex-1">
             <h2 className="min-w-0 break-words text-xl font-semibold">
               {organization.name}
             </h2>
@@ -146,45 +146,48 @@ export function OrganizationDetail({
               </Badge>
             </div>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={action.busy || query.isFetching}
-            onClick={() => void reload()}
-          >
-            {copy.refresh}
-          </Button>
-          {permissions.manage && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
             <Button
               variant="outline"
               size="sm"
-              aria-label={copy.renameOrg}
-              disabled={action.busy}
-              onClick={() => {
-                setNextOrgName(organization.name);
-                setRenaming((v) => !v);
-              }}
+              disabled={action.busy || query.isFetching}
+              onClick={() => void reload()}
             >
-              <PencilIcon className="size-3.5" aria-hidden="true" />
-              {copy.edit}
+              {copy.refresh}
             </Button>
-          )}
-          {permissions.owner && (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={action.busy}
-              onClick={() =>
-                action.request({
-                  title: copy.confirmOrg,
-                  description: `${organization.name}. ${copy.orgCascade}`,
-                  run: () => deleteOrganization(organization.id),
-                })
-              }
-            >
-              {copy.delete}
-            </Button>
-          )}
+            {permissions.manage && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={copy.renameOrg}
+                disabled={action.busy}
+                onClick={() => {
+                  setNextOrgName(organization.name);
+                  setRenaming((v) => !v);
+                }}
+              >
+                <PencilIcon className="size-3.5" aria-hidden="true" />
+                {copy.edit}
+              </Button>
+            )}
+            {permissions.owner && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={action.busy}
+                onClick={() =>
+                  action.request({
+                    title: copy.confirmOrg,
+                    description: `${organization.name}. ${copy.orgCascade}`,
+                    run: () => deleteOrganization(organization.id),
+                  })
+                }
+              >
+                {copy.delete}
+              </Button>
+            )}
+          </div>
         </div>
 
         {onSectionChange && (
@@ -369,7 +372,7 @@ export function OrganizationDetail({
                   className="space-y-1 rounded-lg border border-border bg-card p-3 text-left text-xs transition-colors hover:bg-muted"
                 >
                   <div className="font-semibold">{bp.name}</div>
-                  <p className="line-clamp-2 text-[11px] text-muted-foreground">
+                  <p className="line-clamp-2 text-micro text-muted-foreground">
                     {bp.description}
                   </p>
                 </button>
@@ -435,7 +438,13 @@ export function OrganizationDetail({
         />
       )}
 
-      {showAudit && <OrgAuditPanel orgId={organization.id} copy={copy} />}
+      {showAudit && (
+        <OrgAuditPanel
+          orgId={organization.id}
+          copy={copy}
+          manage={permissions.manage}
+        />
+      )}
 
       {action.dialog}
     </article>

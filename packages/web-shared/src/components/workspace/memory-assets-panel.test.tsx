@@ -102,7 +102,7 @@ describe("<MemoryAssetsPanel />", () => {
     }));
 
     renderWithProviders(<MemoryAssetsPanel />, { locale: "zh-CN" });
-    const l1Mark = screen.getByText("L1");
+    const l1Mark = screen.getByText("常规");
     expect(l1Mark).toHaveClass("bg-info/10", "text-info");
 
     const searchInput = screen.getByLabelText("搜索记忆资产");
@@ -110,5 +110,35 @@ describe("<MemoryAssetsPanel />", () => {
     const resetBtn = await screen.findByRole("button", { name: "重置筛选" });
     fireEvent.click(resetBtn);
     expect(searchInput).toHaveValue("");
+  });
+
+  it("omits identical subtitle line and localizes manual and L0 labels", () => {
+    hooks.useMemoryAssets.mockReturnValue({
+      data: {
+        items: [
+          {
+            ...asset,
+            id: "asset-dup",
+            layer: "L0",
+            title: "记住使用 pnpm 运行测试",
+            content: "记住使用 pnpm 运行测试",
+            provenance: {
+              ...asset.provenance,
+              source_type: "manual",
+            },
+          },
+        ],
+        count: 1,
+      },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+    });
+
+    renderWithProviders(<MemoryAssetsPanel />, { locale: "zh-CN" });
+    expect(screen.getAllByText("记住使用 pnpm 运行测试")).toHaveLength(1);
+    expect(screen.getByText("置顶")).toBeInTheDocument();
+    expect(screen.getByText("手动")).toBeInTheDocument();
   });
 });

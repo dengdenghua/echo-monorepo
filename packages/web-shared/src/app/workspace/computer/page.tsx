@@ -16,6 +16,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { ComputerActionSidebar } from "./computer-action-sidebar";
 import { ScreenObservationPanel } from "./computer-observation-panel";
 import { getHealthLabel } from "./computer-state";
+import { ComputerUseV2Panel } from "./computer-use-v2-panel";
 import {
   ControlSessionPanel,
   CurrentActionPanel,
@@ -275,6 +276,8 @@ export default function ComputerAutomationPage() {
               logs={vm.logs}
             />
           </div>
+
+          <ComputerUseV2Panel currentGoal={vm.goal} />
         </div>
       </WorkspaceBody>
     </WorkspaceContainer>

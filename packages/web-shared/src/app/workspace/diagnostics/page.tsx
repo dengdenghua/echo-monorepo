@@ -30,7 +30,11 @@ import { readRememberedChatWorkDir } from "@/app/workspace/realtime/[thread_id]/
 // The /workspace/diagnostics route renders ObservabilityPage (which embeds
 // DiagnosticsContent in its system tab), so this module intentionally has
 // no standalone page export.
-export function DiagnosticsContent() {
+export function DiagnosticsContent({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { t } = useI18n();
   // Ambient suggestions read the folder last bound in chat. The old
   // ``/api/projects/active`` lookup never existed on the server and only
@@ -39,41 +43,45 @@ export function DiagnosticsContent() {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-      <section className="workspace-panel rounded-lg px-6 py-5">
-        <div className="flex items-center gap-3">
-          <GaugeIcon className="size-5 shrink-0" aria-hidden="true" />
-          <div className="flex min-w-0 flex-col">
-            <h1 className="text-base font-semibold">
-              {t.diagnosticsPage.title}
-            </h1>
-            <p className="text-muted-foreground text-xs">
-              {t.diagnosticsPage.description}
-            </p>
+      {!embedded ? (
+        <section className="workspace-panel rounded-lg px-6 py-5">
+          <div className="flex items-center gap-3">
+            <GaugeIcon className="size-5 shrink-0" aria-hidden="true" />
+            <div className="flex min-w-0 flex-col">
+              <h1 className="text-base font-semibold">
+                {t.diagnosticsPage.title}
+              </h1>
+              <p className="text-muted-foreground text-xs">
+                {t.diagnosticsPage.description}
+              </p>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <Tabs defaultValue="runtime" className="flex flex-col gap-3">
-        <TabsList className="self-start">
-          <TabsTrigger value="runtime">
-            {t.diagnosticsPage.tabs.runtime}
-          </TabsTrigger>
-          <TabsTrigger value="streaming">
-            {t.diagnosticsPage.tabs.streaming}
-          </TabsTrigger>
-          <TabsTrigger value="flags">
-            {t.diagnosticsPage.tabs.featureFlags}
-          </TabsTrigger>
-          <TabsTrigger value="ambient">
-            {t.diagnosticsPage.tabs.suggestions}
-          </TabsTrigger>
-          <TabsTrigger value="remote">
-            {t.diagnosticsPage.tabs.remote}
-          </TabsTrigger>
-          <TabsTrigger value="invariants">
-            {t.diagnosticsPage.tabs.invariants}
-          </TabsTrigger>
-        </TabsList>
+        <div className="overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <TabsList className="w-max min-w-full justify-start sm:w-auto sm:min-w-0">
+            <TabsTrigger value="runtime">
+              {t.diagnosticsPage.tabs.runtime}
+            </TabsTrigger>
+            <TabsTrigger value="streaming">
+              {t.diagnosticsPage.tabs.streaming}
+            </TabsTrigger>
+            <TabsTrigger value="flags">
+              {t.diagnosticsPage.tabs.featureFlags}
+            </TabsTrigger>
+            <TabsTrigger value="ambient">
+              {t.diagnosticsPage.tabs.suggestions}
+            </TabsTrigger>
+            <TabsTrigger value="remote">
+              {t.diagnosticsPage.tabs.remote}
+            </TabsTrigger>
+            <TabsTrigger value="invariants">
+              {t.diagnosticsPage.tabs.invariants}
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="runtime">
           <RuntimeSelfCheckPanel />

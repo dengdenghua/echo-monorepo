@@ -20,7 +20,7 @@ import {
   type OrgMember,
   type OrgRole,
 } from "@/core/organizations/api";
-import type { OrgCopy } from "@/core/organizations/copy";
+import { formatOrgActorLabel, type OrgCopy } from "@/core/organizations/copy";
 import { membershipPermissions } from "@/core/organizations/permissions";
 import {
   createTeam,
@@ -236,7 +236,8 @@ function ChannelAccess({
                 <option value="">{copy.memberId}</option>
                 {orgMembers.map((entry) => (
                   <option key={entry.member_id} value={entry.member_id}>
-                    {entry.display_name || entry.member_id} ({entry.member_id})
+                    {formatOrgActorLabel(entry.display_name || entry.member_id)} (
+                    {formatOrgActorLabel(entry.member_id)})
                   </option>
                 ))}
               </select>
@@ -257,8 +258,9 @@ function ChannelAccess({
             <Button disabled={action.busy || !allowed}>{copy.save}</Button>
           </form>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
+            className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
             disabled={action.busy}
             onClick={() =>
               action.request({
@@ -361,7 +363,7 @@ export function ChannelPanel({
                       className="h-9 shrink-0 px-2.5 text-xs"
                     >
                       <FolderOpenIcon className="mr-1 size-3.5" />
-                      群文件
+                      {copy.channelFiles}
                     </Button>
                   ) : null}
                 </li>

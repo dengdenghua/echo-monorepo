@@ -22,10 +22,16 @@ describe("localized About content", () => {
     },
   );
 
-  it.each(["en-US", "zh-CN", "ja-JP", "ko-KR"])(
+  it.each([
+    ["en-US", "Agent operating system"],
+    ["zh-CN", "智能体操作系统"],
+    ["ja-JP", "エージェント OS"],
+    ["ko-KR", "에이전트 운영체제"],
+  ] as const)(
     "adapts %s copy cleanly when ECHO OS brand is requested",
-    (locale) => {
+    (locale, introduction) => {
       const content = getAboutMarkdown(locale, "ECHO OS");
+      expect(content).toContain(introduction);
       expect(content).toContain("ECHO OS");
       expect(content).toContain("Apache License 2.0");
       expect(content).toContain("React");

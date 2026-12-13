@@ -1,5 +1,7 @@
 /** Catalog summary and skill detail dialogs extracted from ``CloudSkillsPanel``. */
 
+import { useI18n } from "@/core/i18n/hooks";
+import { SKILL_CATALOG_COPY } from "@/core/i18n/locales/skill-catalog";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 
 import { AgentAvatar } from "@/components/workspace/agent-avatar";
@@ -45,37 +47,39 @@ export function SkillsCatalogInfoDialog({
   userInstalledGroupCount: number;
   builtinGroupCount: number;
 }) {
+  const { locale } = useI18n();
+  const copy = SKILL_CATALOG_COPY[locale];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>目录说明</DialogTitle>
+          <DialogTitle>{copy.catalogInfo}</DialogTitle>
           <DialogDescription>
-            聚合当前目录与远程搜索结果，数量不代表全网技能总量。
+            {copy.summary}
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-2 gap-3 text-sm">
-          <dt className="text-muted-foreground">echo 目录</dt>
+          <dt className="text-muted-foreground">{copy.echoCatalog}</dt>
           <dd>{cloudSkillsCount}</dd>
           {includeExternal && (
             <>
-              <dt className="text-muted-foreground">远程已载入</dt>
+              <dt className="text-muted-foreground">{copy.remoteLoaded}</dt>
               <dd>{externalSkillsCount}</dd>
             </>
           )}
-          <dt className="text-muted-foreground">自定义安装</dt>
+          <dt className="text-muted-foreground">{copy.custom}</dt>
           <dd>{userInstalledGroupCount}</dd>
-          <dt className="text-muted-foreground">系统内置</dt>
+          <dt className="text-muted-foreground">{copy.builtin}</dt>
           <dd>{builtinGroupCount}</dd>
         </dl>
         <p className="text-sm leading-6 text-muted-foreground">
           {includeExternal
-            ? "同名技能合并为一个入口，各来源的内容、安装状态独立保留，可在详情切换。搜索会同时查询已接入的远程来源；Skills.sh 需要至少 2 个字，每次最多返回 30 条。MiniMax Design 支持安装官网精选技能包；图像、视频和音频生成需配置对应工具。来源暂不可用时，仍可浏览其他目录。"
-            : "当前展示 Echo 精选与本地技能目录，已隐藏外部开源与重复条目。同名技能合并为一个入口，可在详情查看来源与角色使用情况。"}
+            ? copy.externalInfo
+            : copy.localInfo}
         </p>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            知道了
+            {copy.ok}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -135,6 +139,8 @@ export function SkillDetailDialog({
   ) => Promise<void>;
   onInstall: (skill: CloudSkillItem) => Promise<void>;
 }) {
+  const { locale } = useI18n();
+  const copy = SKILL_CATALOG_COPY[locale];
   const detailSourceUrl = safeHttpUrl(detail?.cloud?.source_url);
   const activeProgress = detail
     ? progress[normalizeSkillName(detail.name)]
@@ -146,6 +152,7 @@ export function SkillDetailDialog({
       onOpenChange={(open) => !open && setDetail(null)}
     >
       <DialogContent
+        closeLabel={copy.closeDetails}
         className="flex flex-col overflow-y-clip"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -161,7 +168,7 @@ export function SkillDetailDialog({
               </>
             )}
           </DialogTitle>
-          <DialogDescription>查看用途、来源与安装状态</DialogDescription>
+          <DialogDescription>{copy.aboutSkill}</DialogDescription>
         </DialogHeader>
         {detail && (
           <div className="min-h-0 overflow-y-auto overscroll-contain space-y-4 text-sm">
@@ -171,7 +178,7 @@ export function SkillDetailDialog({
                   htmlFor="skill-source-version"
                   className="block text-xs text-muted-foreground"
                 >
-                  来源版本
+                  {copy.variants}
                 </label>
                 <select
                   id="skill-source-version"
@@ -187,17 +194,17 @@ export function SkillDetailDialog({
                 >
                   {detailVariants.map((entry) => (
                     <option key={entry.key} value={entry.key}>
-                      {sourceLabel(entry.source)}
+                      {sourceLabel(entry.source, locale)}
                       {entry.cloud?.repository
                         ? ` · ${entry.cloud.repository}`
                         : ""}{" "}
-                      · {entry.version || "版本未提供"} ·{" "}
-                      {isInstalled(entry) ? "已安装" : "未安装"}
+                      · {entry.version || copy.missingVersion} ·{" "}
+                      {isInstalled(entry) ? copy.installed : copy.notInstalled}
                     </option>
                   ))}
                 </select>
                 <p className="text-xs text-muted-foreground">
-                  同名技能的内容与依赖可能不同，安装和使用针对当前选中的来源。
+                  {copy.variantsHint}
                 </p>
               </div>
             )}
@@ -205,19 +212,19 @@ export function SkillDetailDialog({
               {detail.description}
             </p>
             {isInstalled(detail) && (
-              <section className="space-y-2" aria-label="角色使用者">
+              <section className="space-y-2" aria-label={copy.assignedRoles}>
                 <h3 className="text-sm font-medium">
-                  角色使用者
+                  {copy.assignedRoles}
                   {skillUsers !== undefined
                     ? ` · ${usersFor(detail).length}`
                     : ""}
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  按角色配置中的技能登记统计，不代表实际调用次数。
+                  {copy.assignedHint}
                 </p>
                 {skillUsers === undefined ? (
                   <p className="text-sm text-muted-foreground">
-                    角色关联未加载
+                    {copy.linksUnavailable}
                   </p>
                 ) : usersFor(detail).length ? (
                   <div className="flex flex-wrap gap-1.5">
@@ -241,28 +248,28 @@ export function SkillDetailDialog({
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">未关联角色</p>
+                  <p className="text-sm text-muted-foreground">{copy.unlinked}</p>
                 )}
               </section>
             )}
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-muted/50 p-4">
-              <dt className="text-muted-foreground">标识</dt>
+              <dt className="text-muted-foreground">{copy.id}</dt>
               <dd className="break-words">{detail.name}</dd>
-              <dt className="text-muted-foreground">来源</dt>
-              <dd className="break-words">{sourceLabel(detail.source)}</dd>
-              <dt className="text-muted-foreground">作者</dt>
+              <dt className="text-muted-foreground">{copy.source}</dt>
+              <dd className="break-words">{sourceLabel(detail.source, locale)}</dd>
+              <dt className="text-muted-foreground">{copy.author}</dt>
               <dd className="break-words">
-                {authorLabel(detail.author, detail.source)}
+                {authorLabel(detail.author, detail.source, locale)}
               </dd>
-              <dt className="text-muted-foreground">版本</dt>
-              <dd>{detail.version || "未提供"}</dd>
+              <dt className="text-muted-foreground">{copy.version}</dt>
+              <dd>{detail.version || copy.missing}</dd>
               {detail.cloud?.source_url && (
                 <>
                   <dt className="text-muted-foreground">
                     {detail.cloud.source === "minimax-design" ||
                     detail.cloud.catalog_only
-                      ? "原平台"
-                      : "原仓库"}
+                      ? copy.platform
+                      : copy.repository}
                   </dt>
                   <dd className="break-all">
                     {detailSourceUrl ? (
@@ -272,33 +279,33 @@ export function SkillDetailDialog({
                         rel="noopener noreferrer"
                         className="underline"
                       >
-                        {detail.cloud.repository || "查看来源"}
+                        {detail.cloud.repository || copy.viewSource}
                       </a>
                     ) : (
-                      <span>{detail.cloud.repository || "查看来源"}</span>
+                      <span>{detail.cloud.repository || copy.viewSource}</span>
                     )}
                   </dd>
                 </>
               )}
               {detail.cloud?.license && (
                 <>
-                  <dt className="text-muted-foreground">许可</dt>
+                  <dt className="text-muted-foreground">{copy.license}</dt>
                   <dd>{detail.cloud.license}</dd>
                 </>
               )}
               {detail.cloud?.compatibility && (
                 <>
-                  <dt className="text-muted-foreground">兼容与依赖</dt>
+                  <dt className="text-muted-foreground">{copy.dependencies}</dt>
                   <dd>{detail.cloud.compatibility}</dd>
                 </>
               )}
-              <dt className="text-muted-foreground">状态</dt>
+              <dt className="text-muted-foreground">{copy.status}</dt>
               <dd>
                 {detail.cloud?.catalog_only
-                  ? "在原平台使用"
+                  ? copy.usePlatform
                   : isInstalled(detail)
-                    ? "已安装"
-                    : "未安装"}
+                    ? copy.installed
+                    : copy.notInstalled}
               </dd>
             </dl>
             {!!detail.cloud?.tags?.length && (
@@ -312,12 +319,12 @@ export function SkillDetailDialog({
             )}
             <p className="text-xs leading-5 text-muted-foreground">
               {stateFor(detail)?.enabled === false
-                ? "该技能已停用，恢复启用后可调用。"
-                : "当前目录未提供技能正文、完整权限及依赖清单。"}
+                ? copy.disabledHint
+                : copy.missingDetail}
             </p>
             {confirmRemoval === runtimeId(detail) && (
               <p className="text-sm text-destructive">
-                卸载会删除该下载版本的技能文件及本地修改。之后可从目录重新安装。
+                {copy.removeHint}
               </p>
             )}
           </div>
@@ -325,7 +332,7 @@ export function SkillDetailDialog({
         {detail && (
           <DialogFooter className="shrink-0 border-t pt-3">
             <Button variant="outline" onClick={() => setDetail(null)}>
-              关闭
+              {copy.close}
             </Button>
             {detail.cloud?.catalog_only && detailSourceUrl && (
               <Button asChild>
@@ -334,7 +341,7 @@ export function SkillDetailDialog({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  查看原平台
+                  {copy.openPlatform}
                 </a>
               </Button>
             )}
@@ -351,7 +358,7 @@ export function SkillDetailDialog({
                   )
                 }
               >
-                {stateFor(detail)?.enabled === false ? "恢复启用" : "停用技能"}
+                {stateFor(detail)?.enabled === false ? copy.reenable : copy.disableSkill}
               </Button>
             )}
             {isInstalled(detail) && stateFor(detail)?.can_uninstall && (
@@ -364,13 +371,13 @@ export function SkillDetailDialog({
                     : setConfirmRemoval(runtimeId(detail))
                 }
               >
-                {confirmRemoval === runtimeId(detail) ? "确认卸载" : "卸载技能"}
+                {confirmRemoval === runtimeId(detail) ? copy.confirmRemove : copy.uninstallSkill}
               </Button>
             )}
             {!detail.cloud?.catalog_only &&
               isInstalled(detail) &&
               stateFor(detail)?.enabled !== false && (
-                <Button onClick={() => onUseSkill(detail)}>使用技能</Button>
+                <Button onClick={() => onUseSkill(detail)}>{copy.useSkill}</Button>
               )}
             {!isInstalled(detail) &&
               detail.cloud &&
@@ -382,7 +389,7 @@ export function SkillDetailDialog({
                   )}
                   onClick={() => detail.cloud && void onInstall(detail.cloud)}
                 >
-                  安装技能
+                  {copy.installSkill}
                 </Button>
               )}
           </DialogFooter>

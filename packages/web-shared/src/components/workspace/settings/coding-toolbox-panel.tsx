@@ -1,4 +1,5 @@
 import {
+  ChevronRightIcon,
   GitBranchIcon,
   GitCommitIcon,
   GitPullRequestIcon,
@@ -49,9 +50,9 @@ const ITEMS = [
   },
   {
     key: "worktrees",
-    label: "Worktrees",
+    label: "工作树",
     detail: "隔离分支 · 并行任务",
-    status: "后端可用",
+    status: "已就绪",
     icon: GitBranchIcon,
     tone: "text-muted-foreground",
   },
@@ -126,15 +127,23 @@ export function CodingToolboxPanel({ onOpen, compact = false }: CodingToolboxPan
                 // flex-col keeps every card's content at the top: a <button>
                 // centres its content, so a card whose detail wraps would
                 // shift its neighbours' rows down.
-                "group flex flex-col rounded-lg border border-border-subtle bg-background/60 p-3 text-left transition-colors",
+                "group flex flex-col rounded-lg border p-3 text-left transition-colors sm:last:col-span-2 xl:last:col-span-1",
                 clickable
-                  ? "hover:border-primary/40 hover:bg-primary/[0.03]"
-                  : "cursor-default",
+                  ? "cursor-pointer border-border bg-card/80 hover:border-primary/40 hover:bg-primary/[0.04]"
+                  : "cursor-default border-border-subtle bg-muted/20",
               )}
             >
               <div className="flex items-center justify-between gap-2">
                 <Icon className={cn("size-4", item.tone)} aria-hidden="true" />
-                <span className="text-xs text-muted-foreground">{item.status}</span>
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  {item.status}
+                  {clickable ? (
+                    <ChevronRightIcon
+                      className="size-3.5 transition-transform group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </span>
               </div>
               <div className="mt-2 text-sm font-medium">{item.label}</div>
               <div className="mt-1 break-keep text-xs leading-4 text-muted-foreground">

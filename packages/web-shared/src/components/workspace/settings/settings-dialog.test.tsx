@@ -226,7 +226,7 @@ describe("SettingsDialog", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "运行可观测性" }),
+      screen.getByRole("heading", { name: "运行诊断" }),
     ).toBeInTheDocument();
     expect(screen.getByText("实时活动")).toBeInTheDocument();
     expect(screen.getByText("操作与文件轨迹")).toBeInTheDocument();

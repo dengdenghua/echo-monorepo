@@ -13,7 +13,8 @@ export interface AntigravityStatus {
   available: boolean;
   reason: string | null;
   auth_hint?: string | null;
-  /** Backend heuristic from local CLI config; `null` when unknown. */
+  account?: string | null;
+  /** Backend heuristic from local CLI config / `login --status`; `null` when unknown. */
   authenticated?: boolean | null;
   login_launch_supported?: boolean;
   capability_checks?: EngineCapabilityChecks;
@@ -61,6 +62,7 @@ export function parseAntigravityStatus(payload: unknown): AntigravityStatus {
   }
   const reason = Reflect.get(payload, "reason");
   const authHint = Reflect.get(payload, "auth_hint");
+  const account = Reflect.get(payload, "account");
   const checks = parseCapabilityChecks(
     Reflect.get(payload, "capability_checks"),
   );
@@ -70,6 +72,7 @@ export function parseAntigravityStatus(payload: unknown): AntigravityStatus {
       Reflect.get(payload, "login_launch_supported") === true,
     reason: typeof reason === "string" ? reason : null,
     auth_hint: typeof authHint === "string" ? authHint : null,
+    account: typeof account === "string" ? account : null,
     authenticated: parseOptionalBoolean(Reflect.get(payload, "authenticated")),
     ...(checks ? { capability_checks: checks } : {}),
   };
@@ -134,9 +137,11 @@ export function parseAntigravityModels(
 
 export async function fetchAntigravityStatus(
   signal?: AbortSignal,
+  options?: { force?: boolean },
 ): Promise<AntigravityStatus> {
   return parseAntigravityStatus(
     await apiGet("/api/config/antigravity/status", {
+      query: options?.force ? { force: true } : undefined,
       signal,
     }),
   );

@@ -35,6 +35,7 @@ import {
   useUnlinkAccount,
 } from "@/core/account";
 import { useI18n } from "@/core/i18n/hooks";
+import { settingsPagesCopy } from "@/core/i18n/locales/settings-pages";
 import { useOctLink, useRefreshOctCredits } from "@/core/oct/hooks";
 import {
   desktopAutoLoginAvailable,
@@ -57,11 +58,26 @@ function formatCredits(
 }
 
 export default function AccountSettingsPage() {
+  const { t, locale } = useI18n();
   const { user, authStatus } = useAuth();
-  if (user?.provider === "local" || authStatus?.enabled === false) {
-    return <LocalAccountSettings />;
-  }
-  return <CloudAccountSettings />;
+  const description = settingsPagesCopy(locale).account.description;
+  const isLocal = user?.provider === "local" || authStatus?.enabled === false;
+  return (
+    <section aria-labelledby="settings-account-title" className="space-y-6">
+      <header className="space-y-1.5">
+        <h2
+          id="settings-account-title"
+          className="text-lg font-semibold tracking-tight"
+        >
+          {t.settings.sections.account}
+        </h2>
+        <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+          {description}
+        </p>
+      </header>
+      {isLocal ? <LocalAccountSettings /> : <CloudAccountSettings />}
+    </section>
+  );
 }
 
 function LocalAccountSettings() {

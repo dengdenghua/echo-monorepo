@@ -658,4 +658,33 @@ describe("CapabilityMarketPanel", () => {
     );
   });
 
+  it("shows 还没有已安装插件 for plugins tab and 还没有已安装应用 for apps", async () => {
+    mocks.listCapabilities.mockResolvedValue({
+      capabilities: [],
+      total: 0,
+    });
+
+    const pluginsView = renderWithProviders(
+      <CapabilityMarketPanel
+        view="installed"
+        compact
+        entityLabel="插件"
+        showToolbar={false}
+      />,
+      { locale: "zh-CN" },
+    );
+    expect(await screen.findByText("还没有已安装插件")).toBeVisible();
+    pluginsView.unmount();
+
+    renderWithProviders(
+      <CapabilityMarketPanel
+        view="installed"
+        entityLabel="应用"
+        showToolbar={false}
+      />,
+      { locale: "zh-CN" },
+    );
+    expect(await screen.findByText("还没有已安装应用")).toBeVisible();
+  });
+
 });

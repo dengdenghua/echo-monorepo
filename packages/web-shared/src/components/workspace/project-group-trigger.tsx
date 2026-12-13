@@ -78,7 +78,9 @@ export function ProjectGroupTrigger({
           )}
         >
           <ProjectGroupIcon hasBoundFolder={hasBoundFolder} icon={icon} />
-          <span className="min-w-0 truncate">{displayName}</span>
+          <span className="min-w-0 truncate" title={displayName}>
+            {displayName}
+          </span>
           {runStatus ? (
             <ThreadRunStatusLight status={runStatus} className="shrink-0" />
           ) : null}

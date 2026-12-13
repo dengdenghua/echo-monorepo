@@ -44,6 +44,7 @@ function detailOr(fallback: string) {
 export async function uploadFiles(
   threadId: string,
   files: File[],
+  signal?: AbortSignal,
 ): Promise<UploadResponse> {
   const formData = new FormData();
 
@@ -56,6 +57,7 @@ export async function uploadFiles(
   return apiPost("/api/threads/{thread_id}/uploads", {
     path: { thread_id: threadId },
     body: formData,
+    signal,
     errorMessage: detailOr("Upload failed"),
   });
 }
@@ -165,9 +167,12 @@ export async function uploadFilesWithProgress(
  */
 export async function listUploadedFiles(
   threadId: string,
+  signal?: AbortSignal,
 ): Promise<ListFilesResponse> {
   return apiGet("/api/threads/{thread_id}/uploads/list", {
     path: { thread_id: threadId },
+    cache: "no-store",
+    signal,
     errorMessage: detailOr("Failed to list uploaded files"),
   });
 }

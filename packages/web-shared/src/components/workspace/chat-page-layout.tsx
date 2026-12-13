@@ -903,7 +903,7 @@ export function ChatPageLayout({
           aria-hidden="true"
           onClick={onSecondaryClose}
           className={cn(
-            "absolute inset-0 z-40 bg-black/15",
+            "absolute inset-0 z-40 bg-black/25 backdrop-blur-[1px]",
             onSecondaryClose && "cursor-pointer",
           )}
         />

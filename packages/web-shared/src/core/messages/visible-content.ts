@@ -69,6 +69,8 @@ const JSON_TOOL_ARRAY_FENCE_RE =
 const BARE_INTERNAL_TOOL_PAYLOAD_RE =
   /^\s*(?:fs_writer|fs_writen|fs_written|write_file|write_text_file|edit_file|edit_text_file|str_replace|apply_patch|todo_write|todo_update|exec_shell|shell_command|run_command|web_search|fetch_url|web_fetch|read_file|read_text_file|glob_files|find_files|grep_text|list_cwd|search_capabilities|query_skill|browser_open|browser_get_content|artifact|present_files)\s*(?:\n|\()\s*[\s\S]*$/i;
 const XML_TOOL_CALL_RE = /<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi;
+const XML_TOOL_CALLS_VARIANT_RE =
+  /<tool_calls?(?::[\w-]+)?(?:\s[^>]*)?>[\s\S]*?(?:<\/tool_calls?(?::[\w-]+)?>|$)/gi;
 const SEED_TOOL_CALL_RE =
   /<seed:tool_call\b[^>]*>[\s\S]*?(?:<\/seed:tool_call>|$)/gi;
 const XML_TOOL_INVOCATION_RE =
@@ -291,16 +293,30 @@ function stripReactProtocol(content: string): string {
     .trim();
 }
 
+function stripOutsideCodeFences(
+  content: string,
+  replacer: (segment: string) => string,
+): string {
+  return content
+    .split(PROMPT_ENVELOPE_SPLIT_RE)
+    .map((segment) => (segment.startsWith("```") ? segment : replacer(segment)))
+    .join("");
+}
+
 export function stripInternalToolProtocol(content: string): string {
-  const cleaned = stripInternalPromptEnvelopes(content)
+  const withoutFences = stripInternalPromptEnvelopes(content)
     .replace(INTERNAL_TOOL_FENCE_RE, "")
     .replace(JSON_COMMAND_TOOL_FENCE_RE, "")
-    .replace(JSON_TOOL_ARRAY_FENCE_RE, "")
-    .replace(SEED_TOOL_CALL_RE, "")
-    .replace(XML_TOOL_CALL_RE, "")
-    .replace(XML_TOOL_INVOCATION_RE, "")
-    .replace(XML_GENERIC_FUNCTION_CALL_RE, "")
-    .replace(XML_FUNCTION_CALL_RE, "")
+    .replace(JSON_TOOL_ARRAY_FENCE_RE, "");
+  const cleaned = stripOutsideCodeFences(withoutFences, (segment) =>
+    segment
+      .replace(SEED_TOOL_CALL_RE, "")
+      .replace(XML_TOOL_CALL_RE, "")
+      .replace(XML_TOOL_CALLS_VARIANT_RE, "")
+      .replace(XML_TOOL_INVOCATION_RE, "")
+      .replace(XML_GENERIC_FUNCTION_CALL_RE, "")
+      .replace(XML_FUNCTION_CALL_RE, ""),
+  )
     .replace(BARE_INTERNAL_TOOL_PAYLOAD_RE, "")
     .trim();
   const reactCleaned = stripReactProtocol(cleaned);

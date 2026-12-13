@@ -64,3 +64,17 @@ it("shows the install reason when the CLI is missing", async () => {
   expect(await screen.findByText("请先安装 Antigravity CLI（agy）")).toBeVisible();
   expect(screen.getByRole("button", { name: "登录 / 重新授权" })).toBeDisabled();
 });
+
+it("displays detected Google OAuth account email without settings.json", async () => {
+  agy.status.mockResolvedValue({
+    available: true,
+    reason: null,
+    login_launch_supported: true,
+    auth_hint: "oauth",
+    account: "deng@example.com",
+    authenticated: true,
+  });
+  renderWithProviders(<AntigravityConnection />, { locale: "zh-CN" });
+  expect(await screen.findByText("已检测到本机 Antigravity 授权配置")).toBeVisible();
+  expect(await screen.findByText(/deng@example\.com/)).toBeVisible();
+});

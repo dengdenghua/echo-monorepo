@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { canonicalAgentId } from "@/core/agents/aliases";
 import { useAgents } from "@/core/agents/hooks";
 import { builtinPersonaDisplayName } from "@/core/agents/persona-display";
@@ -159,11 +160,12 @@ function AgentAvatar({
       />
     );
   }
-  if (avatar && isImageAvatar(avatar)) {
+  if (avatar && isImageAvatar(avatar) && failedAvatarSrc !== avatar) {
     return (
       <img
         alt=""
         src={avatar}
+        onError={() => setFailedAvatarSrc(avatar)}
         className={cn(className, "rounded-md object-cover")}
       />
     );
@@ -216,19 +218,13 @@ export function KimiStyleSubagentCard({
     agent.role.trim().toLowerCase() !== agent.id.trim().toLowerCase()
       ? agent.role.trim()
       : "";
-  const isZh = locale.startsWith("zh");
+  const { virtualAgent } = workspaceInteractionsCopy(locale);
   const virtualHint = !isRegisteredPersona
     ? [agent.role, agent.id, agent.name].filter(Boolean).join(" ") || "virtual"
     : null;
-  const virtualBadge = !isRegisteredPersona
-    ? distinctRole
-      ? isZh
-        ? `临时 · ${distinctRole}`
-        : `Virtual · ${distinctRole}`
-      : isZh
-        ? "临时"
-        : "Virtual"
-    : null;
+  const virtualBadge = isRegisteredPersona
+    ? null
+    : [virtualAgent, distinctRole].filter(Boolean).join(" · ");
   const detailId = `${useId()}-agent-preview`;
   const [previewSuppressed, setPreviewSuppressed] = useState(false);
   const [reportOpen, setReportOpen] = useState(agent.status === "error");
@@ -333,7 +329,7 @@ export function KimiStyleSubagentCard({
         {virtualBadge && (
           <span
             data-testid="virtual-subagent-badge"
-            className="shrink-0 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground"
+            className="shrink-0 rounded bg-muted/80 px-1.5 py-0.5 text-micro font-normal text-muted-foreground"
           >
             {virtualBadge}
           </span>

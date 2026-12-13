@@ -141,8 +141,9 @@ const zhCN: WorkbenchCopy = {
     ready: "可用",
   },
   categories: {
+    "local-database": "知识存储",
     mail: "沟通协同",
-    projects: "项目管理",
+    projects: "项目协作",
     design: "创意设计",
     narrative: "内容创作",
     intelligence: "自动化",
@@ -274,8 +275,9 @@ const enUS: WorkbenchCopy = {
     ready: "Ready",
   },
   categories: {
+    "local-database": "Storage",
     mail: "Communication",
-    projects: "Projects",
+    projects: "Collaboration",
     design: "Design",
     narrative: "Storytelling",
     intelligence: "Automation",

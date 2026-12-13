@@ -647,7 +647,7 @@ export function DirectorStage({
               >
                 −
               </Button>
-              <span className="w-11 text-center text-[10px]">
+              <span className="w-11 text-center text-micro">
                 {timelineZoom}%
               </span>
               <Button

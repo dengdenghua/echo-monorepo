@@ -10,6 +10,12 @@ export interface SessionStatusCopy {
   /** The header trigger's name; the menu spans all of these sections. */
   menuTitle: string;
   accountCredits: string;
+  desktopWorkBuddy: string;
+  readDesktopBalance: string;
+  firstDesktopReadHint: string;
+  desktopRefreshUnavailable: string;
+  balanceRefreshFailed: string;
+  balanceReadAt: (time: string) => string;
   claimCredits: string;
   buddyStation: string;
   dailyCredits: (amount: string) => string;
@@ -117,6 +123,12 @@ const zhCN: SessionStatusCopy = {
   accountCredits: "CodeBuddy 账户积分",
   claimCredits: "领取积分",
   buddyStation: "Buddy 加油站",
+  desktopWorkBuddy: "本机 WorkBuddy",
+  readDesktopBalance: "读取 WorkBuddy 余额",
+  firstDesktopReadHint: "在 WorkBuddy 打开头像菜单，然后点「读取 WorkBuddy 余额」。",
+  desktopRefreshUnavailable: "未读到新余额，当前显示上次桌面读取的数值。在 WorkBuddy 打开头像菜单，再点刷新。",
+  balanceRefreshFailed: "余额刷新失败，显示上次读取的余额。",
+  balanceReadAt: (time) => `上次读取 ${time}`,
   dailyCredits: (amount) => `每日可领 ${amount} 积分`,
   claimedToday: "今日已领取",
   claimToday: "领取今日礼包",
@@ -214,6 +226,12 @@ const enUS: SessionStatusCopy = {
   accountCredits: "CodeBuddy account credits",
   claimCredits: "Claim credits",
   buddyStation: "Buddy Station",
+  desktopWorkBuddy: "WorkBuddy Desktop",
+  readDesktopBalance: "Read WorkBuddy balance",
+  firstDesktopReadHint: "Open your profile menu in WorkBuddy, then select “Read WorkBuddy balance” here.",
+  desktopRefreshUnavailable: "Couldn’t refresh the balance. Showing the last reading from WorkBuddy Desktop. Open your profile menu in WorkBuddy, then refresh here.",
+  balanceRefreshFailed: "Couldn’t refresh. Showing the last known balance.",
+  balanceReadAt: (time) => `Last read ${time}`,
   dailyCredits: (amount) => `${amount} credits per day`,
   claimedToday: "Claimed today",
   claimToday: "Claim today’s gift",
@@ -313,6 +331,12 @@ const jaJP: SessionStatusCopy = {
   accountCredits: "CodeBuddy アカウントのクレジット",
   claimCredits: "クレジットを受け取る",
   buddyStation: "Buddy ステーション",
+  desktopWorkBuddy: "この端末の WorkBuddy",
+  readDesktopBalance: "WorkBuddy の残高を読み取る",
+  firstDesktopReadHint: "WorkBuddy のプロフィールメニューを開き、ここで「WorkBuddy の残高を読み取る」を選んでください。",
+  desktopRefreshUnavailable: "残高を更新できませんでした。デスクトップ版で前回取得した値を表示しています。WorkBuddy のプロフィールメニューを開き、ここで更新してください。",
+  balanceRefreshFailed: "残高を更新できませんでした。前回取得した残高を表示しています。",
+  balanceReadAt: (time) => `最終取得 ${time}`,
   dailyCredits: (amount) => `毎日 ${amount} クレジット`,
   claimedToday: "本日受け取り済み",
   claimToday: "本日のギフトを受け取る",
@@ -412,6 +436,12 @@ const koKR: SessionStatusCopy = {
   accountCredits: "CodeBuddy 계정 크레딧",
   claimCredits: "크레딧 받기",
   buddyStation: "Buddy 충전소",
+  desktopWorkBuddy: "이 기기의 WorkBuddy",
+  readDesktopBalance: "WorkBuddy 잔액 읽기",
+  firstDesktopReadHint: "WorkBuddy에서 프로필 메뉴를 연 다음 여기에서 ‘WorkBuddy 잔액 읽기’를 선택하세요.",
+  desktopRefreshUnavailable: "잔액을 새로 읽지 못했습니다. WorkBuddy 데스크톱에서 마지막으로 읽은 값을 표시합니다. WorkBuddy에서 프로필 메뉴를 연 다음 여기에서 새로 고침하세요.",
+  balanceRefreshFailed: "잔액을 새로 고치지 못했습니다. 마지막으로 확인한 잔액을 표시합니다.",
+  balanceReadAt: (time) => `마지막 조회 ${time}`,
   dailyCredits: (amount) => `매일 ${amount} 크레딧`,
   claimedToday: "오늘 수령 완료",
   claimToday: "오늘의 선물 받기",

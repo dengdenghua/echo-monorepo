@@ -13,7 +13,11 @@ import {
   type CompanionMood,
   moodIndicatorColor,
 } from "./companion-clips";
-import { type OneShotClip, useCompanionSpriteCanvas } from "./companion-sprite";
+import {
+  type OneShotClip,
+  useCompanionSpriteCanvas,
+  usePrefersReducedMotion,
+} from "./companion-sprite";
 
 export type EchoPetAvatarSize = "xs" | "sm" | "md" | "lg" | "fill";
 
@@ -55,13 +59,15 @@ export function EchoPetAvatar({
   const [imageFailed, setImageFailed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const oneShotRef = useRef<OneShotClip | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
   const canvasReady = useCompanionSpriteCanvas({
     canvasRef,
-    active: animated && !imageFailed,
+    active: animated && !imageFailed && !reducedMotion,
     mood,
     oneShotRef,
     greetNonce,
   });
+  const showCanvas = animated && !imageFailed && !reducedMotion && canvasReady;
 
   return (
     <span
@@ -91,18 +97,20 @@ export function EchoPetAvatar({
               src={COMPANION_DROPLET_URL}
               alt={alt}
               draggable={false}
-              hidden={canvasReady}
+              hidden={showCanvas}
               className="size-full object-contain"
               onError={() => setImageFailed(true)}
             />
-            {animated ? (
+            {animated && !reducedMotion ? (
               <canvas
                 ref={canvasRef}
                 width={320}
                 height={320}
                 aria-hidden="true"
-                hidden={!canvasReady}
-                className="size-full object-contain"
+                className={cn(
+                  "size-full object-contain",
+                  !showCanvas && "pointer-events-none absolute inset-0 opacity-0",
+                )}
               />
             ) : null}
           </>

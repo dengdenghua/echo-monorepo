@@ -97,13 +97,14 @@ const ACP_NATIVE_STORE_IDS = new Set([
   "pi",
   "zcode",
   "hermes",
+  "opencode-v2",
 ]);
 
 function engineIcon(id: string) {
   if (id === "codebuddy") return <CodeBuddyIcon className="size-[18px]" />;
   if (id === "antigravity") return <AntigravityIcon className="size-[18px]" />;
   if (id === "dsh") return <DshIcon className="size-[18px]" />;
-  if (id === "opencode") {
+  if (id === "opencode" || id === "opencode-v2") {
     return <OpenCodeIcon className="size-[18px] overflow-hidden rounded" />;
   }
   if (id === "claude-code") return <ClaudeCodeIcon className="size-[18px]" />;
@@ -121,6 +122,7 @@ function engineDescriptionKey(id: string): ManagedEngineDescriptionKey {
     id === "antigravity" ||
     id === "dsh" ||
     id === "opencode" ||
+    id === "opencode-v2" ||
     id === "claude-code" ||
     id === "qwen-code" ||
     id === "kimi-code" ||
@@ -261,14 +263,14 @@ function EngineRow({
       !engine.update_available);
   return (
     <div
-      className="group relative border-b border-border-subtle transition-colors hover:bg-muted/25"
+      className="group relative min-w-0 overflow-hidden rounded-xl border border-border-subtle bg-card transition-colors hover:border-border-default hover:bg-card"
       data-testid={`engine-${engine.id}`}
     >
       <button
         type="button"
         onClick={onInspect}
         aria-label={copy.viewDetails(engine.name)}
-        className="flex min-h-16 w-full items-center gap-3 px-2 py-2 pr-32 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-16 w-full min-w-0 items-center gap-3 px-3 py-2.5 pr-28 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pr-32"
       >
         <EchoEntityIcon
           id={engine.id}
@@ -277,7 +279,7 @@ function EngineRow({
           size="md"
           brandSlot={engineIcon(engine.id)}
         />
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
             <span>{engine.name}</span>
             {ACP_NATIVE_STORE_IDS.has(engine.id) ? (
@@ -329,7 +331,7 @@ function EngineRow({
             <span
               data-testid={`engine-error-detail-${engine.id}`}
               title={status.detail}
-              className="mt-0.5 block truncate font-mono text-[11px] text-destructive/80"
+              className="mt-0.5 block truncate font-mono text-micro text-destructive/80"
             >
               {status.detail}
             </span>
@@ -576,7 +578,7 @@ export function EngineStoreSection({
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {updatableEngines.length > 0 && canManage ? (
             <button
               type="button"
@@ -585,7 +587,7 @@ export function EngineStoreSection({
               onClick={() =>
                 updatableEngines.forEach((engine) => run(engine, "update"))
               }
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-primary/10 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
             >
               <RefreshCwIcon className="size-3.5" />
               {copy.updateAll(updatableEngines.length)}
@@ -596,7 +598,7 @@ export function EngineStoreSection({
             data-testid="engine-check-updates"
             disabled={isCheckingUpdates}
             onClick={() => void handleCheckUpdates()}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
           >
             <RefreshCwIcon
               className={`size-3.5 ${isCheckingUpdates ? "animate-spin" : ""}`}
@@ -608,7 +610,7 @@ export function EngineStoreSection({
               type="button"
               data-testid="custom-acp-add-btn"
               onClick={acpManager.openAddDialog}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
             >
               <PlusIcon className="size-3.5" aria-hidden="true" />
               {acpCopy.addEngine}
@@ -624,7 +626,7 @@ export function EngineStoreSection({
           {copy.unavailable}
         </p>
       ) : null}
-      <div className="grid gap-x-8 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {visibleEngines.map((engine) => (
           <EngineRow
             key={engine.id}

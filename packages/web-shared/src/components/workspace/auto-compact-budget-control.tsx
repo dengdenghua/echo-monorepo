@@ -75,7 +75,7 @@ export function AutoCompactBudgetControl({
           className={cn(
             "flex h-6 min-w-0 items-center justify-center rounded px-1.5 text-xs transition-colors",
             value === undefined
-              ? "bg-background font-medium text-foreground shadow-[var(--shadow-xs)]"
+              ? "bg-background font-medium text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border/70 dark:bg-card dark:ring-border"
               : "text-muted-foreground hover:text-foreground",
             "disabled:cursor-not-allowed disabled:opacity-45",
           )}
@@ -99,7 +99,7 @@ export function AutoCompactBudgetControl({
               className={cn(
                 "flex h-6 min-w-0 items-center justify-center rounded px-1.5 text-xs tabular-nums transition-colors",
                 selected
-                  ? "bg-background font-medium text-foreground shadow-[var(--shadow-xs)]"
+                  ? "bg-background font-medium text-foreground shadow-[var(--shadow-xs)] ring-1 ring-border/70 dark:bg-card dark:ring-border"
                   : "text-muted-foreground hover:text-foreground",
                 "disabled:cursor-not-allowed disabled:opacity-45",
               )}

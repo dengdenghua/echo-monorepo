@@ -2,9 +2,11 @@
 
 import {
   ActivityIcon,
-  BrainCircuitIcon,
-  GaugeIcon,
-  NetworkIcon,
+  CoinsIcon,
+  HeartPulseIcon,
+  InfoIcon,
+  TerminalIcon,
+  WrenchIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -23,6 +25,7 @@ import { AgentOperatorPanel } from "@/components/workspace/agent-operator-panel"
 import { RunReviewPanel } from "@/components/workspace/run-review-panel";
 import { OperatorEventsGate } from "@/components/workspace/operator-events-gate";
 import { useI18n } from "@/core/i18n/hooks";
+import { observabilityCopy } from "@/core/i18n/locales/observability";
 import { useGlobalControlPlaneAccess } from "@/core/auth/use-control-plane-access";
 import { useVisibilityPolling } from "@/hooks/use-visibility-polling";
 import {
@@ -31,17 +34,26 @@ import {
   globalControlPlaneUrl,
   type ToolEffectsSnapshot,
 } from "@/core/observability/api";
+import { cn } from "@/lib/utils";
 import { DiagnosticsContent } from "../diagnostics/page";
 
 import { BlackboardPanelView } from "./blackboard-panel";
-import { CostPanelView } from "./cost-panel";
+import { FlagshipBenchmarkPanel } from "./flagship-benchmark-panel";
+import { HarnessEvalPanel } from "./harness-eval-panel";
 import { HemolymphPanelView } from "./hemolymph-panel";
 import { JournalPanel } from "./journal-panel";
-import { normalizeObservabilityTab } from "./observability-format";
+import {
+  defaultDeveloperSubTabFor,
+  isDeveloperDeepLinkTab,
+  normalizeObservabilityTab,
+  type DeveloperSubTab,
+} from "./observability-format";
+import { OwnerHealthSummary } from "./owner-summary";
+import { RsiEvolutionPanel } from "./rsi-evolution-panel";
+import { SystemHealthCard } from "./system-health-card";
 import type {
   BlackboardListResp,
   BlackboardSnapResp,
-  CostSummary,
   HeartbeatState,
   HemolymphResp,
   RegenSummary,
@@ -50,6 +62,34 @@ import { PanelGroup } from "./observability-ui";
 import { RegenerationPanelView } from "./regeneration-panel";
 import { SwarmPanel } from "./swarm-panel";
 import { ToolEffectsPanelView } from "./tool-effects-panel";
+import { UsageAnalyticsPanel } from "./usage-analytics-panel";
+
+const DEV_MODE_STORAGE_KEY = "echo:observability_dev_mode";
+
+function readInitialDevMode(rawTab: string | null): boolean {
+  if (isDeveloperDeepLinkTab(rawTab)) return true;
+  try {
+    if (typeof window !== "undefined") {
+      return window.localStorage.getItem(DEV_MODE_STORAGE_KEY) === "true";
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  return false;
+}
+
+function persistDevMode(enabled: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        DEV_MODE_STORAGE_KEY,
+        enabled ? "true" : "false",
+      );
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 // ─── Shared polling helper ───────────────────────────────────
 // Every heartbeat-driven panel follows the same shape: fetch JSON
@@ -147,25 +187,87 @@ function useHeartbeat<T>(
 // PAGE SHELL
 // ═══════════════════════════════════════════════════════════
 
+function AdminAccessNotice({ message }: { message: string }) {
+  return (
+    <div
+      role="status"
+      data-testid="observability-admin-notice"
+      className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
+    >
+      <InfoIcon className="size-4 shrink-0" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
 export default function ObservabilityPage({
-  initialTab = "runs",
+  initialTab = "overview",
 }: {
   initialTab?: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const obs = observabilityCopy(locale);
+  const globalAllowed = useGlobalControlPlaneAccess();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = normalizeObservabilityTab(searchParams.get("tab") ?? initialTab);
+  const rawTabParam = searchParams.get("tab") ?? initialTab;
+  const [devMode, setDevMode] = useState(() => readInitialDevMode(rawTabParam));
+  const [devSubTab, setDevSubTab] = useState<DeveloperSubTab>(() =>
+    defaultDeveloperSubTabFor(rawTabParam),
+  );
+  const resolvedTab = normalizeObservabilityTab(rawTabParam);
+  const tab = resolvedTab === "developer" && !devMode ? "overview" : resolvedTab;
+
+  const setTab = useCallback(
+    (next: string) => {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          params.set("tab", next);
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const handleToggleDevMode = useCallback(() => {
+    const next = !devMode;
+    setDevMode(next);
+    persistDevMode(next);
+    if (!next && resolvedTab === "developer") {
+      setTab("overview");
+    }
+  }, [devMode, resolvedTab, setTab]);
+
+  const enterDevModeAt = useCallback(
+    (sub: DeveloperSubTab) => {
+      setDevMode(true);
+      persistDevMode(true);
+      setDevSubTab(sub);
+      setTab("developer");
+    },
+    [setTab],
+  );
+
+  const devSubTabItems: Array<{ id: DeveloperSubTab; label: string }> = [
+        { id: "evals", label: obs.tabEvals },
+        { id: "events", label: obs.tabEvents },
+        { id: "internals", label: obs.tabInternals },
+        { id: "diagnostics", label: obs.tabDiagnostics },
+      ];
+
   return (
     <WorkspaceContainer mobileNavigation>
       <WorkspaceBody className="px-0 pb-4 sm:px-4">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
           <section className="workspace-panel px-4 py-4 sm:px-6 sm:py-5">
-            <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
-              <div className="flex items-center gap-4">
-                <div className="flex size-11 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-center gap-3.5">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                   <ActivityIcon className="size-5" />
                 </div>
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <h1 className="text-2xl font-bold tracking-tight">
                     {t.observabilityPage.pageTitle}
                   </h1>
@@ -174,7 +276,19 @@ export default function ObservabilityPage({
                   </p>
                 </div>
               </div>
-              <div className="flex shrink-0 gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={devMode ? "secondary" : "outline"}
+                  data-testid="toggle-observability-dev-mode"
+                  aria-pressed={devMode}
+                  onClick={handleToggleDevMode}
+                  className="h-9 rounded-full px-3.5 text-xs"
+                >
+                  <WrenchIcon className="mr-1.5 size-3.5" />
+                  {obs.developerMode}
+                </Button>
                 <Button asChild className="h-9 rounded-full px-4">
                   <Link
                     to={preserveWorkbenchPresentation(
@@ -187,75 +301,57 @@ export default function ObservabilityPage({
                 </Button>
               </div>
             </div>
-
           </section>
 
-          <Tabs value={tab} onValueChange={(next) => setSearchParams((current) => {
-            const params = new URLSearchParams(current);
-            params.set("tab", next);
-            return params;
-          }, { replace: true })} className="w-full">
-            <TabsList className="grid h-auto w-full grid-cols-2 gap-1 p-1 md:grid-cols-4">
+          <Tabs value={tab} onValueChange={setTab} className="w-full">
+            <TabsList
+              className={cn(
+                "grid h-auto w-full gap-1 p-1",
+                devMode ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3",
+              )}
+            >
               <TabsTrigger value="overview" className="py-2">
                 <ActivityIcon className="mr-1.5 size-3.5" />
                 {t.observabilityPage.shell.overviewTab}
               </TabsTrigger>
-              <TabsTrigger value="events" className="py-2">
-                <NetworkIcon className="mr-1.5 size-3.5" />
-                {t.observabilityPage.shell.eventsTab}
-              </TabsTrigger>
               <TabsTrigger value="resources" className="py-2">
-                <GaugeIcon className="mr-1.5 size-3.5" />
+                <CoinsIcon className="mr-1.5 size-3.5" />
                 {t.observabilityPage.shell.resourcesTab}
               </TabsTrigger>
               <TabsTrigger value="system" className="py-2">
-                <BrainCircuitIcon className="mr-1.5 size-3.5" />
+                <HeartPulseIcon className="mr-1.5 size-3.5" />
                 {t.observabilityPage.shell.systemTab}
               </TabsTrigger>
+              {devMode ? (
+                <TabsTrigger value="developer" className="py-2">
+                  <TerminalIcon className="mr-1.5 size-3.5" />
+                  {obs.developerConsole}
+                </TabsTrigger>
+              ) : null}
             </TabsList>
 
-            <TabsContent value="overview" className="mt-4">
-              <div className="space-y-4">
-                <section className="workspace-panel px-5 py-4">
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <h2 className="text-base font-semibold">
-                        {t.observabilityPage.shell.overviewTitle}
-                      </h2>
-                      <p className="text-sm text-muted-foreground">
-                        {t.observabilityPage.shell.overviewDescription}
-                      </p>
-                    </div>
-                    <Button
-                      asChild
-                      variant="outline"
-                      className="h-9 rounded-full px-4"
-                    >
-                      <Link
-                        to={preserveWorkbenchPresentation(
-                          "/workspace/realtime/new",
-                          searchParams.toString(),
-                        )}
-                      >
-                        {t.observabilityPage.shell.openNewTask}
-                      </Link>
-                    </Button>
-                  </div>
-                </section>
-                <AgentOperatorPanel />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="events" className="mt-4 space-y-4">
-              <PanelGroup
-                eyebrow={t.observabilityPage.shell.eventsEyebrow}
-                title={t.observabilityPage.shell.eventsTitle}
-                description={t.observabilityPage.shell.eventsDescription}
-              >
-                <OperatorEventsGate><RunReviewPanel /><SwarmPanel /></OperatorEventsGate>
-                <BlackboardPanel />
-                <OperatorEventsGate quiet><JournalPanel /></OperatorEventsGate>
-              </PanelGroup>
+            <TabsContent value="overview" className="mt-4 space-y-4">
+              <OwnerHealthSummary />
+              {!devMode ? (
+                <div
+                  data-testid="observability-dev-hint"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground"
+                >
+                  <span>
+                    {obs.developerPrompt}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid="enter-observability-dev-mode"
+                    onClick={() => enterDevModeAt("evals")}
+                    className="h-7 px-2.5 text-xs text-foreground"
+                  >
+                    {obs.openDeveloperConsole}
+                  </Button>
+                </div>
+              ) : null}
             </TabsContent>
 
             <TabsContent value="resources" className="mt-4 space-y-4">
@@ -266,22 +362,96 @@ export default function ObservabilityPage({
                   t.observabilityPage.shell.resourcesGroupDescription
                 }
               >
-                <HemolymphPanel />
-                <CostPanel />
+                <UsageAnalyticsPanel />
               </PanelGroup>
             </TabsContent>
 
             <TabsContent value="system" className="mt-4 space-y-4">
-              <PanelGroup
-                eyebrow={t.observabilityPage.shell.systemEyebrow}
-                title={t.observabilityPage.shell.systemGroupTitle}
-                description={t.observabilityPage.shell.systemGroupDescription}
-              >
-                <ToolEffectsPanel />
-                <RegenerationPanel />
-                <DiagnosticsContent />
-              </PanelGroup>
+              <SystemHealthCard
+                onOpenDeveloperDiagnostics={() => enterDevModeAt("diagnostics")}
+              />
             </TabsContent>
+
+            {devMode ? (
+              <TabsContent value="developer" className="mt-4 space-y-4">
+                <div
+                  role="tablist"
+                  aria-label={obs.developerViews}
+                  data-testid="observability-dev-subtabs"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {devSubTabItems.map((item) => (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      size="sm"
+                      role="tab"
+                      aria-selected={devSubTab === item.id}
+                      variant={devSubTab === item.id ? "default" : "outline"}
+                      data-testid={`dev-subtab-${item.id}`}
+                      onClick={() => setDevSubTab(item.id)}
+                      className="h-8 rounded-full px-3 text-xs"
+                    >
+                      {item.label}
+                    </Button>
+                  ))}
+                </div>
+
+                {devSubTab === "evals" ? (
+                  <div className="space-y-4">
+                    <FlagshipBenchmarkPanel />
+                    <HarnessEvalPanel />
+                    <RsiEvolutionPanel />
+                    <AgentOperatorPanel />
+                  </div>
+                ) : null}
+
+                {devSubTab === "events" ? (
+                  <PanelGroup
+                    eyebrow={t.observabilityPage.shell.eventsEyebrow}
+                    title={t.observabilityPage.shell.eventsTitle}
+                    description={t.observabilityPage.shell.eventsDescription}
+                  >
+                    {!globalAllowed ? (
+                      <AdminAccessNotice
+                        message={t.observabilityPage.crossTenantAdminRequired}
+                      />
+                    ) : null}
+                    <OperatorEventsGate>
+                      <RunReviewPanel />
+                      <SwarmPanel />
+                    </OperatorEventsGate>
+                    <BlackboardPanel suppressAdminBanner={!globalAllowed} />
+                    <OperatorEventsGate quiet>
+                      <JournalPanel />
+                    </OperatorEventsGate>
+                  </PanelGroup>
+                ) : null}
+
+                {devSubTab === "internals" ? (
+                  <PanelGroup
+                    eyebrow={t.observabilityPage.shell.systemEyebrow}
+                    title={obs.contextHeading}
+                    description={
+                      obs.contextDetail
+                    }
+                  >
+                    {!globalAllowed ? (
+                      <AdminAccessNotice
+                        message={t.observabilityPage.crossTenantAdminRequired}
+                      />
+                    ) : null}
+                    <HemolymphPanel suppressAdminBanner={!globalAllowed} />
+                    <ToolEffectsPanel suppressAdminBanner={!globalAllowed} />
+                    <RegenerationPanel suppressAdminBanner={!globalAllowed} />
+                  </PanelGroup>
+                ) : null}
+
+                {devSubTab === "diagnostics" ? (
+                  <DiagnosticsContent embedded />
+                ) : null}
+              </TabsContent>
+            ) : null}
           </Tabs>
         </div>
       </WorkspaceBody>
@@ -297,7 +467,11 @@ export default function ObservabilityPage({
 // ═══════════════════════════════════════════════════════════
 
 // PANEL 2 · BLACKBOARD VIEWER — ./blackboard-panel
-function BlackboardPanel() {
+function BlackboardPanel({
+  suppressAdminBanner = false,
+}: {
+  suppressAdminBanner?: boolean;
+}) {
   const list = useHeartbeat<BlackboardListResp>(
     globalControlPlaneUrl("/api/blackboard"),
     3000,
@@ -331,6 +505,7 @@ function BlackboardPanel() {
       snap={snap}
       selected={selected}
       onSelect={setSelected}
+      suppressAdminBanner={suppressAdminBanner}
     />
   );
 }
@@ -345,51 +520,61 @@ const EMPTY_TOOL_EFFECTS: ToolEffectsSnapshot = {
   receipts: [],
 };
 
-export function ToolEffectsPanel() {
+export function ToolEffectsPanel({
+  suppressAdminBanner = false,
+}: {
+  suppressAdminBanner?: boolean;
+} = {}) {
   const heartbeat = useHeartbeat<ToolEffectsSnapshot>(
     globalControlPlaneUrl("/api/tool-effects?limit=100"),
     3000,
     EMPTY_TOOL_EFFECTS,
     { globalControlPlane: true },
   );
-  return <ToolEffectsPanelView heartbeat={heartbeat} />;
+  return (
+    <ToolEffectsPanelView
+      heartbeat={heartbeat}
+      suppressAdminBanner={suppressAdminBanner}
+    />
+  );
 }
 
 // PANEL 4 · REGENERATION SUMMARY — ./regeneration-panel
-function RegenerationPanel() {
+function RegenerationPanel({
+  suppressAdminBanner = false,
+}: {
+  suppressAdminBanner?: boolean;
+}) {
   const heartbeat = useHeartbeat<RegenSummary | null>(
     globalControlPlaneUrl("/api/regeneration/summary"),
     5000,
     null,
     { globalControlPlane: true },
   );
-  return <RegenerationPanelView heartbeat={heartbeat} />;
+  return (
+    <RegenerationPanelView
+      heartbeat={heartbeat}
+      suppressAdminBanner={suppressAdminBanner}
+    />
+  );
 }
 
 // PANEL 5 · HEMOLYMPH 4-BUCKET METER — ./hemolymph-panel
-function HemolymphPanel() {
+function HemolymphPanel({
+  suppressAdminBanner = false,
+}: {
+  suppressAdminBanner?: boolean;
+}) {
   const heartbeat = useHeartbeat<HemolymphResp>(
     globalControlPlaneUrl("/api/hemolymph/recent?limit=20"),
     3000,
     { count: 0, max_tracked: 50, snapshots: [] },
     { globalControlPlane: true },
   );
-  return <HemolymphPanelView heartbeat={heartbeat} />;
-}
-
-// PANEL 6 · COST SUMMARY — ./cost-panel
-function CostPanel() {
-  const base = getBackendBaseURL();
-  const heartbeat = useHeartbeat<CostSummary>(
-    `${base}/api/budget/summary?limit=30`,
-    3000,
-    {
-      total_tokens: 0,
-      total_usd: 0,
-      commit_count: 0,
-      task_count: 0,
-      tasks: [],
-    },
+  return (
+    <HemolymphPanelView
+      heartbeat={heartbeat}
+      suppressAdminBanner={suppressAdminBanner}
+    />
   );
-  return <CostPanelView heartbeat={heartbeat} />;
 }

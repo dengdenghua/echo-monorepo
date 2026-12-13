@@ -333,7 +333,7 @@ const enUS: HubCopy = {
   tabs: { agents: "Agents", applications: "Apps", engines: "Engines", skills: "Skills" },
   search: {
     agents: "Search agents…",
-    skills: "Search skills by name, purpose or tag…",
+    skills: "Name, purpose or tag…",
     plugins: "Search plugins…",
     engines: "Search coding engines, CLIs, or custom ACP…",
     applications: "Search apps…",

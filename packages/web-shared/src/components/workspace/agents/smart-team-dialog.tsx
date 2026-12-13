@@ -518,7 +518,7 @@ export function SmartTeamDialog({
                 快捷场景预设
               </span>
               {loadingCloud ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-micro text-muted-foreground">
                   <Loader2Icon className="size-3 animate-spin" />
                   同步专家市场…
                 </span>
@@ -631,7 +631,7 @@ export function SmartTeamDialog({
                       <Badge
                         key={dom}
                         variant="secondary"
-                        className="px-1.5 py-0 text-[11px]"
+                        className="px-1.5 py-0 text-micro"
                       >
                         {dom}
                       </Badge>
@@ -640,7 +640,7 @@ export function SmartTeamDialog({
                   <p className="text-xs text-muted-foreground">
                     {activePlan.summary}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-micro text-muted-foreground">
                     拓扑模板：
                     <span className="font-mono text-foreground">
                       {activePlan.topologyName}
@@ -688,7 +688,7 @@ export function SmartTeamDialog({
                             </span>
                             <Badge
                               variant={isLeader ? "default" : "outline"}
-                              className="px-1.5 py-0 text-[10px]"
+                              className="px-1.5 py-0 text-micro"
                             >
                               {isLeader ? "主控" : "协作者"} ·{" "}
                               {detail?.assignedRole ??
@@ -697,7 +697,7 @@ export function SmartTeamDialog({
                             {installState === "installing" ? (
                               <Badge
                                 variant="secondary"
-                                className="gap-1 px-1.5 py-0 text-[10px]"
+                                className="gap-1 px-1.5 py-0 text-micro"
                               >
                                 <Loader2Icon className="size-2.5 animate-spin" />
                                 安装中
@@ -705,7 +705,7 @@ export function SmartTeamDialog({
                             ) : installState === "failed" ? (
                               <Badge
                                 variant="destructive"
-                                className="gap-1 px-1.5 py-0 text-[10px]"
+                                className="gap-1 px-1.5 py-0 text-micro"
                               >
                                 <AlertTriangleIcon className="size-2.5" />
                                 安装失败
@@ -713,7 +713,7 @@ export function SmartTeamDialog({
                             ) : installed || installState === "installed" ? (
                               <Badge
                                 variant="outline"
-                                className="gap-1 border-emerald-500/40 px-1.5 py-0 text-[10px] text-emerald-600 dark:text-emerald-400"
+                                className="gap-1 border-emerald-500/40 px-1.5 py-0 text-micro text-emerald-600 dark:text-emerald-400"
                               >
                                 <CheckCircle2Icon className="size-2.5" />
                                 已就绪
@@ -721,13 +721,13 @@ export function SmartTeamDialog({
                             ) : (
                               <Badge
                                 variant="secondary"
-                                className="px-1.5 py-0 text-[10px]"
+                                className="px-1.5 py-0 text-micro"
                               >
                                 自动安装
                               </Badge>
                             )}
                           </div>
-                          <p className="line-clamp-2 break-words text-[11px] text-muted-foreground">
+                          <p className="line-clamp-2 break-words text-micro text-muted-foreground">
                             {detail?.reason ?? member.description ?? member.id}
                           </p>
                         </div>
@@ -779,7 +779,7 @@ export function SmartTeamDialog({
                         key={cand.id}
                         type="button"
                         onClick={() => handleAddMember(cand.id)}
-                        className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                        className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-micro text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
                       >
                         <PlusIcon className="size-3" />
                         {cand.display_name || cand.name || cand.id}
@@ -799,7 +799,7 @@ export function SmartTeamDialog({
                     <button
                       type="button"
                       onClick={handleOpenPluginsSettings}
-                      className="text-[11px] text-primary hover:underline"
+                      className="text-micro text-primary hover:underline"
                     >
                       前往插件中心配置
                     </button>
@@ -825,7 +825,7 @@ export function SmartTeamDialog({
                           onClick={handleOpenPluginsSettings}
                           title={plugin.reason}
                           className={cn(
-                            "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-opacity hover:opacity-85",
+                            "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-micro transition-opacity hover:opacity-85",
                             badgeTone,
                           )}
                         >

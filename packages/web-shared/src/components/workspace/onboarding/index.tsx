@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   MessageSquareIcon,
   CodeIcon,
@@ -11,8 +12,12 @@ import {
   PanelLeftIcon,
   TerminalIcon,
   AtSignIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CpuIcon,
+  LayersIcon,
+  PlusIcon,
   RocketIcon,
   Settings2Icon,
   SparklesIcon,
@@ -25,8 +30,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import type { ComposerImageInjectionDetail } from "@/components/workspace/chat-input-box/helpers";
+import { useAddPulseTopic } from "@/core/assistant/control";
+import { useEngines } from "@/core/engines/api";
 import { emitOpenSettings } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
+import { FIRST_TASK_COPY } from "@/core/i18n/locales/first-task";
+import { onboardingGoldenCopy } from "@/core/i18n/locales/onboarding-golden";
+import { useModels } from "@/core/models/hooks";
+import { hasAnsweringModel } from "@/core/models/readiness";
+import { useWorkspaceFocusView } from "@/core/settings/workspace-view-mode";
 import {
   actorScopedStorageKey,
   readActorScopedStorageValue,
@@ -38,17 +51,60 @@ const STORAGE_KEY = "echo:onboarding_completed";
 const onboardingStorageKey = () => actorScopedStorageKey(STORAGE_KEY);
 const TOTAL_STEPS = 4;
 
-export function OnboardingGuide() {
+export const OPEN_ONBOARDING_EVENT = "echo:open-onboarding";
+
+function hasOnboardingQueryFlag(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (new URLSearchParams(window.location.search).get("onboarding") === "1") {
+      return true;
+    }
+    const hash = window.location.hash || "";
+    const qIdx = hash.indexOf("?");
+    if (qIdx >= 0) {
+      return new URLSearchParams(hash.slice(qIdx + 1)).get("onboarding") === "1";
+    }
+  } catch {
+    // Ignore malformed URLs.
+  }
+  return false;
+}
+
+export function OnboardingGuide({
+  autoOpen = true,
+}: {
+  autoOpen?: boolean;
+} = {}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
 
   useEffect(() => {
-    const completed = readActorScopedStorageValue(STORAGE_KEY);
-    if (!completed) {
+    const syncFromUrl = () => {
+      if (hasOnboardingQueryFlag()) {
+        setStep(0);
+        setOpen(true);
+      }
+    };
+    const onOpenEvent = () => {
+      setStep(0);
+      setOpen(true);
+    };
+    if (hasOnboardingQueryFlag()) {
+      setStep(0);
+      setOpen(true);
+    } else if (autoOpen && !readActorScopedStorageValue(STORAGE_KEY)) {
       setOpen(true);
     }
-  }, []);
+    window.addEventListener("hashchange", syncFromUrl);
+    window.addEventListener("popstate", syncFromUrl);
+    window.addEventListener(OPEN_ONBOARDING_EVENT, onOpenEvent);
+    return () => {
+      window.removeEventListener("hashchange", syncFromUrl);
+      window.removeEventListener("popstate", syncFromUrl);
+      window.removeEventListener(OPEN_ONBOARDING_EVENT, onOpenEvent);
+    };
+  }, [autoOpen]);
 
   const handleDismiss = useCallback(() => {
     localStorage.setItem(onboardingStorageKey(), "true");
@@ -71,6 +127,17 @@ export function OnboardingGuide() {
     handleDismiss();
     emitOpenSettings("models");
   }, [handleDismiss]);
+
+  const handleLaunchHeroTask = useCallback(
+    (prompt: string) => {
+      const detail: ComposerImageInjectionDetail = { text: prompt };
+      window.dispatchEvent(
+        new CustomEvent("echo:inject-composer-images", { detail }),
+      );
+      handleDismiss();
+    },
+    [handleDismiss],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -116,10 +183,14 @@ export function OnboardingGuide() {
             key={step}
             className="w-full animate-in fade-in slide-in-from-right-4 duration-slow"
           >
-            {step === 0 && <WelcomeStep />}
+            {step === 0 && (
+              <WelcomeStep onOpenModelSettings={handleOpenModelSettings} />
+            )}
             {step === 1 && <ChatModesStep />}
             {step === 2 && <KeyFeaturesStep />}
-            {step === 3 && <QuickTipsStep />}
+            {step === 3 && (
+              <QuickTipsStep onLaunchTask={handleLaunchHeroTask} />
+            )}
           </div>
         </div>
 
@@ -189,24 +260,152 @@ export function OnboardingGuide() {
   );
 }
 
+function useOptionalDetectedEngines() {
+  const qc = useContext(QueryClientContext);
+  const query = useEngines(Boolean(qc));
+  return useMemo(() => {
+    const list = qc ? (query.data?.engines ?? []) : [];
+    return list.filter(
+      (engine) =>
+        engine.supported &&
+        (engine.state === "ready" || engine.state === "update_available"),
+    );
+  }, [qc, query.data?.engines]);
+}
+
 /* ---------- Step 1: Welcome ---------- */
-function WelcomeStep() {
-  const { t } = useI18n();
+function WelcomeStep({
+  onOpenModelSettings,
+}: {
+  onOpenModelSettings: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const { models, isLoading } = useModels();
+  const detectedEngines = useOptionalDetectedEngines();
+  const { focusView, setFocusView } = useWorkspaceFocusView();
+  const ready = hasAnsweringModel(models) || detectedEngines.length > 0;
+  const copy = FIRST_TASK_COPY[locale];
+  const golden = onboardingGoldenCopy(locale);
+
   return (
     <OnboardingStep
       title={t.onboarding.welcomeToEcho}
       description={t.onboarding.yourAIPlatform}
     >
-      <div className="flex flex-col items-center gap-4">
+      <div className="flex flex-col items-center gap-3.5">
         <div
           aria-hidden="true"
-          className="rounded-2xl border border-primary/20 bg-primary/10 p-4 text-primary"
+          className="rounded-2xl border border-primary/20 bg-primary/10 p-3.5 text-primary"
         >
-          <SparklesIcon className="size-10" />
+          <SparklesIcon className="size-9" />
         </div>
         <p className="text-muted-foreground text-sm max-w-sm">
           {t.onboarding.welcomeDesc}
         </p>
+        {!isLoading ? (
+          <div
+            data-testid="onboarding-model-readiness"
+            className={cn(
+              "inline-flex flex-wrap items-center justify-center gap-2 rounded-full border px-3 py-1.5 text-xs",
+              ready
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "border-warning/30 bg-warning/10 text-foreground",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-2 rounded-full",
+                ready ? "bg-emerald-500" : "bg-warning",
+              )}
+            />
+            <span>{ready ? copy.ready : copy.setup}</span>
+            {!ready ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                data-testid="onboarding-quick-model-setup"
+                onClick={onOpenModelSettings}
+                className="h-6 px-2 text-micro"
+              >
+                {copy.configure}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {detectedEngines.length > 0 ? (
+          <div
+            data-testid="onboarding-detected-engines"
+            className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 text-xs"
+          >
+            <CpuIcon className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+            <span className="font-medium text-foreground/90">
+              {golden.detectedEnginesTitle(detectedEngines.length)}
+            </span>
+            {detectedEngines.slice(0, 4).map((engine) => (
+              <span
+                key={engine.id}
+                className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-micro font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                {engine.name}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        <div
+          data-testid="onboarding-workspace-mode"
+          className="w-full space-y-1.5 pt-1 text-left"
+        >
+          <div className="text-center text-micro text-muted-foreground">
+            {golden.workspaceModeLabel}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              data-testid="onboarding-mode-personal"
+              aria-pressed={focusView}
+              onClick={() => setFocusView(true)}
+              className={cn(
+                "flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-colors",
+                focusView
+                  ? "border-primary bg-primary/8 text-foreground"
+                  : "border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:text-foreground",
+              )}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
+                <span>{golden.personalModeTitle}</span>
+              </div>
+              <span className="text-micro leading-snug text-muted-foreground">
+                {golden.personalModeDesc}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="onboarding-mode-team"
+              aria-pressed={!focusView}
+              onClick={() => setFocusView(false)}
+              className={cn(
+                "flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-colors",
+                !focusView
+                  ? "border-primary bg-primary/8 text-foreground"
+                  : "border-border/70 bg-card/50 text-muted-foreground hover:border-primary/40 hover:text-foreground",
+              )}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <LayersIcon className="size-3.5 text-primary" aria-hidden="true" />
+                <span>{golden.teamModeTitle}</span>
+              </div>
+              <span className="text-micro leading-snug text-muted-foreground">
+                {golden.teamModeDesc}
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
     </OnboardingStep>
   );
@@ -326,8 +525,16 @@ function isMacPlatform(): boolean {
 }
 
 /* ---------- Step 4: Quick Tips ---------- */
-function QuickTipsStep() {
-  const { t } = useI18n();
+function QuickTipsStep({
+  onLaunchTask,
+}: {
+  onLaunchTask: (prompt: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const copy = FIRST_TASK_COPY[locale];
+  const golden = onboardingGoldenCopy(locale);
+  const addTopic = useAddPulseTopic();
+  const [subscribedIds, setSubscribedIds] = useState<Set<string>>(() => new Set());
   const modKey = isMacPlatform() ? "⌘" : "Ctrl";
   const shortcuts = [
     {
@@ -351,29 +558,123 @@ function QuickTipsStep() {
       label: t.onboarding.tipMentionAgents,
     },
   ];
+  const heroTasks = copy.tasks;
+
+  const handleSubscribePreset = (preset: {
+    id: string;
+    label: string;
+    query: string;
+  }) => {
+    if (subscribedIds.has(preset.id)) return;
+    setSubscribedIds((prev) => new Set(prev).add(preset.id));
+    addTopic.mutate(
+      { label: preset.label, query: preset.query },
+      {
+        onError: () => {
+          setSubscribedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(preset.id);
+            return next;
+          });
+        },
+      },
+    );
+  };
 
   return (
     <OnboardingStep
       title={t.onboarding.quickTips}
       description={t.onboarding.quickTipsDesc}
     >
-      <div className="grid grid-cols-2 gap-3">
-        {shortcuts.map((shortcut) => (
-          <div
-            key={shortcut.label}
-            className="flex items-center gap-3 rounded-lg border p-3 hover:bg-accent/50 transition-colors"
-          >
-            <shortcut.icon className="size-4 text-muted-foreground shrink-0" />
-            <div className="text-left">
-              <kbd className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono font-medium">
-                {shortcut.keys}
-              </kbd>
-              <div className="text-muted-foreground text-xs mt-1">
-                {shortcut.label}
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2.5">
+          {shortcuts.map((shortcut) => (
+            <div
+              key={shortcut.label}
+              className="flex items-center gap-3 rounded-lg border p-2.5 hover:bg-accent/50 transition-colors"
+            >
+              <shortcut.icon className="size-4 text-muted-foreground shrink-0" />
+              <div className="text-left">
+                <kbd className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono font-medium">
+                  {shortcut.keys}
+                </kbd>
+                <div className="text-muted-foreground text-xs mt-1">
+                  {shortcut.label}
+                </div>
               </div>
             </div>
+          ))}
+        </div>
+
+        <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-2.5 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span className="text-xs font-medium text-foreground">
+              {golden.pulseSectionTitle}
+            </span>
+            <span className="text-micro text-muted-foreground">
+              {golden.pulseSectionHint}
+            </span>
           </div>
-        ))}
+          <div
+            data-testid="onboarding-pulse-presets"
+            className="flex flex-wrap gap-1.5"
+          >
+            {golden.pulsePresets.map((preset) => {
+              const subscribed = subscribedIds.has(preset.id);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`onboarding-pulse-preset-${preset.id}`}
+                  aria-pressed={subscribed}
+                  onClick={() => handleSubscribePreset(preset)}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                    subscribed
+                      ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                      : "border-border/70 bg-background text-foreground/85 hover:border-primary/40 hover:text-foreground",
+                  )}
+                >
+                  {subscribed ? (
+                    <CheckIcon className="size-3" aria-hidden="true" />
+                  ) : (
+                    <PlusIcon className="size-3" aria-hidden="true" />
+                  )}
+                  <span>{preset.label}</span>
+                  {subscribed ? (
+                    <span className="text-micro opacity-80">
+                      · {golden.pulseSubscribed}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-border/70 bg-muted/25 p-2.5 text-left">
+          <div className="text-xs font-medium text-foreground">
+            {copy.tryTask}
+          </div>
+          <div
+            data-testid="onboarding-hero-tasks"
+            className="flex flex-wrap gap-1.5"
+          >
+            {heroTasks.map((task) => (
+              <Button
+                key={task.id}
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid={`onboarding-hero-task-${task.id}`}
+                onClick={() => onLaunchTask(task.prompt)}
+                className="h-7 rounded-full px-3 text-xs"
+              >
+                {task.label}
+              </Button>
+            ))}
+          </div>
+        </div>
       </div>
     </OnboardingStep>
   );

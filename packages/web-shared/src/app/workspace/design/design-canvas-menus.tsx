@@ -167,7 +167,7 @@ export function DesignCanvasContextMenu({
             className="flex h-9 w-full items-center justify-between rounded-md px-2 text-left text-sm hover:bg-muted disabled:opacity-35"
           >
             <span>撤销</span>
-            <kbd className="text-[10px] text-muted-foreground">
+            <kbd className="text-micro text-muted-foreground">
               {typeof navigator !== "undefined" &&
               /Mac/.test(navigator.userAgent)
                 ? "⌘Z"
@@ -185,7 +185,7 @@ export function DesignCanvasContextMenu({
             className="flex h-9 w-full items-center justify-between rounded-md px-2 text-left text-sm hover:bg-muted disabled:opacity-35"
           >
             <span>重做</span>
-            <kbd className="text-[10px] text-muted-foreground">
+            <kbd className="text-micro text-muted-foreground">
               {typeof navigator !== "undefined" &&
               /Mac/.test(navigator.userAgent)
                 ? "⇧⌘Z"
@@ -206,7 +206,7 @@ export function DesignCanvasContextMenu({
             className="flex h-9 w-full items-center justify-between rounded-md px-2 text-left text-sm hover:bg-muted disabled:opacity-35"
           >
             <span className="flex-1">粘贴</span>
-            <kbd className="text-[10px] text-muted-foreground">
+            <kbd className="text-micro text-muted-foreground">
               {typeof navigator !== "undefined" &&
               /Mac/.test(navigator.userAgent)
                 ? "⌘V"

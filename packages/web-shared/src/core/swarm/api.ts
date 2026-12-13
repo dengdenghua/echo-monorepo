@@ -106,6 +106,31 @@ export interface SwarmPatchResult {
   error?: string;
 }
 
+export interface SwarmPatchPreflightWorker {
+  worker: string;
+  patch_hash: string;
+  inspection_id?: string;
+  ok: boolean;
+  contract_valid: boolean;
+  files: string[];
+  error?: string;
+}
+
+export interface SwarmPatchPreflightConflict {
+  file: string;
+  workers: string[];
+}
+
+export interface SwarmPatchPreflightResult {
+  ok: boolean;
+  session_id: string;
+  total_pending: number;
+  safe_to_batch_apply: boolean;
+  conflicts: SwarmPatchPreflightConflict[];
+  workers: SwarmPatchPreflightWorker[];
+  recommended_order: string[];
+}
+
 export interface CreateSwarmWorkerPayload {
   name: string;
   role?: string;
@@ -296,6 +321,19 @@ export async function reconcileSwarmPatch(
     credentials: "include",
     body: { operation_id: operationId },
   });
+}
+
+export async function preflightSwarmPatches(
+  sessionId: string,
+): Promise<SwarmPatchPreflightResult> {
+  return untypedApi.post<SwarmPatchPreflightResult>(
+    `/api/swarm/sessions/${encodeURIComponent(sessionId)}/patches/preflight`,
+    {
+      reason: "Preflight pending Swarm worktree candidate patches for file conflicts",
+      credentials: "include",
+      body: {},
+    },
+  );
 }
 
 export function openSwarmSessionStream(

@@ -524,6 +524,49 @@ export interface EchoElectronAPI {
   clipboard?: {
     /** Copy application text without granting web pages clipboard read access. */
     writeText: (text: string) => Promise<{ ok: boolean; error?: string }>;
+    readText?: () => Promise<string>;
+    getHistory?: () => Promise<
+      Array<{
+        id: string;
+        text: string;
+        preview: string;
+        hash: string;
+        source: string;
+        updatedAt: number;
+      }>
+    >;
+    clearHistory?: () => Promise<{ ok: boolean; cleared?: number }>;
+  };
+
+  shell?: {
+    getCapabilityPosture?: () => Promise<{
+      runtime: string;
+      platform: string;
+      arch: string;
+      nativeShell: boolean;
+      nativeWindowBridge?: boolean;
+      clipboardAutoSync: boolean;
+      clipboardCount: number;
+      kvmActive: boolean;
+      timeMachineReady: boolean;
+      trayActive: boolean;
+      browserPipeReady: boolean;
+      globalSpotlightReady: boolean;
+      mediaPipeline?: {
+        mpvAvailable: boolean;
+        ffmpegAvailable: boolean;
+        ffprobeAvailable: boolean;
+        hwDecodeCapable: boolean;
+      };
+      hostCpuCount?: number;
+      totalMemGb?: number;
+    }>;
+    windowControl?: (payload: {
+      action: "bounds" | "alwaysOnTop" | "snap" | "focus";
+      zone?: "left" | "right" | "maximize" | "restore" | "minimize";
+      enabled?: boolean;
+      bounds?: { x?: number; y?: number; width?: number; height?: number };
+    }) => Promise<{ ok: boolean; error?: string; [key: string]: unknown }>;
   };
 
   app: {
@@ -859,7 +902,8 @@ export interface EchoElectronAPI {
       | "desktop:items-changed"
       | "backend:bootstrap-progress"
       | "window:fullscreen-changed"
-      | "notification:clicked",
+      | "notification:clicked"
+      | "shell:open-spotlight",
     listener: (...args: unknown[]) => void,
   ) => () => void;
 }

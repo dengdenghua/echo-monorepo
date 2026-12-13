@@ -161,11 +161,11 @@ export function CoordinationTaskCard({
         >
           {task.title}
         </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">
+        <span className="shrink-0 text-micro text-muted-foreground">
           {memberLabel}
         </span>
         <span
-          className={`inline-flex shrink-0 items-center gap-1 text-[11px] ${
+          className={`inline-flex shrink-0 items-center gap-1 text-micro ${
             task.status === "failed"
               ? "text-destructive"
               : isWorking
@@ -180,14 +180,14 @@ export function CoordinationTaskCard({
           {elapsed ? ` · ${elapsed}` : ""}
         </span>
         {!isTerminal && live?.stage && (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground">
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-micro text-foreground">
             {live.stage}
           </span>
         )}
       </div>
 
       {task.waiting_for.length > 0 && (
-        <p className="mt-1 pl-3.5 text-[11px] text-warning">
+        <p className="mt-1 pl-3.5 text-micro text-warning">
           等待：{task.waiting_for.map(taskName).join("、")}
         </p>
       )}
@@ -208,7 +208,7 @@ export function CoordinationTaskCard({
           className="group/details mt-1.5 pl-3.5"
           open={task.status === "done" && Boolean(live?.text)}
         >
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-[11px] font-medium text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-micro font-medium text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
             <ChevronRightIcon
               className="size-3 transition-transform duration-150 group-open/details:rotate-90"
               aria-hidden="true"
@@ -232,7 +232,7 @@ export function CoordinationTaskCard({
         </details>
       )}
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-2 text-[11px] text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-2 text-micro text-muted-foreground">
         {task.background !== false && (
           <button
             type="button"

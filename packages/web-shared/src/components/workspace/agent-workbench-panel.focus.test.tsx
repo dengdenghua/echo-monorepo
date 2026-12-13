@@ -18,8 +18,12 @@ import {
   AgentWorkbenchPanel,
   hasAgentWorkbenchContent,
 } from "./agent-workbench-panel";
-import { AGENT_WORKBENCH_FOCUS_EVENT } from "./agent-workbench-events";
+import {
+  AGENT_WORKBENCH_FOCUS_EVENT,
+  AGENT_WORKBENCH_OPEN_EVENT,
+} from "./agent-workbench-events";
 import type { LiveToolEvent } from "./live-tool-timeline";
+import { MessageGroup } from "./messages/message-group";
 import { deriveAgentTilesFromEvents } from "./use-agent-workbench-i18n";
 
 import {
@@ -363,37 +367,64 @@ describe("<AgentWorkbenchPanel />", () => {
     expect(onSelectTab).not.toHaveBeenCalledWith("terminal");
   });
 
-  // SKIPPED: focusedProcessEvent detail rendering was removed in recent refactor.
-  // Design decision: "思考/执行详情均在对话框内完整展示，右侧不再重复渲染"
-  // (see AgentSummaryPage in agent-summary-page.tsx)
-  test.skip("renders selected public thinking detail in the summary panel", async () => {
+  test("shows selected public thinking detail in chat without duplicating it in the summary panel", async () => {
+    const detail =
+      "已确认公开进展位于工具结果之后，最终回答之前；下一步检查刷新后的顺序是否保持。";
     renderWorkbench(
-      <AgentWorkbenchPanel
-        focusedEventId="thinking-7"
-        focusedEventKind="thinking"
-        focusedEventView="summary"
-        focusedEventNonce={1}
-        focusedProcessEvent={{
-          kind: "thinking",
-          summary: "已确认时间线顺序",
-          detail:
-            "已确认公开进展位于工具结果之后，最终回答之前；下一步检查刷新后的顺序是否保持。",
-          status: "done",
-          count: 2,
-          phaseId: "phase-verify",
-          timelineSequence: 7,
-        }}
-        events={[]}
-      />,
+      <>
+        <MessageGroup
+          messages={[
+            {
+              id: "thinking-7",
+              type: "ai",
+              content: "",
+              additional_kwargs: {
+                public_reasoning_summary: detail,
+                phase_id: "phase-verify",
+                timeline_sequence: 7,
+              },
+            },
+          ]}
+        />
+        <AgentWorkbenchPanel
+          focusedEventId="thinking-7"
+          focusedEventKind="thinking"
+          focusedEventView="summary"
+          focusedEventNonce={1}
+          focusedProcessEvent={{
+            kind: "thinking",
+            summary: "已确认时间线顺序",
+            detail,
+            status: "done",
+            count: 2,
+            phaseId: "phase-verify",
+            timelineSequence: 7,
+          }}
+          events={[]}
+        />
+      </>,
     );
 
-    // The detail text now renders in a thinking-detail card so the user can
-    // read the full thought after clicking the thinking row in the chat.
-    expect(
-      screen.getByText(
-        "已确认公开进展位于工具结果之后，最终回答之前；下一步检查刷新后的顺序是否保持。",
-      ),
-    ).toBeInTheDocument();
+    const panel = await screen.findByTestId("agent-summary-scroll-viewport");
+    expect(panel).not.toHaveTextContent(detail);
+    const row = screen.getByTestId("process-timeline-event-thinking");
+    expect(row).toHaveAttribute("data-process-event-id", "thinking-7");
+    expect(row).toHaveAttribute("data-phase-id", "phase-verify");
+    expect(row).toHaveAttribute("data-timeline-sequence", "7");
+    const onOpen = vi.fn();
+    window.addEventListener(AGENT_WORKBENCH_OPEN_EVENT, onOpen);
+    try {
+      fireEvent.click(row);
+    } finally {
+      window.removeEventListener(AGENT_WORKBENCH_OPEN_EVENT, onOpen);
+    }
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen.mock.calls[0]?.[0].detail.processEvent).toMatchObject({
+      kind: "thinking",
+      detail,
+    });
+    expect(row).toHaveTextContent(detail);
+    expect(panel).not.toHaveTextContent(detail);
     // The summary label and transcript-only metadata stay out of the panel.
     expect(screen.queryByText("当前对话")).not.toBeInTheDocument();
     expect(screen.queryByText("phase-verify")).not.toBeInTheDocument();
@@ -404,28 +435,59 @@ describe("<AgentWorkbenchPanel />", () => {
     ).not.toBeInTheDocument();
   });
 
-  test.skip("renders selected execution detail in the summary panel", async () => {
+  test("shows selected execution detail in chat without duplicating it in the summary panel", async () => {
+    const detail = "修改了主对话里的进展行，右侧会展示对应证据。";
     renderWorkbench(
-      <AgentWorkbenchPanel
-        focusedEventId="write-9"
-        focusedEventKind="execution"
-        focusedEventView="summary"
-        focusedEventNonce={1}
-        focusedProcessEvent={{
-          kind: "execution",
-          summary: "已更新消息排版",
-          detail: "修改了主对话里的进展行，右侧会展示对应证据。",
-          status: "done",
-          count: 1,
-        }}
-        events={[]}
-      />,
+      <>
+        <MessageGroup
+          messages={[
+            {
+              id: "ai-write-9",
+              type: "ai",
+              content: "",
+              tool_calls: [
+                {
+                  id: "write-9",
+                  name: "dynamic__run_command",
+                  args: { command: "pnpm test", tool: "run_command" },
+                },
+              ],
+            },
+            {
+              id: "tool-write-9",
+              type: "tool",
+              content: detail,
+              tool_call_id: "write-9",
+            },
+            { id: "ai-final", type: "ai", content: "完成。" },
+          ]}
+        />
+        <AgentWorkbenchPanel
+          focusedEventId="write-9"
+          focusedEventKind="execution"
+          focusedEventView="summary"
+          focusedEventNonce={1}
+          focusedProcessEvent={{
+            kind: "execution",
+            summary: "已更新消息排版",
+            detail,
+            status: "done",
+            count: 1,
+          }}
+          events={[]}
+        />
+      </>,
     );
 
-    // The detail text now renders in an execution-detail card.
-    expect(
-      screen.getByText("修改了主对话里的进展行，右侧会展示对应证据。"),
-    ).toBeInTheDocument();
+    const panel = await screen.findByTestId("agent-summary-scroll-viewport");
+    expect(panel).not.toHaveTextContent(detail);
+    const row = screen.getByTestId("process-timeline-event-execution");
+    expect(row).toHaveAttribute("data-process-event-id", "write-9");
+    fireEvent.click(row);
+    const content = screen.getByTestId("process-step-detail");
+    expect(content).toHaveTextContent("$ pnpm test");
+    expect(content).toHaveTextContent(detail);
+    expect(panel).not.toHaveTextContent(detail);
     expect(screen.queryByText("当前对话")).not.toBeInTheDocument();
     expect(screen.queryByText("执行日志")).not.toBeInTheDocument();
   });

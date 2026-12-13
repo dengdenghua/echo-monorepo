@@ -72,10 +72,15 @@ function OrganizationWorkspace({
   const action = useOrgAction(copy, () => query.refetch());
   const [name, setName] = useState("");
   const [selected, setSelected] = useState("");
-  const { open: sidebarOpen, toggle: toggleSidebar } = useCollapsibleSidebar(
-    "echo:org-sidebar-open.v1",
-    { listenShortcut: true },
-  );
+  const {
+    open: sidebarOpen,
+    setOpen: setSidebarOpen,
+    toggle: toggleSidebar,
+    isNarrow,
+  } = useCollapsibleSidebar("echo:org-sidebar-open.v1", {
+    listenShortcut: true,
+    collapseBelowPx: 1024,
+  });
   const [view, setView] = useState<OrgHubView>(
     () => parseHubViewParam(searchParams) ?? "org",
   );
@@ -131,7 +136,14 @@ function OrganizationWorkspace({
       className="h-full min-h-0 px-0 pb-0 md:px-0"
     >
       <WorkspaceBody className="items-stretch overflow-hidden pt-0">
-        <div className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+        <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+          {sidebarOpen && isNarrow ? (
+            <div
+              aria-hidden="true"
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            />
+          ) : null}
           {sidebarOpen ? (
             <OrgDirectorySidebar
               organizations={organizations}
@@ -140,22 +152,30 @@ function OrganizationWorkspace({
               orgSection={section}
               copy={copy}
               refreshing={query.isFetching || action.busy}
+              className={
+                isNarrow
+                  ? "fixed inset-y-0 left-0 z-40 h-full w-64 overflow-y-auto border-r bg-background shadow-lg"
+                  : undefined
+              }
               onRefresh={() => void query.refetch()}
               onCollapse={toggleSidebar}
               onSelectView={(nextView) => {
                 setView(nextView);
                 syncViewSearchParams(nextView);
+                if (isNarrow) setSidebarOpen(false);
               }}
               onSelectOrg={(orgId, nextSection = "all") => {
                 setSelected(orgId);
                 setView("org");
                 setSection(nextSection);
                 syncViewSearchParams("org");
+                if (isNarrow) setSidebarOpen(false);
               }}
               onSelectOverview={() => {
                 setView("org");
                 setSection("all");
                 syncViewSearchParams("org");
+                if (isNarrow) setSidebarOpen(false);
               }}
             />
           ) : null}

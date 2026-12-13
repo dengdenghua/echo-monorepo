@@ -20,6 +20,8 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { currentActorId } from "@/core/auth/api";
+import { workspaceFilesCopy } from "./workspace-files-copy";
+import { useAuth } from "@/providers/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { pickLocalDirectory } from "@/core/workspace/pick-local-directory";
 import {
@@ -76,7 +78,7 @@ function FieldRow({
   autoComplete,
 }: FieldRowProps) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
         {label}
       </Label>
@@ -117,7 +119,9 @@ export function MountPointDialog({
   onCreated,
   defaultMountType = "local",
 }: MountPointDialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const actor = currentActorId(useAuth().user);
+  const copy = workspaceFilesCopy(locale);
   const tr = t.remoteWorkspace.mountDialog;
 
   const [name, setName] = useState("");
@@ -244,7 +248,7 @@ export function MountPointDialog({
         mount_type: mountType,
         mount_target: builtMountTarget,
         mount_options: mountOptions,
-        owner_id: currentActorId(),
+        owner_id: actor,
       });
       toast.success(t.remoteWorkspace.mountDialog.title);
       onCreated?.(created);
@@ -271,7 +275,7 @@ export function MountPointDialog({
         mount_type: mountType,
         mount_target: builtMountTarget,
         mount_options: mountOptions,
-        owner_id: currentActorId(),
+        owner_id: actor,
       });
       const health = await checkHealth(created.id);
       if (health.healthy) {
@@ -307,7 +311,7 @@ export function MountPointDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton
-        className="w-[min(var(--dialog-xl),calc(100vw-2rem))] gap-4 rounded-lg p-5 sm:max-w-[var(--dialog-xl)]"
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto w-[min(var(--dialog-xl),calc(100vw-2rem))] gap-4 rounded-lg p-5 sm:max-w-[var(--dialog-xl)]"
       >
         <DialogHeader className="gap-1 text-left">
           <DialogTitle className="text-base">{tr.title}</DialogTitle>
@@ -316,7 +320,7 @@ export function MountPointDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3">
           <div className="grid grid-cols-2 gap-3">
             <FieldRow
               id="workspace-name"
@@ -326,7 +330,7 @@ export function MountPointDialog({
               placeholder={tr.namePlaceholder}
               autoComplete="off"
             />
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label
                 htmlFor="workspace-protocol"
                 className="text-xs text-muted-foreground"
@@ -356,18 +360,18 @@ export function MountPointDialog({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            先在运行 ECHO AI 的设备上用 CD2 或系统文件共享挂载目录，再选择“本地”并填写挂载路径（例如 Z:\team\project 或 /mnt/team/project）。此处接入已有目录，不会自动安装或启动挂载软件。挂载在另一台电脑上的盘符不能直接使用。
+            {copy.mountHint}
           </p>
           {mountType !== "local" && <FieldRow
             id="workspace-filesystem-path"
-            label={mountType === "nfs" ? "执行设备上的挂载目录（必填）" : "执行设备上的挂载目录（运行项目时需要）"}
+            label={mountType === "nfs" ? copy.requiredMount : copy.optionalMount}
             value={fields.filesystemPath ?? ""}
             onChange={(value) => updateField("filesystemPath", value)}
-            placeholder="/mnt/team/project 或 Z:\team\project"
+            placeholder="/mnt/team/project · Z:\team\project"
           />}
-          <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-muted/20 p-3">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-border-subtle bg-muted/20 p-3">
             {mountType === "local" && (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-col gap-1.5">
                 <Label
                   htmlFor="workspace-path"
                   className="text-xs text-muted-foreground"
@@ -383,7 +387,7 @@ export function MountPointDialog({
                       updateField("path", event.target.value)
                     }
                     placeholder={tr.pathPlaceholder}
-                    className="h-8 flex-1 font-mono text-xs"
+                    className="h-8 min-w-0 flex-1 font-mono text-xs"
                   />
                   <Button
                     type="button"
@@ -581,7 +585,7 @@ export function MountPointDialog({
               </div>
             )}
 
-            <div className="flex items-center gap-2 rounded-md bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
+            <div className="flex min-w-0 items-center gap-2 rounded-md bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
               <HardDriveIcon className="size-3 shrink-0 opacity-60" />
               <span className="text-foreground/80">
                 {tr.pathLabel}:

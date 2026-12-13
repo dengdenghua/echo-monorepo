@@ -5,14 +5,19 @@ import {
   apiPost,
   apiPut,
   failureDetail,
+  untypedApi,
   type ApiFailure,
 } from "@/core/api/request";
+import { getBackendBaseURL } from "@/core/config";
 
 import type {
   FactCreateRequest,
   FactPatchRequest,
+  MemoryBenchmarkResult,
   MemoryConfig,
   MemoryConfigPatch,
+  MemoryConsolidateResult,
+  MemoryEngineStatus,
   MemoryAssetList,
   MemoryAssetQuery,
   MemoryAssetTrace,
@@ -192,4 +197,47 @@ export async function importMemory(data: MemoryData): Promise<MemoryData> {
     }),
     isMemoryData,
   );
+}
+
+export async function togglePinMemoryFact(
+  factId: string,
+  pinned: boolean,
+): Promise<MemoryData> {
+  return untypedApi.post<MemoryData>(
+    `/api/memory/facts/${encodeURIComponent(factId)}/pin`,
+    {
+      body: { pinned },
+      baseUrl: getBackendBaseURL(),
+      reason: "Pin or unpin L0 iron-rule memory fact",
+    },
+  );
+}
+
+export async function consolidateMemory(): Promise<MemoryConsolidateResult> {
+  return untypedApi.post<MemoryConsolidateResult>(
+    "/api/memory/consolidate",
+    {
+      body: {},
+      baseUrl: getBackendBaseURL(),
+      reason: "Run Echo Memory V2 conflict consolidation and bucket distill",
+    },
+  );
+}
+
+export async function runMemoryBenchmark(): Promise<MemoryBenchmarkResult> {
+  return untypedApi.post<MemoryBenchmarkResult>(
+    "/api/memory/benchmark/run",
+    {
+      body: {},
+      baseUrl: getBackendBaseURL(),
+      reason: "Run Echo Memory V2 Before/After benchmark evaluation",
+    },
+  );
+}
+
+export async function getMemoryStatus(): Promise<MemoryEngineStatus> {
+  return untypedApi.get<MemoryEngineStatus>("/api/memory/status", {
+    baseUrl: getBackendBaseURL(),
+    reason: "Load Echo Memory V2.5 retrieval, vector cache, and SQLite KG status",
+  });
 }
