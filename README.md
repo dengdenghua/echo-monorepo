@@ -36,6 +36,20 @@ pnpm.cmd test:ai:ci                         # vitest
 cd packages/echo-runtime && uv run ruff check runtime && uv run pytest tests -q -m "not slow"
 ```
 
+### 工作区协作端到端测试
+
+在仓库根目录运行。需要已安装的 Playwright Chromium，或设置 `ECHO_E2E_BROWSER_CHANNEL=msedge` 使用本机 Edge。S3 用例使用官方 boto3 SDK（`>=1.35,<2`）向本机测试服务发请求，无需 AWS 账号。依赖单独安装到测试目录，运行脚本不会自动安装。
+
+```sh
+uv pip install --target test-results/workspace-collab/deps -r scripts/requirements-workspace-e2e.txt
+pnpm test:e2e:workspace --list          # 仅列出用例，无需启动服务或安装 boto3
+pnpm test:e2e:workspace                 # 前台依次运行 Echo AI、Echo OS
+pnpm test:e2e:workspace ai --headed     # 单跑 AI
+pnpm test:e2e:workspace os --grep lease # 单跑 OS，透传 Playwright 筛选条件
+```
+
+Windows PowerShell 可将 `pnpm` 换为 `pnpm.cmd`。两端分别使用 13571、13572 前端端口，18571、18572 网关端口和 17571、17572 设备端口。每次执行会重置 `test-results/workspace-collab/{ai,os}/` 下各自的测试状态和输出。禁止复用现有服务器或覆盖配置和输出路径。
+
 ### 4. 提交前跑门禁
 
 ```bash
@@ -92,32 +106,43 @@ uv run python -m tools.lint.run_ci_gates    # 本地跑齐 CI 跑的全部 Pytho
 | 免安装目录 | `pnpm.cmd package:portable:win:ai`、`pnpm.cmd package:portable:win:os` |
 | 打包校验 | `pnpm.cmd verify:packaging` |
 | 收敛审计 | `pnpm.cmd audit:convergence` |
+| 运行时依赖环 | `uv run python scripts/runtime_dependency_graph.py --check` |
 | 独立仓库 parity | `uv run python scripts/sync_standalone_repos.py --check` |
 
-**发布 tag**：`ai-vX.Y.Z`（Echo AI）、`os-vX.Y.Z`（Echo OS）、`vX.Y.Z`（联合发布），`-preview.N` 标记预发布。
+完整桌面包使用 Echo Shell。Windows x64 输出 Inno Setup EXE，Linux 输出 AppImage，macOS 输出 DMG 和 ZIP。请在目标平台和架构上构建。外部运行时、签名配置、依赖版本、校验和隔离试装步骤见[发行说明](packaging/desktop/RUNTIME.md)。便携客户端需要外部后端。
+
+**发布 tag** `ai-vX.Y.Z`（Echo AI）、`os-vX.Y.Z`（Echo OS）、`vX.Y.Z`（联合发布），`-preview.N` 标记预发布。
 
 ---
 
 ## 质量门禁
 
-`packages/echo-runtime/tools/lint/` 下有 29 个 `.py`，`run_ci_gates.py` 暴露 27 个门禁名（`ruff_check` / `ruff_format` 走 ruff 本体）。CI 的 `--only` 列表跑其中 20 个。
+[持续集成](.github/workflows/monorepo-ci.yml)与本地使用同一份[检查清单](packages/echo-runtime/tools/lint/run_ci_gates.py)。在 `packages/echo-runtime` 运行以下命令。
 
-**带 baseline 棘轮的门禁**（记录今日债务，只禁新增，修掉的条目报 STALE 提醒回收）：
+```bash
+uv run python -m tools.lint.run_ci_gates --list
+uv run python -m tools.lint.run_ci_gates --json gate-results.json
+```
 
-| 门禁 | 当前债务条目 | 拦什么 |
-|---|---|---|
-| `god_file_check` | 前端 0 / 后端 0（仅禁 ≥1000 行新增） | 超 1000 行的大文件 |
-| `function_length_check` | 按重构清零收紧中 | 超长函数（≥200 行） |
-| `raw_fetch_check` | 前端 Monorepo 全扫描基线受控 | 绕过统一 HTTP 客户端的裸 fetch |
-| `exception_audit` | 0 | 无理由的宽泛异常吞掉 |
-| `orphan_module_baseline` | 6（含 3 运行时/子进程入口与 3 待定模块） | 无人引用的死模块 |
-| `import_direction_check` | 0（已覆盖 `protocol`/`workspace`/`projectos` 分层规则） | 跨包反向 import |
-| `async_lock_check` / `feature_flag_consumption_check` / `sqlite_schema_check` | 各 1 | 异步锁、特性开关、SQLite schema |
-| `async_blocking_check` / `inline_locale_check` / `mypy_ratchet` | 0 | 异步阻塞调用、内联文案、类型错误 |
+其中，文件和函数长度检查防止超长实现回流。内联语言分支与裸请求检查都覆盖共享前端和两款应用。测试收集出现错误时，计数检查会失败。各项通过仅表示满足对应条件。依赖方向和类型检查的范围以各检查器为准。
 
-**其余门禁**：`untracked_source_check`、`root_hygiene`、`repo_url_check`、`invariant_check`、`fixture_visibility_check`、`skill_dedup_check`、`skill_cross_dir_check`、`protocol_method_drift`、`desktop_core_sync_check`、`count_tests`、`doc_claims_check`、`auth_actor_check`、`hardcoded_path_check`、`async_blocking_check`、`inline_locale_check`、`mypy_ratchet`。
+CI 还会单独扫描运行时模块的显式依赖图，纳入函数内导入并排除纯类型依赖。使用 `scripts/runtime_dependency_graph.py --json` 查看最大的强连通分量和跨包循环依赖。模块在同一个强连通分量内，表示它们之间存在往返的依赖路径。各个包之间有直接引用，本身不足以证明模块之间存在循环。
 
-**已知未进 CI 的门禁**：`function_length_check`、`inline_locale_check`、`raw_fetch_check`、`mypy_ratchet`，以及 `untracked_module_check`（存在于 `tools/lint/` 但未被任何 runner 调用）。写了不跑等于没有。
+### 两个可复验的交付流程
+
+真实人员试用时，按[试用验收手册](docs/ECHO_PILOT.md)分别记录正确性、中断恢复、耗时、人工帮助、单位成本及再次使用情况。
+
+在仓库根目录执行。第一个用例在临时目录创建两份合成发货记录，并行读取、等待审批、重启工作进程，确认旧审批失效，再由测试账号确认正确版本。第二个用例在两个浏览器上下文中验证离线补收、实时投送、回执及草稿隔离。
+
+```bash
+uv run python scripts/verify_project_delivery.py
+pnpm --filter @echo/os-desktop exec playwright install chromium
+pnpm --filter @echo/os-desktop exec playwright test e2e/tv-handoff --workers=1 --reporter=list --retries=0
+```
+
+默认读取器使用 JSON 解析。若本机已有兼容 OpenAI 的推理服务，可加 `--local-port <端口> --model <模型名> --trials 20 --output <新目录>`。此时只有两份数据中的发货量由模型提取。审批、报告排版、差额计算与校验仍由程序执行。成功率分母包含所有尝试，耗时分位数只覆盖成功尝试，服务成本未采集。请将结果与自由规划、完整客户端和真机测试分开报告。
+
+冻结模型和提示词后可用 `--start 40 --trials 20` 单独验证编号 40 至 59 的样本。留存完整结果目录，包括合成输入、审批数据库和报告。运行 `uv run python scripts/audit_project_delivery.py <结果目录> --require-all-passed` 后，验收器将重新计算差额、摘要和审批指纹，并核对重启记录。去掉 `--require-all-passed` 可单独审查包含失败样本的证据。若有完整批次费用，可提供 `--total-cost <金额> --currency <币种>`，分摊到成功交付的报告上。缺少计量时保留空值。
 
 ---
 
@@ -142,7 +167,7 @@ uv run python -m tools.lint.run_ci_gates    # 本地跑齐 CI 跑的全部 Pytho
 
 ### 全量后端测试必须按文件隔离跑
 
-单进程跑不完 19,141 个用例。anyio portal / 线程耗尽会让 WebSocket 与 asyncio IOCP 事件循环在几千个用例后卡死，`pytest-timeout` 随即 `os._exit`，后面的结果全部丢失。
+在 Windows 上运行大批后端测试时，请优先使用隔离脚本。anyio portal / 线程耗尽会让 WebSocket 与 asyncio IOCP 事件循环在几千个用例后卡死，`pytest-timeout` 随即 `os._exit`，后面的结果全部丢失。
 
 ```bash
 cd packages/echo-runtime
@@ -180,8 +205,7 @@ bash tools/run_tests_isolated.sh /tmp/perfile.log /tmp/perfile_errors.log
 **仓库卫生**
 
 - `dist-release/echo-ai-win-x64/` 下 5 个文件（NSIS 脚本、`Install-EchoAI.cmd/.ps1`、`SHA256SUMS.txt`、`latest-win.json`）被 git 跟踪，未被 `.gitignore` 覆盖。发布产物与代码版本可能脱钩。
-- 版本号不一致：根 `0.3.0` / `echo-ai-web` `0.2.0` / `echo-os-desktop` `0.3.0` / `echo-runtime` README 写 `v0.2.0`。
-- 提交历史 66 次、单一作者、git identity 未配置（`unknown <Administrator@DESKTOP-RBJANOE.dbad.com>`）。
+- 两款应用独立发版。核对安装包时使用目标应用的 `package.json` 版本和对应的发布标签。
 
 ---
 

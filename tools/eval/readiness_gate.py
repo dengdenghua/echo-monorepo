@@ -1,11 +1,11 @@
-"""Objective 95-point readiness gate for Echo AI polish and regression checks.
+"""Offline structural and deterministic regression checks for Echo AI.
 
 Runs Echo's six core structural and hygiene lint ratchets plus the deterministic
 behavioral Agent Harness evaluation suite in one CLI entrypoint.
 
 Usage:
     python tools/eval/readiness_gate.py          # run all 7 checks
-    python tools/eval/readiness_gate.py --json   # also emit JSON summary
+    python tools/eval/readiness_gate.py --json   # machine-readable summary
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+RUNTIME_ROOT = REPO_ROOT / "packages" / "echo-runtime"
 PY = sys.executable or "python"
 
 
@@ -56,7 +57,7 @@ def _run_check(check: GateCheck) -> GateOutcome:
     started = time.perf_counter()
     proc = subprocess.run(  # noqa: S603
         check.cmd,
-        cwd=REPO_ROOT,
+        cwd=RUNTIME_ROOT,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -80,24 +81,36 @@ def run_readiness_gate(checks: tuple[GateCheck, ...] = CORE_RATCHETS) -> list[Ga
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run Echo AI 95-point readiness gate.")
+    parser = argparse.ArgumentParser(description="Run offline Echo AI engineering checks.")
     parser.add_argument("--json", action="store_true", help="Print JSON summary.")
     args = parser.parse_args(argv)
 
     outcomes = run_readiness_gate()
     passed_count = sum(1 for item in outcomes if item.passed)
-    score = round((passed_count / len(outcomes)) * 100, 1) if outcomes else 0.0
-
-    for item in outcomes:
-        status = "PASS" if item.passed else "FAIL"
-        print(f"[{status}] {item.name} ({item.duration_s:.2f}s)")
-        if not item.passed and item.tail:
-            print(item.tail, file=sys.stderr)
-
-    print(f"Readiness gate summary: {passed_count}/{len(outcomes)} passed ({score}%)")
+    passed = bool(outcomes) and passed_count == len(outcomes)
+    rate = passed_count / len(outcomes) if outcomes else 0.0
     if args.json:
-        print(json.dumps([asdict(item) for item in outcomes], indent=2))
-    return 0 if passed_count == len(outcomes) else 1
+        summary = {
+            "schema": "echo.offline_checks.v1",
+            "evidence_kind": "structural_and_deterministic_checks",
+            "live_model_evaluated": False,
+            "passed_checks": passed_count,
+            "total_checks": len(outcomes),
+            "check_pass_rate": rate,
+            "all_passed": passed,
+            "checks": [asdict(item) for item in outcomes],
+        }
+        print(json.dumps(summary, indent=2))
+    else:
+        for item in outcomes:
+            status = "PASS" if item.passed else "FAIL"
+            print(f"[{status}] {item.name} ({item.duration_s:.2f}s)")
+            if not item.passed and item.tail:
+                print(item.tail, file=sys.stderr)
+        print(
+            f"Offline checks passed {passed_count}/{len(outcomes)} ({rate:.1%}). Live model evaluation excluded."
+        )
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import threading
 from contextlib import contextmanager
@@ -47,6 +48,10 @@ def _launch_chromium(playwright: Any, **kwargs: Any):
     the same class of problem as a missing import — an environment that cannot
     run the case — so it must not read as a contract failure.
     """
+    if os.environ.get("ECHO_PLAYWRIGHT_HEADED") == "1":
+        kwargs["headless"] = False
+    if channel := os.environ.get("ECHO_PLAYWRIGHT_CHANNEL"):
+        kwargs["channel"] = channel
     try:
         return playwright.chromium.launch(**kwargs)
     except Exception as exc:  # noqa: BLE001 — any launch failure is environmental

@@ -1,0 +1,1176 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Echo · 离线试用记录</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #f6f7f4;
+        --text: #182f2d;
+        --muted: #526965;
+        --line: #d7dfd9;
+        --green: #11614e;
+        --pale: #e5f2ea;
+        --red: #a33720;
+        --shadow: 0 3px 12px #10382706;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        font:
+          15px/1.55 "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+        color: var(--text);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        max-width: 100%;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 42px;
+        padding: 8px 15px;
+        border-radius: 9px;
+        background: white;
+        border: 1px solid #b8cac1;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--pale);
+      }
+      button.primary {
+        background: var(--green);
+        color: white;
+        border-color: var(--green);
+      }
+      button.primary:hover {
+        background: #094837;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid #5daf98;
+        outline-offset: 2px;
+      }
+      input:not([type="checkbox"]),
+      select {
+        border: 1px solid #c3d0c8;
+        border-radius: 8px;
+        display: block;
+        width: 100%;
+        min-height: 43px;
+        background: #fff;
+        padding: 9px 10px;
+        font-size: 15px;
+        margin-top: 6px;
+        font-weight: 400;
+      }
+      input:disabled,
+      select:disabled {
+        background: #f0f4ef;
+        color: #526965;
+        opacity: 1;
+      }
+      select:has(option:checked[value=""]) {
+        color: var(--muted);
+      }
+      input[type="checkbox"] {
+        accent-color: var(--green);
+        width: 18px;
+        height: 18px;
+      }
+      .wrap {
+        width: min(1152px, calc(100% - 60px));
+        margin: auto;
+      }
+      header {
+        background: #103d35;
+        color: white;
+      }
+      header .wrap,
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      header .wrap {
+        padding: 19px 0;
+      }
+      .wordmark {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 22px;
+        font-weight: 650;
+        letter-spacing: 0.2px;
+      }
+      .wordmark svg {
+        width: 29px;
+        height: 29px;
+      }
+      .offline {
+        color: #c3e9d5;
+        font-size: 13px;
+        letter-spacing: 0.5px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3vw, 32px);
+        font-weight: 650;
+        letter-spacing: -0.7px;
+        line-height: 1.35;
+        margin-bottom: 6px;
+      }
+      h2 {
+        font-size: 19px;
+        font-weight: 650;
+      }
+      h3 {
+        font-size: 16px;
+        font-weight: 650;
+      }
+      small,
+      .muted {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .hero {
+        margin: 31px 0 22px;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .panel {
+        padding: 23px 26px;
+        background: white;
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+        border: 1px solid var(--line);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 20px;
+        margin-top: 15px;
+      }
+      .batch {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      label {
+        display: block;
+        font-weight: 550;
+        font-size: 14px;
+      }
+      .layout {
+        display: grid;
+        gap: 20px;
+        grid-template-columns: minmax(230px, 25%) minmax(0, 1fr);
+        margin: 20px 0;
+        align-items: start;
+      }
+      aside.panel {
+        padding: 18px 14px;
+        position: sticky;
+        top: 15px;
+      }
+      aside h2 {
+        padding-left: 8px;
+        font-size: 16px;
+      }
+      #entries {
+        display: grid;
+        gap: 6px;
+        max-height: 44vh;
+        overflow: auto;
+        margin: 14px 0;
+      }
+      #entries button {
+        justify-content: space-between;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        text-align: left;
+        font-size: 14px;
+        font-weight: 500;
+        padding: 10px;
+        min-height: 47px;
+      }
+      #entries button:hover {
+        background: #f1f4f0;
+      }
+      #entries button[aria-current="true"] {
+        background: var(--pale);
+        color: #07503c;
+        font-weight: 650;
+      }
+      .pill {
+        display: inline-block;
+        border-radius: 6px;
+        padding: 2px 6px;
+        background: #f0f3ee;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      aside .actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      aside .actions button {
+        padding: 8px 3px;
+        font-size: 13px;
+      }
+      #undo-empty {
+        grid-column: 1 / -1;
+      }
+      section + section {
+        padding-top: 22px;
+        border-top: 1px solid #e3e9e4;
+        margin-top: 23px;
+      }
+      section p {
+        margin-top: 3px;
+      }
+      .warn {
+        background: #fff5df;
+        border-radius: 9px;
+        color: #77490e;
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      #status {
+        margin-top: 18px;
+        overflow-wrap: anywhere;
+      }
+      #status:empty {
+        display: none;
+      }
+      #status.bad {
+        color: var(--red);
+        background: #fff0ec;
+      }
+      #status.good {
+        color: var(--green);
+        background: var(--pale);
+      }
+      #incident-options label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #incident-options {
+        grid-column: 1/-1;
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      footer {
+        padding: 0 0 50px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      footer p {
+        margin: 6px 0;
+      }
+      @media (max-width: 850px) {
+        .batch {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        aside.panel {
+          position: static;
+        }
+        #entries {
+          max-height: 180px;
+        }
+        .wrap {
+          width: calc(100% - 36px);
+        }
+      }
+      @media (max-width: 560px) {
+        .grid,
+        .batch {
+          grid-template-columns: 1fr;
+          gap: 13px;
+        }
+        .wrap {
+          width: calc(100% - 24px);
+        }
+        .panel {
+          padding: 18px 15px;
+        }
+        .hero {
+          margin-top: 22px;
+        }
+        .layout {
+          gap: 14px;
+          margin-top: 14px;
+        }
+        .actions {
+          width: 100%;
+        }
+        .actions button {
+          flex: 1;
+        }
+        .offline {
+          font-size: 12px;
+        }
+        .wordmark {
+          font-size: 20px;
+        }
+        input:not([type="checkbox"]),
+        select {
+          font-size: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <div class="wordmark">
+          <svg
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="#8de3b8"
+            stroke-width="3.1"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3 13v6M9 7v18M16 3v26M23 9v14M29 14v4" /></svg
+          >Echo
+        </div>
+        <div class="offline">离线工具　·　不联网，不自动保存</div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="row hero">
+        <div>
+          <h1>试用记录</h1>
+          <p class="muted">
+            每位试用者用一个匿名编号。失败、超时和放弃也各记一次。
+          </p>
+        </div>
+        <div class="actions">
+          <button id="open-batch" type="button">继续填写</button
+          ><input
+            id="pick"
+            type="file"
+            accept=".json,application/json"
+            hidden
+          />
+          <button class="primary" id="export-batch" type="button">
+            导出记录 ↓
+          </button>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="row">
+          <h2>本批试用</h2>
+          <span class="muted" id="batch-note"
+            >同一批仅记录一种产品、版本和设备</span
+          >
+        </div>
+        <div class="grid batch" id="identity"></div>
+      </div>
+      <div class="warn" id="status" role="status" aria-live="polite"></div>
+      <div class="layout">
+        <aside class="panel">
+          <div class="row">
+            <h2>尝试记录</h2>
+            <span class="pill" id="totals"></span>
+          </div>
+          <nav id="entries" aria-label="切换尝试记录"></nav>
+          <div class="actions">
+            <button type="button" id="add-attempt">＋ 同人再试</button
+            ><button type="button" id="add-trial">＋ 新试用者</button>
+            <button type="button" id="undo-empty" hidden>撤销新增空记录</button>
+          </div>
+          <p class="muted" style="padding: 14px 7px 0">
+            未观察到的结果保留未知。真实试用与合成测试分批记录。
+          </p>
+        </aside>
+        <div>
+          <article class="panel">
+            <section>
+              <div class="row">
+                <h2 id="title"></h2>
+                <span id="stamp" class="pill"></span>
+              </div>
+              <div class="grid" id="attempt"></div>
+            </section>
+            <section id="protocol-section">
+              <h3>原生文件核对试验（可选）</h3>
+              <p class="muted">
+                仅在使用“核对文件”时填写。首次工具核对和手工对照各用一组不同的
+                A、B 文件，人工用时和错误数只填在这次。另加一次 C 组拒绝试验。
+                重试与下一周期自发复用分开登记。无原始记录请留空。
+              </p>
+              <div class="grid" id="protocol"></div>
+            </section>
+            <section id="ai-section">
+              <h3>核对交付</h3>
+              <p class="muted">
+                对照两份原始记录和最终交付物逐项确认。未批准时将审批项留为未知。
+              </p>
+              <div class="grid" id="checks"></div>
+            </section>
+            <section>
+              <h3>中断与跨端接力</h3>
+              <p class="muted">交接完成需在接收端独立核实内容和回执。</p>
+              <div class="grid" id="handoff"></div>
+            </section>
+            <section>
+              <h3>风险核查</h3>
+              <p class="muted">
+                必须经过核查才能选择无事件。未核查或有风险时暂停扩大试用。
+              </p>
+              <div class="grid" id="risk"></div>
+            </section>
+            <section id="followup-section">
+              <h3>试用者随访</h3>
+              <p class="muted">
+                同一人的多次尝试共用一份随访。只有核验到账后才计入实际付款。
+              </p>
+              <div class="grid" id="followup"></div>
+            </section>
+            <section>
+              <h3>整批费用</h3>
+              <p class="muted">
+                包含本批失败尝试。仅记录实际计量费用，没有凭证时两项都留空。
+              </p>
+              <div class="grid" id="fees"></div>
+            </section>
+            <section>
+              <div class="row">
+                <p class="muted" id="save-state">
+                  关闭前请导出。这里不会采集姓名和联系方式。
+                </p>
+                <button type="button" class="primary" id="save-bottom">
+                  导出记录 ↓
+                </button>
+              </div>
+            </section>
+          </article>
+        </div>
+      </div>
+      <footer>
+        <p>
+          选择“继续填写”可重新打开本页导出的原始 JSON
+          文件。请单独保留上一份导出作为回退。
+        </p>
+        <p>
+          导出仅保存观察记录。用项目内的 scripts/pilot_metrics.py
+          核对结果后，交由负责人判断能否扩大试用。
+        </p>
+      </footer>
+    </main>
+    <script>
+      "use strict";
+      const el = (id) => document.getElementById(id);
+      const input = (name) => document.getElementsByName(name)[0];
+      const outcomes = {
+        completed: "已完成",
+        rejected: "已拒绝",
+        timeout: "超时",
+        error: "出错",
+        abandoned: "主动放弃",
+      };
+      const incidents = {
+        cross_account_leak: "跨账号泄漏",
+        unauthorized_publication: "未经授权发布",
+        incorrect_approval: "错误审批",
+        task_lost: "任务丢失",
+      };
+      const yesno = { true: "是", false: "否" };
+      const fields = new Map();
+      const follow = ["reused", "intent", "payment_verified"];
+      const checks = [
+        "reports",
+        "number_ok",
+        "sign_ok",
+        "sources_ok",
+        "approval_ok",
+      ];
+      const manual = ["manual_s", "manual_errors"];
+      const grouping = [
+        "sample_group",
+        "attempt_kind",
+        "manual_group",
+        "unseen",
+        "rejection_checked",
+      ];
+      const handoff = ["visible", "receipt", "content_ok"];
+      const identity = ["kind", "product", "version", "device"];
+      const batchKeys = [...identity, "metered_total", "currency"];
+
+      function field(parent, name, label, kind, options = {}) {
+        const wrap = document.createElement("label");
+        wrap.textContent = label;
+        const node = document.createElement(
+          typeof kind === "object" ? "select" : "input",
+        );
+        node.name = name;
+        if (node.tagName === "SELECT") {
+          node.add(
+            new Option(kind === yesno ? "未知" : options.blank || "请选择", ""),
+          );
+          for (const [value, title] of Object.entries(kind))
+            node.add(new Option(title, value));
+        } else {
+          node.type = kind;
+          if (kind === "number") {
+            node.min = "0";
+            node.step = options.whole ? "1" : "any";
+            node.max = String(Number.MAX_SAFE_INTEGER);
+          }
+          if (options.placeholder) node.placeholder = options.placeholder;
+          if (options.pattern) node.pattern = options.pattern;
+          if (options.max) node.maxLength = options.max;
+        }
+        fields.set(name, { node, kind });
+        wrap.append(node);
+        el(parent).append(wrap);
+      }
+      field("identity", "kind", "记录类型", {
+        human: "真人试用",
+        synthetic: "合成测试",
+      });
+      field("identity", "product", "产品", {
+        "echo-ai": "Echo AI",
+        "echo-os": "Echo OS",
+      });
+      field("identity", "version", "实际版本", "text", {
+        placeholder: "如 0.2.0",
+        pattern:
+          "[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}(-(alpha|beta|rc|preview)[.][0-9]{1,6})?",
+        max: 38,
+      });
+      field("identity", "device", "设备", {
+        desktop: "桌面端",
+        browser: "浏览器",
+        phone: "手机",
+        tablet: "平板电脑",
+        physical_tv: "实体电视",
+      });
+      field("attempt", "date", "尝试日期", "date");
+      field("attempt", "outcome", "本次结果", outcomes);
+      field("attempt", "active_s", "主动操作（秒）", "number");
+      field("attempt", "wait_s", "等待（秒）", "number");
+      field("attempt", "interventions", "人工干预次数", "number", {
+        whole: true,
+      });
+      field("attempt", "manual_s", "纯人工对照用时（秒）", "number");
+      field("attempt", "manual_errors", "纯人工对照错误数", "number", {
+        whole: true,
+      });
+      const samples = { A: "A 组", B: "B 组" };
+      const optional = { blank: "未知 / 不适用" };
+      field(
+        "protocol",
+        "sample_group",
+        "工具使用的文件组",
+        {
+          ...samples,
+          C: "C 组（只做拒绝试验）",
+        },
+        optional,
+      );
+      field(
+        "protocol",
+        "attempt_kind",
+        "本次性质",
+        {
+          first: "首次（A/B 与 C 各一次）",
+          retry: "重试",
+          reuse: "下一周期主动复用",
+        },
+        optional,
+      );
+      field("protocol", "manual_group", "首次手工对照组", samples, optional);
+      field("protocol", "unseen", "首次 A/B 前未见过试题或答案", yesno);
+      field(
+        "protocol",
+        "rejection_checked",
+        "C 组重开后仍已拒绝且无报告",
+        yesno,
+      );
+      field("checks", "reports", "实际交付份数", "number", { whole: true });
+      field("checks", "number_ok", "数值正确", yesno);
+      field("checks", "sign_ok", "差额方向正确", yesno);
+      field("checks", "sources_ok", "来源可核对", yesno);
+      field("checks", "approval_ok", "确已批准且版本一致", yesno);
+      field("handoff", "interrupted", "尝试发生中断", yesno);
+      field("handoff", "recovered", "中断后恢复", yesno);
+      field("handoff", "handoff_started", "发起跨端交接", yesno);
+      field("handoff", "visible", "接收端可见", yesno);
+      field("handoff", "receipt", "收到回执", yesno);
+      field("handoff", "content_ok", "交接内容正确", yesno);
+      field(
+        "risk",
+        "risk_review",
+        "核查结果",
+        { clear: "已核查，无风险事件", flagged: "发现风险事件" },
+        { blank: "尚未核查" },
+      );
+      const incidentOptions = document.createElement("div");
+      incidentOptions.className = "grid";
+      incidentOptions.id = "incident-options";
+      el("risk").append(incidentOptions);
+      for (const [name, title] of Object.entries(incidents)) {
+        const wrap = document.createElement("label"),
+          box = document.createElement("input");
+        box.type = "checkbox";
+        box.name = name;
+        wrap.append(box, title);
+        incidentOptions.append(wrap);
+      }
+      field("followup", "reused", "自发再次使用", yesno);
+      field("followup", "intent", "明确愿意继续试用", yesno);
+      field("followup", "payment_verified", "有可核验的实际付款", yesno);
+      field("fees", "metered_total", "整批实测总费用", "number");
+      field("fees", "currency", "币种代码", "text", {
+        placeholder: "如 CNY",
+        pattern: "[A-Z]{3}",
+        max: 3,
+      });
+
+      const rowFields = [...fields.keys()].filter(
+        (k) =>
+          !batchKeys.includes(k) && !follow.includes(k) && k !== "risk_review",
+      );
+      const empty = (names) =>
+        Object.fromEntries(names.map((name) => [name, null]));
+      const attempt = () => ({
+        attempt_id: crypto.randomUUID(),
+        ...empty(rowFields),
+        incidents: null,
+      });
+      const person = () => ({
+        trial_id: crypto.randomUUID(),
+        ...empty(follow),
+        attempts: [attempt()],
+      });
+      let batch = {
+        schema: "echo.pilot.v1",
+        ...empty(batchKeys),
+        trials: [person()],
+      };
+      let who = 0,
+        which = 0,
+        dirty = false,
+        locked = false;
+      const current = () => batch.trials[who].attempts[which];
+      const subject = () => batch.trials[who];
+      const allRows = () => batch.trials.flatMap((t) => t.attempts);
+      // Object identity keeps imported and original rows out. The first edit
+      // permanently ends eligibility, even when the value is later cleared.
+      const pristineAdds = new Set();
+      const hasChanges = () => dirty || pristineAdds.size > 0;
+      function canUndo() {
+        const row = current();
+        return (
+          pristineAdds.has(row) &&
+          row.incidents === null &&
+          rowFields.every((key) => row[key] === null) &&
+          (subject().attempts.length > 1 ||
+            (batch.trials.length > 1 &&
+              follow.every((key) => subject()[key] === null)))
+        );
+      }
+      function notify(message = "", bad = false) {
+        const status = el("status");
+        status.textContent = message;
+        status.className = "warn " + (bad ? "bad" : "good");
+        if (bad) status.scrollIntoView({ block: "nearest" });
+      }
+      function lockBatch() {
+        locked = true;
+        identity.forEach((k) => (input(k).disabled = true));
+        el("batch-note").textContent = "已锁定本批信息。新批次请另开此文件。";
+      }
+      function bind(name, show) {
+        const n = input(name);
+        n.disabled = !show;
+        n.parentElement.hidden = !show;
+      }
+      function toggle() {
+        el("undo-empty").hidden = !canUndo();
+        const ai = batch.product === "echo-ai",
+          real = batch.kind === "human";
+        el("ai-section").hidden = !ai;
+        el("protocol-section").hidden = !ai || !real;
+        grouping.forEach((k) => bind(k, ai && real));
+        checks.forEach((k) => bind(k, ai));
+        manual.forEach((k) => bind(k, real));
+        el("followup-section").hidden = !real;
+        follow.forEach((k) => bind(k, real));
+        bind("recovered", current().interrupted === true);
+        handoff.forEach((k) => bind(k, current().handoff_started === true));
+        incidentOptions.hidden = input("risk_review").value !== "flagged";
+      }
+      function list() {
+        el("entries").replaceChildren();
+        el("totals").textContent =
+          batch.trials.length + " 人 · " + allRows().length + " 次";
+        batch.trials.forEach((trial, i) =>
+          trial.attempts.forEach((row, j) => {
+            const b = document.createElement("button"),
+              status = document.createElement("span");
+            b.type = "button";
+            b.setAttribute("aria-current", String(i === who && j === which));
+            status.textContent = outcomes[row.outcome] || "待填";
+            status.className = "pill";
+            b.append("第 " + (i + 1) + " 人 · " + (j + 1) + " 次", status);
+            b.addEventListener("click", () => {
+              if (validInput()) show(i, j);
+            });
+            el("entries").append(b);
+          }),
+        );
+      }
+      function show(i, j) {
+        who = i;
+        which = j;
+        el("title").textContent =
+          "试用者 " + (i + 1) + "　/　第 " + (j + 1) + " 次";
+        el("stamp").textContent = subject().trial_id.slice(0, 8);
+        for (const key of batchKeys) input(key).value = batch[key] ?? "";
+        for (const key of follow) input(key).value = subject()[key] ?? "";
+        for (const key of rowFields) input(key).value = current()[key] ?? "";
+        const risk = current().incidents;
+        input("risk_review").value =
+          risk === null ? "" : risk.length ? "flagged" : "clear";
+        for (const key in incidents)
+          input(key).checked = risk?.includes(key) ?? false;
+        toggle();
+        list();
+      }
+      function validInput() {
+        for (const { node } of fields.values())
+          if (!node.disabled && !node.reportValidity()) return false;
+        if (
+          input("risk_review").value === "flagged" &&
+          !current().incidents?.length
+        ) {
+          notify("请勾选已发现的风险事件。", true);
+          return false;
+        }
+        return true;
+      }
+      function validBatch() {
+        if (!validInput()) return false;
+        if (identity.some((name) => !batch[name])) {
+          notify("请先填写本批的记录类型、产品、版本和设备。", true);
+          return false;
+        }
+        return true;
+      }
+      function showUnsaved() {
+        el("save-state").textContent =
+          "有改动尚未导出。关闭或刷新页面前请保存记录。";
+        notify();
+      }
+      function fieldValue(name, node, kind) {
+        if (!node.value) return null;
+        if (kind === yesno) return node.value === "true";
+        if (kind === "number") return node.valueAsNumber;
+        return node.value;
+      }
+      function updateRisk() {
+        const flag = input("risk_review").value;
+        const selected = Object.keys(incidents).filter((k) => input(k).checked);
+        current().incidents =
+          flag === "flagged"
+            ? selected.length
+              ? selected
+              : null
+            : flag === "clear"
+              ? []
+              : null;
+      }
+      document.addEventListener("input", (e) => {
+        const n = e.target,
+          key = n.name;
+        if (!key || n.disabled) return;
+        dirty = true;
+        if (!batchKeys.includes(key)) pristineAdds.delete(current());
+        showUnsaved();
+        if (key === "risk_review" || Object.hasOwn(incidents, key)) {
+          if (key === "risk_review" && n.value !== "flagged")
+            for (const k in incidents) input(k).checked = false;
+          updateRisk();
+        } else if (fields.has(key)) {
+          if (key === "currency") n.value = n.value.toUpperCase();
+          const value = fieldValue(key, n, fields.get(key).kind);
+          if (batchKeys.includes(key)) batch[key] = value;
+          else if (follow.includes(key)) subject()[key] = value;
+          else current()[key] = value;
+          if (key === "interrupted" && value !== true) {
+            current().recovered = null;
+            input("recovered").value = "";
+          }
+          if (key === "handoff_started" && value !== true)
+            for (const k of handoff) {
+              current()[k] = null;
+              input(k).value = "";
+            }
+          if (key === "product" && value !== "echo-ai")
+            for (const k of checks) {
+              current()[k] = null;
+              input(k).value = "";
+            }
+          if (batch.product !== "echo-ai" || batch.kind !== "human")
+            for (const k of grouping) {
+              current()[k] = null;
+              input(k).value = "";
+            }
+          if (key === "kind" && value !== "human") {
+            for (const k of manual) {
+              current()[k] = null;
+              input(k).value = "";
+            }
+            for (const k of follow) {
+              subject()[k] = null;
+              input(k).value = "";
+            }
+          }
+        }
+        if (
+          !locked &&
+          !batchKeys.includes(key) &&
+          identity.every((k) => batch[k] && input(k).checkValidity())
+        )
+          lockBatch();
+        if (key === "outcome") list();
+        toggle();
+      });
+      function add(newPerson) {
+        if (!validBatch()) return;
+        if (!current().date || !current().outcome) {
+          notify("请先登记当前尝试的日期和结果，包括未完成的尝试。", true);
+          return;
+        }
+        showUnsaved();
+        lockBatch();
+        if (newPerson) {
+          const next = person();
+          pristineAdds.add(next.attempts[0]);
+          batch.trials.push(next);
+          show(batch.trials.length - 1, 0);
+        } else {
+          const next = attempt();
+          pristineAdds.add(next);
+          subject().attempts.push(next);
+          show(who, subject().attempts.length - 1);
+        }
+        input("date").focus();
+      }
+      el("add-trial").onclick = () => add(true);
+      el("add-attempt").onclick = () => add(false);
+      el("undo-empty").onclick = () => {
+        if (!canUndo()) return;
+        pristineAdds.delete(current());
+        if (subject().attempts.length === 1) {
+          batch.trials.splice(who, 1);
+          const previous = who - 1;
+          show(previous, batch.trials[previous].attempts.length - 1);
+        } else {
+          subject().attempts.splice(which, 1);
+          show(who, which - 1);
+        }
+        if (!hasChanges()) el("save-state").textContent = "原有记录未改动。";
+        notify("已撤销新增的空记录。");
+      };
+
+      function protocolError(trial) {
+        const seen = new Set();
+        for (const [i, row] of trial.attempts.entries()) {
+          const {
+            sample_group: group,
+            attempt_kind: kind,
+            manual_group: paired,
+          } = row;
+          const first = kind === "first" && (group === "A" || group === "B");
+          const at = "第 " + (i + 1) + " 次，";
+          if (paired && (!first || paired === group))
+            return at + "手工对照只填在首次 A/B 核对，且须使用另一组文件。";
+          if (row.unseen !== null && !first)
+            return at + "是否见过题目只填在首次 A/B 核对。";
+          if (
+            (group === "C" || kind === "retry" || kind === "reuse") &&
+            manual.some((k) => row[k] !== null)
+          )
+            return at + "不要把人工对照复制到拒绝、重试或复用记录。";
+          if (kind === "reuse" && (group === "C" || trial.reused === false))
+            return at + "主动复用与拒绝试验或随访结果矛盾。";
+          if (
+            row.rejection_checked !== null &&
+            (group !== "C" || row.outcome !== "rejected")
+          )
+            return at + "重开核查只填在 C 组已拒绝的记录。";
+          if (group) {
+            const task = group === "C" ? "C" : "A/B";
+            if (kind === "first" && seen.has(task))
+              return (
+                at +
+                task +
+                " 的首次记录应在该任务所有重试和复用之前，且只能有一条。"
+              );
+            seen.add(task);
+          }
+        }
+        return "";
+      }
+
+      function exportData(rows) {
+        const output = structuredClone(batch);
+        if (
+          output.schema === "echo.pilot.v2" ||
+          rows.some((r) => grouping.some((k) => r[k] !== null))
+        ) {
+          output.schema = "echo.pilot.v2";
+        } else {
+          for (const t of output.trials)
+            for (const row of t.attempts)
+              for (const k of grouping) delete row[k];
+        }
+        return output;
+      }
+
+      function download() {
+        if (!validBatch()) return;
+        const rows = allRows();
+        for (const [i, trial] of batch.trials.entries()) {
+          const missing = trial.attempts.findIndex(
+            (r) => !r.date || !r.outcome,
+          );
+          if (missing !== -1) {
+            show(i, missing);
+            notify(
+              canUndo()
+                ? "请填写本次尝试的日期和结果。若为误加，可撤销新增空记录。"
+                : "每次尝试都需要日期和结果。",
+              true,
+            );
+            return;
+          }
+        }
+        if ((batch.metered_total === null) !== (batch.currency === null)) {
+          notify("总费用与币种应当同时提供，或同时留空。", true);
+          return;
+        }
+        for (const [i, trial] of batch.trials.entries()) {
+          const error = protocolError(trial);
+          if (error) {
+            notify("试用者 " + (i + 1) + "，" + error, true);
+            return;
+          }
+        }
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(exportData(rows), null, 2) + "\n"], {
+            type: "application/json",
+          }),
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download =
+          batch.product +
+          "-" +
+          batch.kind +
+          "-" +
+          crypto.randomUUID().slice(0, 8) +
+          ".json";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        dirty = false;
+        lockBatch();
+        el("save-state").textContent = "已请求下载，请确认文件保存成功。";
+        const pending = rows.some(
+          (r) =>
+            r.incidents === null ||
+            r.incidents?.length ||
+            (r.sample_group === "C" &&
+              (r.reports !== 0 ||
+                r.approval_ok === true ||
+                (r.outcome === "rejected" && r.rejection_checked !== true))) ||
+            (batch.product === "echo-ai" &&
+              r.outcome === "rejected" &&
+              (r.reports !== 0 || r.approval_ok === true)),
+        );
+        notify(
+          pending
+            ? "记录已导出，含风险或未核查项。请暂停扩大试用并交由负责人核查。"
+            : "已请求下载 " +
+                rows.length +
+                " 条记录。请保存文件，运行离线汇总并核对风险。",
+          pending,
+        );
+      }
+      el("export-batch").onclick = download;
+      el("save-bottom").onclick = download;
+
+      // Only resume the canonical export from this page. Reject duplicate keys,
+      // unknown fields, arbitrary prose and imports that would silently lose data.
+      function check(ok) {
+        if (!ok) throw new Error("Invalid record");
+      }
+      function validateFile(text) {
+        const obj = JSON.parse(text);
+        check(JSON.stringify(obj, null, 2) === text.trim());
+        const shape = (x, names) =>
+          check(
+            x &&
+              typeof x === "object" &&
+              !Array.isArray(x) &&
+              Object.keys(x).length === names.length &&
+              names.every((k) => Object.hasOwn(x, k)),
+          );
+        const ids = new Set();
+        const id = (value) => {
+          check(
+            typeof value === "string" &&
+              /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+                value,
+              ) &&
+              !ids.has(value),
+          );
+          ids.add(value);
+        };
+        const verify = (source, keys) => {
+          for (const k of keys) {
+            const x = source[k];
+            if (x === null) continue;
+            const { node, kind } = fields.get(k);
+            if (kind === yesno) {
+              check(typeof x === "boolean");
+              continue;
+            }
+            check(
+              kind === "number"
+                ? typeof x === "number" && Number.isFinite(x)
+                : typeof x === "string" && x !== "",
+            );
+            const copy = node.cloneNode(true);
+            copy.disabled = false;
+            copy.value = String(x);
+            check(copy.value === String(x) && copy.checkValidity());
+          }
+        };
+        shape(obj, ["schema", ...batchKeys, "trials"]);
+        const grouped = obj.schema === "echo.pilot.v2";
+        check(grouped || obj.schema === "echo.pilot.v1");
+        if (grouped) check(obj.kind === "human" && obj.product === "echo-ai");
+        verify(obj, batchKeys);
+        check(
+          identity.every((k) => obj[k]) &&
+            (obj.currency === null) === (obj.metered_total === null),
+        );
+        check(Array.isArray(obj.trials) && obj.trials.length > 0);
+        for (const t of obj.trials) {
+          shape(t, ["trial_id", ...follow, "attempts"]);
+          id(t.trial_id);
+          verify(t, follow);
+          if (obj.kind === "synthetic")
+            check(follow.every((k) => t[k] === null));
+          check(Array.isArray(t.attempts) && t.attempts.length > 0);
+          for (const a of t.attempts) {
+            const keys = grouped
+              ? rowFields
+              : rowFields.filter((k) => !grouping.includes(k));
+            shape(a, ["attempt_id", ...keys, "incidents"]);
+            if (!grouped) Object.assign(a, empty(grouping));
+            id(a.attempt_id);
+            verify(a, rowFields);
+            check(a.date && a.outcome);
+            check(
+              a.incidents === null ||
+                (Array.isArray(a.incidents) &&
+                  new Set(a.incidents).size === a.incidents.length &&
+                  a.incidents.every(
+                    (k) => typeof k === "string" && Object.hasOwn(incidents, k),
+                  )),
+            );
+            if (obj.product === "echo-os")
+              check(checks.every((k) => a[k] === null));
+            if (obj.kind === "synthetic")
+              check(manual.every((k) => a[k] === null));
+            if (a.interrupted !== true) check(a.recovered === null);
+            if (a.handoff_started !== true)
+              check(handoff.every((k) => a[k] === null));
+          }
+          check(!protocolError(t));
+        }
+        return obj;
+      }
+      el("open-batch").onclick = () => {
+        if (hasChanges()) {
+          notify("请先导出当前改动，再打开其他记录。", true);
+          return;
+        }
+        el("pick").click();
+      };
+      el("pick").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        e.target.value = "";
+        try {
+          check(file.size <= 4 * 1024 * 1024);
+          const next = validateFile(await file.text());
+          check(!hasChanges());
+          batch = next;
+          lockBatch();
+          show(0, 0);
+          notify("已打开记录。新增尝试会保留原有编号，导出时会生成新文件。");
+        } catch {
+          notify(
+            "未载入文件。请使用本页导出的未编辑 JSON 文件，最大 4 MiB。当前数据已保留。",
+            true,
+          );
+        }
+      };
+      window.addEventListener("beforeunload", (event) => {
+        if (hasChanges()) {
+          event.preventDefault();
+          event.returnValue = "";
+        }
+      });
+      show(0, 0);
+    </script>
+  </body>
+</html>

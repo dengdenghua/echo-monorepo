@@ -1,4 +1,4 @@
-"""Multi-step E2E Eval runner, live LLM streaming telemetry, and Markdown dashboard."""
+"""Evaluate reference implementations or model endpoints against the same task fixtures."""
 
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ import time
 import urllib.request
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from benchmarks.eval_harness import Verdict
 from runtime.execution.host_model_bridge import HostModelBridge, UpstreamModelSpec
 from runtime.sensing.model_router.prefix_stability import PrefixStabilityTracker
+
+from benchmarks.eval_harness import Verdict
 from tools.eval.eval_trends import (
     append_history_entry,
+    comparison_scope,
     load_history,
     render_trend_markdown_section,
     render_trends_svg,
@@ -34,6 +37,14 @@ from tools.eval.trajectory_exporter import (
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_REPORT_DIR = REPO_ROOT / "tools" / "eval" / "reports"
+REFERENCE_SCOPE = (
+    "Offline reference solutions exercise task fixtures and graders. "
+    "Token counts and TTFT are synthetic. No model was called."
+)
+ENDPOINT_SCOPE = (
+    "Configured endpoint trials use the evaluation tool loop and simulated browser and engineering "
+    "tools. Cost is estimated. Endpoint identity and production agent performance are unverified."
+)
 
 # (input_usd_per_1m, cached_input_usd_per_1m, output_usd_per_1m)
 MODEL_PRICING_PER_1M_USD: dict[str, tuple[float, float, float]] = {
@@ -139,11 +150,24 @@ def _discover_custom_model_entry(preferred_model: str | None = None) -> dict[str
         if not isinstance(raw, dict):
             continue
         key = str(raw.get("api_key") or "").strip()
-        provider = str(raw.get("provider") or ("anthropic" if key.startswith("sk-ant-") else "openai")).strip().lower()
-        base = str(raw.get("base_url") or ("https://api.anthropic.com" if provider == "anthropic" else "")).strip()
+        provider = (
+            str(raw.get("provider") or ("anthropic" if key.startswith("sk-ant-") else "openai"))
+            .strip()
+            .lower()
+        )
+        base = str(
+            raw.get("base_url") or ("https://api.anthropic.com" if provider == "anthropic" else "")
+        ).strip()
         model_id = str(raw.get("model") or raw.get("model_id") or entry_id).strip()
         if key and base and model_id:
-            candidates.append({"provider": provider, "base_url": base.rstrip("/"), "model": model_id, "api_key": key})
+            candidates.append(
+                {
+                    "provider": provider,
+                    "base_url": base.rstrip("/"),
+                    "model": model_id,
+                    "api_key": key,
+                }
+            )
 
     if not candidates:
         return None
@@ -161,21 +185,6 @@ def resolve_live_model_config(
     api_key: str | None = None,
 ) -> dict[str, Any]:
     """Resolve OpenAI/Anthropic endpoint defaults & readiness from CLI, env, or custom_models.json."""
-    cfg_base = ""
-    cfg_model = ""
-    cfg_path = REPO_ROOT / "config.local.yaml"
-    if cfg_path.is_file():
-        try:
-            import yaml
-
-            parsed = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-            oct_cfg = parsed.get("oct") if isinstance(parsed, dict) else {}
-            if isinstance(oct_cfg, dict):
-                cfg_base = str(oct_cfg.get("base_url") or "").strip()
-                cfg_model = str(oct_cfg.get("default_model") or "").strip()
-        except Exception:  # noqa: BLE001 — optional config parse fallback
-            pass
-
     source = "unconfigured"
     detected_provider = "oct"
     detected_key = api_key or ""
@@ -212,6 +221,22 @@ def resolve_live_model_config(
         detected_key = "ollama"
         source = "ollama"
 
+    cfg_base = ""
+    cfg_model = ""
+    cfg_path = REPO_ROOT / "config.local.yaml"
+    needs_defaults = not (base_url or preset_url) or not (model or preset_model)
+    if needs_defaults and cfg_path.is_file():
+        try:
+            import yaml
+
+            parsed = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            oct_cfg = parsed.get("oct") if isinstance(parsed, dict) else {}
+            if isinstance(oct_cfg, dict):
+                cfg_base = str(oct_cfg.get("base_url") or "").strip()
+                cfg_model = str(oct_cfg.get("default_model") or "").strip()
+        except Exception:  # noqa: BLE001 — optional config parse fallback
+            pass
+
     resolved_url = (
         base_url
         or os.environ.get("ECHO_EVAL_BASE_URL")
@@ -221,11 +246,7 @@ def resolve_live_model_config(
         or "https://api.echo-age.com"
     ).rstrip("/")
     resolved_model = (
-        model
-        or os.environ.get("ECHO_EVAL_MODEL")
-        or preset_model
-        or cfg_model
-        or "qwen3.5-flash"
+        model or os.environ.get("ECHO_EVAL_MODEL") or preset_model or cfg_model or "qwen3.5-flash"
     )
     ready = bool(detected_key)
     hint = (
@@ -244,16 +265,6 @@ def resolve_live_model_config(
     }
 
 
-def _sandbox_posture_snapshot() -> dict[str, Any]:
-    try:
-        from runtime.safety.sandboxing.sandbox import resolved_process_sandbox_posture
-
-        p = resolved_process_sandbox_posture()
-        return {"backend": p.backend, "mode": p.mode, "hard": p.hard, "enforcement": p.enforcement}
-    except Exception as exc:  # noqa: BLE001 — dashboard metadata must not fail run
-        return {"backend": "unknown", "mode": "unknown", "hard": False, "error": str(exc)}
-
-
 def _stream_chat_completion(
     *,
     base_url: str,
@@ -264,8 +275,14 @@ def _stream_chat_completion(
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     """POST /v1/chat/completions with SSE streaming; measures exact TTFT."""
-    endpoint = base_url if base_url.endswith("/chat/completions") else (
-        f"{base_url}/chat/completions" if base_url.endswith("/v1") else f"{base_url}/v1/chat/completions"
+    endpoint = (
+        base_url
+        if base_url.endswith("/chat/completions")
+        else (
+            f"{base_url}/chat/completions"
+            if base_url.endswith("/v1")
+            else f"{base_url}/v1/chat/completions"
+        )
     )
     body = json.dumps(
         {
@@ -299,14 +316,14 @@ def _stream_chat_completion(
             if not payload_str:
                 continue
             chunk = json.loads(payload_str)
-            if first_token_at is None:
-                first_token_at = time.perf_counter()
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]
             choices = chunk.get("choices") or []
             if not choices:
                 continue
             delta = choices[0].get("delta") or {}
+            if first_token_at is None and (delta.get("content") or delta.get("tool_calls")):
+                first_token_at = time.perf_counter()
             if delta.get("content"):
                 content_parts.append(str(delta["content"]))
             for tc in delta.get("tool_calls") or []:
@@ -321,7 +338,9 @@ def _stream_chat_completion(
                     slot["arguments"].append(str(fn["arguments"]))
 
     t_end = time.perf_counter()
-    ttft_ms = ((first_token_at or t_end) - t_start) * 1000.0
+    if first_token_at is None:
+        raise ValueError("model endpoint returned no content or tool calls")
+    ttft_ms = (first_token_at - t_start) * 1000.0
     parsed_calls = [
         {
             "id": slot["id"] or f"call_{idx}",
@@ -360,7 +379,7 @@ def _run_live_trial(
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix=f"echo-live-{task.id}-") as td:
         root = Path(td)
-        tb = TaskToolbox(root)
+        tb = TaskToolbox(root, live=True)
         state = task.setup_fn(root, tb)
         sys_prompt = (
             "You are executing an isolated benchmark task. Use the provided tools to inspect "
@@ -490,9 +509,13 @@ def run_multi_step_suite(
     extra_invariants: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run multi-step tasks (deterministic or live streaming) and build metrics."""
-    cfg = resolve_live_model_config(base_url=base_url, model=model, api_key=api_key)
+    if not tasks:
+        raise ValueError("at least one multi-step task is required")
+    if k < 1:
+        raise ValueError("k must be positive")
+    cfg = resolve_live_model_config(base_url=base_url, model=model, api_key=api_key) if live else {}
     active_model = cfg["model"] if live else "deterministic-reference"
-    k_val = max(1, int(k))
+    k_val = int(k)
 
     task_rows: list[dict[str, Any]] = []
     trial_records: list[dict[str, Any]] = []
@@ -517,9 +540,9 @@ def run_multi_step_suite(
         else None
     )
 
-    with bridge_cm if bridge_cm is not None else tempfile.TemporaryDirectory() as _ctx:  # noqa: SIM117
-        run_url = bridge_cm.base_url if bridge_cm is not None else cfg["base_url"]
-        run_key = bridge_cm.token if bridge_cm is not None else cfg["api_key"]
+    with bridge_cm if bridge_cm is not None else nullcontext():
+        run_url = bridge_cm.base_url if bridge_cm is not None else cfg.get("base_url", "")
+        run_key = bridge_cm.token if bridge_cm is not None else cfg.get("api_key", "")
 
         for task in tasks:
             trials: list[dict[str, Any]] = []
@@ -572,7 +595,8 @@ def run_multi_step_suite(
         if bridge_cm is not None:
             degraded_params = list(bridge_cm.capabilities.degraded_params)
 
-    total_tasks = len(task_rows) or 1
+    total_tasks = len(task_rows)
+    passed_trials = sum(r["passes"] for r in task_rows)
     total_cost = round(sum(r["cost_usd"] for r in task_rows), 6)
     categories_summary = {
         cat: {
@@ -590,6 +614,9 @@ def run_multi_step_suite(
     prefix_summary = prefix_tracker.summary()
     summary = {
         "total_tasks": len(task_rows),
+        "total_trials": len(trial_records),
+        "passed_trials": passed_trials,
+        "trial_pass_rate": passed_trials / len(trial_records),
         "k": k_val,
         "pass_at_1": round(sum(r["pass_at_1"] for r in task_rows) / total_tasks, 4),
         "pass_at_k": round(sum(r["pass_at_k"] for r in task_rows) / total_tasks, 4),
@@ -608,20 +635,37 @@ def run_multi_step_suite(
     }
     return {
         "schema": "echo.e2e_eval_dashboard.v1",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "engine": engine_label,
         "via_bridge": use_bridge,
         "mode": "live" if live else "deterministic",
+        "evidence_kind": "model_endpoint_trials" if live else "reference_self_test",
+        "evidence_scope": ENDPOINT_SCOPE if live else REFERENCE_SCOPE,
+        "telemetry_source": "endpoint_stream" if live else "synthetic_reference",
+        "live_endpoint_requested": live,
+        "production_agent_evaluated": False,
         "model": active_model,
-        "endpoint": "host-model-bridge" if use_bridge else (cfg["base_url"] if live else "in-process"),
-        "sandbox_posture": _sandbox_posture_snapshot(),
+        "endpoint": "host-model-bridge"
+        if use_bridge
+        else (cfg["base_url"] if live else "in-process"),
+        "sandbox_posture": (
+            {"backend": "runtime-selected", "mode": "strict", "enforcement": "full-required"}
+            if live
+            else {"backend": "trusted-reference", "mode": "direct", "enforcement": "none"}
+        ),
         "summary": summary,
         "categories": categories_summary,
         "invariants": list(extra_invariants or ()),
         "tasks": task_rows,
         "trial_records": trial_records,
         "all_passed": all(r["pass_pow_k"] == 1.0 for r in task_rows)
-        and all(inv.get("pass_pow_k", 1.0) == 1.0 for inv in (extra_invariants or ())),
+        and (
+            extra_invariants is None
+            or (
+                bool(extra_invariants)
+                and all(inv.get("pass_pow_k") == 1.0 for inv in extra_invariants)
+            )
+        ),
     }
 
 
@@ -638,10 +682,10 @@ def run_multi_engine_comparison(
     timeout_s: float = 60.0,
     extra_invariants: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate multiple engine routes over the same task set and build a leaderboard."""
+    """Compare route labels using the same endpoint, evaluation loop and task set."""
     reports: list[dict[str, Any]] = []
     leaderboard: list[dict[str, Any]] = []
-    for idx, eng in enumerate(engines):
+    for eng in engines:
         clean = eng.strip()
         if not clean:
             continue
@@ -657,7 +701,7 @@ def run_multi_engine_comparison(
             timeout_s=timeout_s,
             via_bridge=use_bridge,
             engine_label=clean,
-            extra_invariants=(extra_invariants if idx == 0 else None),
+            extra_invariants=(extra_invariants if not reports else None),
         )
         s = rep["summary"]
         reports.append(rep)
@@ -673,8 +717,13 @@ def run_multi_engine_comparison(
                 "prefix_cache_hit_rate": s["prefix_cache_hit_rate"],
             }
         )
-    leaderboard.sort(key=lambda r: (-r["pass_at_1"], r["ttft_p50_ms"], r["total_cost_usd"]))
+    if not reports:
+        raise ValueError("at least one route label is required")
     primary = dict(reports[0])
+    primary["evidence_scope"] += (
+        " Route labels share one evaluator and model. Summary metrics cover the first route. "
+        "No external engine runtime was launched."
+    )
     primary["engine_leaderboard"] = leaderboard
     primary["all_passed"] = all(r["all_passed"] for r in reports)
     return primary
@@ -691,35 +740,54 @@ def compare_with_baseline(
     """Compare current eval report against a saved baseline report."""
     cur_s = current.get("summary") or {}
     base_s = baseline.get("summary") or {}
+    current_scope = comparison_scope(current)
+    base_scope = comparison_scope(baseline)
+    mismatches = [key for key in current_scope if current_scope[key] != base_scope[key]]
+    if mismatches:
+        return {"comparable": False, "mismatches": mismatches, "regressed": None}
 
     d_pass1 = round(float(cur_s.get("pass_at_1", 0.0)) - float(base_s.get("pass_at_1", 0.0)), 4)
     d_pass_k = round(float(cur_s.get("pass_pow_k", 0.0)) - float(base_s.get("pass_pow_k", 0.0)), 4)
-    d_ttft_p50 = round(float(cur_s.get("ttft_p50_ms", 0.0)) - float(base_s.get("ttft_p50_ms", 0.0)), 3)
-    d_ttft_p95 = round(float(cur_s.get("ttft_p95_ms", 0.0)) - float(base_s.get("ttft_p95_ms", 0.0)), 3)
-    d_cost = round(float(cur_s.get("total_cost_usd", 0.0)) - float(base_s.get("total_cost_usd", 0.0)), 6)
+    d_ttft_p50 = round(
+        float(cur_s.get("ttft_p50_ms", 0.0)) - float(base_s.get("ttft_p50_ms", 0.0)), 3
+    )
+    d_ttft_p95 = round(
+        float(cur_s.get("ttft_p95_ms", 0.0)) - float(base_s.get("ttft_p95_ms", 0.0)), 3
+    )
+    d_cost = round(
+        float(cur_s.get("total_cost_usd", 0.0)) - float(base_s.get("total_cost_usd", 0.0)), 6
+    )
 
     cur_by_id = {t["id"]: t for t in current.get("tasks", [])}
     base_by_id = {t["id"]: t for t in baseline.get("tasks", [])}
     newly_failed = sorted(
-        tid for tid, row in cur_by_id.items() if not row.get("passed") and base_by_id.get(tid, {}).get("passed")
+        tid
+        for tid, row in cur_by_id.items()
+        if not row.get("passed") and base_by_id.get(tid, {}).get("passed")
     )
     newly_fixed = sorted(
-        tid for tid, row in cur_by_id.items() if row.get("passed") and tid in base_by_id and not base_by_id[tid].get("passed")
+        tid
+        for tid, row in cur_by_id.items()
+        if row.get("passed") and tid in base_by_id and not base_by_id[tid].get("passed")
     )
 
     reasons: list[str] = []
     if d_pass1 < -abs(max_pass_drop):
         reasons.append(f"pass@1 dropped by {abs(d_pass1):.2%}")
+    if d_pass_k < -abs(max_pass_drop):
+        reasons.append(f"pass^k dropped by {abs(d_pass_k):.2%}")
     if newly_failed:
         reasons.append(f"newly failing tasks: {', '.join(newly_failed[:5])}")
     base_p95 = float(base_s.get("ttft_p95_ms") or 0.0)
-    if base_p95 > 5.0 and ((d_ttft_p95 / base_p95) * 100.0) > max_ttft_regression_pct:
+    measured = current.get("mode") != "deterministic"
+    if measured and base_p95 > 5.0 and ((d_ttft_p95 / base_p95) * 100.0) > max_ttft_regression_pct:
         reasons.append(f"TTFT p95 regressed by +{(d_ttft_p95 / base_p95) * 100.0:.1f}%")
     base_cost = float(base_s.get("total_cost_usd") or 0.0)
-    if base_cost > 0.0 and ((d_cost / base_cost) * 100.0) > max_cost_regression_pct:
+    if measured and base_cost > 0.0 and ((d_cost / base_cost) * 100.0) > max_cost_regression_pct:
         reasons.append(f"cost regressed by +{(d_cost / base_cost) * 100.0:.1f}%")
 
     return {
+        "comparable": True,
         "baseline_generated_at": baseline.get("generated_at", "unknown"),
         "delta_pass_at_1": d_pass1,
         "delta_pass_pow_k": d_pass_k,
@@ -741,19 +809,29 @@ def render_markdown_dashboard(
     """Render a concise, scannable Markdown scorecard & regression report."""
     s = report["summary"]
     posture = report.get("sandbox_posture") or {}
+    trial_metrics = []
+    if "passed_trials" in s:
+        trial_metrics.append(
+            f"| Trial pass rate | `{s['passed_trials']}/{s['total_trials']}` (`{s['trial_pass_rate']:.2%}`) |"
+        )
     lines = [
-        "# Echo E2E Agent Eval Dashboard",
+        "# Echo Task Evaluation",
+        "",
+        report.get("evidence_scope")
+        or (REFERENCE_SCOPE if report.get("mode") == "deterministic" else ENDPOINT_SCOPE),
         "",
         f"- **Generated**: `{report['generated_at']}`",
         f"- **Mode / Model**: `{report['mode']}` / `{report['model']}` (`{report['endpoint']}`)",
-        f"- **Sandbox Posture**: `{posture.get('backend')}` (`hard={posture.get('hard')}`, `enforcement={posture.get('enforcement')}`)",
+        f"- **Python check policy** `{posture.get('backend')}` (`enforcement={posture.get('enforcement')}`)",
         "",
         "## Executive Scorecard",
         "",
         "| Metric | Value |",
         "| --- | --- |",
         f"| Tasks | `{s['total_tasks']}` (`k={s['k']}`) |",
+        *trial_metrics,
         f"| Pass@1 | `{s['pass_at_1']:.2%}` |",
+        f"| Pass@k | `{s['pass_at_k']:.2%}` |",
         f"| Pass^k | `{s['pass_pow_k']:.2%}` |",
         f"| TTFT p50 / p95 | `{s['ttft_p50_ms']:.2f} ms` / `{s['ttft_p95_ms']:.2f} ms` |",
         f"| Avg Task Latency | `{s['avg_latency_ms']:.2f} ms` |",
@@ -775,7 +853,7 @@ def render_markdown_dashboard(
         lines.extend(
             [
                 "",
-                "## Multi-Engine Leaderboard",
+                "## Multi-Engine Leaderboard (route labels only)",
                 "",
                 "| Engine | Host Bridge | Pass@1 | Pass^k | TTFT p50 / p95 | Cost (USD) |",
                 "| --- | --- | ---: | ---: | ---: | ---: |",
@@ -798,7 +876,16 @@ def render_markdown_dashboard(
             ]
         )
 
-    if diff is not None:
+    if diff and not diff.get("comparable", True):
+        lines.extend(
+            [
+                "",
+                "## Baseline comparison skipped",
+                "",
+                f"Different {', '.join(diff['mismatches'])}.",
+            ]
+        )
+    elif diff is not None:
         badge = "REGRESSION" if diff["regressed"] else "PASS"
         lines.extend(
             [
@@ -851,11 +938,16 @@ def write_dashboard_artifacts(
     payload = dict(compact_report)
     if diff is not None:
         payload["baseline_diff"] = diff
-    latest_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    latest_json.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
     if record_history:
         append_history_entry(compact_report, history_jsonl)
-    history_entries = load_history(history_jsonl) if history_jsonl.is_file() else []
+    scope = comparison_scope(compact_report)
+    history_entries = [
+        row for row in load_history(history_jsonl) if row.get("comparison_scope") == scope
+    ]
     trends_svg.write_text(render_trends_svg(history_entries), encoding="utf-8")
     dashboard_md.write_text(
         render_markdown_dashboard(compact_report, diff=diff, history_entries=history_entries),

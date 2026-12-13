@@ -1,4 +1,4 @@
-"""Real behavioral Agent Harness evaluation suite powered by benchmarks.eval_harness.
+"""Runtime invariants, reference solutions and opt-in model endpoint trials.
 
 Exercises Echo AI's core runtime invariants deterministically across k trials:
 prompt prefix caching, multi-line 30-turn compaction fidelity, repeat-tool
@@ -25,13 +25,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-MONOREPO_ROOT = (
-    REPO_ROOT.parent.parent
-    if (REPO_ROOT.parent.parent / "benchmarks").exists()
-    else REPO_ROOT
-)
-for _candidate in (str(REPO_ROOT), str(MONOREPO_ROOT)):
+REPO_ROOT = Path(__file__).resolve().parents[2]
+for _candidate in (str(REPO_ROOT), str(REPO_ROOT / "packages" / "echo-runtime")):
     if _candidate not in sys.path:
         sys.path.insert(0, _candidate)
 
@@ -135,7 +130,14 @@ def _eval_compaction_30_turn_fidelity() -> tuple[bool, float, str]:
     has_ban = "不要 修改线上端口配置" in summary_text
     has_pref = "concise pytest fixtures" in summary_text
     bounded = len(summary_text) <= policy.max_summary_chars
-    passed = has_sticky and has_wal and has_ban and has_pref and bounded and len(res.superseded_ids) == 22
+    passed = (
+        has_sticky
+        and has_wal
+        and has_ban
+        and has_pref
+        and bounded
+        and len(res.superseded_ids) == 22
+    )
     return passed, 1.0 if passed else 0.0, f"superseded={len(res.superseded_ids)}"
 
 
@@ -234,7 +236,9 @@ def _eval_installer_self_healing() -> tuple[bool, float, str]:
         code, detail = _classify_install_error(
             RuntimeError("npm error code ETARGET Bearer secret_abc123")
         )
-        redacted_ok = code == "registry_etarget" and detail is not None and "secret_abc123" not in detail
+        redacted_ok = (
+            code == "registry_etarget" and detail is not None and "secret_abc123" not in detail
+        )
 
         calls: list[list[str]] = []
         import subprocess as sp
@@ -435,15 +439,16 @@ def _grade_outcome(trajectory: Trajectory) -> Verdict:
 
 
 def build_behavioral_cases() -> list[EvalCase]:
-    """Construct the 8 deterministic behavioral eval cases."""
+    """Construct the deterministic behavioral evaluation cases."""
     return [
-        EvalCase(id=case_id, prompt=case_id, grader=_grade_outcome)
-        for case_id, _fn in _EVAL_SPECS
+        EvalCase(id=case_id, prompt=case_id, grader=_grade_outcome) for case_id, _fn in _EVAL_SPECS
     ]
 
 
 def run_behavioral_eval(*, k: int = 2) -> dict[str, Any]:
     """Run all behavioral eval cases k times and return aggregate scores."""
+    if k < 1:
+        raise ValueError("k must be positive")
     fn_by_id = dict(_EVAL_SPECS)
 
     def _runner_factory(case: EvalCase):
@@ -465,8 +470,15 @@ def run_behavioral_eval(*, k: int = 2) -> dict[str, Any]:
         return _run
 
     report = run_suite_by_case(build_behavioral_cases(), runner_factory=_runner_factory, k=k)
+    passed_trials = sum(item.passes for item in report.cases)
+    total_trials = sum(item.k for item in report.cases)
     return {
+        "evidence_kind": "deterministic_runtime_invariants",
+        "live_model_evaluated": False,
         "k": k,
+        "total_trials": total_trials,
+        "passed_trials": passed_trials,
+        "trial_pass_rate": passed_trials / total_trials if total_trials else 0.0,
         "cases": [
             {
                 "id": item.case_id,
@@ -480,12 +492,14 @@ def run_behavioral_eval(*, k: int = 2) -> dict[str, Any]:
         ],
         "aggregate_pass_at_k": round(report.aggregate_pass_at_k, 4),
         "aggregate_pass_pow_k": round(report.aggregate_pass_pow_k, 4),
-        "all_passed": all(item.pass_pow_k == 1.0 for item in report.cases),
+        "all_passed": total_trials > 0 and passed_trials == total_trials,
     }
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run Echo AI behavioral harness & E2E eval suite.")
+    parser = argparse.ArgumentParser(
+        description="Run Echo AI offline checks or model endpoint trials."
+    )
     parser.add_argument("--k", type=int, default=2, help="Trials per eval case (default: 2).")
     parser.add_argument("--json", action="store_true", help="Print JSON summary.")
     parser.add_argument(
@@ -496,13 +510,24 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--category", default="all", help="Filter multi-step category.")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of multi-step tasks.")
-    parser.add_argument("--live", action="store_true", help="Call live OpenAI-compatible model endpoint.")
-    parser.add_argument("--base-url", default=None, help="Override live OpenAI-compatible base URL.")
+    parser.add_argument(
+        "--live", action="store_true", help="Call live OpenAI-compatible model endpoint."
+    )
+    parser.add_argument(
+        "--base-url", default=None, help="Override live OpenAI-compatible base URL."
+    )
     parser.add_argument("--model", default=None, help="Override live model name.")
     parser.add_argument("--api-key", default=None, help="Override live API key.")
-    parser.add_argument("--dashboard", action="store_true", help="Write JSON + Markdown dashboard artifacts.")
-    parser.add_argument("--baseline", default=None, help="Path to baseline JSON for regression diff.")
-    parser.add_argument("--update-baseline", action="store_true", help="Overwrite baseline.json with this run.")
+    parser.add_argument(
+        "--dashboard", action="store_true", help="Write JSON + Markdown dashboard artifacts."
+    )
+    parser.add_argument("--report-dir", type=Path, help="Override the multi-step report directory.")
+    parser.add_argument(
+        "--baseline", default=None, help="Path to baseline JSON for regression diff."
+    )
+    parser.add_argument(
+        "--update-baseline", action="store_true", help="Overwrite baseline.json with this run."
+    )
     parser.add_argument(
         "--fail-on-regression",
         action="store_true",
@@ -531,9 +556,28 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--engines",
         default="",
-        help="Comma-separated engine list for multi-engine leaderboard comparison.",
+        help="Route labels using the same model and toolbox. Bridge labels use HostModelBridge.",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.k < 1 or args.limit < 0:
+        parser.error("--k must be positive and --limit must be nonnegative")
+    task_options = (
+        args.live,
+        args.engines,
+        args.fail_on_regression,
+        args.category != "all",
+        args.limit,
+        args.update_baseline,
+        args.baseline,
+        args.export_trajectories,
+    )
+    if args.suite == "invariants" and not (args.dashboard or args.check_live) and any(task_options):
+        parser.error("model, task and baseline options require --suite multi-step or --suite all")
+    if not (args.live or args.check_live) and any((args.base_url, args.model, args.api_key)):
+        parser.error("endpoint overrides require --live or --check-live")
+    if args.via_bridge and not args.live:
+        parser.error("--via-bridge requires --live")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -551,18 +595,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(safe, indent=2, ensure_ascii=False))
         return 0
 
-    k_val = max(1, args.k)
+    k_val = args.k
     inv_summary: dict[str, Any] | None = None
 
     if args.suite in {"invariants", "all"}:
         inv_summary = run_behavioral_eval(k=k_val)
+    if inv_summary is not None and not args.json:
         for item in inv_summary["cases"]:
             status = "PASS" if item["pass_pow_k"] == 1.0 else "FAIL"
             print(
                 f"[{status}] {item['id']} ({item['passes']}/{item['k']}, pass^{item['k']}={item['pass_pow_k']:.2f})"
             )
         print(
-            f"Behavioral harness eval: pass@{inv_summary['k']}={inv_summary['aggregate_pass_at_k']:.2f} "
+            f"Deterministic runtime checks passed {inv_summary['passed_trials']}/{inv_summary['total_trials']} "
+            f"pass@{inv_summary['k']}={inv_summary['aggregate_pass_at_k']:.2f} "
             f"pass^{inv_summary['k']}={inv_summary['aggregate_pass_pow_k']:.2f}"
         )
 
@@ -577,7 +623,15 @@ def main(argv: list[str] | None = None) -> int:
         from tools.eval.tasks import get_tasks
 
         tasks = get_tasks(category=args.category, limit=(args.limit or None))
+        if not tasks:
+            print(f"No tasks matched category {args.category!r}.", file=sys.stderr)
+            return 2
         engines = [e.strip() for e in str(args.engines or "").split(",") if e.strip()]
+        report_dir = args.report_dir or DEFAULT_REPORT_DIR
+        baseline_path = Path(args.baseline) if args.baseline else (report_dir / "baseline.json")
+        if (args.baseline or args.fail_on_regression) and not baseline_path.is_file():
+            print(f"Missing baseline {baseline_path}", file=sys.stderr)
+            return 2
         if engines:
             report = run_multi_engine_comparison(
                 tasks,
@@ -601,30 +655,36 @@ def main(argv: list[str] | None = None) -> int:
                 extra_invariants=(inv_summary["cases"] if inv_summary else None),
             )
         diff = None
-        baseline_path = Path(args.baseline) if args.baseline else (DEFAULT_REPORT_DIR / "baseline.json")
         if baseline_path.is_file():
             baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))
             diff = compare_with_baseline(report, baseline_data)
+        blocked = args.fail_on_regression and (
+            not diff or not diff["comparable"] or diff["regressed"]
+        )
         artifacts = write_dashboard_artifacts(
             report,
-            report_dir=DEFAULT_REPORT_DIR,
+            report_dir=report_dir,
             diff=diff,
-            update_baseline=args.update_baseline,
+            update_baseline=args.update_baseline and report["all_passed"] and not blocked,
             record_history=not args.no_history,
             export_trajectories=args.export_trajectories,
         )
         s = report["summary"]
-        print(
-            f"Multi-step E2E eval ({len(tasks)} tasks, mode={report['mode']}): "
-            f"Pass@1={s['pass_at_1']:.2%} Pass^{s['k']}={s['pass_pow_k']:.2%} "
-            f"TTFT p50={s['ttft_p50_ms']:.2f}ms p95={s['ttft_p95_ms']:.2f}ms "
-            f"Cost=${s['total_cost_usd']:.6f}"
-        )
-        print(f"Dashboard written: {artifacts['dashboard_md']}")
         if args.json:
+            if diff is not None:
+                report["baseline_diff"] = diff
             print(json.dumps(report, indent=2, ensure_ascii=False))
-        regressed = bool(diff and diff["regressed"] and args.fail_on_regression)
-        return 0 if (report["all_passed"] and not regressed) else 1
+        else:
+            print(report["evidence_scope"])
+            print(
+                f"Trials passed {s['passed_trials']}/{s['total_trials']} ({s['trial_pass_rate']:.2%}) "
+                f"Pass@1={s['pass_at_1']:.2%} Pass@{s['k']}={s['pass_at_k']:.2%} "
+                f"Pass^{s['k']}={s['pass_pow_k']:.2%}"
+            )
+            if diff and not diff["comparable"]:
+                print(f"Baseline comparison skipped due to {diff['mismatches']}.")
+            print(f"Dashboard written to {artifacts['dashboard_md']}")
+        return 0 if report["all_passed"] and not blocked else 1
 
     if args.json and inv_summary is not None:
         print(json.dumps(inv_summary, indent=2))

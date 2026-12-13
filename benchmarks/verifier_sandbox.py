@@ -879,6 +879,10 @@ def _bubblewrap_command(
         command.extend(("--ro-bind", str(runtime_root), str(runtime_root)))
     command.extend(("--ro-bind", str(source_workspace), str(source_workspace)))
     command.extend(("--bind", str(scratch), str(scratch)))
+    # Synthetic parents (including the private /tmp tmpfs) must not be
+    # writable siblings of the workspace. Remount only those filesystems
+    # after creating the mount points, keeping the scratch bind writable.
+    command.extend(("--remount-ro", "/tmp", "--remount-ro", "/"))
     command.extend(("--chdir", str(scratch), "--", *python_command))
     return command
 

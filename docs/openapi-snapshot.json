@@ -824,9 +824,42 @@
             "title": "Agent Ids",
             "type": "array"
           },
+          "approval_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Expires At"
+          },
+          "approval_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Required"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "linked_run_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Run Status"
           },
           "project_id": {
             "anyOf": [
@@ -1364,6 +1397,25 @@
           "files"
         ],
         "title": "Body_api_thread_uploads_api_threads__thread_id__uploads_post",
+        "type": "object"
+      },
+      "Body_assistant_voice_transcribe_api_assistant_voice_transcribe_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "language": {
+            "default": "zh",
+            "title": "Language",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_assistant_voice_transcribe_api_assistant_voice_transcribe_post",
         "type": "object"
       },
       "Body_create_design_asset_api_design_assets_post": {
@@ -3016,6 +3068,263 @@
           "backup_id"
         ],
         "title": "ComfyModelRestore",
+        "type": "object"
+      },
+      "ComparisonCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "format": "uuid",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "field": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Field",
+            "type": "string"
+          },
+          "left": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Left",
+            "type": "string"
+          },
+          "right": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Right",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "left",
+          "right",
+          "field"
+        ],
+        "title": "ComparisonCreate",
+        "type": "object"
+      },
+      "ComparisonDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expected_fingerprint": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Expected Fingerprint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "expected_fingerprint"
+        ],
+        "title": "ComparisonDecision",
+        "type": "object"
+      },
+      "ComparisonHandoff": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "comparison_id": {
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "report_sha256": {
+            "title": "Report Sha256",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "sent",
+              "acknowledged"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "comparison_id",
+          "status",
+          "created_at",
+          "acknowledged_at",
+          "report_sha256",
+          "fingerprint"
+        ],
+        "title": "ComparisonHandoff",
+        "type": "object"
+      },
+      "ComparisonHandoffList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonHandoff"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ComparisonHandoffList",
+        "type": "object"
+      },
+      "ComparisonList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FileComparison"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ComparisonList",
+        "type": "object"
+      },
+      "ComparisonPairing": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at"
+        ],
+        "title": "ComparisonPairing",
+        "type": "object"
+      },
+      "ComparisonReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "report_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Report Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_sha256"
+        ],
+        "title": "ComparisonReceipt",
+        "type": "object"
+      },
+      "ComparisonReport": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "markdown",
+          "sha256"
+        ],
+        "title": "ComparisonReport",
+        "type": "object"
+      },
+      "ComparisonSend": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "format": "uuid",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 32,
+            "title": "Code",
+            "type": "string"
+          },
+          "report_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Report Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_sha256",
+          "client_id",
+          "code"
+        ],
+        "title": "ComparisonSend",
+        "type": "object"
+      },
+      "ComparisonSource": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "sha256"
+        ],
+        "title": "ComparisonSource",
         "type": "object"
       },
       "CompleteBody": {
@@ -5141,6 +5450,7 @@
           "max_concurrency": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -5950,6 +6260,69 @@
         "title": "FeedbackPostResponse",
         "type": "object"
       },
+      "FileComparison": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "difference": {
+            "title": "Difference",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "left": {
+            "$ref": "#/components/schemas/ComparisonSource"
+          },
+          "report_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Sha256"
+          },
+          "right": {
+            "$ref": "#/components/schemas/ComparisonSource"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "field",
+          "left",
+          "right",
+          "difference",
+          "fingerprint",
+          "report_sha256",
+          "created_at"
+        ],
+        "title": "FileComparison",
+        "type": "object"
+      },
       "FlagsBody": {
         "properties": {
           "read": {
@@ -6133,6 +6506,17 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
           },
           "truncated": {
             "title": "Truncated",
@@ -9004,6 +9388,83 @@
           "tag"
         ],
         "title": "PullRequest",
+        "type": "object"
+      },
+      "PulseResearchBody": {
+        "properties": {
+          "topics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topics"
+          }
+        },
+        "title": "PulseResearchBody",
+        "type": "object"
+      },
+      "PulseScheduleBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "PulseScheduleBody",
+        "type": "object"
+      },
+      "PulseTopicBody": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "PulseTopicBody",
         "type": "object"
       },
       "PushTargetUpsertBody": {
@@ -13015,6 +13476,34 @@
         "title": "VisualReceipt",
         "type": "object"
       },
+      "VoiceSpeakBody": {
+        "properties": {
+          "speed": {
+            "default": 1.0,
+            "maximum": 2.0,
+            "minimum": 0.5,
+            "title": "Speed",
+            "type": "number"
+          },
+          "text": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "voice": {
+            "default": "nova",
+            "maxLength": 32,
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "VoiceSpeakBody",
+        "type": "object"
+      },
       "WorkflowImport": {
         "properties": {
           "name": {
@@ -13678,6 +14167,28 @@
             ],
             "title": "Fact"
           },
+          "memory_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Type"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          },
           "project": {
             "anyOf": [
               {
@@ -13691,6 +14202,17 @@
           },
           "provenance": {
             "title": "Provenance"
+          },
+          "resolve_conflicts": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolve Conflicts"
           },
           "scope": {
             "anyOf": [
@@ -13871,6 +14393,28 @@
             ],
             "title": "Content"
           },
+          "expected_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Content"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "layer": {
             "anyOf": [
               {
@@ -13881,6 +14425,28 @@
               }
             ],
             "title": "Layer"
+          },
+          "memory_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Type"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
           },
           "project": {
             "anyOf": [
@@ -14027,6 +14593,123 @@
         "title": "_MemoryImportBody",
         "type": "object"
       },
+      "_MemoryPinBody": {
+        "additionalProperties": true,
+        "properties": {
+          "pinned": {
+            "default": true,
+            "title": "Pinned",
+            "type": "boolean"
+          }
+        },
+        "title": "_MemoryPinBody",
+        "type": "object"
+      },
+      "_MemoryRetrieveBody": {
+        "additionalProperties": true,
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "intent": {
+            "default": "auto",
+            "title": "Intent",
+            "type": "string"
+          },
+          "l0_budget": {
+            "default": 300,
+            "title": "L0 Budget",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 12,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "query": {
+            "default": "",
+            "title": "Query",
+            "type": "string"
+          },
+          "record_hits": {
+            "default": false,
+            "title": "Record Hits",
+            "type": "boolean"
+          },
+          "token_budget": {
+            "default": 1500,
+            "title": "Token Budget",
+            "type": "integer"
+          }
+        },
+        "title": "_MemoryRetrieveBody",
+        "type": "object"
+      },
+      "_MemorySyncBody": {
+        "additionalProperties": true,
+        "properties": {
+          "cursor": {
+            "default": "",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "device_id": {
+            "default": "echo-mobile",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "push_facts": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Push Facts"
+          },
+          "tombstones": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tombstones"
+          }
+        },
+        "title": "_MemorySyncBody",
+        "type": "object"
+      },
       "_MoveIn": {
         "properties": {
           "to": {
@@ -14108,6 +14791,45 @@
           "agent_id"
         ],
         "title": "_RoutingRuleIn",
+        "type": "object"
+      },
+      "_RsiCycleBody": {
+        "additionalProperties": true,
+        "properties": {
+          "auto_promote": {
+            "default": false,
+            "title": "Auto Promote",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "run_swe": {
+            "default": false,
+            "title": "Run Swe",
+            "type": "boolean"
+          }
+        },
+        "title": "_RsiCycleBody",
+        "type": "object"
+      },
+      "_RsiPromoteBody": {
+        "additionalProperties": true,
+        "properties": {
+          "promote_to_l0": {
+            "default": true,
+            "title": "Promote To L0",
+            "type": "boolean"
+          },
+          "run_swe": {
+            "default": false,
+            "title": "Run Swe",
+            "type": "boolean"
+          }
+        },
+        "title": "_RsiPromoteBody",
         "type": "object"
       },
       "_RuleIn": {
@@ -14771,6 +15493,75 @@
           }
         },
         "summary": "Revoke",
+        "tags": [
+          "a2a"
+        ]
+      },
+      "patch": {
+        "operationId": "update_member_api_a2a_hotspot_members__member__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Member",
+        "tags": [
+          "a2a"
+        ]
+      }
+    },
+    "/api/a2a/hotspot/models": {
+      "get": {
+        "operationId": "models_api_a2a_hotspot_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Models",
         "tags": [
           "a2a"
         ]
@@ -16158,6 +16949,52 @@
           }
         },
         "summary": "Account Usage",
+        "tags": [
+          "account",
+          "usage"
+        ]
+      }
+    },
+    "/api/account/usage/analytics": {
+      "get": {
+        "operationId": "account_usage_analytics_api_account_usage_analytics_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Account Usage Analytics Api Account Usage Analytics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Account Usage Analytics",
         "tags": [
           "account",
           "usage"
@@ -21242,6 +22079,22 @@
               "title": "Task Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "batch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Id"
+            }
           }
         ],
         "responses": {
@@ -23513,6 +24366,253 @@
         ]
       }
     },
+    "/api/assistant/pulse": {
+      "get": {
+        "operationId": "get_assistant_pulse_api_assistant_pulse_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Assistant Pulse Api Assistant Pulse Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Assistant Pulse",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pulse/generate": {
+      "post": {
+        "operationId": "generate_assistant_pulse_api_assistant_pulse_generate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Generate Assistant Pulse Api Assistant Pulse Generate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Generate Assistant Pulse",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pulse/research": {
+      "post": {
+        "operationId": "trigger_pulse_research_api_assistant_pulse_research_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PulseResearchBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trigger Pulse Research Api Assistant Pulse Research Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Pulse Research",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pulse/schedule": {
+      "post": {
+        "operationId": "configure_pulse_schedule_api_assistant_pulse_schedule_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PulseScheduleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Configure Pulse Schedule Api Assistant Pulse Schedule Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Configure Pulse Schedule",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pulse/topics": {
+      "get": {
+        "operationId": "list_pulse_topics_api_assistant_pulse_topics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Pulse Topics Api Assistant Pulse Topics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Pulse Topics",
+        "tags": [
+          "assistant"
+        ]
+      },
+      "post": {
+        "operationId": "create_pulse_topic_api_assistant_pulse_topics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PulseTopicBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Pulse Topic Api Assistant Pulse Topics Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Pulse Topic",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/pulse/topics/{topic_id}": {
+      "delete": {
+        "operationId": "remove_pulse_topic_api_assistant_pulse_topics__topic_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "topic_id",
+            "required": true,
+            "schema": {
+              "title": "Topic Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Pulse Topic Api Assistant Pulse Topics  Topic Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Pulse Topic",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
     "/api/assistant/push/targets": {
       "get": {
         "operationId": "list_push_targets_api_assistant_push_targets_get",
@@ -24202,6 +25302,111 @@
           }
         },
         "summary": "Replay Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/voice/speak": {
+      "post": {
+        "operationId": "assistant_voice_speak_api_assistant_voice_speak_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSpeakBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistant Voice Speak",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/voice/status": {
+      "get": {
+        "operationId": "assistant_voice_status_api_assistant_voice_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Assistant Voice Status Api Assistant Voice Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Assistant Voice Status",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/voice/transcribe": {
+      "post": {
+        "operationId": "assistant_voice_transcribe_api_assistant_voice_transcribe_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_assistant_voice_transcribe_api_assistant_voice_transcribe_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Assistant Voice Transcribe Api Assistant Voice Transcribe Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistant Voice Transcribe",
         "tags": [
           "assistant"
         ]
@@ -31123,6 +32328,142 @@
         ]
       }
     },
+    "/api/comparison-handoffs/inbox": {
+      "get": {
+        "operationId": "comparison_inbox_api_comparison_handoffs_inbox_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonHandoffList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Comparison Inbox",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/comparison-handoffs/pairing": {
+      "post": {
+        "operationId": "issue_comparison_pairing_api_comparison_handoffs_pairing_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonPairing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Issue Comparison Pairing",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/comparison-handoffs/{handoff_id}/acknowledge": {
+      "post": {
+        "operationId": "acknowledge_comparison_api_comparison_handoffs__handoff_id__acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonReceipt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonHandoff"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Comparison",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/comparison-handoffs/{handoff_id}/report": {
+      "get": {
+        "operationId": "open_comparison_handoff_api_comparison_handoffs__handoff_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handoff_id",
+            "required": true,
+            "schema": {
+              "title": "Handoff Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Comparison Handoff",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
     "/api/complete": {
       "post": {
         "operationId": "complete_api_complete_post",
@@ -32130,6 +33471,103 @@
         ]
       }
     },
+    "/api/computer/v2/benchmark": {
+      "get": {
+        "operationId": "get_computer_use_v2_benchmark_api_computer_v2_benchmark_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Computer Use V2 Benchmark Api Computer V2 Benchmark Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Computer Use V2 Benchmark",
+        "tags": [
+          "computer"
+        ]
+      }
+    },
+    "/api/computer/v2/benchmark/run": {
+      "post": {
+        "operationId": "run_computer_use_v2_benchmark_api_computer_v2_benchmark_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Computer Use V2 Benchmark Api Computer V2 Benchmark Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Computer Use V2 Benchmark",
+        "tags": [
+          "computer"
+        ]
+      }
+    },
+    "/api/computer/v2/route-preview": {
+      "post": {
+        "operationId": "preview_computer_use_v2_route_api_computer_v2_route_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Computer Use V2 Route Api Computer V2 Route Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Computer Use V2 Route",
+        "tags": [
+          "computer"
+        ]
+      }
+    },
     "/api/computer/windows": {
       "get": {
         "operationId": "windows_list_api_computer_windows_get",
@@ -32274,6 +33712,18 @@
     "/api/config/antigravity/status": {
       "get": {
         "operationId": "antigravity_status_api_config_antigravity_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -32286,6 +33736,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Antigravity Status",
@@ -32359,6 +33819,52 @@
           }
         },
         "summary": "Connect Codebuddy Credits",
+        "tags": [
+          "config",
+          "config"
+        ]
+      }
+    },
+    "/api/config/codebuddy/credits/daily-checkin/{day}": {
+      "post": {
+        "operationId": "claim_workbuddy_daily_api_config_codebuddy_credits_daily_checkin__day__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Day",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Claim Workbuddy Daily Api Config Codebuddy Credits Daily Checkin  Day  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Workbuddy Daily",
         "tags": [
           "config",
           "config"
@@ -39412,6 +40918,359 @@
         ]
       }
     },
+    "/api/evolution/agent-scorecard": {
+      "get": {
+        "operationId": "api_agent_scorecard_api_evolution_agent_scorecard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target_score",
+            "required": false,
+            "schema": {
+              "default": 9.5,
+              "title": "Target Score",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Agent Scorecard Api Evolution Agent Scorecard Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Agent Scorecard",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/auto-verifier-metrics": {
+      "get": {
+        "operationId": "api_auto_verifier_metrics_api_evolution_auto_verifier_metrics_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Auto Verifier Metrics Api Evolution Auto Verifier Metrics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Auto Verifier Metrics",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/automation-policy-rule-drafts": {
+      "get": {
+        "operationId": "api_automation_policy_rule_drafts_api_evolution_automation_policy_rule_drafts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Automation Policy Rule Drafts Api Evolution Automation Policy Rule Drafts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Automation Policy Rule Drafts",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/automation-radar": {
+      "get": {
+        "operationId": "api_automation_radar_api_evolution_automation_radar_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target_score",
+            "required": false,
+            "schema": {
+              "default": 9.5,
+              "title": "Target Score",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Automation Radar Api Evolution Automation Radar Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Automation Radar",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/browser-desktop-quality": {
+      "get": {
+        "operationId": "api_browser_desktop_quality_api_evolution_browser_desktop_quality_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Browser Desktop Quality Api Evolution Browser Desktop Quality Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Browser Desktop Quality",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/browser-desktop-repair-recipes": {
+      "get": {
+        "operationId": "api_browser_desktop_repair_recipes_api_evolution_browser_desktop_repair_recipes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_occurrences",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Min Occurrences",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Browser Desktop Repair Recipes Api Evolution Browser Desktop Repair Recipes Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Browser Desktop Repair Recipes",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/browser-desktop-repair-recipes/verifications": {
+      "get": {
+        "operationId": "api_browser_desktop_repair_verifications_api_evolution_browser_desktop_repair_recipes_verifications_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Browser Desktop Repair Verifications Api Evolution Browser Desktop Repair Recipes Verifications Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Browser Desktop Repair Verifications",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/e2e-surpass-certification": {
+      "get": {
+        "operationId": "api_e2e_surpass_certification_api_evolution_e2e_surpass_certification_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target_score",
+            "required": false,
+            "schema": {
+              "default": 9.5,
+              "title": "Target Score",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api E2E Surpass Certification Api Evolution E2E Surpass Certification Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api E2E Surpass Certification",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
     "/api/evolution/memories/{index}": {
       "delete": {
         "operationId": "api_forget_memory_api_evolution_memories__index__delete",
@@ -39461,6 +41320,52 @@
           }
         },
         "summary": "Api Forget Memory",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/repair-route-quality": {
+      "get": {
+        "operationId": "api_repair_route_quality_api_evolution_repair_route_quality_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Repair Route Quality Api Evolution Repair Route Quality Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Repair Route Quality",
         "tags": [
           "observability"
         ]
@@ -39560,6 +41465,52 @@
           }
         },
         "summary": "Api Evolution Status",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/evolution/subagent-fitness": {
+      "get": {
+        "operationId": "api_subagent_fitness_api_evolution_subagent_fitness_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Subagent Fitness Api Evolution Subagent Fitness Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Subagent Fitness",
         "tags": [
           "observability"
         ]
@@ -45278,6 +47229,52 @@
         ]
       }
     },
+    "/api/memory/benchmark": {
+      "get": {
+        "operationId": "api_memory_benchmark_api_memory_benchmark_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Benchmark Api Memory Benchmark Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Memory Benchmark",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/benchmark/run": {
+      "post": {
+        "operationId": "api_memory_benchmark_api_memory_benchmark_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Benchmark Api Memory Benchmark Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Memory Benchmark",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/config": {
       "get": {
         "operationId": "api_memory_config_api_memory_config_get",
@@ -45337,6 +47334,29 @@
           }
         },
         "summary": "Api Memory Update Config",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/consolidate": {
+      "post": {
+        "operationId": "api_memory_consolidate_api_memory_consolidate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Consolidate Api Memory Consolidate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Memory Consolidate",
         "tags": [
           "memory"
         ]
@@ -45504,6 +47524,60 @@
         ]
       }
     },
+    "/api/memory/facts/{fact_id}/pin": {
+      "post": {
+        "operationId": "api_memory_pin_fact_api_memory_facts__fact_id__pin_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fact_id",
+            "required": true,
+            "schema": {
+              "title": "Fact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_MemoryPinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Pin Fact Api Memory Facts  Fact Id  Pin Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Memory Pin Fact",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/import": {
       "post": {
         "operationId": "api_memory_import_api_memory_import_post",
@@ -45570,6 +47644,49 @@
         ]
       }
     },
+    "/api/memory/retrieve": {
+      "post": {
+        "operationId": "api_memory_retrieve_api_memory_retrieve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_MemoryRetrieveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Retrieve Api Memory Retrieve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Memory Retrieve",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/search": {
       "get": {
         "operationId": "api_memory_search_api_memory_search_get",
@@ -45594,6 +47711,48 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "intent",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "title": "Intent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
             }
           }
         ],
@@ -45625,6 +47784,72 @@
           }
         },
         "summary": "Api Memory Search",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/status": {
+      "get": {
+        "operationId": "api_memory_status_api_memory_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Status Api Memory Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Memory Status",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/sync": {
+      "post": {
+        "operationId": "api_memory_sync_api_memory_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_MemorySyncBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Memory Sync Api Memory Sync Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Memory Sync",
         "tags": [
           "memory"
         ]
@@ -45930,6 +48155,299 @@
         ]
       }
     },
+    "/api/observability/flagship-benchmark": {
+      "get": {
+        "operationId": "get_flagship_benchmark_status_api_observability_flagship_benchmark_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Flagship Benchmark Status Api Observability Flagship Benchmark Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Flagship Benchmark Status",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/flagship-benchmark/run": {
+      "post": {
+        "operationId": "run_flagship_benchmark_now_api_observability_flagship_benchmark_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Flagship Benchmark Now Api Observability Flagship Benchmark Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Flagship Benchmark Now",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/harness-eval": {
+      "get": {
+        "operationId": "get_harness_eval_status_api_observability_harness_eval_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Harness Eval Status Api Observability Harness Eval Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Harness Eval Status",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/harness-eval/run": {
+      "post": {
+        "operationId": "run_harness_eval_now_api_observability_harness_eval_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Harness Eval Now Api Observability Harness Eval Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Harness Eval Now",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/rsi": {
+      "get": {
+        "operationId": "api_get_rsi_api_observability_rsi_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Get Rsi Api Observability Rsi Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Get Rsi",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/rsi/cycle": {
+      "post": {
+        "operationId": "api_run_rsi_cycle_api_observability_rsi_cycle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_RsiCycleBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Run Rsi Cycle Api Observability Rsi Cycle Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Run Rsi Cycle",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/rsi/proposals/{proposal_id}/promote": {
+      "post": {
+        "operationId": "api_promote_rsi_proposal_api_observability_rsi_proposals__proposal_id__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/_RsiPromoteBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Promote Rsi Proposal Api Observability Rsi Proposals  Proposal Id  Promote Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Promote Rsi Proposal",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/rsi/proposals/{proposal_id}/rollback": {
+      "post": {
+        "operationId": "api_rollback_rsi_proposal_api_observability_rsi_proposals__proposal_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Rollback Rsi Proposal Api Observability Rsi Proposals  Proposal Id  Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Api Rollback Rsi Proposal",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/api/observability/rsi/seed-demo": {
+      "post": {
+        "operationId": "api_seed_rsi_demo_api_observability_rsi_seed_demo_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Api Seed Rsi Demo Api Observability Rsi Seed Demo Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Api Seed Rsi Demo",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
     "/api/opencode/prewarm": {
       "post": {
         "description": "Start the engine a conversation's next OpenCode reply will use.\n\nBest effort, so the first reply after idle skips ``opencode serve``'s\ncold start, Echo-routed models included. Any engine or model problem\nanswers ``warm: false`` and is left for the turn itself to report.",
@@ -46021,6 +48539,175 @@
         "summary": "Api Opencode Reasoning Variants",
         "tags": [
           "config"
+        ]
+      }
+    },
+    "/api/org-drive/search-all": {
+      "get": {
+        "operationId": "search_all_org_drives_api_org_drive_search_all_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "hybrid",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search All Org Drives Api Org Drive Search All Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search All Org Drives",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/org-drive/shares/{token}": {
+      "get": {
+        "operationId": "get_public_drive_share_meta_api_org_drive_shares__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Public Drive Share Meta Api Org Drive Shares  Token  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Public Drive Share Meta",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/org-drive/shares/{token}/download": {
+      "post": {
+        "operationId": "download_via_drive_share_api_org_drive_shares__token__download_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Via Drive Share",
+        "tags": [
+          "orgs"
         ]
       }
     },
@@ -46745,6 +49432,56 @@
         ]
       }
     },
+    "/api/orgs/{org_id}/audit/export": {
+      "get": {
+        "operationId": "export_org_audit_api_orgs__org_id__audit_export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Org Audit",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
     "/api/orgs/{org_id}/channels": {
       "get": {
         "operationId": "list_channels_api_orgs__org_id__channels_get",
@@ -47078,6 +49815,69 @@
         ]
       }
     },
+    "/api/orgs/{org_id}/drive/content": {
+      "put": {
+        "operationId": "save_drive_file_content_api_orgs__org_id__drive_content_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Drive File Content Api Orgs  Org Id  Drive Content Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Drive File Content",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
     "/api/orgs/{org_id}/drive/download": {
       "get": {
         "operationId": "download_drive_file_api_orgs__org_id__drive_download_get",
@@ -47207,6 +50007,16 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permanent",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Permanent",
+              "type": "boolean"
             }
           }
         ],
@@ -47606,6 +50416,610 @@
         ]
       }
     },
+    "/api/orgs/{org_id}/drive/preview": {
+      "get": {
+        "operationId": "preview_drive_file_api_orgs__org_id__drive_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drive_id",
+            "required": false,
+            "schema": {
+              "default": "builtin",
+              "title": "Drive Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "shared",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Drive File Api Orgs  Org Id  Drive Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Drive File",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/reindex": {
+      "post": {
+        "operationId": "reindex_drive_files_api_orgs__org_id__drive_reindex_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reindex Drive Files Api Orgs  Org Id  Drive Reindex Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reindex Drive Files",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/rename": {
+      "post": {
+        "operationId": "rename_drive_file_api_orgs__org_id__drive_rename_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rename Drive File Api Orgs  Org Id  Drive Rename Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Drive File",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/search": {
+      "get": {
+        "operationId": "search_drive_files_api_orgs__org_id__drive_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "hybrid",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Search Drive Files Api Orgs  Org Id  Drive Search Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Drive Files",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/shares": {
+      "get": {
+        "operationId": "list_drive_shares_api_orgs__org_id__drive_shares_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Drive Shares Api Orgs  Org Id  Drive Shares Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drive Shares",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "post": {
+        "operationId": "create_drive_share_api_orgs__org_id__drive_shares_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Drive Share Api Orgs  Org Id  Drive Shares Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Drive Share",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/shares/{token}": {
+      "delete": {
+        "operationId": "revoke_drive_share_api_orgs__org_id__drive_shares__token__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revoke Drive Share Api Orgs  Org Id  Drive Shares  Token  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Drive Share",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/trash": {
+      "get": {
+        "operationId": "list_drive_trash_api_orgs__org_id__drive_trash_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Drive Trash Api Orgs  Org Id  Drive Trash Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drive Trash",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/trash/{trash_id}": {
+      "delete": {
+        "operationId": "purge_drive_trash_api_orgs__org_id__drive_trash__trash_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Purge Drive Trash Api Orgs  Org Id  Drive Trash  Trash Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Drive Trash",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/trash/{trash_id}/restore": {
+      "post": {
+        "operationId": "restore_drive_trash_api_orgs__org_id__drive_trash__trash_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Drive Trash Api Orgs  Org Id  Drive Trash  Trash Id  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Drive Trash",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
     "/api/orgs/{org_id}/drive/upload": {
       "post": {
         "operationId": "upload_drive_file_api_orgs__org_id__drive_upload_post",
@@ -47645,6 +51059,213 @@
           }
         },
         "summary": "Upload Drive File",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/versions": {
+      "get": {
+        "operationId": "list_drive_versions_api_orgs__org_id__drive_versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drive_id",
+            "required": false,
+            "schema": {
+              "default": "builtin",
+              "title": "Drive Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "default": "shared",
+              "title": "Space",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Scope Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Drive Versions Api Orgs  Org Id  Drive Versions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Drive Versions",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/versions/{version_id}/diff": {
+      "get": {
+        "operationId": "diff_drive_version_api_orgs__org_id__drive_versions__version_id__diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Diff Drive Version Api Orgs  Org Id  Drive Versions  Version Id  Diff Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Diff Drive Version",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{org_id}/drive/versions/{version_id}/restore": {
+      "post": {
+        "operationId": "restore_drive_version_api_orgs__org_id__drive_versions__version_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Drive Version Api Orgs  Org Id  Drive Versions  Version Id  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Drive Version",
         "tags": [
           "orgs"
         ]
@@ -56323,6 +59944,50 @@
         ]
       }
     },
+    "/api/swarm/sessions/{session_id}/patches/preflight": {
+      "post": {
+        "operationId": "preflight_patches_api_swarm_sessions__session_id__patches_preflight_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preflight Patches Api Swarm Sessions  Session Id  Patches Preflight Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preflight Patches",
+        "tags": [
+          "swarm"
+        ]
+      }
+    },
     "/api/swarm/sessions/{session_id}/stream": {
       "get": {
         "operationId": "stream_session_api_swarm_sessions__session_id__stream_get",
@@ -62001,6 +65666,320 @@
         ]
       }
     },
+    "/api/threads/{thread_id}/comparisons": {
+      "get": {
+        "operationId": "list_comparisons_api_threads__thread_id__comparisons_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Comparisons",
+        "tags": [
+          "uploads"
+        ]
+      },
+      "post": {
+        "operationId": "create_comparison_api_threads__thread_id__comparisons_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Comparison",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/threads/{thread_id}/comparisons/{comparison_id}/decision": {
+      "post": {
+        "operationId": "decide_comparison_api_threads__thread_id__comparisons__comparison_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comparison_id",
+            "required": true,
+            "schema": {
+              "title": "Comparison Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Comparison",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/threads/{thread_id}/comparisons/{comparison_id}/handoffs": {
+      "get": {
+        "operationId": "comparison_history_api_threads__thread_id__comparisons__comparison_id__handoffs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comparison_id",
+            "required": true,
+            "schema": {
+              "title": "Comparison Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonHandoffList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Comparison History",
+        "tags": [
+          "uploads"
+        ]
+      },
+      "post": {
+        "operationId": "send_comparison_api_threads__thread_id__comparisons__comparison_id__handoffs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comparison_id",
+            "required": true,
+            "schema": {
+              "title": "Comparison Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonHandoff"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Comparison",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/threads/{thread_id}/comparisons/{comparison_id}/report": {
+      "get": {
+        "operationId": "download_comparison_api_threads__thread_id__comparisons__comparison_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comparison_id",
+            "required": true,
+            "schema": {
+              "title": "Comparison Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComparisonReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Comparison",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
     "/api/threads/{thread_id}/output-proposals/{artifact_path}": {
       "get": {
         "operationId": "api_output_proposals_api_threads__thread_id__output_proposals__artifact_path__get",
@@ -64401,6 +68380,60 @@
           }
         },
         "summary": "Renew Lease",
+        "tags": [
+          "workspace-api"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/lease/{lease_id}/takeover": {
+      "post": {
+        "description": "Ask the current editor to release a lease, without changing ownership.",
+        "operationId": "request_lease_takeover_api_workspaces__workspace_id__lease__lease_id__takeover_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lease_id",
+            "required": true,
+            "schema": {
+              "title": "Lease Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Request Lease Takeover Api Workspaces  Workspace Id  Lease  Lease Id  Takeover Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Lease Takeover",
         "tags": [
           "workspace-api"
         ]

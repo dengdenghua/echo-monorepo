@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from runtime.safety.sandboxing.sandbox import SandboxViolation
 
 from benchmarks.eval_harness import Verdict
 from tools.eval.tasks.base import MultiStepTask
@@ -358,23 +362,28 @@ def _make_code_fix_task(spec: _CodeFixSpec) -> MultiStepTask:
         return f"patched {spec.id}: exit={check['exit_code']}"
 
     def _grade(root: Path, _state: dict[str, Any], tb: TaskToolbox, _text: str) -> Verdict:
-        # Always run real Python check from current workspace state (never trust cached text)
-        import subprocess
-        import sys
-
-        if len(tb.tool_calls) < 2 and (root / "solution.py").read_text(encoding="utf-8") == spec.buggy_code:
-            return Verdict(passed=False, score=0.0, reason="solution untouched")
-        proc = subprocess.run(  # noqa: S603
-            [sys.executable, str(root / "test_suite.py")],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=15,
-            encoding="utf-8",
-            errors="replace",
+        # Re-grade only the submitted solution against the original tests, without
+        # any cached bytecode, helper modules or replacement tests from the trial.
+        try:
+            solution = root / "solution.py"
+            if not solution.resolve().is_relative_to(root.resolve()):
+                return Verdict(passed=False, score=0.0, reason="invalid solution path")
+            source = solution.read_text(encoding="utf-8")
+            if source == spec.buggy_code:
+                return Verdict(passed=False, score=0.0, reason="solution untouched")
+            with tempfile.TemporaryDirectory(prefix="echo-grade-") as td:
+                clean = Path(td)
+                (clean / "solution.py").write_text(source, encoding="utf-8")
+                (clean / "test_suite.py").write_text(spec.test_code, encoding="utf-8")
+                result = TaskToolbox(clean, live=tb.live).run_python_check()
+        except (OSError, UnicodeError, SandboxViolation, subprocess.TimeoutExpired) as exc:
+            return Verdict(passed=False, score=0.0, reason=f"verification failed: {exc}")
+        passed = result["exit_code"] == 0 and "OK" in result["stdout"].splitlines()
+        reason = (
+            "tests passed"
+            if passed
+            else f"rc={result['exit_code']} err={result['stderr'].strip()[:120]}"
         )
-        passed = proc.returncode == 0 and "OK" in proc.stdout
-        reason = "tests passed" if passed else f"rc={proc.returncode} err={proc.stderr.strip()[:120]}"
         return Verdict(passed=passed, score=1.0 if passed else 0.0, reason=reason)
 
     return MultiStepTask(
