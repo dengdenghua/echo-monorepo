@@ -170,7 +170,7 @@ def _parse_sse_status(buffer: bytes, state: str, usage: Any) -> tuple[bytes, str
                 state = "failed"
         except (ValueError, TypeError):
             # Forward raw SSE even when optional usage status parsing fails.
-            pass
+            _LOG.debug("Skipped unreadable optional SSE usage metadata")
     return buffer, state, usage
 
 

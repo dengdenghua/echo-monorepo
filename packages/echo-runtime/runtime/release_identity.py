@@ -15,6 +15,7 @@ from typing import Any
 
 SCHEMA = "echo.kernel-release.v1"
 SUPPORTED_RELEASES = {
+    "1.0.14": "141c3e32f9ca4bae87cb4e878bd44b1da59148144a5ce47653dfbd77e068da8a",
     "1.0.13": "93e27b578e9e3913b8a645bcf5bb60bf63a0859bc67917e00af2c4573603dc09",
     "1.0.12": "f28a6d312d1213a956a686de943461d3d03a45bbb6ac0491aaaeb21cb5c713cf",
     "1.0.11": "ca4673956e71c4be750a3189b982d6c21d38ebae39cc52d2b96d8bb1f8867f1a",
@@ -46,7 +47,7 @@ def load_release(path: Path) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or value.get("schema") != SCHEMA:
         raise ValueError("Unsupported kernel release schema")
-    expected = SUPPORTED_RELEASES.get(value.get("manifestVersion"))
+    expected = SUPPORTED_RELEASES.get(value.get("manifestVersion", ""))
     if expected is None or canonical_digest(value) != expected:
         raise ValueError("Kernel release changed without a reviewed version/digest update")
     payload = {key: item for key, item in value.items() if key != "revision"}

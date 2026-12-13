@@ -539,6 +539,39 @@ def test_swarm_and_auto_parallel_run_in_host_thread_isolation(
     orchestrator.shutdown()
 
 
+def test_native_swarm_title_updates_existing_session(tmp_path: Path, monkeypatch: Any) -> None:
+    from runtime.execution.suckers import swarm_tool
+
+    storage = tmp_path / "sessions.json"
+    manager = SwarmSessionManager(storage_path=storage)
+    monkeypatch.setattr(swarm_tool, "get_swarm_session_manager", lambda: manager)
+    monkeypatch.setattr(swarm_tool, "_current_coordinates", lambda: ("thread-a", "eve"))
+    registry = SkillRegistry()
+    swarm_tool.register_swarm_tool(registry)
+    handler = registry.get("swarm").handler
+
+    created = handler(action="title", title="初审", goal="排查故障")
+    sid = created["session_id"]
+    renamed = handler(action="title", session_id=sid, title="复测")
+    assert renamed["session_id"] == sid
+    assert (renamed["title"], renamed["goal"]) == ("复测", "排查故障")
+    updated = handler(action="title", goal="验证修复")
+    assert updated["session_id"] == sid
+    assert (updated["title"], updated["goal"]) == ("复测", "验证修复")
+
+    monkeypatch.setattr(swarm_tool, "_current_coordinates", lambda: ("thread-b", "eve"))
+    assert not handler(action="title", session_id=sid, title="其他会话")["ok"]
+    monkeypatch.setattr(swarm_tool, "_current_coordinates", lambda: ("thread-a", "kane"))
+    assert not handler(action="title", session_id=sid, title="其他用户")["ok"]
+
+    saved = SwarmSessionManager(storage_path=storage).get_session(sid)
+    assert saved is not None
+    assert (saved.title, saved.goal) == ("复测", "验证修复")
+    assert len(saved.messages) == 3
+    assert saved.messages[-2].id == renamed["message_id"]
+    assert saved.messages[-1].id == updated["message_id"]
+
+
 def test_native_swarm_tool_lifecycle_and_catalog_wiring(tmp_path: Path) -> None:
     from runtime.execution.all_skills import skill_group
     from runtime.execution.suckers.swarm_tool import (

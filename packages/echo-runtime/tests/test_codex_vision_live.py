@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import secrets
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +23,7 @@ import pytest
 from runtime.execution.codex_backend.backend import CodexExecutionRequest, CodexExecutionSession
 from runtime.execution.codex_backend.command import resolve_codex_app_server_command
 from runtime.execution.codex_backend.dynamic_tools import CodexDynamicToolBroker
+from runtime.execution.codex_backend.result_emission import DYNAMIC_RESULT_CONTRACT
 from runtime.execution.codex_backend.security import CodexSecurityPolicy, CodexSidecarSecurity
 from runtime.execution.suckers.registry import Skill, SkillRegistry
 from runtime.execution.tool_engine import ToolExecutor
@@ -30,6 +34,23 @@ from runtime.safety.sandboxing.sandbox import (
     effective_process_sandbox_mode,
     resolved_process_backend,
 )
+
+
+@asynccontextmanager
+async def _vision_root() -> AsyncIterator[Path]:
+    directory = tempfile.TemporaryDirectory(prefix=".codex-vision-", dir=Path.cwd())
+    try:
+        yield Path(directory.name).resolve()
+    finally:
+        # Windows can briefly retain a SQLite handle after the App Server exits.
+        for attempt in range(6):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32 or attempt == 5:
+                    raise
+                await asyncio.sleep(0.05 * 2**attempt)
 
 
 @pytest.mark.live
@@ -51,16 +72,19 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
     target = secrets.randbelow(6)
     loop = asyncio.get_running_loop()
     actions: list[dict] = []
-    images_returned: list[int] = []
+    tool_receipts: list[dict] = []
+    captured_images: list[str] = []
+    returned_images: list[str] = []
     final_messages: list[str] = []
     item_types: set[str] = set()
     # Auth state stays outside the granted workspace and is removed on exit.
-    with tempfile.TemporaryDirectory(prefix=".codex-vision-", dir=Path.cwd()) as temp:
-        root = Path(temp).resolve()
+    async with _vision_root() as root:
         workspace = root / "workspace"
         workspace.mkdir()
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(channel="chrome", headless=True)
+            browser = await pw.chromium.launch(
+                channel="chrome", headless=os.environ.get("ECHO_E2E_HEADED") != "1"
+            )
             try:
                 page = await browser.new_page(viewport={"width": 800, "height": 600})
                 await page.set_content(
@@ -105,10 +129,9 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                             "after_success": await page.evaluate("window.fixtureDone"),
                         }
                     )
-                    return {
-                        "ok": True,
-                        "dataUrl": "data:image/png;base64," + base64.b64encode(data).decode(),
-                    }
+                    url = "data:image/png;base64," + base64.b64encode(data).decode()
+                    captured_images.append(hashlib.sha256(url.encode()).hexdigest())
+                    return {"ok": True, "dataUrl": url}
 
                 async def click_async(x: int, y: int) -> dict:
                     if (
@@ -132,11 +155,11 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                 registry = SkillRegistry()
                 names = ("live_browser_screenshot", "fixture_click")
                 for name, handler, description in [
-                    (names[0], capture, "Return an image of the isolated 800x600 browser fixture."),
+                    (names[0], capture, "Return an 800x600 PNG. Emit it and inspect the pixels."),
                     (
                         names[1],
                         fixture_click,
-                        "Click integer pixel coordinates x,y in this isolated browser fixture.",
+                        "Click this fixture using integer x (0..799), y (0..599) in image pixels.",
                     ),
                 ]:
                     registry.register(
@@ -165,7 +188,8 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                 prompt = (
                     "Use only live_browser_screenshot and fixture_click for this task. "
                     "Take a screenshot, visually locate the orange START button, click its center "
-                    "using screenshot pixel coordinates, then take another screenshot. "
+                    "with fixture_click using integer x and y pixel coordinates, then take "
+                    "another screenshot. Inspect each screenshot before your next action. "
                     "Read the verification code from the SUCCESS screen and return that code. "
                     "Do not use shell, files, DOM, web, or other tools. Maximum 8 tool calls."
                 )
@@ -182,15 +206,33 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                     approval_provider=AutoApproveProvider(),
                     is_interrupted=lambda: False,
                 )
+                assert set(broker.catalog.names) == set(names)
 
                 class RecordingHandler:
                     bind_inner_scope = broker.bind_inner_scope
 
                     async def __call__(self, request):
                         result = await broker(request)
-                        assert result["success"], result
-                        images_returned.append(
-                            sum(item["type"] == "inputImage" for item in result["contentItems"])
+                        images = [
+                            item["imageUrl"]
+                            for item in result["contentItems"]
+                            if item["type"] == "inputImage"
+                        ]
+                        returned_images.extend(
+                            hashlib.sha256(url.encode()).hexdigest() for url in images
+                        )
+                        args = request.params.get("arguments")
+                        # The transport catches handler assertions. Keep diagnostics here
+                        # and assert outside the callback, without logging the pixels.
+                        tool_receipts.append(
+                            {
+                                "tool": request.params.get("tool"),
+                                "success": result["success"],
+                                "images": len(images),
+                                "args": {k: type(v).__name__ for k, v in args.items()}
+                                if isinstance(args, dict)
+                                else type(args).__name__,
+                            }
                         )
                         return result
 
@@ -210,6 +252,7 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                     host_env=os.environ,
                     dynamic_tools=broker.catalog.specs,
                     dynamic_tool_handler=RecordingHandler(),
+                    developer_instructions=DYNAMIC_RESULT_CONTRACT,
                 )
                 session = CodexExecutionSession(
                     request,
@@ -223,6 +266,7 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                     approval_provider=AutoDenyProvider(),
                     is_interrupted=lambda: False,
                     process_backend=resolved_process_backend(effective_process_sandbox_mode()),
+                    keep_warm=False,
                 )
                 try:
                     async with asyncio.timeout(240):
@@ -243,10 +287,12 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                                 break
                         else:
                             pytest.fail("App Server ended without turn/completed")
-                    assert await page.evaluate("window.fixtureDone"), actions
+                    assert tool_receipts and all(r["success"] for r in tool_receipts), tool_receipts
+                    assert returned_images == captured_images, tool_receipts
+                    assert await page.evaluate("window.fixtureDone"), (actions, tool_receipts)
                     assert actions[0]["tool"] == "screenshot", actions
                     assert actions[-1] == {"tool": "screenshot", "after_success": True}, actions
-                    assert sum(images_returned) >= 2, images_returned
+                    assert len(returned_images) >= 2, tool_receipts
                     assert code in "\n".join(final_messages), final_messages
                     assert not item_types & {
                         "commandExecution",
@@ -259,13 +305,14 @@ async def test_real_codex_reads_clicks_and_verifies_pixels() -> None:
                             {
                                 "model": request.model,
                                 "actions": actions,
-                                "images": sum(images_returned),
+                                "images": len(returned_images),
                                 "verified_code_from_pixels": True,
                                 "item_types": sorted(item_types),
                             }
                         )
                     )
                 finally:
+                    broker.close()
                     await session.close()
             finally:
                 await browser.close()

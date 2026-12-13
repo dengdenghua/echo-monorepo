@@ -110,64 +110,14 @@ def _default_supervisor() -> TaskSupervisor:
     return TaskSupervisor(TaskSupervisorStore(app_paths().task_runs_path))
 
 
-def create_task_runs_router(
-    *,
-    supervisor: TaskSupervisor | None = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> Any:
-    require_fastapi(__name__)
-
-    router = APIRouter(tags=["task-runs"])
-
-    def _store() -> TaskSupervisorStore:
-        return (supervisor or _default_supervisor()).store
-
-    def _auth(request: Request) -> str | None:
-        if require_auth and identity_store is None:
-            raise HTTPException(401, "auth required")
-        from runtime.sensing.gateway.openai_gateway_router import _resolve_actor
-
-        return _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-
-    def _supervisor() -> TaskSupervisor:
-        return supervisor or _default_supervisor()
-
-    def _tenant_id(actor: str | None) -> str | None:
-        if actor is None or identity_store is None:
-            return None
-        identity = identity_store.get(actor)
-        metadata = getattr(identity, "metadata", None) or {}
-        return str(metadata.get("tenant_id") or f"legacy:{actor}")
-
-    def _is_admin(actor: str | None) -> bool:
-        if actor is None or identity_store is None:
-            return False
-        identity = identity_store.get(actor)
-        roles = getattr(identity, "roles", ()) or ()
-        return "admin" in {str(role).strip().lower() for role in roles}
-
-    def _require_task_access(task: Any, actor: str | None) -> None:
-        if not require_auth:
-            return
-        owner = str(task.owner_id or "").strip()
-        if not owner:
-            if not _is_admin(actor):
-                raise HTTPException(404, "task run not found")
-            return
-        if owner != actor:
-            raise HTTPException(404, "task run not found")
-
+def _register_task_queries(
+    router: APIRouter,
+    require_auth: bool,
+    _store: Any,
+    _auth: Any,
+    _is_admin: Any,
+    _require_task_access: Any,
+) -> None:
     @router.get("/api/task-runs")
     def api_task_runs(
         request: Request,
@@ -274,6 +224,345 @@ def create_task_runs_router(
             "lease_health": task_lease_health(task),
         }
 
+
+def _register_task_start(router: APIRouter, _auth: Any, _tenant_id: Any) -> None:
+    @router.post("/api/task-runs/start", status_code=202)
+    async def api_task_run_start(request: Request, body: TaskStartRequest) -> dict[str, Any]:
+        """Start an agent task on a new thread with nobody watching it.
+
+        This is the same server-resident ``turn/start`` a workbench sends,
+        reusing the recovery bridge above, with one difference: the turn opts
+        into ``approval_delivery: server_hold``. Its ask/confirm approvals then
+        park the task as ``waiting_approval`` for the Task Space instead of
+        timing out on a socket nobody watches. Auth, ownership, the risk matrix
+        and auto-approve/bypass rules are exactly those of a workbench turn.
+        """
+
+        actor = _auth(request)
+        gateway = getattr(request.app.state, "realtime_gateway", None)
+        invoke_turn_start = getattr(gateway, "_invoke_turn_start", None)
+        if gateway is None or not callable(invoke_turn_start):
+            raise HTTPException(503, "Agent realtime runtime is unavailable")
+
+        thread_id = f"t{uuid4().hex[:24]}"
+        user_item_id = f"itm_user_{uuid4().hex}"
+        if body.computer:
+            from runtime.platform.work_computer import ComputerError, work_computer
+
+            try:
+                work_computer().bind(actor or "local", thread_id)
+                work_computer().thread_active = lambda tid: tid in gateway._active_turn_threads
+            except ComputerError as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+        # Carry the caller's visible permission selection into the same
+        # turn/start authorization path as the workbench. The gateway still
+        # enforces allow_client_auto_approve and derives the reviewer itself.
+        full_access = body.permission_mode == "bypassPermissions"
+        context: dict[str, Any] = {
+            "mode": "code",
+            "capability_mode": "code",
+            "code_mode": "solo",
+            "approval_delivery": "server_hold",
+            "ephemeral_ui_supported": True,
+            "permission_mode": body.permission_mode,
+            "network_access": body.network_access,
+            "execution_environment": "local" if full_access else "sandbox",
+            "sandbox_mode": "full" if full_access else "sandbox",
+        }
+        if body.agent_id:
+            context["agent_name"] = body.agent_id
+        if body.automation_target:
+            context["automation_target"] = body.automation_target
+
+        loop = asyncio.get_running_loop()
+        started: asyncio.Future[dict[str, Any]] = loop.create_future()
+        connection = _RecoveryTurnConnection(
+            gateway=gateway,
+            thread_id=thread_id,
+            actor_id=actor,
+            tenant_id=_tenant_id(actor),
+            started=started,
+        )
+        user_input_block: dict[str, Any] = {
+            "type": "text",
+            "text": body.prompt,
+            "metadata": {"context": context},
+        }
+        if body.attachments:
+            user_input_block["attachments"] = body.attachments
+        params = {
+            "threadId": thread_id,
+            "executionEngine": body.execution_engine,
+            **({"model": body.model} if body.model else {}),
+            "userItemId": user_item_id,
+            "input": [user_input_block],
+            "approvalPolicy": "never" if full_access else "on-request",
+            "sandboxPolicy": {
+                "type": "dangerFullAccess" if full_access else "workspaceWrite",
+                "networkAccess": body.network_access == "full",
+                **({"egressAllowCommon": True} if body.network_access == "common" else {}),
+            },
+            "planningMode": body.permission_mode == "plan",
+        }
+
+        def _detach_trigger() -> None:
+            connection._closed = True
+            if gateway is not None and thread_id in connection.watched_threads:
+                with suppress(Exception):
+                    gateway._unwatch_thread(thread_id)
+                connection.watched_threads.discard(thread_id)
+
+        job = asyncio.create_task(
+            invoke_turn_start(params, connection),
+            name=f"task-start:{thread_id}",
+        )
+        job.add_done_callback(lambda _done: _detach_trigger())
+        _track_resume_job(request.app, job)
+
+        done, _pending = await asyncio.wait(
+            {job, started},
+            timeout=_RESUME_START_TIMEOUT_SECONDS,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        turn_id: str | None = None
+        state = "queued"
+        if started in done:
+            turn_id = _task_started_turn_id(started.result())
+            state = "turn_started"
+        elif job in done:
+            try:
+                result = job.result()
+            except Exception as exc:  # noqa: BLE001
+                _detach_trigger()
+                from runtime.protocol import JsonRpcErrorCode
+                from runtime.sensing.gateway._realtime_gateway_types import _RpcError
+
+                if isinstance(exc, _RpcError) and exc.code not in {
+                    JsonRpcErrorCode.SERVER_BUSY,
+                    JsonRpcErrorCode.INTERNAL_ERROR,
+                }:
+                    raise HTTPException(409, exc.message) from exc
+                raise HTTPException(503, "Agent could not start the task") from exc
+            turn = result.get("turn") if isinstance(result, dict) else None
+            turn_id = str(turn.get("id") or "").strip() or None if isinstance(turn, dict) else None
+            state = "finished"
+
+        _detach_trigger()
+        return {
+            "schema": "echo.task_run_start.v1",
+            "accepted": True,
+            "state": state,
+            "thread_id": thread_id,
+            "turn_id": turn_id,
+            "user_item_id": user_item_id,
+            "approval_delivery": "server_hold",
+        }
+
+
+def _resume_turn_params(
+    *,
+    task_id: str,
+    request: Request,
+    actor: str | None,
+    task: Any,
+    thread_id: str,
+    runtime: Any,
+    recovery_request_id: str,
+    checkpoint_id: Any,
+    user_item_id: str,
+) -> dict[str, Any]:
+    persisted_thread: dict[str, Any] = {}
+    thread_store = getattr(runtime, "_thread_store", None) or getattr(
+        request.app.state, "thread_store", None
+    )
+    if thread_store is not None and hasattr(thread_store, "get"):
+        with suppress(Exception):
+            fetched = thread_store.get(thread_id)
+            if isinstance(fetched, dict):
+                persisted_thread = fetched
+    raw_meta = persisted_thread.get("metadata")
+    raw_values = persisted_thread.get("values")
+    thread_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    thread_values: dict[str, Any] = raw_values if isinstance(raw_values, dict) else {}
+    task_meta = task.metadata if isinstance(task.metadata, dict) else {}
+
+    def _pick_setting(*candidates: Any) -> str | None:
+        for candidate in candidates:
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return None
+
+    saved_cwd = _pick_setting(
+        thread_meta.get("workspace_path"),
+        thread_values.get("workspace_path"),
+        task_meta.get("workspace_path"),
+    )
+    saved_model = _pick_setting(
+        thread_meta.get("model"),
+        thread_values.get("model"),
+        task_meta.get("model"),
+    )
+    saved_engine = _pick_setting(
+        thread_meta.get("execution_engine"),
+        thread_values.get("execution_engine"),
+        task_meta.get("execution_engine"),
+    )
+    saved_approval = _pick_setting(
+        thread_meta.get("approval_policy"),
+        thread_values.get("approval_policy"),
+        task_meta.get("approval_policy"),
+    )
+    saved_permission_mode = _pick_setting(
+        thread_meta.get("permission_mode"),
+        thread_values.get("permission_mode"),
+        task_meta.get("permission_mode"),
+    )
+    recovery_metadata: dict[str, Any] = {
+        "recoveryRequest": {
+            "schema": "echo.task_resume_execution.v1",
+            "taskId": task_id,
+            "checkpointId": checkpoint_id,
+            "requestId": recovery_request_id,
+            "requestedBy": actor,
+        }
+    }
+    if saved_permission_mode:
+        recovery_metadata["permission_mode"] = saved_permission_mode
+    params: dict[str, Any] = {
+        "threadId": thread_id,
+        "userItemId": user_item_id,
+        "input": [{"type": "text", "text": "继续"}],
+        "approvalPolicy": saved_approval or "on-request",
+        "metadata": recovery_metadata,
+    }
+    if saved_cwd:
+        params["cwd"] = saved_cwd
+    if saved_model:
+        params["model"] = saved_model
+    if saved_engine:
+        params["executionEngine"] = saved_engine
+    return params
+
+
+def _validate_resume(
+    task_id: str, request: Request, task: Any, _supervisor: Any
+) -> tuple[str, Any, Any, Any]:
+    try:
+        UUID(task_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(409, "task id is not a resumable ReAct objective") from exc
+
+    if task.status == TaskRunStatus.COMPLETED:
+        raise HTTPException(409, "completed task cannot be resumed")
+    if task.status == TaskRunStatus.WAITING_APPROVAL:
+        raise HTTPException(
+            409,
+            "task is waiting for its original approval decision",
+        )
+    if task.status == TaskRunStatus.PENDING:
+        raise HTTPException(409, "task has not started and has no execution to resume")
+
+    health = task_lease_health(task)
+    if bool(health.get("can_takeover")):
+        raise HTTPException(409, "task lease must be taken over before execution can resume")
+    if (
+        task.status
+        not in {TaskRunStatus.CANCELLED, TaskRunStatus.DISCONNECTED, TaskRunStatus.FAILED}
+        and task.lease is not None
+        and task.lease.holder_id != _supervisor().holder_id
+    ):
+        raise HTTPException(409, "task is actively held by another Agent worker")
+
+    thread_id = str(task.thread_id or "").strip()
+    if not thread_id:
+        raise HTTPException(409, "task has no original thread to resume")
+    gateway = getattr(request.app.state, "realtime_gateway", None)
+    runtime = getattr(gateway, "_runtime", None)
+    invoke_turn_start = getattr(gateway, "_invoke_turn_start", None)
+    if runtime is None or not callable(invoke_turn_start):
+        raise HTTPException(503, "Agent realtime recovery is unavailable")
+
+    resume_state = str(task.metadata.get("resume_execution_state") or "")
+    active_threads: set[str] = getattr(gateway, "_active_turn_threads", set())
+    has_active_turn = thread_id in active_threads
+    queued_recently = _is_recent_iso(
+        task.metadata.get("resume_execution_requested_at"),
+        max_age_seconds=_RESUME_QUEUE_STALE_SECONDS,
+    )
+    if resume_state == "queued" and (has_active_turn or queued_recently):
+        raise HTTPException(409, "task recovery is already queued or running")
+    if resume_state == "turn_started" and (has_active_turn or task.status != TaskRunStatus.PAUSED):
+        raise HTTPException(409, "task recovery is already queued or running")
+    if task.status in {
+        TaskRunStatus.RUNNING,
+        TaskRunStatus.VERIFYING,
+        TaskRunStatus.REPAIRING,
+    } and not bool(task.metadata.get("takeover")):
+        raise HTTPException(409, "task is already running")
+    return thread_id, gateway, runtime, invoke_turn_start
+
+
+def create_task_runs_router(
+    *,
+    supervisor: TaskSupervisor | None = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> Any:
+    require_fastapi(__name__)
+
+    router = APIRouter(tags=["task-runs"])
+
+    def _store() -> TaskSupervisorStore:
+        return (supervisor or _default_supervisor()).store
+
+    def _auth(request: Request) -> str | None:
+        if require_auth and identity_store is None:
+            raise HTTPException(401, "auth required")
+        from runtime.sensing.gateway.openai_gateway_router import _resolve_actor
+
+        return _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+
+    def _supervisor() -> TaskSupervisor:
+        return supervisor or _default_supervisor()
+
+    def _tenant_id(actor: str | None) -> str | None:
+        if actor is None or identity_store is None:
+            return None
+        identity = identity_store.get(actor)
+        metadata = getattr(identity, "metadata", None) or {}
+        return str(metadata.get("tenant_id") or f"legacy:{actor}")
+
+    def _is_admin(actor: str | None) -> bool:
+        if actor is None or identity_store is None:
+            return False
+        identity = identity_store.get(actor)
+        roles = getattr(identity, "roles", ()) or ()
+        return "admin" in {str(role).strip().lower() for role in roles}
+
+    def _require_task_access(task: Any, actor: str | None) -> None:
+        if not require_auth:
+            return
+        owner = str(task.owner_id or "").strip()
+        if not owner:
+            if not _is_admin(actor):
+                raise HTTPException(404, "task run not found")
+            return
+        if owner != actor:
+            raise HTTPException(404, "task run not found")
+
+    _register_task_queries(router, require_auth, _store, _auth, _is_admin, _require_task_access)
+
     register_task_approval_route(
         router,
         auth=_auth,
@@ -333,60 +622,9 @@ def create_task_runs_router(
             raise HTTPException(404, "task run not found")
         _require_task_access(task, actor)
 
-        try:
-            UUID(task_id)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(409, "task id is not a resumable ReAct objective") from exc
-
-        if task.status == TaskRunStatus.COMPLETED:
-            raise HTTPException(409, "completed task cannot be resumed")
-        if task.status == TaskRunStatus.WAITING_APPROVAL:
-            raise HTTPException(
-                409,
-                "task is waiting for its original approval decision",
-            )
-        if task.status == TaskRunStatus.PENDING:
-            raise HTTPException(409, "task has not started and has no execution to resume")
-
-        health = task_lease_health(task)
-        if bool(health.get("can_takeover")):
-            raise HTTPException(409, "task lease must be taken over before execution can resume")
-        if (
-            task.status
-            not in {TaskRunStatus.CANCELLED, TaskRunStatus.DISCONNECTED, TaskRunStatus.FAILED}
-            and task.lease is not None
-            and task.lease.holder_id != _supervisor().holder_id
-        ):
-            raise HTTPException(409, "task is actively held by another Agent worker")
-
-        thread_id = str(task.thread_id or "").strip()
-        if not thread_id:
-            raise HTTPException(409, "task has no original thread to resume")
-        gateway = getattr(request.app.state, "realtime_gateway", None)
-        runtime = getattr(gateway, "_runtime", None)
-        invoke_turn_start = getattr(gateway, "_invoke_turn_start", None)
-        if runtime is None or not callable(invoke_turn_start):
-            raise HTTPException(503, "Agent realtime recovery is unavailable")
-
-        resume_state = str(task.metadata.get("resume_execution_state") or "")
-        active_threads: set[str] = getattr(gateway, "_active_turn_threads", set())
-        has_active_turn = thread_id in active_threads
-        queued_recently = _is_recent_iso(
-            task.metadata.get("resume_execution_requested_at"),
-            max_age_seconds=_RESUME_QUEUE_STALE_SECONDS,
+        thread_id, gateway, runtime, invoke_turn_start = _validate_resume(
+            task_id, request, task, _supervisor
         )
-        if resume_state == "queued" and (has_active_turn or queued_recently):
-            raise HTTPException(409, "task recovery is already queued or running")
-        if resume_state == "turn_started" and (
-            has_active_turn or task.status != TaskRunStatus.PAUSED
-        ):
-            raise HTTPException(409, "task recovery is already queued or running")
-        if task.status in {
-            TaskRunStatus.RUNNING,
-            TaskRunStatus.VERIFYING,
-            TaskRunStatus.REPAIRING,
-        } and not bool(task.metadata.get("takeover")):
-            raise HTTPException(409, "task is already running")
 
         from runtime.safety.auth.scope import scope_from_principal
         from runtime.sensing.gateway._realtime_turn_lifecycle_resume import (
@@ -527,76 +765,17 @@ def create_task_runs_router(
             tenant_id=_tenant_id(actor),
             started=started,
         )
-        persisted_thread: dict[str, Any] = {}
-        thread_store = getattr(runtime, "_thread_store", None) or getattr(
-            request.app.state, "thread_store", None
+        params = _resume_turn_params(
+            task_id=task_id,
+            request=request,
+            actor=actor,
+            task=task,
+            thread_id=thread_id,
+            runtime=runtime,
+            recovery_request_id=recovery_request_id,
+            checkpoint_id=checkpoint_id,
+            user_item_id=user_item_id,
         )
-        if thread_store is not None and hasattr(thread_store, "get"):
-            with suppress(Exception):
-                fetched = thread_store.get(thread_id)
-                if isinstance(fetched, dict):
-                    persisted_thread = fetched
-        raw_meta = persisted_thread.get("metadata")
-        raw_values = persisted_thread.get("values")
-        thread_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
-        thread_values: dict[str, Any] = raw_values if isinstance(raw_values, dict) else {}
-        task_meta = task.metadata if isinstance(task.metadata, dict) else {}
-
-        def _pick_setting(*candidates: Any) -> str | None:
-            for candidate in candidates:
-                if isinstance(candidate, str) and candidate.strip():
-                    return candidate.strip()
-            return None
-
-        saved_cwd = _pick_setting(
-            thread_meta.get("workspace_path"),
-            thread_values.get("workspace_path"),
-            task_meta.get("workspace_path"),
-        )
-        saved_model = _pick_setting(
-            thread_meta.get("model"),
-            thread_values.get("model"),
-            task_meta.get("model"),
-        )
-        saved_engine = _pick_setting(
-            thread_meta.get("execution_engine"),
-            thread_values.get("execution_engine"),
-            task_meta.get("execution_engine"),
-        )
-        saved_approval = _pick_setting(
-            thread_meta.get("approval_policy"),
-            thread_values.get("approval_policy"),
-            task_meta.get("approval_policy"),
-        )
-        saved_permission_mode = _pick_setting(
-            thread_meta.get("permission_mode"),
-            thread_values.get("permission_mode"),
-            task_meta.get("permission_mode"),
-        )
-        recovery_metadata: dict[str, Any] = {
-            "recoveryRequest": {
-                "schema": "echo.task_resume_execution.v1",
-                "taskId": task_id,
-                "checkpointId": checkpoint_id,
-                "requestId": recovery_request_id,
-                "requestedBy": actor,
-            }
-        }
-        if saved_permission_mode:
-            recovery_metadata["permission_mode"] = saved_permission_mode
-        params: dict[str, Any] = {
-            "threadId": thread_id,
-            "userItemId": user_item_id,
-            "input": [{"type": "text", "text": "继续"}],
-            "approvalPolicy": saved_approval or "on-request",
-            "metadata": recovery_metadata,
-        }
-        if saved_cwd:
-            params["cwd"] = saved_cwd
-        if saved_model:
-            params["model"] = saved_model
-        if saved_engine:
-            params["executionEngine"] = saved_engine
 
         def _detach_trigger() -> None:
             connection._closed = True
@@ -679,138 +858,7 @@ def create_task_runs_router(
             "lease_health": task_lease_health(task),
         }
 
-    @router.post("/api/task-runs/start", status_code=202)
-    async def api_task_run_start(request: Request, body: TaskStartRequest) -> dict[str, Any]:
-        """Start an agent task on a new thread with nobody watching it.
-
-        This is the same server-resident ``turn/start`` a workbench sends,
-        reusing the recovery bridge above, with one difference: the turn opts
-        into ``approval_delivery: server_hold``. Its ask/confirm approvals then
-        park the task as ``waiting_approval`` for the Task Space instead of
-        timing out on a socket nobody watches. Auth, ownership, the risk matrix
-        and auto-approve/bypass rules are exactly those of a workbench turn.
-        """
-
-        actor = _auth(request)
-        gateway = getattr(request.app.state, "realtime_gateway", None)
-        invoke_turn_start = getattr(gateway, "_invoke_turn_start", None)
-        if gateway is None or not callable(invoke_turn_start):
-            raise HTTPException(503, "Agent realtime runtime is unavailable")
-
-        thread_id = f"t{uuid4().hex[:24]}"
-        user_item_id = f"itm_user_{uuid4().hex}"
-        if body.computer:
-            from runtime.platform.work_computer import ComputerError, work_computer
-
-            try:
-                work_computer().bind(actor or "local", thread_id)
-                work_computer().thread_active = lambda tid: tid in gateway._active_turn_threads
-            except ComputerError as exc:
-                raise HTTPException(409, str(exc)) from exc
-
-        # Carry the caller's visible permission selection into the same
-        # turn/start authorization path as the workbench. The gateway still
-        # enforces allow_client_auto_approve and derives the reviewer itself.
-        full_access = body.permission_mode == "bypassPermissions"
-        context: dict[str, Any] = {
-            "mode": "code",
-            "capability_mode": "code",
-            "code_mode": "solo",
-            "approval_delivery": "server_hold",
-            "ephemeral_ui_supported": True,
-            "permission_mode": body.permission_mode,
-            "network_access": body.network_access,
-            "execution_environment": "local" if full_access else "sandbox",
-            "sandbox_mode": "full" if full_access else "sandbox",
-        }
-        if body.agent_id:
-            context["agent_name"] = body.agent_id
-        if body.automation_target:
-            context["automation_target"] = body.automation_target
-
-        loop = asyncio.get_running_loop()
-        started: asyncio.Future[dict[str, Any]] = loop.create_future()
-        connection = _RecoveryTurnConnection(
-            gateway=gateway,
-            thread_id=thread_id,
-            actor_id=actor,
-            tenant_id=_tenant_id(actor),
-            started=started,
-        )
-        user_input_block: dict[str, Any] = {
-            "type": "text",
-            "text": body.prompt,
-            "metadata": {"context": context},
-        }
-        if body.attachments:
-            user_input_block["attachments"] = body.attachments
-        params = {
-            "threadId": thread_id,
-            "executionEngine": body.execution_engine,
-            **({"model": body.model} if body.model else {}),
-            "userItemId": user_item_id,
-            "input": [user_input_block],
-            "approvalPolicy": "never" if full_access else "on-request",
-            "sandboxPolicy": {
-                "type": "dangerFullAccess" if full_access else "workspaceWrite",
-                "networkAccess": body.network_access == "full",
-                **({"egressAllowCommon": True} if body.network_access == "common" else {}),
-            },
-            "planningMode": body.permission_mode == "plan",
-        }
-
-        def _detach_trigger() -> None:
-            connection._closed = True
-            if gateway is not None and thread_id in connection.watched_threads:
-                with suppress(Exception):
-                    gateway._unwatch_thread(thread_id)
-                connection.watched_threads.discard(thread_id)
-
-        job = asyncio.create_task(
-            invoke_turn_start(params, connection),
-            name=f"task-start:{thread_id}",
-        )
-        job.add_done_callback(lambda _done: _detach_trigger())
-        _track_resume_job(request.app, job)
-
-        done, _pending = await asyncio.wait(
-            {job, started},
-            timeout=_RESUME_START_TIMEOUT_SECONDS,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        turn_id: str | None = None
-        state = "queued"
-        if started in done:
-            turn_id = _task_started_turn_id(started.result())
-            state = "turn_started"
-        elif job in done:
-            try:
-                result = job.result()
-            except Exception as exc:  # noqa: BLE001
-                _detach_trigger()
-                from runtime.protocol import JsonRpcErrorCode
-                from runtime.sensing.gateway._realtime_gateway_types import _RpcError
-
-                if isinstance(exc, _RpcError) and exc.code not in {
-                    JsonRpcErrorCode.SERVER_BUSY,
-                    JsonRpcErrorCode.INTERNAL_ERROR,
-                }:
-                    raise HTTPException(409, exc.message) from exc
-                raise HTTPException(503, "Agent could not start the task") from exc
-            turn = result.get("turn") if isinstance(result, dict) else None
-            turn_id = str(turn.get("id") or "").strip() or None if isinstance(turn, dict) else None
-            state = "finished"
-
-        _detach_trigger()
-        return {
-            "schema": "echo.task_run_start.v1",
-            "accepted": True,
-            "state": state,
-            "thread_id": thread_id,
-            "turn_id": turn_id,
-            "user_item_id": user_item_id,
-            "approval_delivery": "server_hold",
-        }
+    _register_task_start(router, _auth, _tenant_id)
 
     return router
 

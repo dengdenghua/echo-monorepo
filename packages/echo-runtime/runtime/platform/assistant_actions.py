@@ -8,8 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from runtime.execution.cron_store import _mutate_cron_jobs, bind_cron_job_scope
+from runtime.execution.cron_store import _mutate_cron_jobs, bind_cron_job_scope, cron_job_identity
 from runtime.platform.assistant_duties import AssistantDutyStore
+from runtime.platform.assistant_patrol import PATROL_ID, validate_patrol_template
 from runtime.platform.mailbox import MailboxService, MailError
 from runtime.platform.process.paths import app_paths
 from runtime.safety.auth.scope import TenantScope
@@ -42,8 +43,8 @@ def approve_and_execute_briefing(
 
     prev_exec = existing.get("execution_result") or {}
     if status == "approved" and existing.get("kind") == "email_draft" and prev_exec.get("sent"):
-        resolved = duty_store.resolve_briefing_item(item_id, "approved") or existing
-        return {"item": resolved, "already_sent": True}
+        previous = duty_store.resolve_briefing_item(item_id, "approved") or existing
+        return {"item": previous, "already_sent": True}
 
     resolved = duty_store.resolve_briefing_item(item_id, status)
     if resolved is None:
@@ -98,31 +99,39 @@ def sync_duty_to_cron(
     if not target_id:
         raise ValueError("duty id is required for cron sync")
     job_name = f"assistant_duty:{target_id}"
+    identity_row: dict[str, Any] = {"name": job_name}
+    bind_cron_job_scope(identity_row, scope)
+    key = cron_job_identity(identity_row)
     target_path = Path(jobs_path) if jobs_path is not None else app_paths().cron_jobs_path
     should_remove = bool(
         remove or duty is None or not duty.get("enabled", True) or duty.get("paused", False)
     )
 
     def _mutate(jobs: list[dict[str, Any]]) -> str:
-        keep = [j for j in jobs if str(j.get("name") or "") != job_name]
-        jobs[:] = keep
+        if any(cron_job_identity(j) == key and j.get("source") != "assistant_duty" for j in jobs):
+            raise ValueError("schedule name already in use")
+        jobs[:] = [j for j in jobs if cron_job_identity(j) != key]
         if should_remove:
             return "removed"
         assert duty is not None
         job_row: dict[str, Any] = {
-            "name": job_name,
+            **identity_row,
             "command": f"echo_duty:{target_id}",
             "cron_expression": str(duty.get("schedule") or "0 9 * * *"),
-            "prompt": (
-                f"[助理长期职责: {duty.get('title', target_id)}] "
-                f"{duty.get('instruction', '')}\n"
-                f"执行与审批边界: {duty.get('approval_policy', 'draft_for_approval')}"
-            ),
             "source": "assistant_duty",
             "duty_id": target_id,
             "approval_policy": str(duty.get("approval_policy") or "draft_for_approval"),
         }
-        bind_cron_job_scope(job_row, scope)
+        if target_id == PATROL_ID:
+            validate_patrol_template(duty)
+            job_row["patrol_since"] = duty["updated_at"]
+            job_row["last_run"] = duty.get("last_scheduled_for")
+        else:
+            job_row["prompt"] = (
+                f"[助理长期职责: {duty.get('title', target_id)}] "
+                f"{duty.get('instruction', '')}\n"
+                f"执行与审批边界: {duty.get('approval_policy', 'draft_for_approval')}"
+            )
         jobs.append(job_row)
         return "synced"
 
@@ -142,6 +151,8 @@ def run_duty_now(
     duty = duty_store.get_duty(duty_id)
     if duty is None:
         raise KeyError(f"duty not found: {duty_id}")
+    if duty["id"] == PATROL_ID:
+        return duty_store.run_local_patrol()
 
     briefing = duty_store.add_briefing_item(
         kind="briefing",

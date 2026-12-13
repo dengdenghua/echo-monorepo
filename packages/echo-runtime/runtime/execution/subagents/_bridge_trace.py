@@ -35,7 +35,7 @@ def _safe_journal_emit(event: dict) -> None:
     if kind not in {"subagent_spawned", "subagent_finished"}:
         return
     try:
-        from runtime.execution.suckers.ephemeral_runner import (
+        from runtime.execution.suckers._ephemeral_events import (
             _emit_subagent_lifecycle_event,
         )
     except ImportError:

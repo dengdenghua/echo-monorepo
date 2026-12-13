@@ -86,22 +86,27 @@ def create_parallel_agents_router(
             raise HTTPException(403, "not the owner of this batch")
         return actor
 
-    def _require_task_owner(request: Any, task_id: str) -> str | None:
-        """Enforce that the caller owns the batch containing ``task_id``."""
+    def _legacy_task_batch(request: Any, task_id: str) -> str:
+        """Resolve a legacy task ID to a single visible batch, never the newest match."""
         principal = _principal(request)
         actor = principal.actor_id if principal is not None else None
-        if not require_auth:
-            return actor
-        if not actor:
+        if require_auth and not actor:
             raise HTTPException(401, "authentication required")
-        owner = orchestrator.get_task_owner(task_id)
-        if owner is None:
-            if principal is None or "admin" not in principal.roles:
-                raise HTTPException(404, f"task not found: {task_id}")
-            return actor
-        if owner != actor:
-            raise HTTPException(403, "not the owner of the task's batch")
-        return actor
+        matches = orchestrator.task_batch_owners(task_id)
+        visible = [
+            bid
+            for bid, owner in matches.items()
+            if not require_auth
+            or owner == actor
+            or (owner is None and principal is not None and "admin" in principal.roles)
+        ]
+        if not visible:
+            if any(owner is not None for owner in matches.values()):
+                raise HTTPException(403, "not the owner of the task's batch")
+            raise HTTPException(404, f"task not found: {task_id}")
+        if len(visible) != 1:
+            raise HTTPException(409, "task_id matches multiple batches; provide batch_id")
+        return visible[0]
 
     @router.get("/api/agents/parallel/status")
     def status(request: Request) -> dict:
@@ -159,9 +164,12 @@ def create_parallel_agents_router(
     # ─── cancel ──────────────────────────────────────────
 
     @router.post("/api/agents/parallel/cancel/{task_id}")
-    def cancel_one(request: Request, task_id: str) -> dict:
-        _require_task_owner(request, task_id)
-        ok = orchestrator.cancel_task(task_id)
+    def cancel_one(request: Request, task_id: str, batch_id: str | None = None) -> dict:
+        if batch_id is None:
+            batch_id = _legacy_task_batch(request, task_id)
+        else:
+            _require_batch_owner(request, batch_id)
+        ok = orchestrator.cancel_task(task_id, batch_id=batch_id)
         if not ok:
             raise HTTPException(404, f"task not found or already terminal: {task_id}")
         return {"ok": True, "task_id": task_id}

@@ -104,6 +104,75 @@ class CloudCatalogInstallMixin:
             _dependency_chain=_dependency_chain,
         )
 
+    def _commit_plugin_skills(
+        self,
+        plugin_kind: str,
+        safe: str,
+        dest: Path,
+        target: Path,
+        marketplace_transaction: dict[str, Any] | None,
+    ) -> list[str]:
+        if marketplace_transaction is not None:
+            try:
+                state_before = self._marketplace_state_snapshot(
+                    safe,
+                    plugin_kind=plugin_kind,
+                )
+                permission_store = self._marketplace_permission_store()
+                permission_before = permission_store.snapshot(safe)
+                skill_generation = self._commit_marketplace_skill_generation(
+                    target,
+                    plugin_id=safe,
+                    transaction_id=str(marketplace_transaction["transaction_id"]),
+                )
+                self._verify_marketplace_skill_projection(
+                    target,
+                    plugin_id=safe,
+                )
+                marketplace_transaction.update(
+                    {
+                        "skills": skill_generation,
+                        "state_before": state_before,
+                        "permission_before": permission_before,
+                        "status": "skills_committed",
+                    }
+                )
+                self._write_marketplace_transaction(marketplace_transaction, dest=dest)
+                self._commit_marketplace_installed_state(
+                    safe,
+                    plugin_kind=plugin_kind,
+                    previous=state_before,
+                )
+                permission_store.stage(
+                    safe,
+                    kind=plugin_kind,
+                    required=(marketplace_transaction.get("trust") or {}).get("permissions", []),
+                    manifest_digest=str(
+                        (marketplace_transaction.get("trust") or {}).get("content_digest", "")
+                    ),
+                    runtime_sources=self._marketplace_runtime_sources(
+                        target,
+                        plugin_id=safe,
+                        plugin_kind=plugin_kind,
+                    ),
+                )
+                marketplace_transaction.update(
+                    {
+                        "status": "committed",
+                        "rollback_available": marketplace_transaction.get("rollback_candidate")
+                        is True,
+                    }
+                )
+                self._write_marketplace_transaction(marketplace_transaction, dest=dest)
+            except Exception:
+                self._abort_marketplace_transaction(marketplace_transaction, dest=dest)
+                raise
+            self._finalize_marketplace_transaction(marketplace_transaction, dest=dest)
+            copied = list(skill_generation["skill_ids"])
+        else:
+            copied = self._copy_bundled_skills(target, safe)
+        return copied
+
     def _install_plugin_unlocked(
         self,
         plugin_id: str,
@@ -335,65 +404,9 @@ class CloudCatalogInstallMixin:
                     self._rollback_dependency_installs(installed_dependencies)
                     raise
         marketplace_transaction = transaction if plugin_kind in {"codex", "connector"} else None
-        if marketplace_transaction is not None:
-            try:
-                state_before = self._marketplace_state_snapshot(
-                    safe,
-                    plugin_kind=plugin_kind,
-                )
-                permission_store = self._marketplace_permission_store()
-                permission_before = permission_store.snapshot(safe)
-                skill_generation = self._commit_marketplace_skill_generation(
-                    target,
-                    plugin_id=safe,
-                    transaction_id=str(marketplace_transaction["transaction_id"]),
-                )
-                self._verify_marketplace_skill_projection(
-                    target,
-                    plugin_id=safe,
-                )
-                marketplace_transaction.update(
-                    {
-                        "skills": skill_generation,
-                        "state_before": state_before,
-                        "permission_before": permission_before,
-                        "status": "skills_committed",
-                    }
-                )
-                self._write_marketplace_transaction(marketplace_transaction, dest=dest)
-                self._commit_marketplace_installed_state(
-                    safe,
-                    plugin_kind=plugin_kind,
-                    previous=state_before,
-                )
-                permission_store.stage(
-                    safe,
-                    kind=plugin_kind,
-                    required=(marketplace_transaction.get("trust") or {}).get("permissions", []),
-                    manifest_digest=str(
-                        (marketplace_transaction.get("trust") or {}).get("content_digest", "")
-                    ),
-                    runtime_sources=self._marketplace_runtime_sources(
-                        target,
-                        plugin_id=safe,
-                        plugin_kind=plugin_kind,
-                    ),
-                )
-                marketplace_transaction.update(
-                    {
-                        "status": "committed",
-                        "rollback_available": marketplace_transaction.get("rollback_candidate")
-                        is True,
-                    }
-                )
-                self._write_marketplace_transaction(marketplace_transaction, dest=dest)
-            except Exception:
-                self._abort_marketplace_transaction(marketplace_transaction, dest=dest)
-                raise
-            self._finalize_marketplace_transaction(marketplace_transaction, dest=dest)
-            copied = list(skill_generation["skill_ids"])
-        else:
-            copied = self._copy_bundled_skills(target, safe)
+        copied = self._commit_plugin_skills(
+            plugin_kind, safe, dest, target, marketplace_transaction
+        )
         data_result: dict[str, Any] | None = None
         runtime_plugin: str | None = None
         if plugin_kind == "workbench":

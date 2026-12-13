@@ -205,16 +205,20 @@ def _append_project_workspace_context(state: _AssemblyState) -> None:
         if not (isinstance(state.wp, str) and state.wp.strip())
         else "当前工作目录"
     )
-    state.system_parts.append(
-        f"\n{_workspace_label}: {_effective_wp_text}\n"
-        "所有文件操作（list_cwd / read_file / write 等）的相对路径都基于此目录。"
-        "分析或编程时请从这个目录开始,不要使用其他目录。"
-    )
+    if not state.direct_reply:
+        state.system_parts.append(
+            f"\n{_workspace_label}: {_effective_wp_text}\n"
+            "所有文件操作（list_cwd / read_file / write 等）的相对路径都基于此目录。"
+            "分析或编程时请从这个目录开始,不要使用其他目录。"
+        )
     if not (isinstance(state.wp, str) and state.wp.strip()):
         return
     _rules = _load_project_rules(_effective_wp_text)
     if _rules:
         state.system_parts.append("\n<project-rules>\n" + _rules + "\n</project-rules>")
+    if state.direct_reply:
+        # A profile can run git and project diagnostics even without an executor.
+        return
     _profile = _build_project_profile_prompt(
         _effective_wp_text,
         include_diagnostics=state.is_code_mode,
@@ -242,12 +246,71 @@ def _ephemeral_ui_supported(state: _AssemblyState) -> bool:
     return False
 
 
+def _append_code_mode_guidance(state: _AssemblyState) -> None:
+    if state.is_code_mode:
+        _code_edit_line = (
+            "2. **执行** (2-N 轮): 复杂多步先 `todo_write` 列计划；单文件点修用 `edit_file`/`multi_edit_file`，"
+            "跨文件或 3+ 处重构首选一次 `apply_patch` 原子提交；每个连贯批次完成后跑相应 lint/typecheck/test。\n"
+        )
+        _code_protocol_lines = (
+            ""
+            if state.native_mode
+            else (
+                "**第一轮 Thought 必须声明阶段**(理解/执行/验证)。\n"
+                "**协议块走工具通道**: `Thought:` / `Action: name({args})` / "
+                "`Observation:` 等 ReAct 协议块必须走工具调用通道, 绝不能写进 "
+                "Final Answer 文本。\n"
+            )
+        )
+        state.system_parts.append(
+            "\n<code-mode>\n"
+            "**编程三阶段** (强制):\n"
+            "1. **理解** (1-3 轮): `list_cwd`/`read_file`/`grep_text`/`glob_files` 定位目录与关键文件；"
+            "禁止写操作，不用 `exec_shell` 跑 find/ls/cat/grep。\n"
+            + _code_edit_line
+            + "3. **验证** (1-2 轮): 项目自带 lint/typecheck/test 跑过再 Final Answer；"
+            "失败回阶段 2 修，不要 fake 验证通过。\n"
+            + _code_protocol_lines
+            + "**收工硬约束**: 仍有 pending/in_progress todo、改动未验证、"
+            "或工具/权限阻塞时，不能给完成式 Final Answer；仅陈述阻塞、未完成项与已跑验证。\n"
+            "**进度 ≠ 收尾**: 阶段总结、下一步计划必须走进度消息，不能当作 Final Answer 提交。\n"
+            "</code-mode>"
+        )
+        state.system_parts.append(_build_code_agent_mode_prompt(state.agent_mode_value))
+        _workflow_preset_prompt = _build_workflow_preset_prompt(state.workflow_preset_value)
+        if _workflow_preset_prompt:
+            state.system_parts.append(_workflow_preset_prompt)
+        _signals_prompt = _build_project_signals_prompt(state.project_signals)
+        if _signals_prompt:
+            state.system_parts.append(_signals_prompt)
+        if state.browser_regression_enabled:
+            _preview_line = (
+                f"优先测试预览地址: {state.browser_regression_preview_url}\n"
+                if isinstance(state.browser_regression_preview_url, str)
+                and state.browser_regression_preview_url.strip()
+                else "如果当前任务产出了可预览页面，请先启动或定位预览地址。\n"
+            )
+            state.system_parts.append(
+                "\n<browser-regression-guidance>\n"
+                "用户已在代码模式开启 UI 回归。完成代码修改和静态验证后，如果改动涉及前端、HTML、样式、交互或可视输出，"
+                "必须补充浏览器回归检查。\n"
+                + _preview_line
+                + "这是代码模式的隔离预览，不依赖 Echo Electron 桌面桥。对该 localhost/127.0.0.1 地址，"
+                "直接使用 browser_navigate，再用 browser_state/browser_type/browser_click/browser_extract 检查；"
+                "不要自建第二个 HTTP 服务；只使用本段列出的隔离浏览器工具完成验证。\n"
+                + "浏览器回归应模拟真人操作：使用可见鼠标移动、点击、输入和滚动路径，检查关键交互、布局、控制台错误和明显视觉回归。"
+                "发现问题时回到执行阶段修复，再重新验证。\n"
+                "如果没有可测试 UI、缺少登录/权限或预览无法启动，请在 Final Answer 里明确说明阻塞原因和已完成的静态验证。\n"
+                "</browser-regression-guidance>"
+            )
+
+
 def _assemble_core_guidance(state: _AssemblyState) -> None:
     """Approval gate + workspace / project / code-mode / cadence sections."""
     from runtime.platform.models.sizing_policy import PROJECT_SIZING_POLICY
 
     state.system_parts.append(PROJECT_SIZING_POLICY)
-    if state.approval_provider is not None:
+    if state.approval_provider is not None and not state.direct_reply:
         # Approval-gate etiquette only means anything when a gate exists to
         # be tripped. Keeping it out of REACT_SYSTEM_PROMPT_BASE stops every
         # plain-chat turn — which can never see an approval request — from
@@ -260,71 +323,17 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
         )
     if isinstance(state.effective_wp, str) and state.effective_wp.strip():
         _append_project_workspace_context(state)
-        if state.is_code_mode:
-            _code_edit_line = (
-                "2. **执行** (2-N 轮): 复杂多步先 `todo_write` 列计划；单文件点修用 `edit_file`/`multi_edit_file`，"
-                "跨文件或 3+ 处重构首选一次 `apply_patch` 原子提交；每个连贯批次完成后跑相应 lint/typecheck/test。\n"
-            )
-            _code_protocol_lines = (
-                ""
-                if state.native_mode
-                else (
-                    "**第一轮 Thought 必须声明阶段**(理解/执行/验证)。\n"
-                    "**协议块走工具通道**: `Thought:` / `Action: name({args})` / "
-                    "`Observation:` 等 ReAct 协议块必须走工具调用通道, 绝不能写进 "
-                    "Final Answer 文本。\n"
-                )
-            )
-            state.system_parts.append(
-                "\n<code-mode>\n"
-                "**编程三阶段** (强制):\n"
-                "1. **理解** (1-3 轮): `list_cwd`/`read_file`/`grep_text`/`glob_files` 定位目录与关键文件；"
-                "禁止写操作，不用 `exec_shell` 跑 find/ls/cat/grep。\n"
-                + _code_edit_line
-                + "3. **验证** (1-2 轮): 项目自带 lint/typecheck/test 跑过再 Final Answer；"
-                "失败回阶段 2 修，不要 fake 验证通过。\n"
-                + _code_protocol_lines
-                + "**收工硬约束**: 仍有 pending/in_progress todo、改动未验证、"
-                "或工具/权限阻塞时，不能给完成式 Final Answer；仅陈述阻塞、未完成项与已跑验证。\n"
-                "**进度 ≠ 收尾**: 阶段总结、下一步计划必须走进度消息，不能当作 Final Answer 提交。\n"
-                "</code-mode>"
-            )
-            state.system_parts.append(_build_code_agent_mode_prompt(state.agent_mode_value))
-            _workflow_preset_prompt = _build_workflow_preset_prompt(state.workflow_preset_value)
-            if _workflow_preset_prompt:
-                state.system_parts.append(_workflow_preset_prompt)
-            _signals_prompt = _build_project_signals_prompt(state.project_signals)
-            if _signals_prompt:
-                state.system_parts.append(_signals_prompt)
-            if state.browser_regression_enabled:
-                _preview_line = (
-                    f"优先测试预览地址: {state.browser_regression_preview_url}\n"
-                    if isinstance(state.browser_regression_preview_url, str)
-                    and state.browser_regression_preview_url.strip()
-                    else "如果当前任务产出了可预览页面，请先启动或定位预览地址。\n"
-                )
-                state.system_parts.append(
-                    "\n<browser-regression-guidance>\n"
-                    "用户已在代码模式开启 UI 回归。完成代码修改和静态验证后，如果改动涉及前端、HTML、样式、交互或可视输出，"
-                    "必须补充浏览器回归检查。\n"
-                    + _preview_line
-                    + "这是代码模式的隔离预览，不依赖 Echo Electron 桌面桥。对该 localhost/127.0.0.1 地址，"
-                    "直接使用 browser_navigate，再用 browser_state/browser_type/browser_click/browser_extract 检查；"
-                    "不要自建第二个 HTTP 服务；只使用本段列出的隔离浏览器工具完成验证。\n"
-                    + "浏览器回归应模拟真人操作：使用可见鼠标移动、点击、输入和滚动路径，检查关键交互、布局、控制台错误和明显视觉回归。"
-                    "发现问题时回到执行阶段修复，再重新验证。\n"
-                    "如果没有可测试 UI、缺少登录/权限或预览无法启动，请在 Final Answer 里明确说明阻塞原因和已完成的静态验证。\n"
-                    "</browser-regression-guidance>"
-                )
+        if not state.direct_reply:
+            _append_code_mode_guidance(state)
         # Personal build has a real writable sandbox, so it is code mode, but
         # it still needs the maker contract that distinguishes it from project
         # development. Personal research/general are non-code work styles and
         # arrive here too; the helper intentionally emits nothing for them.
-        if state.work_mode.scope == "personal":
+        if not state.direct_reply and state.work_mode.scope == "personal":
             _personal_mode_prompt = _build_personal_agent_mode_prompt(state.personal_mode_value)
             if _personal_mode_prompt:
                 state.system_parts.append("\n" + _personal_mode_prompt)
-        if state.is_goal_mode:
+        if state.is_goal_mode and not state.direct_reply:
             state.system_parts.append(
                 "\n<goal-mode-guidance>\n"
                 "当前为 Codex 风格 Goal 模式: Goal 是跨轮次持续存在的 objective, "
@@ -346,7 +355,7 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
         # going to be more than a couple of rounds. Skipping short / chat turns
         # keeps the system prompt small for them and improves prompt cache hits
         # across turn types.
-        if (
+        if not state.direct_reply and (
             state.todo_protocol_required
             or state.is_research_mode
             or state.is_swarm_mode
@@ -484,189 +493,7 @@ def _assemble_core_guidance(state: _AssemblyState) -> None:
         )
 
 
-def _assemble_delegation_guidance(state: _AssemblyState) -> None:
-    """Workflow preset / mode contract / codex / output-style / thinking /
-    personal-mode / agent-delegation / swarm / research sections."""
-    if not state.is_code_mode:
-        _workflow_preset_prompt = _build_workflow_preset_prompt(state.workflow_preset_value)
-        if _workflow_preset_prompt:
-            state.system_parts.append(_workflow_preset_prompt)
-    if state.mode_contract_value:
-        state.system_parts.append(
-            "\n<mode-contract>\n" + state.mode_contract_value[:4000] + "\n</mode-contract>"
-        )
-    design_canvas_context = state.user_context.get("design_canvas_context")
-    if not isinstance(design_canvas_context, dict):
-        design_canvas_context = state.metadata.get("design_canvas_context")
-    if isinstance(design_canvas_context, dict):
-        try:
-            rendered_canvas_context = json.dumps(
-                design_canvas_context,
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )[:40_000]
-        except (TypeError, ValueError):
-            rendered_canvas_context = ""
-        if rendered_canvas_context:
-            state.system_parts.append(
-                "\n<design-canvas-context>\n"
-                "这是设计画布在本轮发送前的结构化快照。selected_nodes 是用户当前"
-                "关注对象，应优先作为修改与回答范围；nodes/edges 提供周边关系。"
-                "workflow_stages 是带稳定 ID、前置依赖、尝试次数和审核状态的执行计划；"
-                "active_stage_node_id 存在时只处理该阶段，不要重新生成 approved/skipped 阶段。"
-                "阶段产出应可供用户审核，失败时明确指出对应阶段和可重试原因。"
-                "不要凭空声称已经修改画布；只有实际工具或界面操作成功才算修改。\n"
-                + rendered_canvas_context
-                + "\n</design-canvas-context>"
-            )
-    if state.work_mode.scope == "personal":
-        _personal_instructions = str(
-            state.user_context.get("personal_instructions")
-            or state.metadata.get("personal_instructions")
-            or ""
-        ).strip()
-        if _personal_instructions:
-            state.system_parts.append(
-                "\n<personal-space-custom-instructions>\n"
-                + _personal_instructions[:2000]
-                + "\n</personal-space-custom-instructions>"
-            )
-    # Audit / review turns: default to inspect-and-report. The task is to
-    # surface findings, not to rewrite code silently. Edits are allowed but
-    # must be explicitly stated and justified in the same turn.
-    if (
-        state.user_context.get("audit_mode")
-        or state.metadata.get("audit_mode")
-        or str(state.mode_value or "").strip().lower() == "audit"
-        or str(state.agent_mode_value or "").strip().lower() == "audit"
-    ):
-        # Once the user has authorised repairs, the read-only clause is
-        # *removed* rather than followed by an exception. Keeping both in the
-        # prompt makes the model re-adjudicate "does the exception apply?"
-        # every round — observed across trn_c2fbddce247b4164 /
-        # trn_3348dff0b9e54a99, whose reasoning traces spend most of their
-        # length on exactly that question and end with another plan instead of
-        # an edit. A contract the model has to reason *about* is a contract it
-        # can reason its way out of.
-        if _fix_authorization_present(state):
-            state.system_parts.append(
-                "\n<audit-mode>\n"
-                "本轮为代码审查后的已授权修复阶段。用户已明确要求动手修复，"
-                "只读约束不再适用。\n"
-                "直接落地写操作：先改代码，再运行验证，最后在回复中列出"
-                "每一处改动（文件与行为）和验证结果。\n"
-                "不要重新征询方向、不要复述计划代替执行、"
-                "不要以“我将检查/我先看一下”作为本轮结论。\n"
-                "</audit-mode>"
-            )
-        else:
-            state.system_parts.append(
-                "\n<audit-mode>\n"
-                "当前请求是代码审查。默认先检查并输出审查报告："
-                "先逐项核对目标并给出证据与结论，最后汇总发现的问题和风险。\n"
-                "不要在没有明确说明的情况下静默修改代码或配置；"
-                "若审计中发现需要修复的问题，先在报告中指出，"
-                "说明你准备如何修改、为何修改，征得确认后再执行写操作。\n\n"
-                "完成审计后，直接输出报告并结束本轮对话。不要在完成后继续推理或等待。"
-                "报告应包含：发现的问题、证据、严重度评级、影响面分析和修复优先级建议。\n"
-                "</audit-mode>"
-            )
-    if state.is_plan_or_spec_composer:
-        state.system_parts.append(
-            "\n<codex-composer-mode>\n"
-            "当前为 Codex 风格 "
-            + (
-                "Spec"
-                if state.workflow_mode_value == "spec" or state.completion_policy_value == "spec"
-                else "Plan"
-            )
-            + " 模式。默认产出计划/规格和验收口径,不要主动进入实现或写文件; "
-            "可以读取必要上下文来提高计划/规格质量。不要把计划模式解释为"
-            "先计划再自动执行；若用户明确要求继续执行,再按普通执行模式推进。"
-            "若同时存在 code-mode 指令,本模式覆盖其中"
-            "执行/写入阶段要求,仅保留代码理解、上下文读取和验收设计要求。\n"
-            "</codex-composer-mode>"
-        )
-    try:
-        from runtime.core.cerebrum.output_styles import render_output_style
-
-        _output_style_value = (
-            state.user_context.get("output_style") or state.metadata.get("output_style") or ""
-        )
-        _output_style_block = render_output_style(_output_style_value)
-        if _output_style_block:
-            # Volatile: user can switch per turn; would break cache prefix.
-            state.volatile_parts.append(_output_style_block)
-    except (ImportError, AttributeError):
-        _logger.debug("output_styles overlay not available", exc_info=True)
-    try:
-        from runtime.core.cerebrum.thinking_mode import render_thinking_guidance
-
-        _thinking_guidance = render_thinking_guidance(state.user_context.get("thinking_plan"))
-    except (ImportError, AttributeError):
-        _logger.debug("thinking_mode guidance not available", exc_info=True)
-        _thinking_guidance = ""
-    if _thinking_guidance:
-        # Volatile: changes whenever the model picks a new thinking plan.
-        state.volatile_parts.append(_thinking_guidance)
-    _is_pure_single_code_turn = bool(
-        state.is_code_mode
-        and not state.is_swarm_mode
-        and not state.is_research_mode
-        and not state.workflow_preset_value
-        and not state.personal_mode_value
-        and not _PURE_CODE_DELEGATION_RE.search(state.goal_for_mode or "")
-    )
-    if _is_pure_single_code_turn:
-        state.system_parts.append(
-            "\n<user-facing-process-language>\n"
-            "Do not expose raw tool names or JSON arguments in user-facing text.\n"
-            "</user-facing-process-language>"
-        )
-        state.system_parts.append(
-            "\n<user-facing-posture>\n"
-            "- 用户请求可直接执行时直接动手推进，必要时简明写出假设，勿反复反问。\n"
-            "</user-facing-posture>"
-        )
-    else:
-        state.system_parts.append(
-            "\n<user-facing-process-language>\n"
-            "Internal tool names are execution details, not product language. "
-            "Use names like `call_agent_parallel`, `web_search`, `fetch_url`, "
-            "`todo_write`, `bb_keys`, or `query_skill` only inside tool actions "
-            "and private reasoning. In Final Answer and any user-facing prose, "
-            "describe the work in human terms instead: call a teammate, search "
-            "sources, read webpages, make a plan, or check team context. Do not "
-            "show raw tool names unless the user explicitly asks for technical "
-            "debug details.\n"
-            "</user-facing-process-language>"
-        )
-        # User-facing posture: (1) don't stall on clarifying questions when the
-        # request is actionable — proceed with a stated assumption; (2) never break
-        # the fourth wall by explaining internal member/role/mode architecture to
-        # the user in chat. Regression: thread t0Wn5Zhvh3VUFwoAR2uP4M asked "想调研
-        # 哪个方向" twice mid-flight and later answered "我是 member（团队成员），你的
-        # TL 是 general" — both are the assistant leaking its machinery instead of
-        # being useful.
-        state.system_parts.append(
-            "\n<user-facing-posture>\n"
-            "- 用户请求可直接执行时,先动手,不要停在追问/澄清上;需要做范围假设时,"
-            "明确写出你的假设并直接推进,不要反复问用户。只有在任务确实无法凭合理假设"
-            "继续时才提问,且只问一次。\n"
-            "- 不要在聊天里向用户解释内部机制:不要说'我是 member/TL''这是 cowork 协作"
-            "模式''我派出了 xx 位成员'这类架构性话语;不要用成员人设互相打趣或指责"
-            "（如'你们都在摸鱼'）。你始终是直接帮用户解决问题的助手。\n"
-            "- 提到团队成员时,只说你安排了哪些人手、他们各自负责什么、进展如何,"
-            "并且这些安排必须对应真实的派发动作;不要编造不存在的成员或声称派发了"
-            "实际没有发生的动作。\n"
-            "</user-facing-posture>"
-        )
-    if (
-        not _is_pure_single_code_turn
-        and not state.is_swarm_mode
-        and state.mode_value not in {"chat", "flash", "inspiration"}
-    ):
-        state.system_parts.append(_build_auto_delegation_guidance(state))
+def _append_swarm_and_research_guidance(state: _AssemblyState) -> None:
     if state.is_swarm_mode:
         state.system_parts.append(
             "\n<swarm-orchestration-guidance>\n"
@@ -770,6 +597,194 @@ def _assemble_delegation_guidance(state: _AssemblyState) -> None:
             "应基于已有证据生成阶段性完整报告，并清楚标注仍需补证的点。\n"
             "</research-final-guidance>"
         )
+
+
+def _assemble_delegation_guidance(state: _AssemblyState) -> None:
+    """Workflow preset / mode contract / codex / output-style / thinking /
+    personal-mode / agent-delegation / swarm / research sections."""
+    if not state.is_code_mode and not state.direct_reply:
+        _workflow_preset_prompt = _build_workflow_preset_prompt(state.workflow_preset_value)
+        if _workflow_preset_prompt:
+            state.system_parts.append(_workflow_preset_prompt)
+    if state.mode_contract_value:
+        state.system_parts.append(
+            "\n<mode-contract>\n" + state.mode_contract_value[:4000] + "\n</mode-contract>"
+        )
+    design_canvas_context = state.user_context.get("design_canvas_context")
+    if not isinstance(design_canvas_context, dict):
+        design_canvas_context = state.metadata.get("design_canvas_context")
+    if isinstance(design_canvas_context, dict):
+        try:
+            rendered_canvas_context = json.dumps(
+                design_canvas_context,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )[:40_000]
+        except (TypeError, ValueError):
+            rendered_canvas_context = ""
+        if rendered_canvas_context:
+            state.system_parts.append(
+                "\n<design-canvas-context>\n"
+                "这是设计画布在本轮发送前的结构化快照。selected_nodes 是用户当前"
+                "关注对象，应优先作为修改与回答范围；nodes/edges 提供周边关系。"
+                "workflow_stages 是带稳定 ID、前置依赖、尝试次数和审核状态的执行计划；"
+                "active_stage_node_id 存在时只处理该阶段，不要重新生成 approved/skipped 阶段。"
+                "阶段产出应可供用户审核，失败时明确指出对应阶段和可重试原因。"
+                "不要凭空声称已经修改画布；只有实际工具或界面操作成功才算修改。\n"
+                + rendered_canvas_context
+                + "\n</design-canvas-context>"
+            )
+    if state.work_mode.scope == "personal":
+        _personal_instructions = str(
+            state.user_context.get("personal_instructions")
+            or state.metadata.get("personal_instructions")
+            or ""
+        ).strip()
+        if _personal_instructions:
+            state.system_parts.append(
+                "\n<personal-space-custom-instructions>\n"
+                + _personal_instructions[:2000]
+                + "\n</personal-space-custom-instructions>"
+            )
+    # Audit / review turns: default to inspect-and-report. The task is to
+    # surface findings, not to rewrite code silently. Edits are allowed but
+    # must be explicitly stated and justified in the same turn.
+    if not state.direct_reply and (
+        state.user_context.get("audit_mode")
+        or state.metadata.get("audit_mode")
+        or str(state.mode_value or "").strip().lower() == "audit"
+        or str(state.agent_mode_value or "").strip().lower() == "audit"
+    ):
+        # Once the user has authorised repairs, the read-only clause is
+        # *removed* rather than followed by an exception. Keeping both in the
+        # prompt makes the model re-adjudicate "does the exception apply?"
+        # every round — observed across trn_c2fbddce247b4164 /
+        # trn_3348dff0b9e54a99, whose reasoning traces spend most of their
+        # length on exactly that question and end with another plan instead of
+        # an edit. A contract the model has to reason *about* is a contract it
+        # can reason its way out of.
+        if _fix_authorization_present(state):
+            state.system_parts.append(
+                "\n<audit-mode>\n"
+                "本轮为代码审查后的已授权修复阶段。用户已明确要求动手修复，"
+                "只读约束不再适用。\n"
+                "直接落地写操作：先改代码，再运行验证，最后在回复中列出"
+                "每一处改动（文件与行为）和验证结果。\n"
+                "不要重新征询方向、不要复述计划代替执行、"
+                "不要以“我将检查/我先看一下”作为本轮结论。\n"
+                "</audit-mode>"
+            )
+        else:
+            state.system_parts.append(
+                "\n<audit-mode>\n"
+                "当前请求是代码审查。默认先检查并输出审查报告："
+                "先逐项核对目标并给出证据与结论，最后汇总发现的问题和风险。\n"
+                "不要在没有明确说明的情况下静默修改代码或配置；"
+                "若审计中发现需要修复的问题，先在报告中指出，"
+                "说明你准备如何修改、为何修改，征得确认后再执行写操作。\n\n"
+                "完成审计后，直接输出报告并结束本轮对话。不要在完成后继续推理或等待。"
+                "报告应包含：发现的问题、证据、严重度评级、影响面分析和修复优先级建议。\n"
+                "</audit-mode>"
+            )
+    if state.is_plan_or_spec_composer:
+        state.system_parts.append(
+            "\n<codex-composer-mode>\n"
+            "当前为 Codex 风格 "
+            + (
+                "Spec"
+                if state.workflow_mode_value == "spec" or state.completion_policy_value == "spec"
+                else "Plan"
+            )
+            + " 模式。默认产出计划/规格和验收口径,不要主动进入实现或写文件; "
+            "可以读取必要上下文来提高计划/规格质量。不要把计划模式解释为"
+            "先计划再自动执行；若用户明确要求继续执行,再按普通执行模式推进。"
+            "若同时存在 code-mode 指令,本模式覆盖其中"
+            "执行/写入阶段要求,仅保留代码理解、上下文读取和验收设计要求。\n"
+            "</codex-composer-mode>"
+        )
+    try:
+        from runtime.core.cerebrum.output_styles import render_output_style
+
+        _output_style_value = (
+            state.user_context.get("output_style") or state.metadata.get("output_style") or ""
+        )
+        _output_style_block = render_output_style(_output_style_value)
+        if _output_style_block:
+            # Volatile: user can switch per turn; would break cache prefix.
+            state.volatile_parts.append(_output_style_block)
+    except (ImportError, AttributeError):
+        _logger.debug("output_styles overlay not available", exc_info=True)
+    if state.direct_reply:
+        return
+    try:
+        from runtime.core.cerebrum.thinking_mode import render_thinking_guidance
+
+        _thinking_guidance = render_thinking_guidance(state.user_context.get("thinking_plan"))
+    except (ImportError, AttributeError):
+        _logger.debug("thinking_mode guidance not available", exc_info=True)
+        _thinking_guidance = ""
+    if _thinking_guidance:
+        # Volatile: changes whenever the model picks a new thinking plan.
+        state.volatile_parts.append(_thinking_guidance)
+    _is_pure_single_code_turn = bool(
+        state.is_code_mode
+        and not state.is_swarm_mode
+        and not state.is_research_mode
+        and not state.workflow_preset_value
+        and not state.personal_mode_value
+        and not _PURE_CODE_DELEGATION_RE.search(state.goal_for_mode or "")
+    )
+    if _is_pure_single_code_turn:
+        state.system_parts.append(
+            "\n<user-facing-process-language>\n"
+            "Do not expose raw tool names or JSON arguments in user-facing text.\n"
+            "</user-facing-process-language>"
+        )
+        state.system_parts.append(
+            "\n<user-facing-posture>\n"
+            "- 用户请求可直接执行时直接动手推进，必要时简明写出假设，勿反复反问。\n"
+            "</user-facing-posture>"
+        )
+    else:
+        state.system_parts.append(
+            "\n<user-facing-process-language>\n"
+            "Internal tool names are execution details, not product language. "
+            "Use names like `call_agent_parallel`, `web_search`, `fetch_url`, "
+            "`todo_write`, `bb_keys`, or `query_skill` only inside tool actions "
+            "and private reasoning. In Final Answer and any user-facing prose, "
+            "describe the work in human terms instead: call a teammate, search "
+            "sources, read webpages, make a plan, or check team context. Do not "
+            "show raw tool names unless the user explicitly asks for technical "
+            "debug details.\n"
+            "</user-facing-process-language>"
+        )
+        # User-facing posture: (1) don't stall on clarifying questions when the
+        # request is actionable — proceed with a stated assumption; (2) never break
+        # the fourth wall by explaining internal member/role/mode architecture to
+        # the user in chat. Regression: thread t0Wn5Zhvh3VUFwoAR2uP4M asked "想调研
+        # 哪个方向" twice mid-flight and later answered "我是 member（团队成员），你的
+        # TL 是 general" — both are the assistant leaking its machinery instead of
+        # being useful.
+        state.system_parts.append(
+            "\n<user-facing-posture>\n"
+            "- 用户请求可直接执行时,先动手,不要停在追问/澄清上;需要做范围假设时,"
+            "明确写出你的假设并直接推进,不要反复问用户。只有在任务确实无法凭合理假设"
+            "继续时才提问,且只问一次。\n"
+            "- 不要在聊天里向用户解释内部机制:不要说'我是 member/TL''这是 cowork 协作"
+            "模式''我派出了 xx 位成员'这类架构性话语;不要用成员人设互相打趣或指责"
+            "（如'你们都在摸鱼'）。你始终是直接帮用户解决问题的助手。\n"
+            "- 提到团队成员时,只说你安排了哪些人手、他们各自负责什么、进展如何,"
+            "并且这些安排必须对应真实的派发动作;不要编造不存在的成员或声称派发了"
+            "实际没有发生的动作。\n"
+            "</user-facing-posture>"
+        )
+    if (
+        not _is_pure_single_code_turn
+        and not state.is_swarm_mode
+        and state.mode_value not in {"chat", "flash", "inspiration"}
+    ):
+        state.system_parts.append(_build_auto_delegation_guidance(state))
+    _append_swarm_and_research_guidance(state)
 
 
 def _assemble_tool_sections(state: _AssemblyState) -> None:
@@ -934,7 +949,7 @@ def _assemble_tool_sections(state: _AssemblyState) -> None:
                         mode=state.todo_protocol_mode,
                     )
                 )
-    else:
+    elif not state.no_tool_turn:
         state.system_parts.append(REACT_NO_TOOLS_NOTE)
     if state.planning_mode and state.is_plan_or_spec_composer:
         state.system_parts.append(
@@ -945,7 +960,7 @@ def _assemble_tool_sections(state: _AssemblyState) -> None:
             "The Final Answer should be the requested plan/specification and "
             "acceptance criteria, not executed changes.",
         )
-    elif state.planning_mode:
+    elif state.planning_mode and not state.direct_reply:
         # New semantics (2026-05-31): "plan first, then execute" — not
         # "plan only and stop". Long tasks benefit from a written plan before
         # tool work, but the user should NOT have to send a second turn to

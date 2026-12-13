@@ -14,13 +14,24 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from runtime.memory.cowork.group import visible_message_range
+from runtime.platform.process._task_approval_identity import (
+    approval_block_reason,
+    approval_hold_deadline,
+)
 from runtime.platform.process.paths import app_paths
-from runtime.platform.process.task_supervisor import TaskSupervisor, TaskSupervisorStore
+from runtime.platform.process.task_supervisor import (
+    TaskRunRecord,
+    TaskSupervisor,
+    TaskSupervisorStore,
+)
 from runtime.safety.auth.principal import resolve_principal
 from runtime.sensing.gateway._cowork_group_access import CoworkGroupAccess
 from runtime.sensing.gateway.thread_access import ThreadAccessResolver
 
 ActivityState = Literal["working", "attention", "completed"]
+_HISTORY_STATUSES = {"cancelled", "canceled", "stopped", "expired", "timed_out"}
+_FINAL_STATUSES = _HISTORY_STATUSES | {"done", "completed", "failed", "rejected"}
+_DECISIONS = {"waiting_approval", "waiting_input", "waiting_review"}
 
 
 class AssistantActivityItem(BaseModel):
@@ -35,6 +46,9 @@ class AssistantActivityItem(BaseModel):
     room_id: str | None = None
     task_id: str | None = None
     run_id: str | None = None
+    linked_run_status: str | None = None
+    approval_expires_at: str | None = None
+    approval_required: bool | None = None
     agent_ids: list[str] = Field(default_factory=list)
     project_name: str | None = None
     room_name: str | None = None
@@ -99,6 +113,45 @@ def _seconds(value: str) -> float:
         )
     except (ValueError, OverflowError, OSError):
         return 0.0
+
+
+def _project_approval(item: AssistantActivityItem, run: TaskRunRecord) -> None:
+    """Match the decision gate without exposing the hold, lease or tool arguments."""
+    if run.status.value != "waiting_approval":
+        return
+    try:
+        deadline = approval_hold_deadline(run)
+    except ValueError:
+        item.approval_required = False
+        return
+    item.approval_expires_at = deadline.isoformat() if deadline is not None else None
+    item.approval_required = (
+        run.lease is not None and not run.lease.expired and approval_block_reason(run) is None
+    )
+
+
+def _activity_order(item: AssistantActivityItem) -> tuple[int, float, float, str]:
+    """Prioritize reachable decisions before pagination. Free-text reasons carry no authority."""
+    reachable = _text(item.thread_id) not in {"", "new", ".", ".."}
+    updated = -_seconds(item.updated_at)
+    if item.state == "completed":
+        return (8, 0, updated, item.id)
+    if item.state == "working":
+        return (5 if reachable else 7, 0, updated, item.id)
+    status = item.status
+    if status not in _DECISIONS and item.linked_run_status:
+        status = item.linked_run_status
+    if not reachable or status in _HISTORY_STATUSES or item.approval_required is False:
+        return (6, 0, updated, item.id)
+    if status == "waiting_approval":
+        if item.approval_expires_at:
+            return (0, _seconds(item.approval_expires_at), updated, item.id)
+        return (1, 0, updated, item.id)
+    if status == "waiting_input":
+        return (2, 0, updated, item.id)
+    if status == "waiting_review":
+        return (3, 0, updated, item.id)
+    return (4, 0, updated, item.id)
 
 
 def _agents(values: Any) -> list[str]:
@@ -467,44 +520,49 @@ class _ActivityProjection:
                 item = candidates[0]
                 if item.id not in attached:
                     item.run_id = run.task_id
+                    attached.add(item.id)
+                    # A past wait cannot override a final business decision.
+                    if item.status in _FINAL_STATUSES:
+                        continue
+                    item.linked_run_status = run.status.value
                     item.updated_at = max((item.updated_at, run.updated_at), key=_seconds)
-                    if _state(run.status.value) == "attention" and item.state != "completed":
+                    if _state(run.status.value) == "attention":
                         item.state = "attention"
                         item.reason = f"run:{run.status.value}"
-                    elif run.status.value == "completed" and item.state != "completed":
+                        _project_approval(item, run)
+                    elif run.status.value == "completed":
                         item.reason = "execution_completed"
-                    attached.add(item.id)
                 continue
             room = self.navigation_room(nav_thread or "")
             status = run.status.value
-            self.items.append(
-                AssistantActivityItem(
-                    id=f"run:{run.task_id}",
-                    source="run",
-                    title=run.title or run.goal or run.task_id,
-                    status=status,
-                    state=_state(status),
-                    updated_at=run.updated_at,
-                    thread_id=nav_thread,
-                    room_id=_text(room.get("id")) or None,
-                    task_id=run.origin_task_id or run.task_id,
-                    run_id=run.task_id,
-                    agent_ids=_agents(metadata.get("agent_ids"))
-                    or _agents([metadata.get("agent_id")]),
-                    room_name=_text(room.get("name")) or None,
-                    reason=run.terminal_reason
-                    or (status if _state(status) == "attention" else None),
-                )
+            item = AssistantActivityItem(
+                id=f"run:{run.task_id}",
+                source="run",
+                title=run.title or run.goal or run.task_id,
+                status=status,
+                state=_state(status),
+                updated_at=run.updated_at,
+                thread_id=nav_thread,
+                room_id=_text(room.get("id")) or None,
+                task_id=run.origin_task_id or run.task_id,
+                run_id=run.task_id,
+                agent_ids=_agents(metadata.get("agent_ids")) or _agents([metadata.get("agent_id")]),
+                room_name=_text(room.get("name")) or None,
+                reason=run.terminal_reason or (status if _state(status) == "attention" else None),
             )
+            _project_approval(item, run)
+            self.items.append(item)
 
     def response(self, limit: int) -> AssistantActivityResponse:
         self._add_project_tasks()
         self._add_collaboration_tasks()
         self._add_runs()
-        order = {"attention": 0, "working": 1, "completed": 2}
-        self.items.sort(key=lambda item: (order[item.state], -_seconds(item.updated_at), item.id))
+        self.items.sort(key=_activity_order)
         visible_items = self.items[:limit]
-        counts = {state: sum(item.state == state for item in visible_items) for state in order}
+        counts = {
+            state: sum(item.state == state for item in visible_items)
+            for state in ("attention", "working", "completed")
+        }
         return AssistantActivityResponse(
             items=visible_items,
             summary=AssistantActivitySummary(**counts),

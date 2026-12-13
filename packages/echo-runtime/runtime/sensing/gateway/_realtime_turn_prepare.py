@@ -229,6 +229,32 @@ def _compose_turn_intent(ctx: _TurnContext) -> None:
                 }
             }
         )
+    if "echo-drive:" in (ctx.text or ""):
+        try:
+            from runtime.workspace.org_drive_reference import resolve_org_drive_mentions
+
+            uc = ctx.intent.user_context or {}
+            drive_actor = (
+                uc.get("actor_id")
+                or uc.get("user_id")
+                or getattr(ctx.validated, "actor_id", None)
+                or None
+            )
+            _resolved_text, drive_frame = resolve_org_drive_mentions(
+                ctx.text,
+                actor=str(drive_actor) if drive_actor else None,
+            )
+            if drive_frame:
+                ctx.intent = ctx.intent.model_copy(
+                    update={
+                        "user_context": {
+                            **ctx.intent.user_context,
+                            "org_drive_reference_context": drive_frame,
+                        }
+                    }
+                )
+        except Exception as _drive_exc:  # noqa: BLE001
+            lifecycle._logger.debug("org drive mention resolution skipped: %s", _drive_exc)
 
 
 async def _prepare_turn_agent(ctx: _TurnContext) -> bool:

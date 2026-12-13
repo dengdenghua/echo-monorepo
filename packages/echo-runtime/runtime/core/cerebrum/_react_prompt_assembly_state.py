@@ -112,6 +112,11 @@ class _AssemblyState:
     # ── final messages ──────────────────────────────────────────────────
     messages: list = field(default_factory=list)
 
+    @property
+    def direct_reply(self) -> bool:
+        """Explicit text-only turns differ from a temporarily unavailable executor."""
+        return self.no_tool_turn and not self.tools_active
+
 
 def _assemble_memory_sections(state: _AssemblyState) -> None:
     """Soul / constitution / team roster / memory recall / camouflage."""
@@ -370,7 +375,7 @@ def _assemble_messages(state: _AssemblyState) -> None:
             ):
                 messages.append(Message(role=role, content=content))
     _current_goal = str(state.intent.normalized_goal or state.intent.raw or "").strip()
-    if state.effective_goal and state.effective_goal != _current_goal:
+    if not state.direct_reply and state.effective_goal and state.effective_goal != _current_goal:
         messages.append(
             Message(
                 role="system",
@@ -394,6 +399,7 @@ def _assemble_messages(state: _AssemblyState) -> None:
     }
     _startup_code_context_allowed = (
         state.is_code_mode
+        and not state.direct_reply
         and state.mode_value not in _no_startup_code_context_modes
         and state.capability_mode_value not in _no_startup_code_context_modes
     )
@@ -416,6 +422,9 @@ def _assemble_messages(state: _AssemblyState) -> None:
     _ref_frame = state.user_context.get("session_reference_context")
     if isinstance(_ref_frame, str) and _ref_frame.strip():
         messages.append(Message(role="user", content=_ref_frame.strip()))
+    _drive_frame = state.user_context.get("org_drive_reference_context")
+    if isinstance(_drive_frame, str) and _drive_frame.strip():
+        messages.append(Message(role="user", content=_drive_frame.strip()))
     messages.append(
         Message(
             role="user",

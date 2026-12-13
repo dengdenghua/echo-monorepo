@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
+import pytest
+
 from runtime.platform.models import ParsedIntent
+from runtime.platform.models.llm import ModelResponse, ModelStreamEvent, ToolCall
 from runtime.protocol.items import TurnParams
 from runtime.sensing.gateway._realtime_react_stream_helpers import (
     _should_use_direct_text_path,
@@ -17,6 +21,7 @@ from runtime.sensing.gateway.openai_gateway.context_manager import (
     _build_messages_for_llm,
 )
 from runtime.sensing.gateway.openai_gateway.stream_handler import (
+    _direct_llm_fallback_with_usage,
     _stream_direct_llm_fallback,
 )
 from runtime.sensing.gateway.realtime_turn_input import (
@@ -32,8 +37,6 @@ from runtime.sensing.gateway.turn_session import (
 
 
 def _make_stream_stack(deltas: list[str], final_text: str):
-    from runtime.sensing.model_router.models import ModelResponse, ModelStreamEvent
-
     class _Router:
         def call_stream(self, _req):
             for delta in deltas:
@@ -51,6 +54,215 @@ def _make_stream_stack(deltas: list[str], final_text: str):
         planner=SimpleNamespace(router=_Router(), planner_model="mock-chat"),
         journal=None,
     )
+
+
+_LOOKUP = (
+    "Do not use tools. What is the value of balance? Reply with only the number. No explanation.\n"
+    '{"id":99,"balance":384,"returned":7}'
+)
+
+
+def _lookup_intent(prompt=_LOOKUP):
+    params = TurnParams.model_validate(
+        {
+            "threadId": "th-lookup",
+            "input": [{"type": "text", "text": prompt, "metadata": {"context": {"mode": "react"}}}],
+        }
+    )
+    assert _should_use_direct_text_path(prompt, params)
+    return _build_intent(
+        prompt, params, conversation_messages=[{"role": "user", "content": prompt}]
+    )
+
+
+def _lookup_stack(events, sync_reply=None):
+    calls = []
+
+    class Router:
+        def call_stream(self, req):
+            calls.append(("stream", req))
+            for event in events:
+                if isinstance(event, Exception):
+                    raise event
+                yield event
+
+        def call(self, req):
+            calls.append(("sync", req))
+            assert sync_reply is not None, "unexpected synchronous retry"
+            return sync_reply
+
+    stack = SimpleNamespace(
+        planner=SimpleNamespace(router=Router(), planner_model="mock-chat"), journal=None
+    )
+    return stack, calls
+
+
+def test_lookup_reaches_realtime_reflection_and_checks_before_first_public_delta():
+    from runtime.safety.approval.cancellation import CancellationSource
+    from runtime.sensing.gateway._realtime_react_stream_reflection import _run_reflection_producer
+
+    stack, calls = _lookup_stack(
+        [
+            ModelStreamEvent(type="thinking_delta", delta="thinking"),
+            ModelStreamEvent(type="text_delta", delta="Final Answer: 9"),
+            ModelStreamEvent(type="text_delta", delta="9"),
+            ModelStreamEvent(
+                type="done",
+                final=ModelResponse(text="Final Answer: 99", input_tokens=21, output_tokens=3),
+            ),
+        ]
+    )
+    received = []
+    _run_reflection_producer(
+        SimpleNamespace(_stack=stack),
+        SimpleNamespace(id="turn", thread_id="th-lookup"),
+        SimpleNamespace(),
+        _lookup_intent(),
+        None,
+        model="mock-chat",
+        cancel_source=CancellationSource(),
+        safe_put=lambda event, **kw: received.append(event),
+    )
+    assert [kind for kind, _ in calls] == ["stream"]
+    last = calls[0][1].messages[-1]
+    assert last.role == "user" and last.content.startswith(_LOOKUP)
+    assert '{"balance":384}' in last.content[len(_LOOKUP) :]
+    assert received[:2] == [
+        {"type": "thinking_delta", "delta": "thinking"},
+        {"type": "text_delta", "delta": "384"},
+    ]
+    assert received[2]["type"] == "throughput"
+    assert json.loads(received[2]["usage"]) == {"input_tokens": 21, "output_tokens": 3}
+    assert received[3:] == [None]
+
+
+@pytest.mark.parametrize("source", ["sync", "empty", "connection"])
+def test_lookup_sync_and_stream_fallback_verify_the_real_response_and_usage(source):
+    events = [ModelStreamEvent(type="done", final=ModelResponse(text=""))]
+    if source == "connection":
+        events = [ModelStreamEvent(type="text_delta", delta="9"), ConnectionError()]
+    stack, calls = _lookup_stack(events, ModelResponse(text="99", input_tokens=10, output_tokens=1))
+    intent = _lookup_intent()
+    if source == "sync":
+        reply, usage = _direct_llm_fallback_with_usage(stack, intent, None)
+        assert reply == "384"
+        assert [k for k, _ in calls] == ["sync"]
+    else:
+        output = list(_stream_direct_llm_fallback(stack, intent, None))
+        assert [k for k, _ in calls] == ["stream", "sync"]
+        assert output[:-1] == [("text", "384", None)]
+        assert output[-1][0] == "done" and output[-1][2] == "384"
+        usage = json.loads(output[-1][1])
+    assert usage == {"input_tokens": 10, "output_tokens": 1}
+    assert all(req.messages[-1].content.startswith(_LOOKUP) for _, req in calls)
+    assert intent.user_context["conversation_messages"][-1]["content"] == _LOOKUP
+
+
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        None,
+        ModelStreamEvent(type="done"),
+        ModelStreamEvent(type="done", final=ModelResponse(text="9", finish_reason="length")),
+        ModelStreamEvent(
+            type="done", final=ModelResponse(text="9", finish_reason="content_filter")
+        ),
+        ModelStreamEvent(
+            type="done",
+            final=ModelResponse(text="9", tool_calls=[ToolCall(id="1", name="inspect")]),
+        ),
+    ],
+)
+def test_lookup_incomplete_number_is_neither_published_nor_retried(terminal):
+    events = [ModelStreamEvent(type="text_delta", delta="9")]
+    if terminal is not None:
+        events.append(terminal)
+    stack, calls = _lookup_stack(events)
+    output = list(_stream_direct_llm_fallback(stack, _lookup_intent(), None))
+    assert all(kind == "done" and not text for kind, _, text in output)
+    assert [kind for kind, _ in calls] == ["stream"]
+
+
+def test_lookup_cancelled_before_done_never_publishes_buffered_text():
+    from runtime.safety.approval.cancellation import OperationCancelled
+
+    stack, calls = _lookup_stack(
+        [ModelStreamEvent(type="text_delta", delta="9"), OperationCancelled()]
+    )
+    with pytest.raises(OperationCancelled):
+        next(_stream_direct_llm_fallback(stack, _lookup_intent(), None))
+    assert [kind for kind, _ in calls] == ["stream"]
+
+
+def test_lookup_chinese_preserves_numeric_scale_in_visible_and_terminal_events():
+    prompt = '不要使用工具。请给出余额的值。只回复数字。\n{"编号":99,"余额":-32.50}'
+    output = list(
+        _stream_direct_llm_fallback(
+            _make_stream_stack(["9", "9"], "99"), _lookup_intent(prompt), None
+        )
+    )
+    assert output[:-1] == [("text", "-32.50", None)]
+    assert output[-1][0] == "done" and output[-1][2] == "-32.50"
+
+
+def test_lookup_preserves_refusal_and_suppresses_inline_thinking():
+    refusal = "I cannot give you the number 99."
+    text = "<thinking>private</thinking>" + refusal
+    response = ModelResponse(text=text)
+    stack, calls = _lookup_stack(
+        [
+            ModelStreamEvent(type="text_delta", delta="9"),
+            ModelStreamEvent(type="done", final=response),
+        ],
+        response,
+    )
+    intent = _lookup_intent()
+    output = list(_stream_direct_llm_fallback(stack, intent, None))
+    assert output[:-1] == [("text", refusal, None)]
+    assert output[-1][2] == refusal
+    assert _direct_llm_fallback_with_usage(stack, intent, None)[0] == refusal
+    assert [kind for kind, _ in calls] == ["stream", "sync"]
+
+
+@pytest.mark.parametrize(
+    "wrapped",
+    [
+        "<thinking>private</thinking>99",
+        "<details><summary>思考过程</summary>private 99",
+    ],
+)
+def test_lookup_cleaning_cannot_reveal_an_unverified_number_or_promote_it(wrapped):
+    response = ModelResponse(text=wrapped, output_tokens=2)
+    stack, calls = _lookup_stack(
+        [
+            ModelStreamEvent(type="text_delta", delta=response.text),
+            ModelStreamEvent(type="done", final=response),
+        ],
+        response,
+    )
+    intent = _lookup_intent()
+    output = list(_stream_direct_llm_fallback(stack, intent, None))
+    assert len(output) == 1 and output[0][0] == "done" and output[0][2] == ""
+    assert json.loads(output[0][1])["output_tokens"] == 2
+    reply, usage = _direct_llm_fallback_with_usage(stack, intent, None)
+    assert reply == "" and usage["output_tokens"] == 2
+    assert [kind for kind, _ in calls] == ["stream", "sync"]
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"attachments": [{"data_url": "data:image/png;base64,YQ=="}]},
+        {"conversation_messages": [{"role": "user", "content": "Different latest question"}]},
+        {"session_reference_context": "another source"},
+    ],
+)
+def test_lookup_does_not_interfere_with_other_sources(context):
+    intent = _lookup_intent()
+    intent.user_context.update(context)
+    output = list(_stream_direct_llm_fallback(_make_stream_stack(["9", "9"], "99"), intent, None))
+    assert [text for kind, text, _ in output if kind == "text"] == ["9", "9"]
+    assert output[-1][2] == "99"
 
 
 def test_stream_direct_llm_preserves_chunk_spaces_and_markdown_newlines() -> None:

@@ -9,7 +9,8 @@ import secrets
 import time
 from collections import OrderedDict
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from typing import Any
+from urllib.parse import SplitResult, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -66,27 +67,7 @@ def _delete_flow_cookie(response: RedirectResponse, secure: bool) -> None:
     )
 
 
-def create_social_auth_router(
-    *, identity_store, jwt_secret, data_dir: Path, jwt_issuer=None, jwt_audience=None
-):
-    router = APIRouter(prefix="/api/auth/social", tags=["auth"])
-    origin = os.getenv("ECHO_AUTH_PUBLIC_URL", "http://localhost:3310").rstrip("/")
-    parsed = urlsplit(origin)
-    valid_origin = bool(
-        parsed.netloc
-        and not parsed.username
-        and not parsed.password
-        and not parsed.query
-        and not parsed.fragment
-        and parsed.path in {"", "/"}
-        and (
-            parsed.scheme == "https"
-            or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
-        )
-    )
-    flows: OrderedDict[str, dict] = OrderedDict()
-    start_limit = AuthAttemptLimiter(ip_limit=20, subject_limit=20, window_s=300)
-    callback_limit = AuthAttemptLimiter(ip_limit=30, subject_limit=10, window_s=300)
+def _load_social_identities(identity_store: Any, data_dir: Path) -> Path:
     database = Path(data_dir) / "social-identities.sqlite3"
     database.parent.mkdir(parents=True, exist_ok=True)
     with connect_closing(database) as db:
@@ -104,11 +85,41 @@ def create_social_auth_router(
                         metadata={"provider": provider, "email": email, "display_name": name},
                     )
                 )
+    return database
 
-    def credentials(provider):
-        return os.getenv(f"ECHO_{provider.upper()}_CLIENT_ID", ""), os.getenv(
-            f"ECHO_{provider.upper()}_CLIENT_SECRET", ""
+
+def credentials(provider):
+    return os.getenv(f"ECHO_{provider.upper()}_CLIENT_ID", ""), os.getenv(
+        f"ECHO_{provider.upper()}_CLIENT_SECRET", ""
+    )
+
+
+def _valid_origin(parsed: SplitResult) -> bool:
+    return bool(
+        parsed.netloc
+        and not parsed.username
+        and not parsed.password
+        and not parsed.query
+        and not parsed.fragment
+        and parsed.path in {"", "/"}
+        and (
+            parsed.scheme == "https"
+            or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
         )
+    )
+
+
+def create_social_auth_router(
+    *, identity_store, jwt_secret, data_dir: Path, jwt_issuer=None, jwt_audience=None
+):
+    router = APIRouter(prefix="/api/auth/social", tags=["auth"])
+    origin = os.getenv("ECHO_AUTH_PUBLIC_URL", "http://localhost:3310").rstrip("/")
+    parsed = urlsplit(origin)
+    valid_origin = _valid_origin(parsed)
+    flows: OrderedDict[str, dict] = OrderedDict()
+    start_limit = AuthAttemptLimiter(ip_limit=20, subject_limit=20, window_s=300)
+    callback_limit = AuthAttemptLimiter(ip_limit=30, subject_limit=10, window_s=300)
+    database = _load_social_identities(identity_store, data_dir)
 
     def enabled(provider):
         return bool(

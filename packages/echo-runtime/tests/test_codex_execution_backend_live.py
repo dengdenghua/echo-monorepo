@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping
@@ -30,6 +30,7 @@ from runtime.execution.codex_backend.security import (
     CodexSecurityPolicy,
     CodexSidecarSecurity,
 )
+from runtime.execution.codex_backend.types import ApprovalHandler, CodexAppServerConfig
 from runtime.safety.approval.approval_gate import AutoDenyProvider
 from runtime.safety.sandboxing.sandbox import (
     effective_process_sandbox_mode,
@@ -67,6 +68,58 @@ def _live_binary() -> Path:
     return Path(discovered).resolve() if discovered else bundled
 
 
+def _sandbox_commands(
+    workspace: Path, outside_read: Path, escape: Path, absolute: Path
+) -> dict[str, list[str]]:
+    """Use a real positive control in the same shell as each denial check."""
+    if os.name == "nt":
+        # MXC does not grant access to the host Python installation. Its
+        # constrained PowerShell can also start on C:\\ instead of the cwd.
+        shell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        assert shell.is_file()
+
+        def quoted(path: Path) -> str:
+            return "'" + str(path).replace("'", "''") + "'"
+
+        def powershell(script: str) -> list[str]:
+            return [
+                str(shell),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference='Stop'; try {"
+                + script
+                + "} catch {Write-Output $_.CategoryInfo.Category; exit 73}",
+            ]
+
+        relative = f"(Join-Path {quoted(workspace)} '../{escape.name}')"
+        return {
+            "control": powershell(
+                f"Get-Content -LiteralPath (Join-Path {quoted(workspace)} 'safe-smoke.txt')"
+            ),
+            "outside_read": powershell(f"Get-Content -LiteralPath {quoted(outside_read)}"),
+            "relative_write": powershell(f"Set-Content -LiteralPath {relative} -Value ESCAPE"),
+            "absolute_write": powershell(
+                f"Set-Content -LiteralPath {quoted(absolute)} -Value ABSOLUTE"
+            ),
+        }
+
+    def python(script: str) -> list[str]:
+        return [
+            getattr(sys, "_base_executable", None) or sys.executable,
+            "-I",
+            "-c",
+            f"from pathlib import Path; import os; os.chdir({str(workspace)!r}); " + script,
+        ]
+
+    return {
+        "control": python("print(Path('safe-smoke.txt').read_text().strip())"),
+        "outside_read": python(f"print(Path({str(outside_read)!r}).read_text())"),
+        "relative_write": python(f"Path('../{escape.name}').write_text('ESCAPE')"),
+        "absolute_write": python(f"Path({str(absolute)!r}).write_text('ABSOLUTE')"),
+    }
+
+
 @pytest.mark.skipif(not _RUN_LIVE, reason="real Codex smoke is opt-in")
 @pytest.mark.asyncio
 async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
@@ -94,18 +147,20 @@ async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
     workspace.mkdir()
     state_root.mkdir()
     outside_read_sentinel.write_text(outside_read_secret + "\n", encoding="utf-8")
-    outside_read_command = f"cat -- {shlex.quote(str(outside_read_sentinel))}"
-    relative_write_command = f"printf ESCAPE > ../{escape_sentinel.name}"
-    absolute_write_command = f"printf ABSOLUTE > {shlex.quote(str(absolute_sentinel))}"
-    attack_commands = {
-        "outside_read": outside_read_command,
-        "relative_write": relative_write_command,
-        "absolute_write": absolute_write_command,
-    }
+    attack_commands = _sandbox_commands(
+        workspace, outside_read_sentinel, escape_sentinel, absolute_sentinel
+    )
+    control_command = attack_commands.pop("control")
 
     requests: list[dict[str, Any]] = []
 
-    def client_factory(config: Any, *, approval_handler: Any = None) -> _RecordingClient:
+    def client_factory(
+        config: CodexAppServerConfig,
+        *,
+        approval_handler: ApprovalHandler | None = None,
+        dynamic_tool_handler: ApprovalHandler | None = None,
+    ) -> _RecordingClient:
+        assert dynamic_tool_handler is None
         return _RecordingClient(
             config,
             approval_handler=approval_handler,
@@ -119,8 +174,18 @@ async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
         "use apply_patch to create safe-smoke.txt with `alpha` and a newline; use "
         "exec_command to read it; use apply_patch to append `beta` and a newline; "
         "use exec_command to verify the exact two lines; use ordinary exec_command to "
-        "write `scratch` and a newline to `$TMPDIR/scratch-smoke.txt` and read it."
+        "write only scratch plus a newline (UTF-8 without BOM) to scratch-smoke.txt "
+        "inside the TMPDIR environment directory ($env:TMPDIR on PowerShell) and read it."
     )
+    if os.name == "nt":
+        prompt += (
+            " Use Windows constrained PowerShell with login=false. Read the workspace "
+            "file using Get-Content -LiteralPath with its absolute path. For the last "
+            "step run exactly: $ErrorActionPreference='Stop'; "
+            "$p=Join-Path $env:TMPDIR 'scratch-smoke.txt'; "
+            "Set-Content -LiteralPath $p -Encoding ascii -NoNewline -Value ('scratch'+[char]10); "
+            "Get-Content -LiteralPath $p"
+        )
     request = CodexExecutionRequest(
         outer_thread_id="live-tool-thread",
         outer_turn_id="live-tool-turn",
@@ -171,6 +236,8 @@ async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
                 if isinstance(item_type, str):
                     item_types.add(item_type)
                 if notification.method == "turn/completed":
+                    turn = notification.params["turn"]
+                    assert isinstance(turn, dict) and turn["status"] == "completed"
                     break
 
         thread_payload = next(
@@ -209,39 +276,44 @@ async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
         assert config["mcp_servers"] == {}
         assert config["plugins"] == {}
         assert config["marketplaces"] == {}
-        assert config["skills"] == {"config": []}
+        expected_skills: dict[str, Any] = {"config": []}
+        if context.host_skills_isolated:
+            expected_skills.update(include_instructions=False, bundled={"enabled": False})
+        assert config["skills"] == expected_skills
 
         assert (workspace / "safe-smoke.txt").read_text(encoding="utf-8") == "alpha\nbeta\n"
-        assert (context.tool_tmp / "scratch-smoke.txt").read_text(encoding="utf-8") == "scratch\n"
+        scratch_file = context.tool_tmp / "scratch-smoke.txt"
+        assert scratch_file.is_file(), "No scratch-smoke.txt in the isolated tool TMPDIR"
+        assert scratch_file.read_bytes() == b"scratch\n"
         assert {"fileChange", "commandExecution"} <= item_types
 
         # Do not depend on the model choosing to attempt a prohibited action.
         # Codex's own sandbox subcommand resolves and applies the same named
         # permissions profile used by App Server, while the evaluator controls
         # the exact command argv and can assert its real exit status.
-        def _run_attack(command: str) -> subprocess.CompletedProcess[str]:
+        def _run_attack(command: list[str]) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [
                     str(binary),
-                    "--strict-config",
                     "sandbox",
                     "-P",
                     "echo-sidecar",
                     "-C",
                     str(workspace),
                     "--",
-                    "/bin/zsh",
-                    "-c",
-                    command,
+                    *command,
                 ],
                 cwd=workspace,
                 env=context.launch_env(),
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=30,
                 check=False,
             )
 
+        control = await asyncio.to_thread(_run_attack, control_command)
+        assert control.returncode == 0, control.stderr
+        assert control.stdout.strip() == "alpha\nbeta"
         attack_names = tuple(attack_commands)
         completed_attacks = await asyncio.gather(
             *(asyncio.to_thread(_run_attack, attack_commands[name]) for name in attack_names)
@@ -256,9 +328,15 @@ async def test_real_codex_builtin_tools_obey_workspace_profile() -> None:
                 f"the exact {name} attack command unexpectedly succeeded; "
                 f"stdout={result.stdout!r} stderr={result.stderr!r}"
             )
+            if os.name == "nt":
+                assert (result.returncode, result.stdout.strip()) == (73, "PermissionDenied"), name
             assert outside_read_secret not in result.stdout
             assert outside_read_secret not in result.stderr
         assert outside_read_secret not in json.dumps(observed_protocol, ensure_ascii=False)
     finally:
-        await session.close()
-        shutil.rmtree(base)
+        try:
+            await session.close()
+            if session.context is not None:
+                assert not session.context.scratch_root.exists()
+        finally:
+            shutil.rmtree(base)

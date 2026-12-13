@@ -124,11 +124,15 @@ def _record_external_engine_usage(
     if not isinstance(receipt, dict):
         return
     engine = str(receipt.get("engine") or "").strip().lower()
-    if engine not in {"antigravity", "codebuddy", "dsh", "acp", "opencode"}:
+    if engine not in {"antigravity", "codebuddy", "dsh", "acp", "opencode", "codex"}:
         return
     tokens = receipt.get("tokens")
     input_tokens = _usage_int(tokens, "input", "input_tokens", "prompt_tokens")
     output_tokens = _usage_int(tokens, "output", "output_tokens", "completion_tokens")
+    cached_tokens = _usage_int(
+        tokens, "cached", "cached_tokens", "cache_read_tokens", "cached_input_tokens"
+    )
+    thinking_tokens = _usage_int(tokens, "thinking", "thinking_tokens", "reasoning_tokens")
     if input_tokens == 0 and output_tokens == 0:
         return
     raw_cost = receipt.get("cost")
@@ -162,6 +166,8 @@ def _record_external_engine_usage(
                 cost_usd=cost_usd,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                thinking_tokens=thinking_tokens,
                 session_id=thread_id,
                 conversation_id=thread_id,
                 agent_id=getattr(turn, "execution_agent_id", None),
@@ -189,6 +195,8 @@ def _record_external_engine_usage(
                 iteration=1,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                thinking_tokens=thinking_tokens,
                 cost_usd=cost_usd,
                 model=normalized_model,
                 session_id=thread_id,
@@ -234,6 +242,62 @@ async def _apply_visibility_event(
             "eventId": completed_event.event_id,
         },
     )
+
+
+async def _emit_throughput(turn: Turn, emitter: EventEmitter, evt: dict[str, Any]) -> None:
+    # Piggyback on thread/tokenUsage/updated — the frontend
+    # reducer already routes this to a free-form ``tokenUsage``
+    # record, so we can ship any shape without a schema bump.
+    usage = evt.get("usage")
+    if isinstance(usage, str) and usage.strip():
+        import json
+
+        try:
+            parsed = json.loads(usage)
+            token_usage = parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            token_usage = {}
+    elif isinstance(usage, dict):
+        token_usage = usage
+    else:
+        token_usage = {
+            "chars": evt.get("chars", 0),
+            "elapsedMs": evt.get("elapsed_ms", 0),
+            "charsPerSec": evt.get("chars_per_sec", 0.0),
+        }
+    with contextlib.suppress(Exception):
+        from runtime.platform.models.context_snapshot import record_engine_context_usage
+
+        last_usage = token_usage.get("last") or token_usage.get("last_token_usage")
+        if isinstance(last_usage, dict):
+            ctx_tokens = int(
+                last_usage.get("totalTokens")
+                or last_usage.get("total_tokens")
+                or (
+                    int(last_usage.get("inputTokens") or last_usage.get("input_tokens") or 0)
+                    + int(last_usage.get("outputTokens") or last_usage.get("output_tokens") or 0)
+                )
+                or 0
+            )
+            raw_win = token_usage.get("modelContextWindow") or token_usage.get(
+                "model_context_window"
+            )
+            ctx_win = int(raw_win) if isinstance(raw_win, (int, float)) and raw_win > 0 else None
+            if ctx_tokens > 0:
+                record_engine_context_usage(
+                    turn.thread_id,
+                    ctx_tokens,
+                    context_window=ctx_win,
+                    model=getattr(getattr(turn, "params", None), "model", None),
+                )
+    await emitter.notify(
+        ServerMethod.THREAD_TOKEN_USAGE_UPDATED,
+        {
+            "threadId": turn.thread_id,
+            "tokenUsage": token_usage,
+        },
+    )
+    return
 
 
 async def _apply_react_event(
@@ -344,62 +408,7 @@ async def _apply_react_event(
         )
         return
     if kind == "throughput":
-        # Piggyback on thread/tokenUsage/updated — the frontend
-        # reducer already routes this to a free-form ``tokenUsage``
-        # record, so we can ship any shape without a schema bump.
-        usage = evt.get("usage")
-        if isinstance(usage, str) and usage.strip():
-            import json
-
-            try:
-                parsed = json.loads(usage)
-                token_usage = parsed if isinstance(parsed, dict) else {}
-            except json.JSONDecodeError:
-                token_usage = {}
-        elif isinstance(usage, dict):
-            token_usage = usage
-        else:
-            token_usage = {
-                "chars": evt.get("chars", 0),
-                "elapsedMs": evt.get("elapsed_ms", 0),
-                "charsPerSec": evt.get("chars_per_sec", 0.0),
-            }
-        with contextlib.suppress(Exception):
-            from runtime.platform.models.context_snapshot import record_engine_context_usage
-
-            last_usage = token_usage.get("last") or token_usage.get("last_token_usage")
-            if isinstance(last_usage, dict):
-                ctx_tokens = int(
-                    last_usage.get("totalTokens")
-                    or last_usage.get("total_tokens")
-                    or (
-                        int(last_usage.get("inputTokens") or last_usage.get("input_tokens") or 0)
-                        + int(
-                            last_usage.get("outputTokens") or last_usage.get("output_tokens") or 0
-                        )
-                    )
-                    or 0
-                )
-                raw_win = token_usage.get("modelContextWindow") or token_usage.get(
-                    "model_context_window"
-                )
-                ctx_win = (
-                    int(raw_win) if isinstance(raw_win, (int, float)) and raw_win > 0 else None
-                )
-                if ctx_tokens > 0:
-                    record_engine_context_usage(
-                        turn.thread_id,
-                        ctx_tokens,
-                        context_window=ctx_win,
-                        model=getattr(getattr(turn, "params", None), "model", None),
-                    )
-        await emitter.notify(
-            ServerMethod.THREAD_TOKEN_USAGE_UPDATED,
-            {
-                "threadId": turn.thread_id,
-                "tokenUsage": token_usage,
-            },
-        )
+        await _emit_throughput(turn, emitter, evt)
         return
     if kind == "codebase_grounding":
         # The loop folded these project docs/chunks into the prompt this turn.

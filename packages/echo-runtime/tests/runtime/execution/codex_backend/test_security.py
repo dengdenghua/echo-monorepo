@@ -273,6 +273,37 @@ def test_launch_and_tool_environments_do_not_inherit_credentials(tmp_path: Path)
     assert not any(value.endswith("-secret") for value in tool_env.values())
 
 
+@pytest.mark.parametrize("mode", ["read-only", "workspace-write"])
+def test_mxc_keeps_native_temp_aliases_out_of_task_scratch(tmp_path: Path, mode: str) -> None:
+    from runtime.execution.codex_backend.security import _render_codex_config
+
+    manager, workspace, state = _manager(tmp_path)
+    base = _prepare(manager, workspace, sandbox_mode=mode)
+    native = tomllib.loads(_render_codex_config(replace(base, prefer_mxc=False)))
+    mxc = replace(base, prefer_mxc=True)
+    config = tomllib.loads(_render_codex_config(mxc))
+    assert config["permissions"] == native["permissions"]
+    profile = config["permissions"][PERMISSION_PROFILE]
+    assert profile["filesystem"][":tmpdir"] == "deny"
+    assert profile["filesystem"][":slash_tmp"] == "deny"
+    assert profile["filesystem"][str(state)] == "deny"
+    assert profile["network"]["enabled"] is False
+    shell = config["shell_environment_policy"]
+    assert shell["inherit"] == "none"
+    assert shell["set"]["TMPDIR"] == str(mxc.tool_tmp)
+    assert mxc.tool_tmp != Path(mxc.launch_env()["TMPDIR"])
+    mxc.validate_effective_config({"config": config})
+    for alias in ("TMP", "TEMP"):
+        assert alias not in shell["set"]
+        assert native["shell_environment_policy"]["set"][alias] == str(base.tool_tmp)
+        drift = copy.deepcopy(config)
+        drift["shell_environment_policy"]["set"][alias] = str(mxc.tool_tmp)
+        with pytest.raises(CodexSecurityError, match="shell_environment_policy.set"):
+            mxc.validate_effective_config({"config": drift})
+    mxc.cleanup()
+    assert not mxc.scratch_root.exists()
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -681,6 +712,7 @@ def test_danger_full_access_profile_keeps_sidecar_state_private(tmp_path: Path) 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX owner/mode assertion")
 def test_created_paths_use_private_permissions(tmp_path: Path) -> None:
+    assert hasattr(os, "geteuid")
     manager, workspace, _state_root = _manager(tmp_path)
     context = _prepare(manager, workspace)
     manager.write_server_binding(
@@ -877,6 +909,7 @@ def test_auth_seed_missing_and_valid_source(tmp_path: Path) -> None:
     destination = context.codex_home / "auth.json"
     assert json.loads(destination.read_text(encoding="utf-8")) == source_auth
     if os.name == "posix":
+        assert hasattr(os, "geteuid")
         assert _mode(destination) == 0o600
         assert destination.stat().st_uid == os.geteuid()
     assert "subscription-token" not in context.config_path.read_text(encoding="utf-8")
@@ -1084,7 +1117,7 @@ def test_cleanup_accepts_only_captured_partial_namespace_redirect(tmp_path, monk
     allocation = support._capture_cleanup_allocation(
         logical, root=context.state_root, kind="scratch"
     )
-    removed = []
+    removed: list[Path] = []
     monkeypatch.setattr(support.shutil, "rmtree", removed.append)
     support._remove_marked_tree(
         logical,

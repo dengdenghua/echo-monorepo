@@ -10,6 +10,19 @@ from PIL import Image
 from runtime.memory.hemolymph import image_semantic_index as isi
 
 
+def test_embed_batch_preserves_positions_after_retrying_one_bad_image(monkeypatch) -> None:
+    from runtime.memory.hemolymph._image_index_builder import _embed_batch
+
+    def embed(_model, images, **kwargs):
+        return [[float(i), 0] for i in images]
+
+    monkeypatch.setattr(isi, "_embed", embed)
+    result = _embed_batch(
+        object(), [1, 0, 2], expected_dim=2, should_cancel=None, should_pause=None
+    )
+    assert result == [[1.0, 0.0], None, [2.0, 0.0]]
+
+
 def test_disabled_flag(monkeypatch) -> None:
     monkeypatch.setenv("ECHO_IMAGE_SEMANTIC", "auto")
     assert isi._disabled() is False

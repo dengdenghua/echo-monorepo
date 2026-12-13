@@ -24,10 +24,12 @@ except ImportError:  # pragma: no cover
     BaseModel = object  # type: ignore[assignment, misc]
     Response = None  # type: ignore[assignment, misc]
 
+from runtime.safety.auth.scope import TenantScope
 from runtime.sensing._fastapi_guard import require_fastapi
 
 from .config import (
     LocalAuthConfig,
+    desktop_owner_login_enabled,
     desktop_owner_token,
     development_login_enabled,
     local_login_enabled,
@@ -248,7 +250,10 @@ def _require_local_client(config: LocalAuthConfig, request: Request) -> None:
 
 
 def _enforce_allowed_username(
-    limiters: Any, config: LocalAuthConfig, failure_key: str, username: str
+    limiters: tuple[_LoginFailureLimiter, _LoginFailureLimiter],
+    config: LocalAuthConfig,
+    failure_key: tuple[str, str],
+    username: str,
 ) -> None:
     if not config.allow_any_username:
         _limited_credential_check(
@@ -371,6 +376,68 @@ def _session_response(
     )
 
 
+def _build_login_limiters(
+    config: LocalAuthConfig, clock: Callable[[], float]
+) -> tuple[_LoginFailureLimiter, _LoginFailureLimiter]:
+    def limiter(max_failures: int) -> _LoginFailureLimiter:
+        return _LoginFailureLimiter(
+            max_failures=max_failures,
+            window_seconds=getattr(config, "login_failure_window_seconds", 300.0),
+            lockout_seconds=getattr(config, "login_lockout_seconds", 60.0),
+            max_entries=getattr(config, "login_rate_limit_max_entries", 10_000),
+            clock=clock,
+        )
+
+    return (
+        limiter(getattr(config, "login_max_failures", 5)),
+        limiter(getattr(config, "login_ip_max_failures", 20)),
+    )
+
+
+def _check_username(username: str) -> None:
+    if not _USERNAME_RE.match(username):
+        raise HTTPException(
+            status_code=400,
+            detail="username 只能含字母/数字/._@- · 长度 1-64",
+        )
+
+
+def _normalized_username(username: str) -> str:
+    return username.strip().casefold()
+
+
+def _failure_key(request: Request, username: str) -> tuple[str, str]:
+    return _direct_client_ip(request), _normalized_username(username)
+
+
+def _dummy_password_check(password: str | None) -> None:
+    # Hashing first keeps the bcrypt input within its portable 72-byte
+    # bound while preserving a fixed-cost check for arbitrary input sizes.
+    candidate = hashlib.sha256((password or "").encode("utf-8")).hexdigest()
+    verify_password(candidate, _DUMMY_BCRYPT_HASH)
+
+
+def _password_matches(config: LocalAuthConfig, username: str, password: str | None) -> bool:
+    expected_hash = config.users.get(username)
+    if expected_hash is None:
+        _dummy_password_check(password)
+        return False
+
+    candidate = password or ""
+    try:
+        matches = verify_password(candidate, expected_hash)
+    except (TypeError, ValueError):
+        # A malformed configured hash is never an authentication bypass,
+        # and it must not create a fast username-enumeration oracle.
+        _dummy_password_check(password)
+        return False
+    if not expected_hash.startswith("bcrypt:"):
+        # Legacy SHA-256 remains readable during migration, but pad it with
+        # one bcrypt check so known legacy users are not the fast path.
+        _dummy_password_check(password)
+    return password is not None and matches
+
+
 def create_local_auth_router(
     *,
     config: LocalAuthConfig,
@@ -383,33 +450,9 @@ def create_local_auth_router(
 
     router = APIRouter(prefix="/api/auth/local", tags=["auth", "local"])
     limiter_clock = clock or time.monotonic
-    failure_limiter = _LoginFailureLimiter(
-        max_failures=getattr(config, "login_max_failures", 5),
-        window_seconds=getattr(config, "login_failure_window_seconds", 300.0),
-        lockout_seconds=getattr(config, "login_lockout_seconds", 60.0),
-        max_entries=getattr(config, "login_rate_limit_max_entries", 10_000),
-        clock=limiter_clock,
-    )
-    ip_failure_limiter = _LoginFailureLimiter(
-        max_failures=getattr(config, "login_ip_max_failures", 20),
-        window_seconds=getattr(config, "login_failure_window_seconds", 300.0),
-        lockout_seconds=getattr(config, "login_lockout_seconds", 60.0),
-        max_entries=getattr(config, "login_rate_limit_max_entries", 10_000),
-        clock=limiter_clock,
-    )
-    second_factor_failure_limiter = _LoginFailureLimiter(
-        max_failures=getattr(config, "login_max_failures", 5),
-        window_seconds=getattr(config, "login_failure_window_seconds", 300.0),
-        lockout_seconds=getattr(config, "login_lockout_seconds", 60.0),
-        max_entries=getattr(config, "login_rate_limit_max_entries", 10_000),
-        clock=limiter_clock,
-    )
-    second_factor_ip_failure_limiter = _LoginFailureLimiter(
-        max_failures=getattr(config, "login_ip_max_failures", 20),
-        window_seconds=getattr(config, "login_failure_window_seconds", 300.0),
-        lockout_seconds=getattr(config, "login_lockout_seconds", 60.0),
-        max_entries=getattr(config, "login_rate_limit_max_entries", 10_000),
-        clock=limiter_clock,
+    failure_limiter, ip_failure_limiter = _build_login_limiters(config, limiter_clock)
+    second_factor_failure_limiter, second_factor_ip_failure_limiter = _build_login_limiters(
+        config, limiter_clock
     )
 
     def _require_enabled() -> None:
@@ -419,52 +462,14 @@ def create_local_auth_router(
                 detail="账号登录未配置；部署环境需密码账号和强 JWT 密钥，快捷登录仅限本地开发。",
             )
 
-    def _check_username(username: str) -> None:
-        if not _USERNAME_RE.match(username):
-            raise HTTPException(
-                status_code=400,
-                detail="username 只能含字母/数字/._@- · 长度 1-64",
-            )
-
-    def _normalized_username(username: str) -> str:
-        return username.strip().casefold()
-
-    def _failure_key(request: Request, username: str) -> tuple[str, str]:
-        return _direct_client_ip(request), _normalized_username(username)
-
-    def _dummy_password_check(password: str | None) -> None:
-        # Hashing first keeps the bcrypt input within its portable 72-byte
-        # bound while preserving a fixed-cost check for arbitrary input sizes.
-        candidate = hashlib.sha256((password or "").encode("utf-8")).hexdigest()
-        verify_password(candidate, _DUMMY_BCRYPT_HASH)
-
-    def _password_matches(username: str, password: str | None) -> bool:
-        expected_hash = config.users.get(username)
-        if expected_hash is None:
-            _dummy_password_check(password)
-            return False
-
-        candidate = password or ""
-        try:
-            matches = verify_password(candidate, expected_hash)
-        except (TypeError, ValueError):
-            # A malformed configured hash is never an authentication bypass,
-            # and it must not create a fast username-enumeration oracle.
-            _dummy_password_check(password)
-            return False
-        if not expected_hash.startswith("bcrypt:"):
-            # Legacy SHA-256 remains readable during migration, but pad it with
-            # one bcrypt check so known legacy users are not the fast path.
-            _dummy_password_check(password)
-        return password is not None and matches
-
     def _owners() -> OwnerAccountStore:
         return owner_store or owner_account_store()
 
     if owner_account_enabled(config):
         announce_setup_code(_owners())
 
-    def _check_credentials(username: str, password: str | None, request: Request) -> None:
+    def _check_credentials(username: str, password: str | None, request: Request) -> bool:
+        """Validate login and report whether the desktop shell proved ownership."""
         _check_username(username)
 
         limiters = (failure_limiter, ip_failure_limiter)
@@ -477,17 +482,18 @@ def create_local_auth_router(
                 lambda: _owners().verify(username, password),
                 "用户名或密码错误",
             )
-            return
+            return False
         if config.password_required:
             _limited_credential_check(
                 limiters,
                 _failure_key(request, username),
-                lambda: _password_matches(username, password),
+                lambda: _password_matches(config, username, password),
                 "用户名或密码错误",
             )
-            return
+            return False
 
-        if not development_login_enabled(config):
+        desktop_proof_required = not development_login_enabled(config)
+        if desktop_proof_required:
             # local_login_enabled admits a passwordless config outside
             # development only for the desktop owner, who must present the
             # shell's per-launch token.
@@ -499,6 +505,7 @@ def create_local_auth_router(
             )
 
         _enforce_allowed_username(limiters, config, _failure_key(request, username), username)
+        return desktop_proof_required
 
     def _check_second_factor(
         username: str,
@@ -534,9 +541,9 @@ def create_local_auth_router(
         response: Response,
     ) -> LoginResponse:
         _require_enabled()
-        if second_factor_verifier is None:
+        if second_factor_verifier is None or desktop_owner_login_enabled(config):
             _require_local_client(config, request)
-        _check_credentials(body.username, body.password, request)
+        desktop_owner_verified = _check_credentials(body.username, body.password, request)
         owner = _owners().owner() if owner_account_enabled(config) else None
         username = owner.username if owner else body.username
         _check_second_factor(username, body.second_factor, request)
@@ -544,7 +551,16 @@ def create_local_auth_router(
         created = _upsert_identity(
             identity_store, config, username, display_name, owner=owner is not None
         )
-        return _session_response(config, request, response, username, display_name, created)
+        session = _session_response(config, request, response, username, display_name, created)
+        if desktop_owner_verified and identity_store is not None:
+            identity = identity_store.get(session.actor_id)
+            if identity is not None:
+                tenant_id = str(identity.metadata.get("tenant_id") or "").strip()
+                if tenant_id:
+                    request.app.state.echo_desktop_owner_scope = TenantScope(
+                        tenant_id, identity.actor_id
+                    )
+        return session
 
     @router.post("/owner/setup", response_model=LoginResponse)
     def owner_setup(

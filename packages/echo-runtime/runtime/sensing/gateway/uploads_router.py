@@ -2,13 +2,14 @@
 Thread uploads / artifacts router.
 
 Extracted from ``runtime/platform/ui/app.py`` as part of the
-app.py-split campaign. Owns the 4 endpoints the UI's message
+app.py-split campaign. Owns the endpoints the UI's message
 composer + artifact viewer use:
 
     POST   /api/threads/{tid}/uploads                     · multipart upload
     GET    /api/threads/{tid}/uploads/list                · list stored files
     DELETE /api/threads/{tid}/uploads/{filename}          · remove one
     GET    /api/threads/{tid}/artifacts/{artifact:path}   · serve content
+    GET/POST /api/threads/{tid}/comparisons                · review JSON numbers
 
 The router accepts a ``thread_store`` + ``upload_root`` at
 construction. Both can be ``None`` · in that case every endpoint
@@ -30,7 +31,10 @@ import asyncio
 import secrets
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ._upload_storage import UploadStorage
 
 try:
     from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -94,6 +98,65 @@ if FASTAPI_AVAILABLE:
 # ═══════════════════════════════════════════════════════════
 
 
+def _storage_for_thread(
+    base_storage: UploadStorage,
+    thread_store: Any,
+    thread_id: str,
+    *,
+    actor: str | None,
+    tenant: str | None,
+    allow_create: bool,
+) -> UploadStorage:
+    """Scope uploads to the thread actually returned by the authoritative store."""
+    from runtime.memory.threads.store import ThreadPermanentlyDeletedError
+
+    if not thread_id or thread_id in {".", ".."} or any(c in thread_id for c in "/\\\x00"):
+        raise HTTPException(400, "invalid thread_id")
+    reader = getattr(thread_store, "upload_access_snapshot", None) or getattr(
+        thread_store, "get", None
+    )
+    if not callable(reader) and actor is None:
+        return base_storage
+    try:
+        thread = reader(thread_id) if callable(reader) else None
+        if thread is None and allow_create and hasattr(thread_store, "ensure_thread"):
+            proposed_metadata = (
+                {"owner_actor_id": actor, "tenant_id": tenant or ""} if actor is not None else None
+            )
+            # Another instance can win creation. Its returned owner, not
+            # the proposed metadata, determines access to the upload.
+            thread = thread_store.ensure_thread(thread_id, metadata=proposed_metadata)
+    except ThreadPermanentlyDeletedError as exc:
+        raise HTTPException(404, "thread not found") from exc
+    if not isinstance(thread, dict):
+        if actor is not None or allow_create:
+            raise HTTPException(404, f"thread not found: {thread_id}")
+        return base_storage.scoped((thread_id, "", "", ""))
+    metadata = thread.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    owner = metadata.get("owner_actor_id") or metadata.get("actor_id")
+    stored_tenant = str(metadata.get("tenant_id") or "").strip()
+    if thread.get("thread_id", thread_id) != thread_id:
+        raise HTTPException(404, "thread not found")
+    if actor is not None:
+        # Legacy threads without an owner cannot be safely attributed to
+        # a tenant.  Do not let the first authenticated caller claim or
+        # read them; they need an explicit migration/admin path.
+        if tenant and not tenant.startswith("legacy:") and stored_tenant != tenant:
+            raise HTTPException(404, f"thread not found: {thread_id}")
+        if tenant and stored_tenant and stored_tenant != tenant:
+            raise HTTPException(404, f"thread not found: {thread_id}")
+        if not owner or owner != actor:
+            raise HTTPException(404, f"thread not found: {thread_id}")
+    elif owner or stored_tenant:
+        raise HTTPException(404, "thread not found")
+    return base_storage.scoped(
+        (thread_id, str(thread.get("created_at") or ""), stored_tenant, owner or ""),
+        include_legacy=not thread.get("_recreated"),
+    )
+
+
 def create_uploads_router(
     *,
     thread_store: Any,
@@ -126,7 +189,7 @@ def create_uploads_router(
     router = APIRouter(tags=["uploads"])
     from ._upload_storage import UploadStorage
 
-    storage = UploadStorage(workspace_root, legacy_upload_root or upload_root)
+    base_storage = UploadStorage(workspace_root, legacy_upload_root or upload_root)
 
     async def _read_upload_limited(upload: UploadFile) -> bytes:
         chunks: list[bytes] = []
@@ -171,38 +234,16 @@ def create_uploads_router(
         thread_id: str,
         *,
         allow_create: bool = False,
-    ) -> str | None:
+    ) -> UploadStorage:
         actor = _auth(request)
-        tenant = _tenant(request)
-        if thread_store is None or not hasattr(thread_store, "get"):
-            return actor
-        thread = thread_store.get(thread_id)
-        if thread is None:
-            if allow_create and hasattr(thread_store, "ensure_thread"):
-                metadata = (
-                    {"owner_actor_id": actor, "tenant_id": tenant or ""}
-                    if actor is not None
-                    else None
-                )
-                thread_store.ensure_thread(thread_id, metadata=metadata)
-                return actor
-            if actor is not None:
-                raise HTTPException(404, f"thread not found: {thread_id}")
-            return actor
-        metadata = thread.get("metadata") if isinstance(thread.get("metadata"), dict) else {}
-        owner = metadata.get("owner_actor_id") or metadata.get("actor_id")
-        if actor is not None:
-            # Legacy threads without an owner cannot be safely attributed to
-            # a tenant.  Do not let the first authenticated caller claim or
-            # read them; they need an explicit migration/admin path.
-            stored_tenant = str(metadata.get("tenant_id") or "").strip()
-            if tenant and not tenant.startswith("legacy:") and stored_tenant != tenant:
-                raise HTTPException(404, f"thread not found: {thread_id}")
-            if tenant and stored_tenant and stored_tenant != tenant:
-                raise HTTPException(404, f"thread not found: {thread_id}")
-            if not owner or owner != actor:
-                raise HTTPException(404, f"thread not found: {thread_id}")
-        return actor
+        return _storage_for_thread(
+            base_storage,
+            thread_store,
+            thread_id,
+            actor=actor,
+            tenant=_tenant(request),
+            allow_create=allow_create,
+        )
 
     @router.post(
         "/api/threads/{thread_id}/uploads",
@@ -214,7 +255,7 @@ def create_uploads_router(
         files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI dependency pattern
     ) -> dict[str, Any]:
         _require_store()
-        _require_thread_access(request, thread_id, allow_create=True)
+        storage = _require_thread_access(request, thread_id, allow_create=True)
         upload_dir = storage._upload_dir(thread_id)
         if not files or len(files) > MAX_UPLOAD_FILES:
             raise HTTPException(413, f"upload file count must be 1-{MAX_UPLOAD_FILES}")
@@ -227,7 +268,7 @@ def create_uploads_router(
             data = await _read_upload_limited(upload)
             # mkdir is exclusive, so concurrent same-name uploads cannot
             # overwrite each other or a previously returned artifact URL.
-            instance_dir = Path(tempfile.mkdtemp(prefix="upload-", dir=upload_dir))
+            instance_dir = Path(tempfile.mkdtemp(prefix=storage.instance_prefix, dir=upload_dir))
             target = instance_dir / safe_name
             await asyncio.to_thread(storage._write_upload_bytes, target, data)
             ext = target.suffix.lstrip(".") or None
@@ -247,7 +288,7 @@ def create_uploads_router(
     )
     def api_thread_uploads_list(request: Request, thread_id: str) -> dict[str, Any]:
         _require_store()
-        _require_thread_access(request, thread_id)
+        storage = _require_thread_access(request, thread_id)
         files: list[dict[str, Any]] = []
         seen: set[str] = set()
         for upload_dir in storage._upload_dirs_for_read(thread_id):
@@ -271,7 +312,7 @@ def create_uploads_router(
         filename: str,
     ) -> dict[str, Any]:
         _require_store()
-        _require_thread_access(request, thread_id)
+        storage = _require_thread_access(request, thread_id)
         target = storage._find_upload(thread_id, filename)
         if target is None:
             raise HTTPException(404, f"upload not found: {filename}")
@@ -298,7 +339,7 @@ def create_uploads_router(
         office_fidelity_preview: bool = False,
     ) -> Any:
         _require_store()
-        _require_thread_access(request, thread_id)
+        storage = _require_thread_access(request, thread_id)
         target = storage._find_upload(thread_id, artifact_path)
         if target is None:
             raise HTTPException(
@@ -348,6 +389,9 @@ def create_uploads_router(
             allow_scripts=True,
         )
 
+    from ._upload_comparisons import register_comparisons
+
+    register_comparisons(router, base_storage, thread_store, _auth, _tenant)
     return router
 
 

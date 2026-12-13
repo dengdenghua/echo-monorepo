@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -74,6 +75,15 @@ class ChannelOperationsStore:
         self._seen_db: sqlite3.Connection | None = None
         self._load()
         self._open_seen_db()
+
+    def close(self) -> None:
+        """Close the underlying SQLite deduplication connection if open."""
+        with self._lock:
+            conn = self._seen_db
+            self._seen_db = None
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
 
     def snapshot(self, channel_id: str) -> dict[str, Any]:
         with self._lock:

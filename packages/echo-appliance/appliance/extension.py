@@ -717,6 +717,33 @@ def register_app(app: Any, context: Any) -> None:
             )
         )
 
+    from appliance.embed_proxy import EmbedProxyPolicyStore, create_embed_proxy_router
+    from appliance.guardrails import GuardrailsPolicyStore, create_guardrails_router
+
+    embed_proxy_store = EmbedProxyPolicyStore(data_dir)
+    guardrails_store = GuardrailsPolicyStore(data_dir)
+    app.state.echo_embed_proxy = embed_proxy_store
+    app.state.echo_guardrails = guardrails_store
+    if "/api/appliance/embed-proxy/policy" not in mounted_paths:
+        app.include_router(
+            create_embed_proxy_router(
+                embed_proxy_store,
+                authenticator=authenticator,
+                audit=audit,
+            )
+        )
+    if "/api/appliance/guardrails/policy" not in mounted_paths:
+        app.include_router(
+            create_guardrails_router(
+                guardrails_store,
+                embed_proxy_store=embed_proxy_store,
+                authenticator=authenticator,
+                audit=audit,
+                approval=approval,
+                device_link=device_link,
+            )
+        )
+
     # Echo Storage 同机协同启动:autostart 启用时后台拉起 sibling 项目,
     # 失败只记录日志,不阻塞其余功能。tv-lite 出厂模式下仅在安装知识库包后启动。
     if os_profile.profile != "tv-lite" or os_profile.is_installed("knowledge-pack"):

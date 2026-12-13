@@ -1,7 +1,8 @@
-"""One task approval route, with optional consent binding for upgraded clients."""
+"""Bind an HTTP task decision to one authorized pending operation."""
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Callable
 from typing import Any
 
@@ -14,7 +15,9 @@ except ImportError:  # pragma: no cover
     HTTPException = None  # type: ignore[assignment, misc]
     Request = None  # type: ignore[assignment, misc]
 
-from runtime.platform.process.task_supervisor import LostTaskLease, task_lease_health
+from runtime.platform.io.atomic import AtomicWriteError
+from runtime.platform.process._task_approval_identity import approval_request_version
+from runtime.platform.process.task_supervisor import LostTaskLease, TaskRunStatus, task_lease_health
 from runtime.sensing._fastapi_guard import require_fastapi
 
 
@@ -54,21 +57,34 @@ def register_task_approval_route(
         if task is None:
             raise HTTPException(404, "task run not found")
         require_access(task, actor)
+        if task.status != TaskRunStatus.WAITING_APPROVAL:
+            raise HTTPException(409, "task is not waiting for approval")
+        # A delayed, unversioned retry is indistinguishable from fresh consent
+        # after a previous decision, restart or takeover of the same task.
+        if body.expected_approval_version is None and any(
+            task.metadata.get(key)
+            for key in ("approval_decisions", "restart_events", "takeover_events")
+        ):
+            raise HTTPException(409, "approval version required; refresh and review it again")
+        # Bind even legacy requests to the snapshot that passed access checks.
+        # The supervisor compares it again inside the store's write lock.
+        version = approval_request_version(task)
+        if body.expected_approval_version is not None and not hmac.compare_digest(
+            body.expected_approval_version, version
+        ):
+            raise HTTPException(409, "approval request changed; refresh and review it again")
         try:
-            consent = (
-                {"expected_approval_version": body.expected_approval_version}
-                if body.expected_approval_version is not None
-                else {}
-            )
             updated = supervisor().record_approval_decision(
                 task_id,
                 approved=body.approved,
                 decided_by=actor,
                 reason=body.reason or "",
-                **consent,
+                expected_approval_version=version,
             )
         except (LostTaskLease, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
+        except AtomicWriteError as exc:
+            raise HTTPException(503, "task store unavailable; refresh before retrying") from exc
         except KeyError as exc:
             raise HTTPException(404, "task run not found") from exc
         return {

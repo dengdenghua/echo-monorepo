@@ -6,14 +6,26 @@ import pytest
 
 from runtime.execution import codebuddy_credits as portal
 from runtime.execution import codebuddy_rewards as rewards
+from runtime.execution import workbuddy_checkin as station
 from runtime.safety.auth.scope import TenantScope
 
 
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
-        ({"data": {"TotalCredits": 0}}, 0),
-        ({"code": 0, "data": {"TotalCredits": "34.75"}}, 34.75),
+        ({"data": {"Packages": [{"CycleRemainCapacity": 0}]}}, 0),
+        (
+            {
+                "data": {
+                    "TotalCredits": 1000,
+                    "Packages": [{"CycleRemainCapacity": "300.10"}, {"CycleRemainCapacity": 61.79}],
+                }
+            },
+            361.89,
+        ),
+        ({"data": {"TotalCredits": "34.75"}}, None),
+        ({"data": {"Packages": [{"CycleRemainCapacity": 12}, {}]}}, None),
+        ({"data": {"Packages": [{"CycleRemainCapacity": "NaN"}]}}, None),
         ({"code": 10085, "data": {"TotalCredits": 12}}, None),
         ({"data": {"TotalCredits": False}}, None),
         ({"data": {"TotalCredits": -1}}, None),
@@ -26,6 +38,53 @@ def test_official_balance(payload, expected):
     assert portal._balance(payload) == expected
 
 
+@pytest.mark.parametrize(
+    ("replies", "day", "expected", "writes"),
+    [
+        (["claimed"], "2026-12-10", ("claimed", "no_longer_available"), 0),
+        (["available"], "2026-12-09", ("available", "no_longer_available"), 0),
+        (["inactive"], "2026-12-10", ("inactive", "no_longer_available"), 0),
+        (["denied"], "2026-12-10", (None, "unconfirmed"), 0),
+        (["missing"], "2026-12-10", (None, "unconfirmed"), 0),
+        (["available", "credited", "claimed"], "2026-12-10", ("claimed", "claimed"), 1),
+        (["available", "denied", "available"], "2026-12-10", ("available", "unconfirmed"), 1),
+        (["available", "delayed", "claimed"], "2026-12-10", ("claimed", "unconfirmed"), 1),
+    ],
+)
+def test_daily_station_checks_today_before_writing(monkeypatch, replies, day, expected, writes):
+    monkeypatch.setattr(station, "station_day", lambda: "2026-12-10")
+    origin = "https://www.workbuddy.cn"
+    data = {
+        "available": {"active": True, "daily_credit": 100, "today_checked_in": False},
+        "claimed": {"active": True, "daily_credit": 100, "today_checked_in": True},
+        "inactive": {"active": False},
+        "missing": {"active": True, "today_checked_in": True},
+        "credited": {"credit": 100},
+        "delayed": {"credit": 100, "credit_delayed": True},
+    }
+    actions = []
+    results = iter(replies)
+
+    def post(url, **options):
+        assert options["max_redirects"] == 0
+        assert options["data"] == {}
+        assert url.startswith(origin + "/v2/billing/meter/")
+        actions.append(url.rsplit("/", 1)[1])
+        key = next(results)
+        return SimpleNamespace(
+            ok=key != "denied",
+            json=lambda: {"code": 0, "data": data[key]},
+            dispose=lambda: None,
+        )
+
+    daily, result = station.claim_daily(SimpleNamespace(post=post), origin, day)
+    assert (daily["state"] if daily else None, result) == expected
+    if daily and daily["state"] != "inactive":
+        assert daily["amount"] == 100
+    assert actions[0] == "checkin-activity-status"
+    assert actions.count("daily-checkin") == writes
+
+
 @pytest.mark.asyncio
 async def test_connection_is_scoped_and_refreshes_after_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(portal, "app_paths", lambda: SimpleNamespace(data_dir=tmp_path))
@@ -36,7 +95,7 @@ async def test_connection_is_scoped_and_refreshes_after_restart(tmp_path, monkey
         folder.mkdir(parents=True, exist_ok=True)
         calls.append(interactive)
         status, amount = next(replies)
-        return {"status": status, "balance": amount}
+        return {"status": status, "balance": amount, "observed_at": 100}
 
     monkeypatch.setattr(portal, "_read_portal", visit)
     owner = TenantScope("a", "user")
@@ -46,6 +105,7 @@ async def test_connection_is_scoped_and_refreshes_after_restart(tmp_path, monkey
         "status": "sign_in",
         "balance": None,
         "rewards": None,
+        "daily": None,
         "rewards_login_required": False,
         "claim_result": None,
     }
@@ -53,23 +113,104 @@ async def test_connection_is_scoped_and_refreshes_after_restart(tmp_path, monkey
     assert service.status(owner, connect=True)["status"] == "connecting"
     assert service.status(owner, connect=True)["status"] == "connecting"
     await asyncio.gather(*(s.task for s in service._sessions.values() if s.task))
-    assert service.status(owner) == {**detached, "status": "ready", "balance": 0.0}
+    assert service.status(owner) == {
+        **detached,
+        "status": "ready",
+        "balance": 0.0,
+        "observed_at": 100,
+    }
     assert service.status(other) == detached
     await service.close()
 
     restarted = portal.CodeBuddyCredits()
     assert restarted.status(owner)["status"] == "loading"
     await asyncio.gather(*(s.task for s in restarted._sessions.values() if s.task))
-    assert restarted.status(owner) == {**detached, "status": "ready", "balance": 42.5}
+    assert restarted.status(owner) == {
+        **detached,
+        "status": "ready",
+        "balance": 42.5,
+        "observed_at": 100,
+    }
     assert restarted.status(owner, refresh=True) == {
         **detached,
         "status": "loading",
-        "balance": None,
+        "balance": 42.5,
+        "observed_at": 100,
     }
     await asyncio.gather(*(s.task for s in restarted._sessions.values() if s.task))
     assert restarted.status(owner) == detached
     assert calls == [True, False, False]
     await restarted.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["network", "unavailable"])
+async def test_temporary_failure_keeps_only_the_same_linked_accounts_last_reading(
+    tmp_path, monkeypatch, failure
+):
+    monkeypatch.setattr(portal, "app_paths", lambda: SimpleNamespace(data_dir=tmp_path))
+    owner = TenantScope("tenant", "owner")
+    other = TenantScope("other", "owner")
+    results = iter([("ready", 0), (failure, None), ("ready", 12.25), ("sign_in", None)])
+
+    def visit(folder, *_):
+        folder.mkdir(parents=True, exist_ok=True)
+        status, amount = next(results)
+        if status == "network":
+            raise TimeoutError
+        return {"status": status, "balance": amount}
+
+    monkeypatch.setattr(portal, "_read_portal", visit)
+    service = portal.CodeBuddyCredits()
+
+    async def finish():
+        await asyncio.gather(*(s.task for s in service._sessions.values() if s.task))
+        return await service.read(owner)
+
+    try:
+        service.status(owner, connect=True)
+        first = await finish()
+        assert first["balance"] == 0
+        await service.read(owner, refresh=True)
+        stale = await finish()
+        assert stale["status"] == "unavailable"
+        assert stale["balance"] == 0
+        assert stale["observed_at"] == first["observed_at"] > 0
+        assert (await service.read(other))["balance"] is None
+        await service.read(owner, refresh=True)
+        assert (await finish())["balance"] == 12.25
+        await service.read(owner, refresh=True)
+        signed_out = await finish()
+        assert signed_out["status"] == "sign_in"
+        assert signed_out["balance"] is None
+        assert "observed_at" not in signed_out
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_existing_website_profile_is_checked_once_without_a_success_marker(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(portal, "app_paths", lambda: SimpleNamespace(data_dir=tmp_path))
+    owner = TenantScope("tenant", "owner")
+    other = TenantScope("tenant", "other")
+    folder = portal.tenant_scoped_path(tmp_path / "codebuddy-portal", owner)
+    (folder / "profile").mkdir(parents=True)
+    reads = []
+
+    def read(folder, interactive, stop, claim_id):
+        reads.append((interactive, claim_id))
+        return {"status": "sign_in", "balance": None}
+
+    monkeypatch.setattr(portal, "_read_portal", read)
+    service = portal.CodeBuddyCredits()
+    assert service.status(other)["status"] == "sign_in"
+    assert service.status(owner)["status"] == "loading"
+    assert service.status(owner)["status"] == "loading"
+    await service.close()
+    assert service.status(owner)["status"] == "sign_in"
+    assert reads == [(False, None)]
 
 
 @pytest.mark.asyncio

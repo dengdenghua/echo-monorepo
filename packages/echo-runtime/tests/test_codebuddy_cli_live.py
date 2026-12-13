@@ -6,13 +6,13 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from runtime.execution import codebuddy_backend as backend
 from runtime.execution.request import ExecutionRequest, ExecutionResources, ExecutionTask
 from runtime.execution.tool_engine.host_mcp import HostMCPBridge
+from runtime.execution.tool_engine.host_tool_broker import HostToolCatalog
 from runtime.platform.process.scope import ExecutionScope
 from runtime.platform.process.session import Session
 
@@ -65,8 +65,9 @@ class Handler(BaseHTTPRequestHandler):
 class Broker:
     def __init__(self):
         self.calls = 0
-        self.catalog = SimpleNamespace(
-            specs=[
+        self.catalog = HostToolCatalog(
+            names=("echo_probe",),
+            specs=(
                 {
                     "name": "echo_probe",
                     "description": "Return a receipt.",
@@ -75,8 +76,8 @@ class Broker:
                         "properties": {},
                         "additionalProperties": False,
                     },
-                }
-            ]
+                },
+            ),
         )
 
     def bind_inner_scope(self, **_kwargs):
@@ -97,14 +98,18 @@ class Broker:
         }
 
 
-async def main():
+async def main(monkeypatch: pytest.MonkeyPatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with tempfile.TemporaryDirectory(prefix="echo-cb-probe-") as folder:
-            root = Path(folder)
-            os.environ["CODEBUDDY_CONFIG_DIR"] = folder
-            (root / "models.json").write_text(
+            # Windows TEMP can contain an 8.3 alias while file notifications
+            # use the long name. Give the CLI watcher one canonical directory.
+            root = Path(folder).resolve(strict=True)
+            monkeypatch.setenv("CODEBUDDY_CONFIG_DIR", str(root))
+            endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+            models_path = root / "models.json"
+            models_path.write_text(
                 json.dumps(
                     {
                         "models": [
@@ -113,15 +118,25 @@ async def main():
                                 "name": "Echo transport test",
                                 "vendor": "OpenAI",
                                 "apiKey": "test-only",
-                                "url": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
+                                "url": endpoint,
                                 "supportsToolCall": True,
                                 "maxInputTokens": 100000,
                                 "maxOutputTokens": 1000,
                             }
                         ]
                     }
-                )
+                ),
+                encoding="utf-8",
             )
+
+            # The production catalog intentionally excludes local models. Only
+            # expose this server's fixture to the transport under test.
+            def local_model_catalog() -> list[str]:
+                models = json.loads(models_path.read_text(encoding="utf-8"))["models"]
+                assert len(models) == 1 and models[0]["url"] == endpoint
+                return [f"custom-local:{models[0]['id']}"]
+
+            monkeypatch.setattr(backend, "model_catalog", local_model_catalog)
             task = ExecutionTask(
                 task_id="smoke",
                 thread_id="smoke",
@@ -145,7 +160,7 @@ async def main():
                 agent=None,
                 thread_id="smoke",
                 turn_id="smoke",
-                metadata={"workspace_path": folder},
+                metadata={"workspace_path": str(root)},
             )
             broker = Broker()
             bridge = HostMCPBridge(broker, ExecutionRequest(task, task.goal), session)
@@ -164,6 +179,7 @@ async def main():
             assert last_event["type"] == "react_completed"
     finally:
         server.shutdown()
+        server.server_close()
 
 
 @pytest.mark.integration
@@ -172,5 +188,6 @@ def test_official_cli_calls_only_the_host_tool(tmp_path, monkeypatch):
     if not backend.executable():
         pytest.skip("CodeBuddy CLI is not installed")
     requests.clear()
-    monkeypatch.setenv("CODEBUDDY_CONFIG_DIR", str(tmp_path))
-    asyncio.run(main())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    asyncio.run(main(monkeypatch))

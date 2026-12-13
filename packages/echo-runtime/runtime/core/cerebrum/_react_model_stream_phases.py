@@ -39,6 +39,7 @@ from runtime.core.cerebrum.react_parsing import (
     _ACTION_RE,
     _FINAL_RE,
     _THOUGHT_RE,
+    _extract_final_answer,
     _looks_like_special_tool_envelope,
     extract_streamable_thought,
 )
@@ -49,6 +50,7 @@ from runtime.platform.models.llm import (
     ModelResponse,
     thinking_budget_for_effort,
 )
+from runtime.platform.models.numeric_field import NumericField, prepare_numeric_lookup
 
 _logger = logging.getLogger("runtime.core.cerebrum.react_model_stream")
 
@@ -93,6 +95,7 @@ class _Stream6bContext:
     model_failovers: int
     zero_action_rounds: int
     req_has_tools: bool = False
+    numeric_lookup: NumericField | None = None
     resp: Any = None
     raw_text: str = ""
     request_has_tool_evidence: bool = False
@@ -171,6 +174,15 @@ def _build_6b_model_request(
         # rounds occurred without tool calls (never while converging).
         require_tool_use=tools_enabled and ctx.zero_action_rounds > 0,
     )
+    if (
+        not state.iteration.tools_active
+        and not ctx.request_has_tool_evidence
+        and not iteration_recovery_mode
+        and not (getattr(state.wiring.intent, "user_context", None) or {}).get("attachments")
+    ):
+        req, ctx.numeric_lookup = prepare_numeric_lookup(
+            req, getattr(state.wiring.intent, "normalized_goal", "")
+        )
     with contextlib.suppress(Exception):
         record_request_context(state.wiring.thread_id, req.messages, req.tools, model=req.model)
     return req
@@ -442,6 +454,22 @@ def _handle_6b_done_event(
     i: int,
 ) -> Generator[dict[str, Any], None, None]:
     """Flush any held tail suffix on ``done`` if the whole lane is guard-clean."""
+    if ctx.numeric_lookup is not None:
+        response = evt.final
+        if response is None or ctx.saw_native_tool_use:
+            raise LLMResponseFormatError("Missing complete numeric lookup response")
+        # Nothing from this text lane has been published yet. Use the provider's
+        # terminal text, including any refusal, and keep the original usage.
+        # Use the same terminal answer as phase 6c. A thought or an XML /
+        # Markdown wrapper must not hide a wrong or truncated numeric reply.
+        # Leave protocol actions, refusals and other non-numeric text intact.
+        candidate = _extract_final_answer(response.text) or response.text
+        checked = ctx.numeric_lookup.checked_text(candidate, response)
+        if checked == candidate or _ACTION_RE.search(response.text):
+            checked = response.text
+        ctx.text_parts[:] = [checked]
+        ctx.resp = state.parse.resp = response.model_copy(update={"text": checked})
+        return
     if ctx.final_stream_started and not ctx.final_stream_guarded:
         answer_so_far = _stream_answer_lane("".join(ctx.text_parts))
         if (
@@ -514,6 +542,10 @@ def _stream_6b_provider_events(
             continue
         if evt.type == "text_delta":
             ctx.text_parts.append(evt.delta)
+            if ctx.numeric_lookup is not None:
+                # The terminal response, not a partial digit, is checked and
+                # emitted once by the usual phase 6c final-answer path.
+                continue
             if ctx.native_mode and ctx.req_has_tools:
                 native_joined = "".join(ctx.text_parts)
                 if ctx.saw_native_tool_use or not (
@@ -533,7 +565,7 @@ def _stream_6b_provider_events(
         if _is_cancelled_now():
             state.emit.terminated_reason = "cancelled"
             return _LoopControl.BREAK
-        if ctx.native_mode and ctx.req_has_tools:
+        if ctx.numeric_lookup is not None or (ctx.native_mode and ctx.req_has_tools):
             raise LLMResponseFormatError(
                 "terminal done event was missing or lacked its final response "
                 "(connection reset / protocol EOF)"

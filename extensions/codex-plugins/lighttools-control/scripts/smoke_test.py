@@ -27,12 +27,24 @@ async def run(args):
             initialized = await client.initialize()
             report["server"] = initialized.serverInfo.model_dump()
             discovered = (await client.list_tools()).tools
-            names = {tool.name for tool in discovered}
-            assert len(names) == 18, names
-            handle_reader = next(tool for tool in discovered if tool.name == "lt_read_object_fields")
-            assert handle_reader.annotations.readOnlyHint is True
-            assert {"kind", "fields", "pid", "expected_view"} <= set(handle_reader.inputSchema["required"])
-            report["checks"].append("stdio discovery: 18 tools; bounded native-handle reader marked readonly")
+            by_name = {tool.name: tool for tool in discovered}
+            expected = {
+                "lt_environment", "lt_start", "lt_connect", "lt_job_status", "lt_new_model",
+                "lt_open_model", "lt_save_copy", "lt_db_get", "lt_db_set", "lt_objects",
+                "lt_read_object_fields", "lt_read_child_fields", "lt_schema", "lt_command",
+                "lt_ray_trace", "lt_receiver_mesh", "lt_export_mesh_csv", "lt_docs_search",
+                "lt_docs_read",
+            }
+            assert set(by_name) == expected, set(by_name) ^ expected
+            assert len(discovered) == len(expected), "duplicate tool name"
+            for name, required in (
+                ("lt_read_object_fields", {"kind", "fields"}),
+                ("lt_read_child_fields", {"parent_kind", "parent_fields", "child_kind", "child_fields"}),
+            ):
+                reader_tool = by_name[name]
+                assert reader_tool.annotations.readOnlyHint is True
+                assert required | {"pid", "expected_view"} <= set(reader_tool.inputSchema["required"])
+            report["checks"].append(f"stdio discovery: {len(expected)} tools; both native-handle readers marked readonly")
 
             async def call(name, data):
                 response = await client.call_tool(name, data)

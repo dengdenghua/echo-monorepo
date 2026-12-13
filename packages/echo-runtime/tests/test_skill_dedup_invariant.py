@@ -20,7 +20,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools" / "lint"))
-from skill_dedup_check import find_duplicates  # noqa: E402
+from skill_dedup_check import ALL_SKILLS, find_duplicates  # noqa: E402
 
 # Pairs we know about as of 2026-05-28 — to be drained as consolidation
 # lands. When ``find_duplicates`` returns no pair listed here, that
@@ -57,11 +57,18 @@ def test_known_backlog_is_still_present() -> None:
 
 
 # 2026-07-28: 对 _KNOWN_BACKLOG 中每个已知重复技能对参数化生成一条 xfail,
-# 让待合并清单在测试输出中可见;随 aliases: 合并推进逐条移除,清空后本测试自然消失。
-@pytest.mark.parametrize("pair", sorted([" ↔ ".join(sorted(p)) for p in _KNOWN_BACKLOG]))
-def test_each_backlog_pair_xfail(pair: str) -> None:
+# 清单为空时，校验实际技能目录和扫描结果，避免 pytest 将空参数集视为跳过。
+@pytest.mark.parametrize(
+    "pair",
+    sorted(" ↔ ".join(sorted(p)) for p in _KNOWN_BACKLOG) or [pytest.param(None, id="no-backlog")],
+)
+def test_each_backlog_pair_xfail(pair: str | None) -> None:
     """One xfail per known backlog pair — gives contributors a visible
     todo list in the test output without hiding the count."""
+    if pair is None:
+        assert any(ALL_SKILLS.glob("*/SKILL.md")), "Missing bundled skill packages"
+        assert not find_duplicates(), "Backlog is empty but duplicate packages remain"
+        return
     pytest.xfail(
         f"duplicate skill package pair pending alias-consolidation: {pair}",
     )

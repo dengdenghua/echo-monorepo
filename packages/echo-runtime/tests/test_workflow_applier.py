@@ -11,6 +11,7 @@ from runtime.platform.models import (
     ArmId,
     BudgetSpec,
     ExecutionResult,
+    ParsedIntent,
     SkillId,
     Step,
     TaskId,
@@ -199,6 +200,16 @@ class TestLowerRulePriority:
 
 
 class TestProposeNewRule:
+    def test_rule_contract_keeps_nested_templates_and_legacy_identity(self):
+        from runtime.core.cerebrum.planner_rule import Rule as ContractRule
+
+        assert ContractRule is Rule
+        template = {"items": ["{raw}", {"goal": "{intent_goal}"}]}
+        rule = Rule(name="nested", node_args_templates=[template])
+        intent = ParsedIntent(raw="original", normalized_goal="normalized", intent_type="task")
+        assert rule.args_for(0, intent)["items"] == ["original", {"goal": "normalized"}]
+        assert template["items"] == ["{raw}", {"goal": "{intent_goal}"}]
+
     def test_added_to_rules(self):
         rules = [_mk_rule("r1", ["a"])]
         p = _mk_proposal(
@@ -211,6 +222,7 @@ class TestProposeNewRule:
         names = [r.name for r in result.rules]
         assert "learned_seq" in names
         new = next(r for r in result.rules if r.name == "learned_seq")
+        assert isinstance(new, Rule)
         assert list(new.skill_sequence) == ["x", "y"]
 
     def test_duplicate_name_skipped(self):

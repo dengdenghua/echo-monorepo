@@ -6,6 +6,8 @@ import contextlib
 import json
 import logging
 import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -13,6 +15,7 @@ from uuid import uuid4
 from ._permanent_deletion import ThreadPermanentDeleteLease
 from ._permanent_deletion import ThreadPermanentlyDeletedError as ThreadPermanentlyDeletedError
 from ._state_mutation_lock import (
+    PersistedThread,
     iter_jsonl_records_reverse,
     latest_persisted_thread,
     remove_stale_thread_copies,
@@ -33,6 +36,8 @@ from ._store_records import (
 from ._store_records import _project_fields as _project_fields
 from ._store_search import ThreadSearchFeedbackMixin
 from ._store_updates import ThreadStateUpdateMixin
+from .comparison_handoff import Mailbox
+from .comparison_store import ComparisonAccessDenied, ComparisonSession, ComparisonStore
 from .feedback import FeedbackStore
 from .session_index import SessionIndex, entry_from_thread
 from .session_search import SessionSearchIndex
@@ -142,6 +147,8 @@ class ThreadStateStore(
         from .list_visibility import ThreadListVisibility
 
         self.list_visibility = ThreadListVisibility(self._resolve_feedback_base())
+        self._comparisons = ComparisonStore(self._resolve_feedback_base(), journal=self._path)
+        self._memory_retired_at: dict[str, str] = {}
 
         if self._path is not None and self._path.exists():
             self._load_from(self._path)
@@ -157,7 +164,7 @@ class ThreadStateStore(
         if self._index is not None and len(self._index) == 0 and self._threads:
             self._reindex_all_locked()
 
-    def _latest_persisted_locked(self, thread_id: str):
+    def _latest_persisted_locked(self, thread_id: str, *, strict_io: bool = False):
         """Read durable state using the current canonical path when known."""
 
         source_hint: Path | None = self._path
@@ -170,6 +177,7 @@ class ThreadStateStore(
             per_agent_base=self._per_agent_base,
             thread_id=thread_id,
             source_hint=source_hint,
+            strict_io=strict_io,
         )
 
     def create(
@@ -199,6 +207,35 @@ class ThreadStateStore(
             self._history[thread["thread_id"]] = [state]
             self._append_upsert(thread, state)
             return _deepcopy(thread)
+
+    def _retry_delete_locked(self, thread_id: str, persisted: PersistedThread) -> None:
+        """A prior append can survive a failed cleanup or an interrupted process."""
+        if not persisted.found or persisted.thread is not None:
+            return
+        self._threads.pop(thread_id, None)
+        self._history.pop(thread_id, None)
+        self._cleanup_deleted_thread_locked(thread_id, retry=True)
+        remove_stale_thread_copies(
+            journal_path=self._path,
+            per_agent_base=self._per_agent_base,
+            thread_id=thread_id,
+            keep_path=persisted.source_path,
+        )
+
+    def _creation_after_delete(self, thread_id: str, persisted: PersistedThread) -> str:
+        """Do not reuse an upload or comparison generation on a coarse host clock."""
+        now = _utc_now_iso()
+        retired = self._memory_retired_at.get(thread_id)
+        if persisted.found and persisted.source_path is not None:
+            for record in iter_jsonl_records_reverse(persisted.source_path):
+                if record.get("thread_id") == thread_id:
+                    retired = record.get("retired_created_at")
+                    break
+        if retired:
+            previous = datetime.fromisoformat(retired).astimezone(UTC)
+            if datetime.fromisoformat(now) <= previous:
+                return (previous + timedelta(microseconds=1)).isoformat().replace("+00:00", "Z")
+        return now
 
     def ensure_thread(
         self,
@@ -232,7 +269,8 @@ class ThreadStateStore(
             if existing is not None:
                 return _deepcopy(existing)
 
-            now = _utc_now_iso()
+            self._retry_delete_locked(thread_id, persisted)
+            now = self._creation_after_delete(thread_id, persisted)
             thread: dict[str, Any] = {
                 "thread_id": thread_id,
                 "status": status,
@@ -246,10 +284,15 @@ class ThreadStateStore(
                     _without_project_binding_fields(values, _PROJECT_BINDING_VALUE_KEYS)
                 ),
             }
+            # A prior generation may own unmarked legacy uploads. Keep this
+            # marker outside client-editable metadata and values.
+            if persisted.found or thread_id in self._memory_retired_at:
+                thread["_recreated"] = True
             state = self._make_state(thread)
             self._threads[thread_id] = thread
             self._history[thread_id] = [state]
             target = self._append_upsert(thread, state, revision=persisted.revision + 1)
+            self._memory_retired_at.pop(thread_id, None)
             remove_stale_thread_copies(
                 journal_path=self._path,
                 per_agent_base=self._per_agent_base,
@@ -413,6 +456,56 @@ class ThreadStateStore(
                 "metadata": dict(metadata) if isinstance(metadata, dict) else {},
             }
 
+    @contextlib.contextmanager
+    def _upload_thread_locked(
+        self, thread_id: str, *, strict_io: bool = False
+    ) -> Iterator[dict[str, Any] | None]:
+        """Read the authoritative generation, including other processes' tombstones."""
+        with (
+            self._lock,
+            thread_mutation_lock(
+                journal_path=self._path,
+                per_agent_base=self._per_agent_base,
+                thread_id=thread_id,
+            ),
+        ):
+            self._assert_thread_writable_locked(thread_id)
+            persisted = self._latest_persisted_locked(thread_id, strict_io=strict_io)
+            yield persisted.thread if persisted.found else self._threads.get(thread_id)
+
+    def upload_access_snapshot(self, thread_id: str) -> dict[str, Any] | None:
+        """Read routing metadata without copying the conversation or opening a review DB."""
+        with self._upload_thread_locked(thread_id) as thread:
+            if thread is None:
+                return None
+            return {
+                "thread_id": thread["thread_id"],
+                "created_at": thread["created_at"],
+                "_recreated": thread.get("_recreated", False),
+                "metadata": dict(thread.get("metadata") or {}),
+            }
+
+    @contextlib.contextmanager
+    def comparison_mailbox(self, tenant: str, actor: str, receiver: str) -> Iterator[Mailbox]:
+        with self._lock, self._comparisons.mailbox(tenant, actor, receiver) as mailbox:
+            yield mailbox
+
+    @contextlib.contextmanager
+    def comparison_session(
+        self, thread_id: str, actor: str | None, tenant: str | None, *, write: bool
+    ) -> Iterator[ComparisonSession]:
+        """Keep a review scoped to this owner and this generation of the thread."""
+        with self._upload_thread_locked(thread_id, strict_io=True) as thread:
+            if not thread or thread.get("thread_id") != thread_id or not thread.get("created_at"):
+                raise ComparisonAccessDenied("missing thread")
+            meta = thread.get("metadata") or {}
+            owner = meta.get("owner_actor_id") or meta.get("actor_id")
+            if (owner or "") != (actor or "") or (meta.get("tenant_id") or "") != (tenant or ""):
+                raise ComparisonAccessDenied("not the owner of this thread")
+            scope = (thread_id, str(thread["created_at"]), tenant or "", actor or "")
+            with self._comparisons.scoped(scope, write=write) as session:
+                yield session
+
     def delete(self, thread_id: str) -> bool:
         with (
             self._lock,
@@ -426,6 +519,7 @@ class ThreadStateStore(
             persisted = self._latest_persisted_locked(thread_id)
             current = persisted.thread if persisted.found else self._threads.get(thread_id)
             if current is None:
+                self._retry_delete_locked(thread_id, persisted)
                 return False
             thread = _deepcopy(current)
             # Persist the tombstone before making the deletion visible in
@@ -465,7 +559,10 @@ class ThreadStateStore(
             self._assert_thread_writable_locked(thread_id)
             persisted = self._latest_persisted_locked(thread_id)
             current = persisted.thread if persisted.found else self._threads.get(thread_id)
-            if current is None or current != expected:
+            if current is None:
+                self._retry_delete_locked(thread_id, persisted)
+                return False
+            if current != expected:
                 return False
             thread = _deepcopy(current)
             target = self._append_delete(
@@ -555,6 +652,7 @@ class ThreadStateStore(
     ) -> list[dict[str, Any]] | None:
         """Read newest history states lazily, stopping at the delete boundary."""
 
+        target: Path | None
         if self._path is not None:
             target = self._path
         elif self._per_agent_base is not None:
@@ -759,6 +857,7 @@ class ThreadStateStore(
         no-op behaviour; JSONL persistence needs no explicit release.
         """
         with self._lock:
+            self._comparisons.close()
             if self._search is not None:
                 self._search.close()
 

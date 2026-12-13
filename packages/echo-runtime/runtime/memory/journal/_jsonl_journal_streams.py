@@ -465,6 +465,8 @@ class JournalStreamsMixin:
                     model=event.model,
                     input_tokens=event.input_tokens,
                     output_tokens=event.output_tokens,
+                    thinking_tokens=event.thinking_tokens,
+                    cached_tokens=event.cached_tokens,
                     cost_usd=event.cost_usd,
                     tenant_id=str(event.tenant_id or "") or None,
                     owner_actor_id=str(event.owner_actor_id or event.actor or "") or None,

@@ -26,7 +26,7 @@ ASSET_TYPES = {
 }
 MEMORY_LAYERS = {"L0", "L1", "L2", "L3"}
 VISIBILITIES = {"private", "team", "restricted", "agent"}
-ASSET_STATUSES = {"draft", "active", "archived", "rejected"}
+ASSET_STATUSES = {"draft", "active", "archived", "rejected", "superseded"}
 
 
 def _text(value: Any, fallback: str = "") -> str:

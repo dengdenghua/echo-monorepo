@@ -12,6 +12,10 @@ from runtime.execution.engine_packages.store import engines_strict, installed_ex
 from .types import ConfigurationError
 
 
+class CodexExecutableUnavailable(ConfigurationError):
+    """No optional Codex installation is available on this device."""
+
+
 def _resolve_codex_command(command: str) -> str | None:
     path = shutil.which(command)
     if path:
@@ -60,7 +64,7 @@ def resolve_codex_app_server_command(executable: str | None = None) -> tuple[str
         if installed:
             return (installed, "app-server", "--strict-config", "--listen", "stdio://")
         if engines_strict():
-            raise ConfigurationError("Codex executable is unavailable")
+            raise CodexExecutableUnavailable("Codex executable is unavailable")
     candidate = str(configured or executable or "codex").strip()
     if not candidate or "\x00" in candidate:
         raise ConfigurationError("Codex executable is invalid")
@@ -72,17 +76,19 @@ def resolve_codex_app_server_command(executable: str | None = None) -> tuple[str
         or (os.path.altsep is not None and os.path.altsep in candidate)
     ):
         try:
-            if not expanded.is_file() or not os.access(expanded, os.X_OK):
-                resolved = None
-            else:
-                resolved = str(expanded.resolve(strict=True))
-        except OSError:
+            path = expanded.resolve(strict=True)
+            if not path.is_file() or not os.access(path, os.X_OK):
+                raise ConfigurationError("Codex executable is unavailable")
+            resolved = str(path)
+        except FileNotFoundError:
             resolved = None
+        except OSError as exc:
+            raise ConfigurationError("Codex executable is unavailable") from exc
     else:
         resolved = _resolve_codex_command(candidate)
     if resolved is None:
-        raise ConfigurationError("Codex executable is unavailable")
+        raise CodexExecutableUnavailable("Codex executable is unavailable")
     return (resolved, "app-server", "--strict-config", "--listen", "stdio://")
 
 
-__all__ = ["resolve_codex_app_server_command"]
+__all__ = ["CodexExecutableUnavailable", "resolve_codex_app_server_command"]

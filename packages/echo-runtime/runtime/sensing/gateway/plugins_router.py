@@ -83,95 +83,7 @@ def is_public_plugin_asset_request(
     return requested.as_posix() in public_plugin_asset_paths(plugin_dir, manifest)
 
 
-def create_plugins_router(
-    *,
-    plugin_roots: list[Path] | None = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    approval_policy_path: Path | None = None,
-    promotion_audit_path: Path | None = None,
-    publisher_trust_store_path: Path | None = None,
-    plugin_registry_path: Path | None = None,
-) -> APIRouter:
-    # Locating a plugin needs only manifests; _discover() also smoke-checks.
-    plugin_dirs = partial(discover_codex_plugin_dirs, plugin_roots)
-
-    def _discover() -> list[dict[str, Any]]:
-        return discover_codex_plugins(
-            plugin_roots,
-            publisher_trust_store_path=publisher_trust_store_path,
-        )
-
-    def _publisher_store_path() -> Path:
-        resolved = resolve_publisher_trust_store_path(publisher_trust_store_path)
-        if resolved is None:
-            raise HTTPException(500, "publisher trust store path is unavailable")
-        return resolved
-
-    def _writable_plugin_root() -> Path:
-        if plugin_roots:
-            return Path(plugin_roots[0])
-        from runtime.platform.process.paths import app_paths
-
-        return app_paths().codex_plugins_path
-
-    def _registry_path() -> Path:
-        return plugin_registry_path or (_writable_plugin_root().parent / "registry.json")
-
-    def _auth_dep(request: Request) -> None:
-        path = str(getattr(getattr(request, "url", None), "path", "") or "")
-        if is_public_plugin_asset_request(request.method, path, plugin_dirs=plugin_dirs):
-            return
-
-        from runtime.adapters.web_auth import _resolve_actor
-
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )  # AUTH-OK: actor-agnostic; shared catalog; lifecycle mutations require admin
-
-    def _admin_dep(request: Request) -> None:
-        from runtime.safety.auth.principal import require_roles
-
-        require_roles(
-            request,
-            identity_store,
-            require_auth,
-            ("admin",),
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-
-    router = APIRouter(tags=["plugins"], dependencies=[Depends(_auth_dep)])
-
-    @router.get("/api/plugins")
-    def _plugins(channel: str | None = None) -> list[dict[str, Any]]:
-        plugins = _discover()
-        if channel == "standard":
-            return [
-                plugin
-                for plugin in plugins
-                if plugin.get("catalog_channel", "standard") == "standard"
-            ]
-        if channel == "pro_engineering":
-            return [
-                plugin for plugin in plugins if plugin.get("catalog_channel") == "pro_engineering"
-            ]
-        return plugins
-
-    @router.get("/api/plugins/capabilities")
-    def _plugin_caps(type: str | None = None) -> list[dict[str, Any]]:
-        caps = discover_codex_capabilities(plugin_roots)  # manifests only, no smoke checks
-        return [cap for cap in caps if type is None or cap.get("type") == type]
-
+def _register_plugin_diagnostics(router: APIRouter, _discover: Any) -> None:
     @router.get("/api/plugins/smoke-summary")
     def _plugin_smoke_summary() -> dict[str, Any]:
         plugins = _discover()
@@ -319,6 +231,98 @@ def create_plugins_router(
         return compute_plugin_migration_readiness(
             plugins=_discover(),
         )
+
+
+def create_plugins_router(
+    *,
+    plugin_roots: list[Path] | None = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    approval_policy_path: Path | None = None,
+    promotion_audit_path: Path | None = None,
+    publisher_trust_store_path: Path | None = None,
+    plugin_registry_path: Path | None = None,
+) -> APIRouter:
+    # Locating a plugin needs only manifests; _discover() also smoke-checks.
+    plugin_dirs = partial(discover_codex_plugin_dirs, plugin_roots)
+
+    def _discover() -> list[dict[str, Any]]:
+        return discover_codex_plugins(
+            plugin_roots,
+            publisher_trust_store_path=publisher_trust_store_path,
+        )
+
+    def _publisher_store_path() -> Path:
+        resolved = resolve_publisher_trust_store_path(publisher_trust_store_path)
+        if resolved is None:
+            raise HTTPException(500, "publisher trust store path is unavailable")
+        return resolved
+
+    def _writable_plugin_root() -> Path:
+        if plugin_roots:
+            return Path(plugin_roots[0])
+        from runtime.platform.process.paths import app_paths
+
+        return app_paths().codex_plugins_path
+
+    def _registry_path() -> Path:
+        return plugin_registry_path or (_writable_plugin_root().parent / "registry.json")
+
+    def _auth_dep(request: Request) -> None:
+        path = str(getattr(getattr(request, "url", None), "path", "") or "")
+        if is_public_plugin_asset_request(request.method, path, plugin_dirs=plugin_dirs):
+            return
+
+        from runtime.adapters.web_auth import _resolve_actor
+
+        _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )  # AUTH-OK: actor-agnostic; shared catalog; lifecycle mutations require admin
+
+    def _admin_dep(request: Request) -> None:
+        from runtime.safety.auth.principal import require_roles
+
+        require_roles(
+            request,
+            identity_store,
+            require_auth,
+            ("admin",),
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+
+    router = APIRouter(tags=["plugins"], dependencies=[Depends(_auth_dep)])
+
+    @router.get("/api/plugins")
+    def _plugins(channel: str | None = None) -> list[dict[str, Any]]:
+        plugins = _discover()
+        if channel == "standard":
+            return [
+                plugin
+                for plugin in plugins
+                if plugin.get("catalog_channel", "standard") == "standard"
+            ]
+        if channel == "pro_engineering":
+            return [
+                plugin for plugin in plugins if plugin.get("catalog_channel") == "pro_engineering"
+            ]
+        return plugins
+
+    @router.get("/api/plugins/capabilities")
+    def _plugin_caps(type: str | None = None) -> list[dict[str, Any]]:
+        caps = discover_codex_capabilities(plugin_roots)  # manifests only, no smoke checks
+        return [cap for cap in caps if type is None or cap.get("type") == type]
+
+    _register_plugin_diagnostics(router, _discover)
 
     @router.get("/api/plugins/lifecycle/history")
     def _plugin_lifecycle_history(limit: int = 100) -> dict[str, Any]:

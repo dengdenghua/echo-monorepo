@@ -88,12 +88,72 @@ async def test_local_write_creates_parent_dirs(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_local_write_is_atomic_no_tmp_left_behind(tmp_path: Path) -> None:
-    backend = LocalMountBackend(tmp_path)
+async def test_local_write_is_atomic_no_tmp_left_behind(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "mount"
+    root.mkdir()
+    locks = tmp_path / "coordination"
+    monkeypatch.setenv("ECHO_FILE_LOCK_DIR", str(locks))
+    backend = LocalMountBackend(root, keep_backup=False)
     await backend.write_file("a.txt", b"first")
-    # atomic_write_bytes leaves only the target + optional .bak; no .tmp-*.
-    leftover = [p.name for p in tmp_path.iterdir() if ".tmp-" in p.name]
-    assert leftover == []
+    assert [p.name for p in root.iterdir()] == ["a.txt"]
+    # A user-owned lock file (even a zero-byte exact sibling) is ordinary data.
+    (root / "a.txt.lock").touch()
+    (root / "uv.lock").write_bytes(b"manifest")
+    alias = NfsMountBackend(mount_point=root, keep_backup=False)
+    await alias.write_file("a.txt", b"second")
+    assert (root / "a.txt.lock").read_bytes() == b""
+    assert (root / "uv.lock").read_bytes() == b"manifest"
+    assert await backend.read_file("a.txt") == b"second"
+    assert {entry.path for entry in await backend.list_dir("")} == {
+        "a.txt",
+        "a.txt.lock",
+        "uv.lock",
+    }
+    assert len(list(locks.rglob("*.lock"))) == 1
+
+
+def test_overlapping_mounts_serialize_renames_across_processes(tmp_path, monkeypatch):
+    import asyncio
+    import os
+    import subprocess
+
+    from runtime.platform.io.atomic import _cross_process_lock
+    from runtime.platform.io.file_coordination import mount_write_lock_target
+
+    root = tmp_path / "mount"
+    nested = root / "dir"
+    nested.mkdir(parents=True)
+    monkeypatch.setenv("ECHO_FILE_LOCK_DIR", str(tmp_path / "coordination"))
+    backend = LocalMountBackend(root, keep_backup=False)
+    asyncio.run(backend.write_file("dir/notes.md", b"original"))
+    lock_target = mount_write_lock_target(nested / "notes.md")
+    script = """
+import asyncio, sys
+from runtime.platform.io.atomic import AtomicWriteError
+from runtime.sensing.server.mount_backend import LocalMountBackend
+backend = LocalMountBackend(sys.argv[1], keep_backup=False)
+try:
+    asyncio.run(backend.write_file("notes.md", b"competing"))
+except AtomicWriteError as exc:
+    print(exc)
+else:
+    raise AssertionError("competing mount missed the held process lock")
+"""
+    with _cross_process_lock(lock_target, required=True):
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(nested)],
+            env={**os.environ, "ECHO_HOME": str(tmp_path / "other-instance")},
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+    assert "cross-process lock unavailable" in result.stdout
+    assert (nested / "notes.md").read_bytes() == b"original"
+    asyncio.run(LocalMountBackend(nested, keep_backup=False).write_file("notes.md", b"after"))
+    assert (nested / "notes.md").read_bytes() == b"after"
+    assert [p.name for p in nested.iterdir()] == ["notes.md"]
 
 
 @pytest.mark.asyncio
@@ -780,6 +840,27 @@ async def test_s3_list_dir_with_mocked_boto3(monkeypatch) -> None:
     assert "sub1" in by_name and by_name["sub1"].is_dir is True
     assert "a.txt" in by_name and by_name["a.txt"].is_dir is False
     assert by_name["a.txt"].size == 10
+
+
+@pytest.mark.asyncio
+async def test_s3_read_distinguishes_missing_keys_from_denied_access(monkeypatch) -> None:
+    class MissingKey(Exception):
+        pass
+
+    fake_boto3 = MagicMock()
+    client = fake_boto3.client.return_value
+    client.exceptions.NoSuchKey = MissingKey
+    monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
+    backend = S3MountBackend(bucket="mybucket")
+    stream = MagicMock()
+    stream.read.return_value = b"existing"
+    client.get_object.side_effect = [MissingKey(), PermissionError(), {"Body": stream}]
+    with pytest.raises(FileNotFoundError):
+        await backend.read_file("note.txt")
+    with pytest.raises(PermissionError):
+        await backend.read_file("note.txt")
+    assert await backend.read_file("note.txt") == b"existing"
+    stream.close.assert_called_once_with()
 
 
 @pytest.mark.asyncio

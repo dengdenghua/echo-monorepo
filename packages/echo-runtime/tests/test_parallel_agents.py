@@ -88,6 +88,100 @@ def app_client(orch):
 
 
 class TestDispatch:
+    @pytest.mark.parametrize("options", [{"max_concurrency": 1}, {"execution_mode": "sequential"}])
+    def test_batch_limit_counts_submitted_work_and_leaves_room_for_other_batches(self, options):
+        release = threading.Event()
+        started = threading.Event()
+        independent = threading.Event()
+        finished = threading.Event()
+        order = []
+
+        def runner(description, **kwargs):
+            if description == "other":
+                independent.set()
+                return "other"
+            order.append(description)
+            if description == "first":
+                started.set()
+                release.wait(5)
+            if description == "last":
+                finished.set()
+            return description
+
+        o = ParallelAgentOrchestrator(
+            max_concurrency=4, task_runner=runner, worker_isolation="thread"
+        )
+        try:
+            batch = o.dispatch(
+                [
+                    {"description": name, "task_id": name, "priority": priority}
+                    for name, priority in [("last", 0), ("second", 5), ("first", 10)]
+                ],
+                **options,
+            )
+            assert batch.plan.max_concurrency == 1
+            assert started.wait(2)
+            o.dispatch([{"description": "other"}])
+            assert independent.wait(2)
+            snapshot = o.recovery_snapshot(batch.batch_id)
+            assert [row.task_id for row in snapshot.tasks if row.submitted_at] == ["first"]
+            release.set()
+            assert finished.wait(2)
+            assert order == ["first", "second", "last"]
+        finally:
+            release.set()
+            o.shutdown(wait=True)
+
+    @pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+    def test_invalid_batch_limit_is_rejected_before_submission(self, orch, app_client, limit):
+        tasks = [{"description": "should never run"}]
+        with pytest.raises(ValueError, match="max_concurrency"):
+            orch.dispatch(tasks, max_concurrency=limit)
+        response = app_client.post(
+            "/api/agents/parallel/dispatch", json={"tasks": tasks, "max_concurrency": limit}
+        )
+        assert response.status_code == 422
+        assert orch.status().batches == {}
+
+    def test_pending_future_reserves_local_slot_while_pool_is_busy(self):
+        release = threading.Event()
+        both_busy = threading.Barrier(3)
+        done = threading.Event()
+
+        def runner(description, **kwargs):
+            if description == "occupied":
+                both_busy.wait(timeout=3)
+                release.wait(5)
+            elif description == "end":
+                done.set()
+            return description
+
+        o = ParallelAgentOrchestrator(
+            max_concurrency=2, task_runner=runner, worker_isolation="thread"
+        )
+        try:
+            o.dispatch([{"description": "occupied"}] * 2)
+            both_busy.wait(timeout=3)
+            batch = o.dispatch(
+                [
+                    {"task_id": "head", "description": "head", "priority": 2},
+                    {"task_id": "end", "description": "end"},
+                ],
+                max_concurrency=1,
+            )
+            for _ in range(200):
+                rows = o.recovery_snapshot(batch.batch_id).tasks
+                if any(row.submitted_at for row in rows):
+                    break
+                time.sleep(0.01)
+            assert [row.task_id for row in rows if row.submitted_at] == ["head"]
+            assert o.cancel_task("head", batch_id=batch.batch_id)
+            release.set()
+            assert done.wait(2)
+        finally:
+            release.set()
+            o.shutdown(wait=True)
+
     def test_dispatch_exposes_plan_and_work_contracts(self, orch):
         batch = orch.dispatch(
             [

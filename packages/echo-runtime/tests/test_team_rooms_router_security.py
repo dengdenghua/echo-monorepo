@@ -32,6 +32,8 @@ from runtime.sensing.gateway.team_rooms_router import (  # noqa: E402
 
 def _build_app(
     tmp_path: Path,
+    *,
+    tenant_id: str = "tenant-acme",
 ) -> tuple[TestClient, dict[str, str]]:
     """Build app with require_auth=True + 3 identities (alice, bob, carol)."""
     store = IdentityStore()
@@ -39,7 +41,7 @@ def _build_app(
     for actor in ("alice", "bob", "carol"):
         api_key = f"sk-test-{actor}"
         store.add(
-            Identity(actor_id=actor, metadata={"tenant_id": "tenant-acme"}),
+            Identity(actor_id=actor, metadata={"tenant_id": tenant_id}),
             api_key_plaintext=api_key,
         )
         keys[actor] = api_key
@@ -650,6 +652,96 @@ def test_room_websocket_rejects_authenticated_non_member(tmp_path: Path) -> None
         assert error == {"type": "error", "message": "team invite required"}
 
 
+def test_room_socket_rejects_same_actor_from_a_different_tenant(tmp_path: Path) -> None:
+    client, keys = _build_app(tmp_path)
+    room = _create_team(client, keys, "alice-team", owner="alice")
+    other, other_keys = _build_app(tmp_path, tenant_id="tenant-other")
+    endpoint = "/api/teams/alice-team/ws?participant_id=" + room["participants"][0]["id"]
+    with other.websocket_connect(endpoint, headers=_bearer(other_keys["alice"])) as ws:
+        assert ws.receive_json() == {"type": "error", "message": "participant actor mismatch"}
+        assert ws.receive()["code"] == 4403
+
+
+@pytest.mark.parametrize("change", ["mute", "remove", "rebind", "persistent_conflict"])
+def test_concurrent_socket_join_rechecks_membership_before_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    from runtime.sensing.gateway import _team_room_persistence as persistence
+
+    client, keys = _build_app(tmp_path)
+    room = _create_team(client, keys, "alice-team", owner="alice")
+    participant_id = room["participants"][0]["id"]
+    endpoint = f"/api/teams/alice-team/ws?participant_id={participant_id}"
+    merge = persistence.merge_team_room_state
+    attempts = 0
+
+    def race(**kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        if change == "persistent_conflict":
+            raise fastapi.HTTPException(
+                409, {"code": "TEAM_ROOM_STATE_CONFLICT", "team_id": "alice-team"}
+            )
+        if attempts == 1:
+            # Commit a second worker's change after authentication but before
+            # the first attempt saves its stale participant list.
+            previous = kwargs["baseline"]["alice-team"]
+            updates = {
+                "mute": {"muted": True},
+                "remove": {"status": "removed"},
+                "rebind": {"actor_id": "carol"},
+            }[change]
+            member = previous.participants[0].model_copy(update=updates)
+            changed = previous.model_copy(update={"participants": [member]})
+            merge(**{**kwargs, "local": {"alice-team": changed}})
+        return merge(**kwargs)
+
+    monkeypatch.setattr(persistence, "merge_team_room_state", race)
+    with client.websocket_connect(endpoint, headers=_bearer(keys["alice"])) as ws:
+        frame = ws.receive_json()
+        if change == "mute":
+            assert attempts == 2
+            assert frame["type"] == "ready"
+            assert frame["participant"]["muted"] is True
+        elif change in {"remove", "rebind"}:
+            assert attempts == 1
+            error = "participant removed" if change == "remove" else "participant actor mismatch"
+            assert frame == {"type": "error", "message": error}
+            assert ws.receive()["code"] == 4403
+        else:
+            assert attempts == 3
+            assert frame == {"type": "error", "code": "TEAM_ROOM_STATE_CONFLICT", "retryable": True}
+            assert ws.receive()["code"] == 1013
+
+
+def test_failed_socket_replacement_leaves_original_connection_online(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from runtime.sensing.gateway import _team_room_persistence as persistence
+
+    client, keys = _build_app(tmp_path)
+    room = _create_team(client, keys, "alice-team", owner="alice")
+    endpoint = "/api/teams/alice-team/ws?participant_id=" + room["participants"][0]["id"]
+    headers = _bearer(keys["alice"])
+
+    def unrelated_failure(**kwargs: Any) -> None:
+        raise fastapi.HTTPException(409, {"code": "UNRELATED", "team_id": "alice-team"})
+
+    with client.websocket_connect(endpoint, headers=headers) as first:
+        assert first.receive_json()["type"] == "ready"
+        assert first.receive_json()["type"] == "presence"
+        with monkeypatch.context() as patch:
+            patch.setattr(persistence, "merge_team_room_state", unrelated_failure)
+            with client.websocket_connect(endpoint, headers=headers) as other:
+                assert other.receive_json() == {
+                    "type": "error",
+                    "message": "room state unavailable",
+                }
+                assert other.receive()["code"] == 1011
+        first.send_json({"type": "ping"})
+        assert first.receive_json()["type"] == "pong"
+
+
 def test_room_websocket_accepts_browser_safe_bearer_subprotocol(tmp_path: Path) -> None:
     client, keys = _build_app(tmp_path)
     team = _create_team(client, keys, "alice-team", owner="alice")
@@ -683,52 +775,53 @@ def test_room_websocket_allows_invited_actor_and_resolves_stale_client_id(
         assert ready["participant"]["display_name"] == "bob"
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["active", "removed"])
-def test_closed_socket_during_broadcast_does_not_abort_other_delivery(status):
+async def test_closed_socket_during_broadcast_does_not_abort_other_delivery(status: str) -> None:
     import asyncio
     from threading import Lock
-    from types import SimpleNamespace
+    from unittest.mock import create_autospec
 
     from anyio import ClosedResourceError
+    from fastapi import WebSocket
 
+    from runtime.sensing.gateway.team_rooms_models import TeamParticipantWire, TeamRoomWire
     from runtime.sensing.gateway.team_rooms_ws import broadcast_authorized_team_sockets
 
-    received = []
-
-    class ClosedSocket:
-        async def send_json(self, payload):
-            raise ClosedResourceError
-
-        async def close(self, *, code):
-            raise ClosedResourceError
-
-    class LiveSocket:
-        async def send_json(self, payload):
-            received.append(payload)
-
-    good, closed = LiveSocket(), ClosedSocket()
-    room = SimpleNamespace(
+    closed = create_autospec(WebSocket, instance=True)
+    closed.send_json.side_effect = ClosedResourceError
+    closed.close.side_effect = ClosedResourceError
+    good = create_autospec(WebSocket, instance=True)
+    room = TeamRoomWire(
+        id="room",
+        name="room",
+        created_at="t0",
+        updated_at="t0",
         participants=[
-            SimpleNamespace(id="closed", status=status),
-            SimpleNamespace(id="live", status="active"),
-        ]
+            TeamParticipantWire(id="closed", display_name="A", joined_at="t0", status=status),
+            TeamParticipantWire(id="live", display_name="B", joined_at="t0"),
+        ],
     )
     sockets = {"room": {"closed": closed, "live": good}}
-    loops = {"room": {"closed": None, "live": None}}
-    asyncio.run(
-        broadcast_authorized_team_sockets(
-            team_id="room",
-            payload={"type": "presence"},
-            teams={"room": room},
-            lock=Lock(),
-            live_sockets=sockets,
-            socket_loops=loops,
-            refresh=lambda: None,
-        )
+    loop = asyncio.get_running_loop()
+    loops = {"room": {"closed": loop, "live": loop}}
+    await broadcast_authorized_team_sockets(
+        team_id="room",
+        payload={"type": "presence"},
+        teams={"room": room},
+        lock=Lock(),
+        live_sockets=sockets,
+        socket_loops=loops,
+        refresh=lambda: None,
     )
-    assert received == [{"type": "presence"}]
+    good.send_json.assert_awaited_once_with({"type": "presence"})
+    if status == "removed":
+        closed.close.assert_awaited_once_with(code=4403)
+        closed.send_json.assert_not_awaited()
+    else:
+        closed.send_json.assert_awaited_once_with({"type": "presence"})
     assert sockets["room"] == {"live": good}
-    assert loops["room"] == {"live": None}
+    assert loops["room"] == {"live": loop}
 
 
 @pytest.mark.parametrize("push_kind", ["team:update", "presence", "message"])

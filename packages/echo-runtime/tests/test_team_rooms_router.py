@@ -993,3 +993,89 @@ def test_round_robin_twin_cascade_terminates(tmp_path: Path) -> None:
     # one line per distinct seat, then the walk wraps and halts — bounded.
     assert 1 <= len(twin_msgs) <= len(seats)
     assert len({m["participant_id"] for m in twin_msgs}) == len(twin_msgs)  # each seat once
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["floor", "replacement", "peer", "removed", "rebound", "deleted", "persistent", "other_room"],
+)
+def test_disconnect_rechecks_ownership_and_floor_after_conflict(change: str) -> None:
+    from threading import Lock
+    from types import SimpleNamespace
+
+    from runtime.memory.cowork.transient_presence import TransientPresence
+    from runtime.sensing.gateway._team_room_departure import disconnect_room
+    from runtime.sensing.gateway._team_room_presence import room_presence_scope
+
+    member = _gov_participant("one", actor_id="alice")
+    other = _gov_participant("two")
+    initial = _gov_room("moderated", current_speaker_id="one", participants=[member, other])
+    initial.floor_requests = ["one"]
+    latest = initial.model_copy(deep=True)
+    if change == "floor":
+        latest.current_speaker_id = "two"
+        latest.floor_requests = ["two", "one"]
+        latest.participants[0].muted = True
+    elif change == "removed":
+        latest.participants[0].status = "removed"
+    elif change == "rebound":
+        latest.participants[0].actor_id = "another-actor"
+
+    socket, replacement, new_loop = object(), object(), object()
+    attempts = 0
+    ctx = SimpleNamespace(
+        lock=Lock(),
+        teams={"t": initial},
+        live_sockets={"t": {"one": socket}},
+        socket_loops={"t": {"one": object()}},
+        presence_seen={},
+        live_presence=TransientPresence(),
+    )
+
+    def refresh() -> None:
+        if not attempts:
+            return
+        ctx.teams = {} if change == "deleted" else {"t": latest}
+        if change == "replacement":
+            ctx.live_sockets["t"]["one"] = replacement
+            ctx.socket_loops["t"]["one"] = new_loop
+            ctx.presence_seen["t", "one"] = "new socket"
+        elif change == "peer":
+            ctx.live_presence.record(
+                "room", room_presence_scope(latest), "one", "2026-01-01T00:00:00+00:00"
+            )
+
+    def save() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 or change == "persistent":
+            room_id = "other" if change == "other_room" else "t"
+            raise fastapi.HTTPException(
+                409, {"code": "TEAM_ROOM_STATE_CONFLICT", "team_id": room_id}
+            )
+
+    ctx.refresh, ctx.save = refresh, save
+    if change == "other_room":
+        with pytest.raises(fastapi.HTTPException) as exc:
+            disconnect_room(ctx, socket, "t", "one")
+        assert exc.value.detail["team_id"] == "other"
+        assert attempts == 1 and ctx.teams["t"] is initial
+        return
+
+    broadcast = disconnect_room(ctx, socket, "t", "one")
+    if change == "floor":
+        assert attempts == 2 and broadcast is ctx.teams["t"]
+        assert broadcast.current_speaker_id == "two"
+        assert broadcast.floor_requests == ["two"]
+        assert broadcast.participants[0].muted
+        assert broadcast.participants[0].status == "offline"
+    else:
+        assert broadcast is None
+        assert attempts == (3 if change == "persistent" else 1)
+        assert ctx.teams == ({} if change == "deleted" else {"t": latest})
+    if change == "replacement":
+        assert ctx.live_sockets["t"]["one"] is replacement
+        assert ctx.socket_loops["t"]["one"] is new_loop
+        assert ctx.presence_seen["t", "one"] == "new socket"
+    else:
+        assert not ctx.live_sockets["t"] and not ctx.socket_loops["t"]

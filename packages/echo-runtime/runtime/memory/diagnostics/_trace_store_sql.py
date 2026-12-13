@@ -27,7 +27,9 @@ _TRACE_TABLE_FILTERS = {
     "llm_token_usage": frozenset(
         {"task_id", "thread_id", "turn_id", "agent_id", "tenant_id", "owner_actor_id"}
     ),
-    "resume_requests": frozenset({"thread_id", "status", "tenant_id", "owner_actor_id"}),
+    "resume_requests": frozenset(
+        {"thread_id", "checkpoint_id", "status", "tenant_id", "owner_actor_id"}
+    ),
     "agent_checkpoints": frozenset(
         {
             "task_id",

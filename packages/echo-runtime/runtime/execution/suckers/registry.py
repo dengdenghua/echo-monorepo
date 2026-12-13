@@ -140,7 +140,7 @@ class SkillRegistry:
             return False
         if skill.rollout_candidate_id:
             try:
-                from runtime.safety.evolution.runtime_deployment import (
+                from runtime.safety.evolution.rollout_visibility import (
                     is_rollout_candidate_visible,
                 )
 

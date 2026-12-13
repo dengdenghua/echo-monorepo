@@ -192,8 +192,9 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
         milestones = self._generate(goal)
         if not milestones:
             raise ValueError("项目规划为空，未创建项目。")
-        for milestone in milestones if milestone_spec else ():
-            milestone.spec = {**milestone.spec, **milestone_spec}
+        if milestone_spec:
+            for milestone in milestones:
+                milestone.spec = {**milestone.spec, **milestone_spec}
         from datetime import UTC, datetime
 
         project = Project(
@@ -589,6 +590,109 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
             with guard.scope():
                 self._run_claimed_task(project, ms, tasks, task, claim_id, events, guard)
 
+    def _review_claimed_task(
+        self,
+        project: Project,
+        ms: Milestone,
+        tasks: list[Task],
+        task: Task,
+        claim_id: str,
+        events: list[str],
+        guard: ExecutionClaimGuard,
+        commit: Callable[..., bool],
+        isolated_ws: IsolatedWorkspace | None,
+    ) -> None:
+        from runtime.projectos._engine_task_interruptions import interrupt_claimed_task
+        from runtime.safety.approval.cancellation import current_cancellation_token
+
+        interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+        if (
+            self._replan_milestone is not None
+            and evaluate_replan_redlines(task, output=str(task.output or "")) is not None
+            and self._maybe_handle_replan(
+                project,
+                ms,
+                tasks,
+                task,
+                claim_id,
+                events,
+                commit,
+                error_text="",
+                is_qa_reject=False,
+            )
+        ):
+            return
+        try:
+            guard.checkpoint()
+            verdict = self._qa(task, ms)
+        except Exception as exc:  # noqa: BLE001 — QA is an injected hook
+            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+            task.qa_verdict = {
+                "approved": False,
+                "review_error": True,
+                "reason": f"qa error: {_error_text(exc)}",
+            }
+            if task.attempts >= MAX_TASK_ATTEMPTS:
+                task.status = "failed"
+                event = f"task_failed_qa_error:{task.id}"
+            else:
+                task.status = "pending"
+                event = f"task_qa_error_retry:{task.id}"
+            commit(task, claim_id, event, events)
+            current_cancellation_token().throw_if_cancelled()
+            return
+        interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
+        task.qa_verdict = verdict
+        if verdict.get("approved"):
+            if (
+                isolated_ws is not None
+                and isolated_ws.mode != "inherit"
+                and self._workspace_isolator is not None
+                and self._auto_land_workspace
+            ):
+                landed = self._workspace_isolator.land(isolated_ws)
+                events.append(f"task_workspace_landed:{task.id}:{len(landed.get('files', []))}")
+            task.status = "done"
+            # Review chain: only the human paths sign a delivery. The AI
+            # path is explicitly stamped "ai_auto" with an empty reviewer —
+            # an AI verdict can never be presented as a human approval.
+            if task.team_mode == "human":
+                task.review_mode = "human_run"
+                task.reviewed_by = (
+                    str(
+                        (task.output or {}).get("completed_by")
+                        if isinstance(task.output, dict)
+                        else ""
+                    ).strip()
+                    or "human"
+                )
+            else:
+                task.review_mode = "ai_auto"
+                task.reviewed_by = ""
+            event = f"task_done:{task.id}"
+            if commit(task, claim_id, event, events):
+                self._maybe_run_scheduled_review(project, ms, task, events)
+            return
+        if self._maybe_handle_replan(
+            project,
+            ms,
+            tasks,
+            task,
+            claim_id,
+            events,
+            commit,
+            error_text="",
+            is_qa_reject=True,
+        ):
+            return
+        if task.attempts >= MAX_TASK_ATTEMPTS:
+            task.status = "failed"
+            event = f"task_failed_qa:{task.id}"
+        else:
+            task.status = "pending"  # QA rejected → retry next tick
+            event = f"task_rejected:{task.id}"
+        commit(task, claim_id, event, events)
+
     def _run_claimed_task(
         self,
         project: Project,
@@ -744,93 +848,9 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
                     event = f"task_error_retry:{task.id}"
                 commit(task, claim_id, event, events)
                 return
-            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
-            if (
-                self._replan_milestone is not None
-                and evaluate_replan_redlines(task, output=str(task.output or "")) is not None
-                and self._maybe_handle_replan(
-                    project,
-                    ms,
-                    tasks,
-                    task,
-                    claim_id,
-                    events,
-                    commit,
-                    error_text="",
-                    is_qa_reject=False,
-                )
-            ):
-                return
-            try:
-                guard.checkpoint()
-                verdict = self._qa(task, ms)
-            except Exception as exc:  # noqa: BLE001 — QA is an injected hook
-                interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
-                task.qa_verdict = {
-                    "approved": False,
-                    "review_error": True,
-                    "reason": f"qa error: {_error_text(exc)}",
-                }
-                if task.attempts >= MAX_TASK_ATTEMPTS:
-                    task.status = "failed"
-                    event = f"task_failed_qa_error:{task.id}"
-                else:
-                    task.status = "pending"
-                    event = f"task_qa_error_retry:{task.id}"
-                commit(task, claim_id, event, events)
-                current_cancellation_token().throw_if_cancelled()
-                return
-            interrupt_claimed_task(task, claim_id, events, commit, preserve_output=True)
-            task.qa_verdict = verdict
-            if verdict.get("approved"):
-                if (
-                    isolated_ws is not None
-                    and isolated_ws.mode != "inherit"
-                    and self._workspace_isolator is not None
-                    and self._auto_land_workspace
-                ):
-                    landed = self._workspace_isolator.land(isolated_ws)
-                    events.append(f"task_workspace_landed:{task.id}:{len(landed.get('files', []))}")
-                task.status = "done"
-                # Review chain: only the human paths sign a delivery. The AI
-                # path is explicitly stamped "ai_auto" with an empty reviewer —
-                # an AI verdict can never be presented as a human approval.
-                if task.team_mode == "human":
-                    task.review_mode = "human_run"
-                    task.reviewed_by = (
-                        str(
-                            (task.output or {}).get("completed_by")
-                            if isinstance(task.output, dict)
-                            else ""
-                        ).strip()
-                        or "human"
-                    )
-                else:
-                    task.review_mode = "ai_auto"
-                    task.reviewed_by = ""
-                event = f"task_done:{task.id}"
-                if commit(task, claim_id, event, events):
-                    self._maybe_run_scheduled_review(project, ms, task, events)
-                return
-            if self._maybe_handle_replan(
-                project,
-                ms,
-                tasks,
-                task,
-                claim_id,
-                events,
-                commit,
-                error_text="",
-                is_qa_reject=True,
-            ):
-                return
-            if task.attempts >= MAX_TASK_ATTEMPTS:
-                task.status = "failed"
-                event = f"task_failed_qa:{task.id}"
-            else:
-                task.status = "pending"  # QA rejected → retry next tick
-                event = f"task_rejected:{task.id}"
-            commit(task, claim_id, event, events)
+            self._review_claimed_task(
+                project, ms, tasks, task, claim_id, events, guard, commit, isolated_ws
+            )
         finally:
             if isolated_ws is not None and self._workspace_isolator is not None:
                 self._workspace_isolator.release(isolated_ws)

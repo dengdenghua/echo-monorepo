@@ -11,7 +11,7 @@ from __future__ import annotations
 from threading import RLock
 from typing import Any
 
-from runtime.execution.all_skills import skill_group, skills_in_group
+from runtime.execution.skill_catalog import skill_group, skills_in_group
 
 CONTROLLED_CAPABILITY_GROUPS: tuple[str, ...] = (
     "builtin",

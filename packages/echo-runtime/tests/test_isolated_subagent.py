@@ -76,6 +76,23 @@ def _host(tmp_path):
     return repo, parent, log
 
 
+def test_isolated_dispatch_without_host_session_does_not_start_worker(monkeypatch):
+    from runtime.execution.subagents import isolated_worktree
+
+    monkeypatch.setattr("runtime.platform.process.session.current_session", lambda: None)
+    monkeypatch.setattr(
+        isolated_worktree,
+        "isolated_worktree_scope",
+        lambda *args, **kwargs: pytest.fail("missing host must be rejected before checkout"),
+    )
+    result = call_subagent(
+        "coder", "implement", isolate=True, runner=lambda **kwargs: pytest.fail("unexpected run")
+    )
+    assert result["status"] == "isolation_failed"
+    assert not result["success"] and result["retry_allowed"] is False
+    assert "host-scoped task" in result["error"]
+
+
 def test_snapshot_retains_dirty_working_files_without_touching_head_or_index(tmp_path):
     repo, parent, log = _host(tmp_path)
     (repo / "deleted.txt").write_text("old")

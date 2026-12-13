@@ -1,5 +1,6 @@
 """Authorized HTTP file writes wake only current workspace readers."""
 
+import hashlib
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +12,7 @@ from runtime.platform.io.lease import LeaseStore
 from runtime.platform.process.invalidation_feed import InvalidationFeed
 from runtime.safety.auth import Identity, IdentityStore
 from runtime.sensing.gateway.fs_router import create_fs_router
+from runtime.sensing.gateway.workspace_api_router import create_workspace_api_router
 from runtime.sensing.server.mount_backend import LocalMountBackend, MountBackendRegistry
 from runtime.workspace.store import WorkspaceStore
 
@@ -45,6 +47,17 @@ def workspace_app(tmp_path):
     registry.register("local", LocalMountBackend)
     feed = InvalidationFeed("workspace:changed", scoped=True)
     app = FastAPI()
+    leases = LeaseStore(tmp_path / "leases.db")
+    app.include_router(
+        create_workspace_api_router(
+            identity_store=identities,
+            require_auth=True,
+            workspace_store=store,
+            registry=registry,
+            file_updates=feed,
+            lease_store=leases,
+        )
+    )
     app.include_router(
         create_fs_router(
             identity_store=identities,
@@ -52,7 +65,7 @@ def workspace_app(tmp_path):
             workspace_store=store,
             mount_registry=registry,
             file_updates=feed,
-            lease_store=LeaseStore(tmp_path / "leases.db"),
+            lease_store=leases,
         )
     )
     with TestClient(app) as client:
@@ -84,6 +97,145 @@ def test_real_write_notifies_viewer_after_file_commit_without_path_or_content(wo
         )
         assert read.status_code == 200
         assert read.json()["content"] == "private source"
+
+
+@pytest.fixture
+def collaboration(workspace_app, monkeypatch):
+    from runtime.platform import feature_flags
+
+    monkeypatch.setattr(feature_flags, "is_on", lambda name: name == "ui.remote_workspace")
+    return workspace_app
+
+
+_ALICE = {"Authorization": "Bearer key-alice"}
+_BOB = {"Authorization": "Bearer key-bob"}
+_WS = "/api/workspaces/workspace-a"
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_editor_sees_operator_lease_and_holder_receives_takeover_request(collaboration, explicit):
+    client, store, _, mount, identities = collaboration
+    store.add_member("workspace-a", "bob", role="editor")
+    identities.set_roles("alice", ("admin",))
+    path = "workspace-a:/notes.md"
+    with client.websocket_connect(
+        "/api/fs/workspaces/workspace-a/updates", headers=_ALICE
+    ) as socket:
+        assert socket.receive_json()["type"] == "workspace:ready"
+        if explicit:
+            claim = client.post(
+                f"{_WS}/lease",
+                headers=_ALICE,
+                json={"file_path": "/notes.md", "holder_id": "alice"},
+            )
+        else:
+            claim = client.post(
+                "/api/fs/write", headers=_ALICE, json={"path": path, "content": "original"}
+            )
+        assert claim.status_code == 200, claim.text
+        assert socket.receive_json()["type"] == "workspace:update"
+        (lease,) = client.get(f"{_WS}/leases", headers=_BOB).json()["leases"]
+        assert lease["tenant_id"] == "tenant-a"
+        assert lease["holder_id"] == "alice"
+        assert lease["takeover_requested_by"] is None
+        denied = client.post("/api/fs/write", headers=_BOB, json={"path": path, "content": "no"})
+        assert denied.status_code == 409
+        assert denied.json()["detail"]["lease_id"] == lease["lease_id"]
+        assert denied.json()["detail"]["error"] == "lease_conflict"
+        url = f"{_WS}/lease/{lease['lease_id']}"
+        result = client.post(f"{url}/takeover", headers=_BOB)
+        assert result.status_code == 200, result.text
+        assert socket.receive_json() == {"type": "workspace:update", "workspace_id": "workspace-a"}
+        (pending,) = client.get(f"{_WS}/leases", headers=_ALICE).json()["leases"]
+        assert pending == {**lease, "takeover_requested_by": "bob"}
+        assert client.delete(url, headers=_BOB).status_code == 403
+        assert client.delete(url, headers=_ALICE).status_code == 200
+        assert socket.receive_json()["type"] == "workspace:update"
+        assert client.post(f"{url}/takeover", headers=_BOB).status_code == 404
+        written = client.post("/api/fs/write", headers=_BOB, json={"path": path, "content": "ok"})
+        assert written.status_code == 200, written.text
+        assert socket.receive_json()["type"] == "workspace:update"
+        assert (mount / "notes.md").read_bytes() == b"ok"
+        (new,) = client.get(f"{_WS}/leases", headers=_ALICE).json()["leases"]
+        assert new["holder_id"] == "bob" and new["takeover_requested_by"] is None
+
+
+def test_takeover_checks_role_tenant_holder_and_workspace(collaboration):
+    client, store, _, _, _ = collaboration
+    lease = client.post(
+        f"{_WS}/lease", headers=_ALICE, json={"file_path": "a.txt", "holder_id": "alice"}
+    ).json()["lease"]
+    request = f"{_WS}/lease/{lease['lease_id']}/takeover"
+    assert client.post(request, headers=_BOB).status_code == 403
+    assert client.post(request, headers=_ALICE).status_code == 400
+    assert client.post(request, headers={"Authorization": "Bearer key-outsider"}).status_code == 404
+    assert client.post(request).status_code == 401
+    write = client.post("/api/fs/write", headers=_BOB, json={"path": "workspace-a:/a.txt"})
+    assert write.status_code == 403
+    assert write.json()["detail"]["error"] == "write_requires_editor"
+    store.add_member("workspace-a", "bob", role="editor")
+    assert client.post(request.replace("workspace-a", "missing"), headers=_BOB).status_code == 404
+    assert client.get(f"{_WS}/leases", headers=_ALICE).json()["leases"] == [lease]
+
+
+def test_exact_workspace_snapshot_tree_and_conditional_write(workspace_app):
+    client, _, _, mount, _ = workspace_app
+    original = "\ufeffalpha\r\n测试\r\n".encode()
+    (mount / "notes.md").write_bytes(original)
+    root = client.get("/api/fs/tree", headers=_ALICE, params={"path": "workspace-a:/"})
+    assert root.json()["entries"][0]["path"] == "notes.md"
+    path = "workspace-a:/notes.md"
+    snapshot = client.get("/api/fs/read", headers=_ALICE, params={"path": path}).json()
+    assert snapshot["content"].encode() == original
+    assert snapshot["sha256"] == hashlib.sha256(original).hexdigest()
+    replacement = snapshot["content"].replace("alpha", "beta")
+    data = {"path": path, "content": replacement, "expected_sha256": snapshot["sha256"]}
+    assert client.post("/api/fs/write", headers=_ALICE, json=data).status_code == 200
+    assert (mount / "notes.md").read_bytes() == original.replace(b"alpha", b"beta")
+    stale = client.post("/api/fs/write", headers=_ALICE, json=data)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "file_changed"
+
+
+@pytest.mark.parametrize("raw", [b"bad\xff", b"bin\x00", b"line1\r\nline2\r\n"])
+def test_partial_or_binary_workspace_snapshots_do_not_enable_save(collaboration, raw):
+    client, _, _, mount, _ = collaboration
+    path = "workspace-a:/draft"
+    (mount / "draft").write_bytes(raw)
+    resp = client.get("/api/fs/read", headers=_ALICE, params={"path": path, "max_lines": 1})
+    assert resp.status_code == 200 and resp.json()["sha256"] is None
+    data = {"path": path, "content": "no", "expected_sha256": resp.json()["sha256"]}
+    assert client.post("/api/fs/write", headers=_ALICE, json=data).status_code == 400
+    if not resp.json()["truncated"]:
+        del data["expected_sha256"]
+        assert client.post("/api/fs/write", headers=_ALICE, json=data).status_code == 415
+    assert (mount / "draft").read_bytes() == raw
+    assert client.get(f"{_WS}/leases", headers=_ALICE).json()["leases"] == []
+
+
+def test_create_only_preserves_empty_files_and_rejected_edits_do_not_lock(collaboration):
+    client, _, _, mount, _ = collaboration
+    url = "/api/fs/write"
+    path = "workspace-a:/note.md"
+    data = {"path": path, "content": "new", "create_only": True}
+    digest = hashlib.sha256(b"").hexdigest()
+    invalid = {**data, "expected_sha256": digest}
+    assert client.post(url, headers=_ALICE, json=invalid).status_code == 400
+    assert (
+        client.post(url, headers=_ALICE, json={**data, "create_only": "false"}).status_code == 400
+    )
+    stale = client.post(url, headers=_ALICE, json={"path": path, "expected_sha256": digest})
+    assert stale.status_code == 409
+    assert not (mount / "note.md").exists()
+    (mount / "note.md").write_bytes(b"")
+    exists = client.post(url, headers=_ALICE, json=data)
+    assert exists.status_code == 409 and exists.json()["detail"]["error"] == "file_exists"
+    assert (mount / "note.md").read_bytes() == b""
+    assert client.get(f"{_WS}/leases", headers=_ALICE).json()["leases"] == []
+    new = client.post(url, headers=_ALICE, json={**data, "path": "workspace-a:/new.md"})
+    assert new.status_code == 200 and (mount / "new.md").read_bytes() == b"new"
+    (mount / "uv.lock").write_bytes(b"real dependency lock")
+    tree = client.get("/api/fs/tree", headers=_ALICE, params={"path": "workspace-a:/"})
+    assert {entry["path"] for entry in tree.json()["entries"]} == {"note.md", "new.md", "uv.lock"}
 
 
 @pytest.mark.parametrize("actor", [None, "nonmember", "outsider"])

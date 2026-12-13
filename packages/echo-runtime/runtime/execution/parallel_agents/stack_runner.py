@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable
 from typing import Any, cast
 
+from runtime.execution import member_engine
 from runtime.execution.request import current_execution_request
 from runtime.platform.models import (
     ArmId,
@@ -21,59 +22,14 @@ from .orchestrator import TaskRunner
 _log = logging.getLogger(__name__)
 
 _DIRECT_CONVERSATION_MAX_TOKENS = 512
-_EXTERNAL_ROLE_BACKENDS = frozenset(
-    {"opencode_server", "codebuddy_cli", "antigravity_cli", "dsh_acp", "custom_acp"}
-)
+_EXTERNAL_ROLE_BACKENDS = member_engine.EXTERNAL_ROLE_BACKENDS
 
 
 def member_execution_backend(stack: Any, agent: Any) -> str:
     """Resolve role/config policy before touching any model or credentials."""
-    capabilities = getattr(agent, "capabilities", None)
-    explicit = (
-        str(capabilities.get("execution_backend") or "").strip().casefold()
-        if isinstance(capabilities, dict)
-        else ""
+    return member_engine.resolve_member_backend(
+        stack, agent, get_request=current_execution_request, get_session=current_session
     )
-    if explicit:
-        if explicit not in {
-            "opencode_server",
-            "codex_app_server",
-            "codebuddy_cli",
-            "antigravity_cli",
-            "dsh_acp",
-            "custom_acp",
-            "native",
-            "echo",
-        }:
-            raise ValueError(f"unsupported member execution backend: {explicit}")
-        return "native" if explicit == "echo" else explicit
-    bound = current_execution_request()
-    session = current_session()
-    for engine_candidate in (
-        bound.task.execution_engine if bound is not None else None,
-        session.metadata.get("_parent_execution_engine")
-        if bound is not None and session is not None
-        else None,
-    ):
-        if engine_candidate == "codex" and not (
-            isinstance(capabilities, dict) and capabilities.get("codex_app_server") is False
-        ):
-            return "codex_app_server"
-        if engine_candidate == "codebuddy":
-            return "codebuddy_cli"
-        if engine_candidate == "antigravity":
-            return "antigravity_cli"
-        if engine_candidate == "dsh":
-            return "dsh_acp"
-        if engine_candidate == "acp":
-            return "custom_acp"
-    execution = getattr(getattr(stack, "config", None), "execution", None)
-    # Legacy embedded hosts have no AgentConfig. Standard application stacks
-    # consume the validated default from ExecutionConfig.
-    selected = getattr(execution, "member_engine", "echo")
-    if selected not in {"opencode", "echo"}:
-        raise ValueError(f"unsupported default member engine: {selected}")
-    return "opencode_server" if selected == "opencode" else "native"
 
 
 def _external_role_runner(backend):
@@ -259,10 +215,7 @@ def _emit_trajectory_tool_events(
 
 
 def _explicit_role_backend(agent: Any) -> str:
-    capabilities = getattr(agent, "capabilities", None)
-    if not isinstance(capabilities, dict):
-        return ""
-    return str(capabilities.get("execution_backend") or "").strip().casefold()
+    return member_engine.explicit_backend(getattr(agent, "capabilities", None))
 
 
 def _router_has_configured_model(router: Any, model_id: str | None = None) -> bool:

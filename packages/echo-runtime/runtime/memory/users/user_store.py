@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+import logging
+import sqlite3
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 from uuid import uuid4
 
 from runtime.memory.semantics import (
@@ -21,7 +25,52 @@ from runtime.memory.semantics import (
     fact_prompt_text,
     normalize_origin,
 )
-from runtime.platform.io import atomic_write_json
+from runtime.memory.users._memory_intelligence import (
+    detect_query_intent,
+    estimate_tokens,
+    evaluate_write_gate,
+    extract_slot_key,
+    fact_is_current,
+    find_conflicting_fact_ids,
+    infer_memory_type,
+    prefer_scoped_preferences,
+    redact_sensitive_memory_text,
+)
+from runtime.memory.users._user_memory_schema import (
+    MAX_FACT_CONTENT_CHARS as MAX_FACT_CONTENT_CHARS,
+)
+from runtime.memory.users._user_memory_schema import (
+    MAX_LABEL_CHARS,
+    MemoryViewer,
+    _clean_label,
+    _clean_scope_value,
+    _clean_string_list,
+    _clean_text,
+    _coerce_float,
+    _coerce_int,
+    _fact_in_scope,
+    _normalize_choice,
+    _normalize_provenance,
+    _normalize_scope,
+    empty_memory,
+    fact_visible_to,
+    normalize_memory_config,
+    normalize_memory_data,
+    now_iso,
+)
+from runtime.memory.users._user_memory_schema import (
+    MAX_SCOPE_VALUE_CHARS as MAX_SCOPE_VALUE_CHARS,
+)
+from runtime.memory.users._user_memory_schema import (
+    MAX_SECTION_SUMMARY_CHARS as MAX_SECTION_SUMMARY_CHARS,
+)
+from runtime.memory.users._user_memory_schema import (
+    _clean_section_summary as _clean_section_summary,
+)
+from runtime.memory.users._user_memory_schema import (
+    _section as _section,
+)
+from runtime.platform.io import atomic_write_json, path_transaction
 from runtime.platform.process.paths import app_paths
 from runtime.safety.auth.scope import TenantScope
 
@@ -31,10 +80,6 @@ DEFAULT_DEBOUNCE_SECONDS = 5
 MAX_DEBOUNCE_SECONDS = 3_600
 DEFAULT_MAX_INJECTION_TOKENS = 2_000
 HARD_MAX_INJECTION_TOKENS = 32_000
-MAX_FACT_CONTENT_CHARS = 500
-MAX_SECTION_SUMMARY_CHARS = 4_000
-MAX_LABEL_CHARS = 80
-MAX_SCOPE_VALUE_CHARS = 120
 
 
 def _scope_suffix(scope: TenantScope) -> str:
@@ -55,27 +100,41 @@ def _config_path(scope: TenantScope | None = None) -> Path:
     return base.parent / "tenants" / _scope_suffix(scope) / "memory-config.json"
 
 
-def now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+def _vector_cache_path(scope: TenantScope | None = None) -> Path:
+    return _memory_path(scope).parent / "user_memory_vectors.json"
 
 
-def empty_memory() -> dict[str, Any]:
-    now = now_iso()
-    return {
-        "version": "1",
-        "lastUpdated": now,
-        "user": {
-            "workContext": {"summary": "", "updatedAt": ""},
-            "personalContext": {"summary": "", "updatedAt": ""},
-            "topOfMind": {"summary": "", "updatedAt": ""},
-        },
-        "history": {
-            "recentMonths": {"summary": "", "updatedAt": ""},
-            "earlierContext": {"summary": "", "updatedAt": ""},
-            "longTermBackground": {"summary": "", "updatedAt": ""},
-        },
-        "facts": [],
-    }
+def _kg_db_path(scope: TenantScope | None = None) -> Path:
+    return _memory_path(scope).parent / "user_memory_kg.db"
+
+
+def memory_transaction(scope: TenantScope | None = None) -> AbstractContextManager[Path]:
+    """Serialize read/modify/write across requests and runtime processes per owner."""
+    return path_transaction(_memory_path(scope))
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def _serialized(update: Callable[_P, _T]) -> Callable[_P, _T]:
+    @wraps(update)
+    def transaction(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        # All tenant arguments are keyword-only. add_fact uses scope for the
+        # global/project/agent dimension and tenant_scope for the actual file.
+        scope = kwargs.get("tenant_scope", kwargs.get("scope"))
+        with memory_transaction(scope if isinstance(scope, TenantScope) else None):
+            return update(*args, **kwargs)
+
+    return transaction
+
+
+def invalidate_generated_summaries(memory: dict[str, Any]) -> None:
+    """Generated buckets lack source IDs, so retire them on revocation or correction."""
+    for group in ("user", "history"):
+        for section in memory.get(group, {}).values():
+            if normalize_origin(section.get("origin"))["author"] in {"derived", "model"}:
+                section.clear()
 
 
 def read_memory(scope: TenantScope | None = None) -> dict[str, Any]:
@@ -89,14 +148,143 @@ def read_memory(scope: TenantScope | None = None) -> dict[str, Any]:
     return normalize_memory(raw, scope=scope)
 
 
-def write_memory(memory: dict[str, Any], *, scope: TenantScope | None = None) -> dict[str, Any]:
+def _purge_withdrawn(
+    path: Path, memory: dict[str, Any], withdrawn: list[dict[str, Any]], scope: TenantScope | None
+) -> None:
+    """Ensure forgotten text is not retained by the rollover file or derived indexes."""
+    from ._memory_dense import _content_hash, load_vector_cache
+    from ._memory_kg_bridge import forget_fact_ids
+
+    backup = path.with_suffix(path.suffix + ".bak")
+    if backup.exists():
+        atomic_write_json(backup, memory, keep_backup=False)
+    try:
+        forget_fact_ids({f["id"] for f in withdrawn}, kg_path=_kg_db_path(scope))
+    except sqlite3.Error:
+        # Retrieval only scores IDs from the authoritative memory file.
+        logging.getLogger(__name__).warning("memory graph purge failed", exc_info=True)
+    cache_path = _vector_cache_path(scope)
+    hashes = {_content_hash(f["content"]) for f in withdrawn}
+    hashes.difference_update(_content_hash(f["content"]) for f in memory["facts"])
+    for candidate in (cache_path, cache_path.with_suffix(cache_path.suffix + ".bak")):
+        if not candidate.is_file():
+            continue
+        cache = load_vector_cache(candidate)
+        keys = hashes.intersection(cache["vectors"])
+        if keys:
+            for key in keys:
+                cache["vectors"].pop(key)
+            atomic_write_json(candidate, cache, keep_backup=False)
+
+
+@_serialized
+def write_memory(
+    memory: dict[str, Any],
+    *,
+    scope: TenantScope | None = None,
+    withdrawn: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     normalized = normalize_memory(memory, scope=scope)
     normalized["lastUpdated"] = now_iso()
     path = _memory_path(scope)
-    atomic_write_json(path, normalized)
+    atomic_write_json(path, normalized, keep_backup=not withdrawn)
+    if withdrawn:
+        _purge_withdrawn(path, normalized, withdrawn, scope)
     return normalized
 
 
+@_serialized
+def clear_memory(*, scope: TenantScope | None = None) -> dict[str, Any]:
+    return write_memory(empty_memory(), scope=scope, withdrawn=read_memory(scope)["facts"])
+
+
+def _apply_correction(memory: dict[str, Any], fact: dict[str, Any]) -> bool:
+    """Supersede conflicting facts of the same owner, never downgrade user assertions."""
+    if not fact_is_current(fact):
+        return True
+    candidates = [
+        item
+        for item in memory["facts"]
+        if item["id"] != fact["id"]
+        and item["owner"] == fact["owner"]
+        and item["tenant_id"] == fact["tenant_id"]
+    ]
+    conflict_ids = set(
+        find_conflicting_fact_ids(
+            fact["content"],
+            candidates,
+            scope=fact["scope"],
+            agent_id=fact["agent_id"],
+            project=fact["project"],
+            new_slot_key=fact["slot_key"],
+        )
+    )
+    if not conflict_ids:
+        return True
+    conflicts = [item for item in candidates if item["id"] in conflict_ids]
+    if fact["origin"]["author"] != "user" and any(
+        item["origin"]["author"] == "user" for item in conflicts
+    ):
+        return False
+    for existing in conflicts:
+        existing["status"] = "superseded"
+        existing["valid_until"] = fact["updatedAt"]
+        existing["superseded_by"] = fact["id"]
+        existing["updatedAt"] = fact["updatedAt"]
+    invalidate_generated_summaries(memory)
+    return True
+
+
+def save_edited_memory(
+    memory: dict[str, Any],
+    fact: dict[str, Any],
+    previous: dict[str, Any],
+    *,
+    scope: TenantScope | None,
+) -> dict[str, Any]:
+    """Called in the owning edit transaction after validating the preconditions."""
+    if previous["content"] == fact["content"]:
+        return write_memory(memory, scope=scope)
+    updated = write_memory(memory, withdrawn=[previous], scope=scope)
+    if fact_is_current(fact):
+        _index_fact(fact, scope)
+    return updated
+
+
+def _index_fact(fact: dict[str, Any], scope: TenantScope | None) -> None:
+    try:
+        from ._memory_kg_bridge import sync_fact_to_kg
+
+        sync_fact_to_kg(fact, kg_path=_kg_db_path(scope))
+    except Exception:  # noqa: BLE001 — KG dual-write must never block memory persistence
+        logging.getLogger(__name__).warning("memory graph indexing failed", exc_info=True)
+
+
+def refresh_edited_fact(
+    memory: dict[str, Any], fact: dict[str, Any], previous: dict[str, Any], fields: set[str]
+) -> None:
+    """Recompute content-derived metadata, preserving explicitly assigned titles."""
+    if "content" in fields:
+        fact["content"] = _clean_text(fact["content"])
+        fact["slot_key"] = extract_slot_key(fact["content"])
+        auto_title = _clean_label(previous["content"], fallback="Memory")
+        if "title" not in fields and previous["title"] == auto_title:
+            fact["title"] = _clean_label(fact["content"], fallback="Memory")
+    if "pinned" in fields:
+        fact["layer"] = "L0" if fact["pinned"] else "L1"
+    elif "layer" in fields:
+        fact["pinned"] = fact["layer"].upper() == "L0"
+    if "memory_type" not in fields and fields & {"content", "category"}:
+        fact["memory_type"] = infer_memory_type(fact["content"], fact["category"])
+    if fields & {"content", "scope", "agent_id", "project", "status"}:
+        invalidate_generated_summaries(memory)
+        # Match on the normalized, persisted scope, not on the raw HTTP inputs.
+        normalized = normalize_memory_data({"facts": [fact]}, scope=None, max_facts=1)
+        if normalized["facts"]:
+            _apply_correction(memory, normalized["facts"][0])
+
+
+@_serialized
 def add_fact(
     content: str,
     *,
@@ -117,12 +305,27 @@ def add_fact(
     tags: list[str] | None = None,
     tenant_scope: TenantScope | None = None,
     author: MemoryAuthor = MemoryAuthor.UNKNOWN,
+    pinned: bool = False,
+    memory_type: str | None = None,
+    device_id: str = "",
+    resolve_conflicts: bool = True,
+    enforce_write_gate: bool = False,
 ) -> dict[str, Any] | None:
     if not read_config(tenant_scope).get("enabled", True):
         return None
     content = _clean_text(content)
     if not content:
         return None
+    if enforce_write_gate:
+        accepted, _reason = evaluate_write_gate(
+            content,
+            source=source,
+            category=category,
+            author=author,
+            pinned=pinned,
+        )
+        if not accepted:
+            return None
     memory = read_memory(tenant_scope)
     facts = list(memory.get("facts") or [])
     max_facts = int(read_config(tenant_scope).get("max_facts") or DEFAULT_MAX_FACTS)
@@ -130,33 +333,60 @@ def add_fact(
     origin = fact_origin(author, category=category, scope=scope)
     clean_agent = _clean_scope_value(agent_id)
     clean_project = _clean_scope_value(project)
+    clean_owner = (
+        tenant_scope.actor_id if tenant_scope else _clean_scope_value(owner)
+    ) or "local-user"
+    tenant_id = tenant_scope.tenant_id if tenant_scope else ""
     key = content.casefold()
     for fact in facts:
         if (
-            str(fact.get("content") or "").strip().casefold() == key
+            fact_is_current(fact)
+            and fact["owner"] == clean_owner
+            and fact["tenant_id"] == tenant_id
+            and str(fact.get("content") or "").strip().casefold() == key
             and str(fact.get("scope") or "global") == scope
             and str(fact.get("agent_id") or "") == clean_agent
             and str(fact.get("project") or "") == clean_project
             and normalize_origin(fact.get("origin")) == origin
         ):
             return fact
+
+    now = now_iso()
+    new_id = uuid4().hex
+    slot_key = extract_slot_key(content)
+    inferred_type = _normalize_choice(
+        memory_type or infer_memory_type(content, category),
+        {"semantic", "episodic", "procedural"},
+        "semantic",
+    )
+
+    is_pinned = bool(pinned)
     fact = {
-        "id": uuid4().hex,
+        "id": new_id,
         "content": content,
         "category": _clean_label(category or "profile", fallback="profile"),
         "confidence": max(0.0, min(1.0, _coerce_float(confidence, 0.85))),
-        "createdAt": now_iso(),
+        "createdAt": now,
+        "updatedAt": now,
+        "valid_from": now,
+        "valid_until": "",
+        "superseded_by": "",
+        "pinned": is_pinned,
+        "hit_count": 0,
+        "last_recalled_at": "",
+        "memory_type": inferred_type,
+        "slot_key": slot_key,
+        "device_id": _clean_scope_value(device_id),
         "source": _clean_label(source or "chat", fallback="chat"),
         "scope": scope,
         "agent_id": clean_agent,
         "project": clean_project,
         "asset_type": "atom",
-        "layer": "L1",
+        "layer": "L0" if is_pinned else "L1",
         "title": _clean_label(title or content[:MAX_LABEL_CHARS], fallback="Memory"),
         "tags": _clean_string_list(tags or [category]),
-        "owner": (tenant_scope.actor_id if tenant_scope is not None else _clean_scope_value(owner))
-        or "local-user",
-        "tenant_id": tenant_scope.tenant_id if tenant_scope is not None else "",
+        "owner": clean_owner,
+        "tenant_id": tenant_id,
         "visibility": _normalize_choice(
             visibility, {"private", "team", "restricted", "agent"}, "private"
         ),
@@ -169,38 +399,80 @@ def add_fact(
         "provenance": _normalize_provenance(provenance, fallback_source=source),
         "origin": origin,
     }
+    if resolve_conflicts and not _apply_correction(memory, fact):
+        return None
+    if len(facts) >= max_facts:
+        invalidate_generated_summaries(memory)
     memory["facts"] = [*facts, fact][-max_facts:]
     write_memory(memory, scope=tenant_scope)
+    _index_fact(fact, tenant_scope)
     return fact
 
 
-def _tokenize(text: str) -> list[str]:
-    """中文按字符，英文按空格，统一小写。"""
-    text = text.lower()
-    tokens: list[str] = []
-    for ch in text:
-        if "\u4e00" <= ch <= "\u9fff" or ch.isalnum():
-            tokens.append(ch)
-        else:
-            tokens.append(" ")
-    return [t for t in "".join(tokens).split() if t]
+def search_facts_scored(
+    query: str,
+    *,
+    limit: int = 20,
+    agent_id: str | None = None,
+    project: str | None = None,
+    include_global: bool = True,
+    respect_scope: bool = True,
+    semantic: bool = True,
+    intent: str = "auto",
+    include_inactive: bool = False,
+    scope: TenantScope | None = None,
+    viewer: MemoryViewer | None = None,
+) -> list[tuple[float, dict[str, Any]]]:
+    query = _clean_text(query).casefold()
+    if not query:
+        return []
+    if scope is None and viewer is not None:
+        facts_source: list[dict[str, Any]] = _facts_for_viewer(viewer)
+    else:
+        facts_source = read_memory(scope).get("facts", [])
 
+    candidates: list[dict[str, Any]] = []
+    for fact in facts_source:
+        if not isinstance(fact, dict):
+            continue
+        if not include_inactive and not fact_is_current(fact):
+            continue
+        if viewer is not None and not fact_visible_to(fact, viewer):
+            continue
+        if respect_scope and not _fact_in_scope(
+            fact,
+            agent_id=agent_id,
+            project=project,
+            include_global=include_global,
+        ):
+            continue
+        candidates.append(fact)
 
-def _cosine_similarity(q: list[str], d: list[str]) -> float:
-    """词频向量余弦相似度。"""
-    from collections import Counter
+    if not candidates:
+        return []
+    if respect_scope and not include_inactive:
+        candidates = prefer_scoped_preferences(candidates)
 
-    if not q or not d:
-        return 0.0
-    cq = Counter(q)
-    cd = Counter(d)
-    vocab = set(cq.keys()) | set(cd.keys())
-    dot = sum(cq.get(t, 0) * cd.get(t, 0) for t in vocab)
-    norm_q = sum(v * v for v in cq.values()) ** 0.5
-    norm_d = sum(v * v for v in cd.values()) ** 0.5
-    if norm_q == 0 or norm_d == 0:
-        return 0.0
-    return dot / (norm_q * norm_d)
+    from ._memory_dense import score_and_rerank_facts
+
+    kg_ids: set[str] = set()
+    if semantic:
+        try:
+            from ._memory_kg_bridge import kg_1hop_fact_boost
+
+            kg_ids = kg_1hop_fact_boost(query, kg_path=_kg_db_path(scope))
+        except Exception:  # noqa: BLE001 — KG lookup optional
+            kg_ids = set()
+
+    scored = score_and_rerank_facts(
+        query,
+        candidates,
+        vector_cache_path=_vector_cache_path(scope),
+        kg_boost_ids=kg_ids,
+        intent=intent,
+        semantic=semantic,
+    )
+    return scored[:limit]
 
 
 def search_facts(
@@ -211,52 +483,133 @@ def search_facts(
     project: str | None = None,
     include_global: bool = True,
     semantic: bool = False,
+    intent: str = "auto",
+    include_inactive: bool = False,
     scope: TenantScope | None = None,
     viewer: MemoryViewer | None = None,
 ) -> list[dict[str, Any]]:
-    query = _clean_text(query).casefold()
-    if not query:
-        return []
-    terms = [term for term in query.split() if term]
-    scored: list[tuple[float, dict[str, Any]]] = []
-    query_tokens = _tokenize(query) if semantic else []
-    if scope is None and viewer is not None:
-        # 多用户共享读取：聚合该租户下全部 actor 分区的记忆，再按查看者
-        # 身份过滤（否则 team 共享记忆物理躺在 owner 自己的分区里，其他
-        # 成员永远读不到——那"共享上下文"就只是字段，不是闭环）。
-        facts_source: list[dict[str, Any]] = _facts_for_viewer(viewer)
-    else:
-        facts_source = read_memory(scope).get("facts", [])
-    for fact in facts_source:
-        if not isinstance(fact, dict):
-            continue
-        if viewer is not None and not fact_visible_to(fact, viewer):
-            continue
-        if not _fact_in_scope(
-            fact,
+    return [
+        fact
+        for _, fact in search_facts_scored(
+            query,
+            limit=limit,
             agent_id=agent_id,
             project=project,
             include_global=include_global,
-        ):
+            semantic=semantic,
+            intent=intent,
+            include_inactive=include_inactive,
+            scope=scope,
+            viewer=viewer,
+        )
+    ]
+
+
+@_serialized
+def _record_fact_hits(fact_ids: list[str], *, scope: TenantScope | None = None) -> None:
+    if not fact_ids:
+        return
+    id_set = set(fact_ids)
+    memory = read_memory(scope)
+    changed = False
+    now = now_iso()
+    for fact in memory.get("facts") or []:
+        if not isinstance(fact, dict):
             continue
-        content = str(fact.get("content") or "")
-        category = str(fact.get("category") or "")
-        haystack = f"{content} {category}".casefold()
-        if query in haystack:
-            score = 1.0
-        elif semantic and query_tokens:
-            doc_tokens = _tokenize(haystack)
-            score = _cosine_similarity(query_tokens, doc_tokens)
-            if score <= 0:
+        if str(fact.get("id") or "") in id_set and fact_is_current(fact):
+            fact["hit_count"] = max(0, _coerce_int(fact.get("hit_count"), 0)) + 1
+            fact["last_recalled_at"] = now
+            changed = True
+    if changed:
+        write_memory(memory, scope=scope)
+
+
+def retrieve_tiered_memory(
+    query: str,
+    *,
+    intent: str = "auto",
+    token_budget: int = 1500,
+    l0_budget: int = 300,
+    limit: int = 12,
+    agent_id: str | None = None,
+    project: str | None = None,
+    include_global: bool = True,
+    scope: TenantScope | None = None,
+    viewer: MemoryViewer | None = None,
+    record_hits: bool = False,
+) -> dict[str, Any]:
+    """Unified L0 (Pinned/Iron Rules) + L1 (Intent-Routed Active) retrieval."""
+    resolved_intent = detect_query_intent(query) if intent == "auto" else intent
+    if scope is None and viewer is not None:
+        facts_source: list[dict[str, Any]] = _facts_for_viewer(viewer)
+    else:
+        facts_source = read_memory(scope).get("facts", [])
+
+    l0_selected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    used_l0_tokens = 0
+
+    visible = [
+        f
+        for f in facts_source
+        if isinstance(f, dict)
+        and fact_is_current(f)
+        and fact_visible_to(f, viewer)
+        and _fact_in_scope(f, agent_id=agent_id, project=project, include_global=include_global)
+    ]
+    for fact in prefer_scoped_preferences(visible):
+        if not fact.get("pinned") and fact.get("layer") != "L0":
+            continue
+        toks = estimate_tokens(fact_prompt_text(fact))
+        if used_l0_tokens + toks > min(token_budget, l0_budget) or limit <= 0:
+            continue
+        l0_selected.append({**fact, "retrieval_tier": "L0", "relevance": 1.0})
+        seen_ids.add(str(fact.get("id") or ""))
+        used_l0_tokens += toks
+        if len(l0_selected) >= limit:
+            break
+
+    l1_selected: list[dict[str, Any]] = []
+    remaining_budget = max(0, token_budget - used_l0_tokens)
+    used_l1_tokens = 0
+    if remaining_budget and query.strip() and len(l0_selected) < limit:
+        scored_l1 = search_facts_scored(
+            query,
+            limit=max(limit * 2, 20),
+            agent_id=agent_id,
+            project=project,
+            include_global=include_global,
+            semantic=True,
+            intent=resolved_intent,
+            include_inactive=False,
+            scope=scope,
+            viewer=viewer,
+        )
+        for score, fact in scored_l1:
+            fid = str(fact.get("id") or "")
+            if fid in seen_ids:
                 continue
-        else:
-            hits = sum(1 for term in terms if term in haystack)
-            if hits <= 0:
+            toks = estimate_tokens(fact_prompt_text(fact))
+            if used_l1_tokens + toks > remaining_budget:
                 continue
-            score = hits / max(1, len(terms))
-        scored.append((score, fact))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [fact for _, fact in scored[:limit]]
+            l1_selected.append({**fact, "retrieval_tier": "L1", "relevance": round(score, 4)})
+            seen_ids.add(fid)
+            used_l1_tokens += toks
+            if len(l0_selected) + len(l1_selected) >= limit:
+                break
+
+    combined = [*l0_selected, *l1_selected]
+    if record_hits and combined:
+        _record_fact_hits([str(f.get("id") or "") for f in combined], scope=scope)
+
+    return {
+        "intent": resolved_intent,
+        "l0_facts": l0_selected,
+        "l1_facts": l1_selected,
+        "items": combined,
+        "token_estimate": used_l0_tokens + used_l1_tokens,
+        "texts": [fact_prompt_text(f) for f in combined if str(f.get("content") or "").strip()],
+    }
 
 
 def relevant_memory_texts(
@@ -267,22 +620,240 @@ def relevant_memory_texts(
     project: str | None = None,
     scope: TenantScope | None = None,
     viewer: MemoryViewer | None = None,
+    record_hits: bool = False,
 ) -> list[str]:
     settings = read_config(scope)
     if not settings.get("enabled", True) or not settings.get("injection_enabled", True):
         return []
-    return [
-        fact_prompt_text(fact)
-        for fact in search_facts(
-            query,
-            limit=limit,
-            agent_id=agent_id,
-            project=project,
-            scope=scope,
-            viewer=viewer,
+    max_tokens = int(settings.get("max_injection_tokens", DEFAULT_MAX_INJECTION_TOKENS))
+    if max_tokens <= 0:
+        return []
+    result = retrieve_tiered_memory(
+        query,
+        intent="auto",
+        token_budget=max_tokens,
+        l0_budget=min(300, max(120, max_tokens // 4)),
+        limit=limit,
+        agent_id=agent_id,
+        project=project,
+        scope=scope,
+        viewer=viewer,
+        record_hits=record_hits,
+    )
+    return list(result.get("texts") or [])
+
+
+@_serialized
+def delete_fact(
+    fact_id: str, *, actor: str = "local-user", scope: TenantScope | None = None
+) -> tuple[dict[str, Any] | None, str]:
+    """Forget a single owned fact from either the memory or privacy screen."""
+    memory = read_memory(scope)
+    for index, fact in enumerate(memory["facts"]):
+        if fact["id"] != fact_id:
+            continue
+        if fact["owner"] != actor:
+            return None, "forbidden"
+        memory["facts"].pop(index)
+        invalidate_generated_summaries(memory)
+        return write_memory(memory, scope=scope, withdrawn=[fact]), "ok"
+    return None, "not_found"
+
+
+@_serialized
+def toggle_pin_fact(
+    fact_id: str,
+    pinned: bool,
+    *,
+    actor: str = "local-user",
+    scope: TenantScope | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    memory = read_memory(scope)
+    now = now_iso()
+    for fact in memory.get("facts") or []:
+        if str(fact.get("id") or "") != fact_id:
+            continue
+        if str(fact.get("owner") or "local-user") != actor:
+            return None, "forbidden"
+        fact["pinned"] = bool(pinned)
+        fact["layer"] = "L0" if pinned else "L1"
+        fact["asset_version"] = max(1, _coerce_int(fact.get("asset_version"), 1)) + 1
+        fact["updatedAt"] = now
+        updated = write_memory(memory, scope=scope)
+        return updated, "ok"
+    return None, "not_found"
+
+
+@_serialized
+def consolidate_memory(
+    *,
+    scope: TenantScope | None = None,
+    stale_days: int = 30,
+) -> dict[str, Any]:
+    """Run conflict superseding, stale trivial archival, and bucket distillation."""
+    from .distill import consolidate_facts, distill_user_memory
+
+    memory = read_memory(scope)
+    facts = list(memory.get("facts") or [])
+    now_dt = datetime.now(UTC)
+    superseded_count, archived_count = consolidate_facts(
+        facts, now_dt=now_dt, stale_days=stale_days
+    )
+    memory["facts"] = facts
+    if superseded_count or archived_count:
+        invalidate_generated_summaries(memory)
+    write_memory(memory, scope=scope)
+
+    distill_result: dict[str, Any] = {"ok": True, "buckets_written": 0, "buckets": []}
+    if scope is None or scope.allow_cross_tenant:
+        distill_result = distill_user_memory(now=now_dt)
+
+    final_memory = read_memory(scope)
+    active_count = sum(
+        1 for f in (final_memory.get("facts") or []) if isinstance(f, dict) and fact_is_current(f)
+    )
+    return {
+        "ok": True,
+        "superseded_count": superseded_count,
+        "archived_count": archived_count,
+        "active_count": active_count,
+        "buckets_written": int(distill_result.get("buckets_written") or 0),
+        "memory": final_memory,
+    }
+
+
+@_serialized
+def sync_device_memory(
+    *,
+    device_id: str,
+    cursor: str = "",
+    push_facts: list[dict[str, Any]] | None = None,
+    tombstones: list[str] | None = None,
+    actor: str = "local-user",
+    scope: TenantScope | None = None,
+) -> dict[str, Any]:
+    """Incremental bi-directional sync between edge devices (e.g. echo-mobile) and runtime."""
+    clean_device = _clean_scope_value(device_id) or "unknown-device"
+    accepted = 0
+    redacted_count = 0
+    rejected_count = 0
+
+    for item in push_facts or []:
+        if not isinstance(item, dict):
+            continue
+        raw_text = _clean_text(item.get("content") or "")
+        if not raw_text:
+            rejected_count += 1
+            continue
+        scrubbed, changed = redact_sensitive_memory_text(raw_text)
+        if changed:
+            redacted_count += 1
+        allow, _reason = evaluate_write_gate(
+            scrubbed,
+            source="mobile_sync",
+            category=str(item.get("category") or "personal"),
+            author=MemoryAuthor.USER,
+            pinned=bool(item.get("pinned", False)),
         )
-        if str(fact.get("content") or "").strip()
-    ]
+        if not allow:
+            rejected_count += 1
+            continue
+        stored = add_fact(
+            scrubbed,
+            category=str(item.get("category") or "personal"),
+            confidence=_coerce_float(item.get("confidence"), 0.85),
+            source="mobile_sync",
+            scope=str(item.get("scope") or "global"),
+            agent_id=item.get("agent_id"),
+            project=item.get("project"),
+            owner=actor,
+            visibility=str(item.get("visibility") or "private"),
+            tags=item.get("tags"),
+            tenant_scope=scope,
+            author=MemoryAuthor.USER,
+            pinned=bool(item.get("pinned", False)),
+            memory_type=item.get("memory_type"),
+            device_id=clean_device,
+            resolve_conflicts=True,
+            enforce_write_gate=False,
+        )
+        if stored is not None:
+            accepted += 1
+
+    deleted_ids: list[str] = []
+    if tombstones:
+        tomb_set = {str(x) for x in tombstones if x}
+        memory = read_memory(scope)
+        next_facts = []
+        withdrawn = []
+        for fact in memory.get("facts") or []:
+            fid = str(fact.get("id") or "")
+            if fid in tomb_set and str(fact.get("owner") or actor) == actor:
+                deleted_ids.append(fid)
+                withdrawn.append(fact)
+            else:
+                next_facts.append(fact)
+        if deleted_ids:
+            memory["facts"] = next_facts
+            invalidate_generated_summaries(memory)
+            write_memory(memory, scope=scope, withdrawn=withdrawn)
+
+    current = read_memory(scope)
+    pull_facts: list[dict[str, Any]] = []
+    for fact in current.get("facts") or []:
+        if not isinstance(fact, dict):
+            continue
+        updated_at = str(fact.get("updatedAt") or fact.get("createdAt") or "")
+        if not cursor or updated_at > cursor:
+            pull_facts.append(fact)
+
+    return {
+        "ok": True,
+        "device_id": clean_device,
+        "next_cursor": now_iso(),
+        "pushed_accepted": accepted,
+        "pushed_redacted": redacted_count,
+        "pushed_rejected": rejected_count,
+        "deleted_count": len(deleted_ids),
+        "pull_facts": pull_facts,
+    }
+
+
+def get_memory_status(scope: TenantScope | None = None) -> dict[str, Any]:
+    """Return live counts, embedding/reranker posture, and SQLite KG statistics."""
+    from ._memory_dense import memory_embedding_status
+    from ._memory_kg_bridge import kg_stats
+
+    facts = [f for f in (read_memory(scope).get("facts") or []) if isinstance(f, dict)]
+    active = [f for f in facts if fact_is_current(f)]
+    superseded = sum(1 for f in facts if str(f.get("status") or "") == "superseded")
+    archived = sum(1 for f in facts if str(f.get("status") or "") == "archived")
+    pinned_l0 = sum(
+        1 for f in active if bool(f.get("pinned")) or str(f.get("layer") or "L1").upper() == "L0"
+    )
+    by_type = {"semantic": 0, "episodic": 0, "procedural": 0}
+    for f in active:
+        mtype = str(f.get("memory_type") or "semantic")
+        by_type[mtype if mtype in by_type else "semantic"] += 1
+
+    emb_status = memory_embedding_status(facts, _vector_cache_path(scope))
+    try:
+        kg_info = kg_stats(_kg_db_path(scope))
+    except Exception:  # noqa: BLE001
+        kg_info = {"total_triples": 0, "active_triples": 0, "superseded_triples": 0}
+
+    return {
+        "version": "2.5",
+        "total_facts": len(facts),
+        "active_facts": len(active),
+        "superseded_facts": superseded,
+        "archived_facts": archived,
+        "pinned_l0_facts": pinned_l0,
+        "by_type": by_type,
+        "embedding": emb_status,
+        "knowledge_graph": kg_info,
+        "mobile_sync_ready": True,
+    }
 
 
 def default_config(scope: TenantScope | None = None) -> dict[str, Any]:
@@ -298,288 +869,50 @@ def default_config(scope: TenantScope | None = None) -> dict[str, Any]:
     }
 
 
+_CONFIG_FIELDS = (
+    "enabled",
+    "auto_capture_enabled",
+    "injection_enabled",
+    "debounce_seconds",
+    "max_facts",
+    "fact_confidence_threshold",
+    "max_injection_tokens",
+)
+
+
 def read_config(scope: TenantScope | None = None) -> dict[str, Any]:
     path = _config_path(scope)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return default_config(scope)
-    except (TypeError, ValueError):
+    except (FileNotFoundError, TypeError, ValueError):
         return default_config(scope)
     if not isinstance(raw, dict):
         return default_config(scope)
-    config = default_config(scope)
-    config.update(
-        {
-            "enabled": bool(raw.get("enabled", config["enabled"])),
-            "storage_path": str(_memory_path(scope)),
-            "auto_capture_enabled": bool(
-                raw.get("auto_capture_enabled", config["auto_capture_enabled"])
-            ),
-            "debounce_seconds": _coerce_int(
-                raw.get("debounce_seconds"),
-                int(config["debounce_seconds"]),
-            ),
-            "max_facts": _coerce_int(raw.get("max_facts"), int(config["max_facts"])),
-            "fact_confidence_threshold": _coerce_float(
-                raw.get("fact_confidence_threshold"),
-                float(config["fact_confidence_threshold"]),
-            ),
-            "injection_enabled": bool(raw.get("injection_enabled", config["injection_enabled"])),
-            "max_injection_tokens": _coerce_int(
-                raw.get("max_injection_tokens"),
-                int(config["max_injection_tokens"]),
-            ),
-        }
-    )
-    return read_config_from_raw(config, scope=scope)
+    return read_config_from_raw({k: raw[k] for k in _CONFIG_FIELDS if k in raw}, scope=scope)
 
 
 def write_config(patch: dict[str, Any], *, scope: TenantScope | None = None) -> dict[str, Any]:
     config = read_config(scope)
-    for key in (
-        "enabled",
-        "auto_capture_enabled",
-        "injection_enabled",
-        "debounce_seconds",
-        "max_facts",
-        "fact_confidence_threshold",
-        "max_injection_tokens",
-    ):
-        if key in patch:
-            config[key] = patch[key]
+    config.update({k: patch[k] for k in _CONFIG_FIELDS if k in patch})
     normalized = read_config_from_raw(config, scope=scope)
-    path = _config_path(scope)
-    atomic_write_json(path, normalized)
+    atomic_write_json(_config_path(scope), normalized)
     return normalized
 
 
 def read_config_from_raw(
     raw: dict[str, Any], *, scope: TenantScope | None = None
 ) -> dict[str, Any]:
-    config = default_config(scope)
-    config.update(raw)
-    config["enabled"] = bool(config.get("enabled", True))
-    config["auto_capture_enabled"] = bool(config.get("auto_capture_enabled", True))
-    config["injection_enabled"] = bool(config.get("injection_enabled", True))
-    config["storage_path"] = str(_memory_path(scope))
-    config["debounce_seconds"] = max(
-        0,
-        min(
-            MAX_DEBOUNCE_SECONDS,
-            _coerce_int(config.get("debounce_seconds"), DEFAULT_DEBOUNCE_SECONDS),
-        ),
+    return normalize_memory_config(
+        raw,
+        defaults=default_config(scope),
+        max_debounce_seconds=MAX_DEBOUNCE_SECONDS,
+        max_facts=HARD_MAX_FACTS,
+        max_injection_tokens=HARD_MAX_INJECTION_TOKENS,
     )
-    config["max_facts"] = max(
-        1,
-        min(HARD_MAX_FACTS, _coerce_int(config.get("max_facts"), DEFAULT_MAX_FACTS)),
-    )
-    config["fact_confidence_threshold"] = max(
-        0.0,
-        min(
-            1.0,
-            _coerce_float(config.get("fact_confidence_threshold"), 0.5),
-        ),
-    )
-    config["max_injection_tokens"] = max(
-        0,
-        min(
-            HARD_MAX_INJECTION_TOKENS,
-            _coerce_int(
-                config.get("max_injection_tokens"),
-                DEFAULT_MAX_INJECTION_TOKENS,
-            ),
-        ),
-    )
-    return config
 
 
 def normalize_memory(raw: Any, *, scope: TenantScope | None = None) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        raw = {}
-    base = empty_memory()
-    last_updated = str(raw.get("lastUpdated") or base["lastUpdated"])
-    user = raw.get("user") if isinstance(raw.get("user"), dict) else {}
-    history = raw.get("history") if isinstance(raw.get("history"), dict) else {}
-    facts: list[dict[str, Any]] = []
-    for item in raw.get("facts") or []:
-        if not isinstance(item, dict):
-            continue
-        content = _clean_text(item.get("content") or "")
-        if not content:
-            continue
-        try:
-            confidence = float(item.get("confidence", 0.8))
-        except (TypeError, ValueError):
-            confidence = 0.8
-        facts.append(
-            {
-                "id": str(item.get("id") or uuid4().hex),
-                "content": content,
-                "category": _clean_label(item.get("category") or "context", fallback="context"),
-                "confidence": max(0.0, min(1.0, confidence)),
-                "createdAt": str(item.get("createdAt") or last_updated),
-                "updatedAt": str(item.get("updatedAt") or item.get("createdAt") or last_updated),
-                "source": _clean_label(item.get("source") or "manual", fallback="manual"),
-                "origin": normalize_origin(item.get("origin")),
-                "scope": _normalize_scope(
-                    item.get("scope") or "global",
-                    agent_id=item.get("agent_id"),
-                    project=item.get("project"),
-                ),
-                "agent_id": _clean_scope_value(item.get("agent_id")),
-                "project": _clean_scope_value(item.get("project")),
-                "asset_type": _normalize_choice(
-                    item.get("asset_type"),
-                    {
-                        "conversation",
-                        "atom",
-                        "scenario",
-                        "persona",
-                        "skill",
-                        "wiki",
-                        "code_graph",
-                        "media",
-                    },
-                    "atom",
-                ),
-                "layer": _normalize_choice(
-                    str(item.get("layer") or "L1").upper(),
-                    {"L0", "L1", "L2", "L3"},
-                    "L1",
-                ),
-                "title": _clean_label(
-                    item.get("title") or content[:MAX_LABEL_CHARS],
-                    fallback="Memory",
-                ),
-                "tags": _clean_string_list(item.get("tags") or [item.get("category")]),
-                "owner": (
-                    scope.actor_id if scope is not None else _clean_scope_value(item.get("owner"))
-                )
-                or "local-user",
-                "tenant_id": scope.tenant_id
-                if scope is not None
-                else _clean_scope_value(item.get("tenant_id")),
-                "visibility": _normalize_choice(
-                    item.get("visibility"),
-                    {"private", "team", "restricted", "agent"},
-                    "private",
-                ),
-                "status": _normalize_choice(
-                    item.get("status"),
-                    {"draft", "active", "archived", "rejected"},
-                    "active",
-                ),
-                "asset_version": max(1, _coerce_int(item.get("asset_version"), 1)),
-                "team_id": _clean_scope_value(item.get("team_id")),
-                "allowed_users": _clean_string_list(item.get("allowed_users")),
-                "allowed_roles": _clean_string_list(item.get("allowed_roles")),
-                "allowed_agents": _clean_string_list(item.get("allowed_agents")),
-                "provenance": _normalize_provenance(
-                    item.get("provenance"),
-                    fallback_source=item.get("source") or "manual",
-                ),
-            }
-        )
-    base.update(
-        {
-            "version": str(raw.get("version") or "1"),
-            "lastUpdated": last_updated,
-            "user": {
-                "workContext": _section(user.get("workContext"), last_updated),
-                "personalContext": _section(user.get("personalContext"), last_updated),
-                "topOfMind": _section(user.get("topOfMind"), last_updated),
-            },
-            "history": {
-                "recentMonths": _section(history.get("recentMonths"), last_updated),
-                "earlierContext": _section(history.get("earlierContext"), last_updated),
-                "longTermBackground": _section(history.get("longTermBackground"), last_updated),
-            },
-            "facts": facts[-_configured_max_facts(scope) :],
-        }
-    )
-    return base
-
-
-def _section(value: Any, fallback_updated_at: str) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return {
-            "summary": _clean_section_summary(value.get("summary") or ""),
-            "updatedAt": str(value.get("updatedAt") or fallback_updated_at or ""),
-            "origin": normalize_origin(value.get("origin")),
-        }
-    if isinstance(value, str):
-        return {
-            "summary": _clean_section_summary(value),
-            "updatedAt": fallback_updated_at or "",
-            "origin": fact_origin(MemoryAuthor.UNKNOWN),
-        }
-    return {
-        "summary": "",
-        "updatedAt": fallback_updated_at or "",
-        "origin": fact_origin(MemoryAuthor.UNKNOWN),
-    }
-
-
-def _clean_text(value: Any) -> str:
-    text = " ".join(str(value).split()).strip(" .。")
-    return text[:MAX_FACT_CONTENT_CHARS].rstrip()
-
-
-def _clean_scope_value(value: Any) -> str:
-    return " ".join(str(value or "").split()).strip()[:MAX_SCOPE_VALUE_CHARS]
-
-
-def _clean_section_summary(value: Any) -> str:
-    return " ".join(str(value or "").split()).strip()[:MAX_SECTION_SUMMARY_CHARS].rstrip()
-
-
-def _clean_label(value: Any, *, fallback: str) -> str:
-    text = " ".join(str(value or "").split()).strip()
-    return text[:MAX_LABEL_CHARS].rstrip() or fallback
-
-
-def _clean_string_list(value: Any) -> list[str]:
-    if isinstance(value, str):
-        value = value.split(",")
-    if not isinstance(value, (list, tuple, set)):
-        return []
-    cleaned = [_clean_scope_value(item) for item in value]
-    return list(dict.fromkeys(item for item in cleaned if item))
-
-
-def _normalize_choice(value: Any, allowed: set[str], fallback: str) -> str:
-    clean = _clean_label(value, fallback=fallback)
-    return clean if clean in allowed else fallback
-
-
-def _normalize_provenance(value: Any, *, fallback_source: Any) -> dict[str, Any]:
-    raw = value if isinstance(value, dict) else {}
-    return {
-        "source_type": _clean_label(
-            raw.get("source_type") or fallback_source,
-            fallback="manual",
-        ),
-        "source_id": _clean_scope_value(raw.get("source_id")),
-        "source_uri": str(raw.get("source_uri") or "").strip()[:500],
-        "captured_at": str(raw.get("captured_at") or "").strip()[:80],
-        "parent_ids": _clean_string_list(raw.get("parent_ids")),
-        "evidence": _clean_section_summary(raw.get("evidence")),
-    }
-
-
-def _coerce_int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return int(default)
-
-
-def _coerce_float(value: Any, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return float(default)
+    return normalize_memory_data(raw, scope=scope, max_facts=_configured_max_facts(scope))
 
 
 def _configured_max_facts(scope: TenantScope | None = None) -> int:
@@ -587,130 +920,6 @@ def _configured_max_facts(scope: TenantScope | None = None) -> int:
         return int(read_config(scope).get("max_facts") or DEFAULT_MAX_FACTS)
     except (TypeError, ValueError):
         return DEFAULT_MAX_FACTS
-
-
-def _normalize_scope(
-    value: Any,
-    *,
-    agent_id: Any = None,
-    project: Any = None,
-) -> str:
-    raw = str(value or "global").strip().lower()
-    if raw not in {"global", "agent", "project"}:
-        raw = "global"
-    if raw == "project" and not _clean_scope_value(project):
-        raw = "agent" if _clean_scope_value(agent_id) else "global"
-    if raw == "agent" and not _clean_scope_value(agent_id):
-        raw = "global"
-    return raw
-
-
-def _fact_in_scope(
-    fact: dict[str, Any],
-    *,
-    agent_id: str | None,
-    project: str | None,
-    include_global: bool,
-) -> bool:
-    scope = str(fact.get("scope") or "global")
-    if scope == "global":
-        return include_global
-    clean_agent = _clean_scope_value(agent_id)
-    clean_project = _clean_scope_value(project)
-    if scope == "agent":
-        return bool(clean_agent) and str(fact.get("agent_id") or "") == clean_agent
-    if scope == "project":
-        return bool(clean_project) and str(fact.get("project") or "") == clean_project
-    return include_global
-
-
-# ── 多用户共享上下文与身份隔离 · 记忆可见性执行层 ─────────────────────────
-#
-# fact 自始就携带可见性元数据（visibility / team_id / allowed_users /
-# allowed_roles / allowed_agents / owner / tenant_id），但此前的搜索过滤
-# （``_fact_in_scope``）只按 agent/project/global 维度做范围过滤，完全忽略
-# 这些身份字段——"我的记忆"与"团队共享记忆"没有执行边界。本层把
-# ``visibility`` 语义变成可判定、可单测的纯函数：显式传入查看者
-# （``MemoryViewer``）时，搜索 / 注入只返回该查看者有权可见的记忆。
-#
-# 向后兼容：``viewer=None``（既有调用路径）行为不变，不做身份过滤；
-# 显式提供 ``viewer`` 时按 tenant + visibility + ACL 字段执行隔离。
-
-
-@dataclass(frozen=True)
-class MemoryViewer:
-    """查看者身份：actor + 租户 + 团队归属 + 角色。
-
-    ``team_ids`` 为查看者所属协作团队（对应 fact 的 ``team_id``）；
-    ``roles`` 为查看者在组织/团队中的角色（对应 fact 的 ``allowed_roles``）；
-    ``is_admin`` 为组织管理员——可审计 team / restricted 记忆（仍不可读
-    他人 private 记忆，private 只属于 owner）。
-    """
-
-    actor_id: str
-    tenant_id: str = ""
-    team_ids: frozenset[str] = field(default_factory=frozenset)
-    roles: frozenset[str] = field(default_factory=frozenset)
-    is_admin: bool = False
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> MemoryViewer:
-        return cls(
-            actor_id=str(raw.get("actor_id") or ""),
-            tenant_id=str(raw.get("tenant_id") or ""),
-            team_ids=frozenset(str(t) for t in (raw.get("team_ids") or []) if t),
-            roles=frozenset(str(r) for r in (raw.get("roles") or []) if r),
-            is_admin=bool(raw.get("is_admin", False)),
-        )
-
-
-def fact_visible_to(fact: dict[str, Any], viewer: MemoryViewer | None) -> bool:
-    """判定一条 fact 是否对 ``viewer`` 可见（纯函数，绝不抛出）。
-
-    规则（默认最小暴露）：
-
-    * ``viewer`` 为 None——视为不启用身份过滤，返回 True（旧路径语义）；
-    * 租户不一致（fact.tenant_id 非空且 != viewer.tenant_id）——不可见；
-    * owner 本人——总是可见（private 也只属于 owner）；
-    * ``private``——仅 owner；
-    * ``team``——查看者属于 fact.team_id 所指团队（或组织管理员）；
-    * ``restricted``——命中 allowed_users / allowed_roles / allowed_agents
-      任一（或组织管理员）；
-    * ``agent``——绑定的 agent 身份（fact.agent_id）或 allowed_agents 命中；
-    * 其它/缺失 visibility——按 private 保守处理（仅 owner）。
-    """
-    if viewer is None:
-        return True
-    try:
-        fact_owner = str(fact.get("owner") or "").strip()
-        tenant_id = str(fact.get("tenant_id") or "").strip()
-        if tenant_id and tenant_id != viewer.tenant_id:
-            return False
-        if fact_owner and fact_owner == viewer.actor_id:
-            return True
-        visibility = str(fact.get("visibility") or "private").strip().lower()
-        if visibility == "private":
-            return False
-        if visibility == "team":
-            team_id = str(fact.get("team_id") or "").strip()
-            return bool(team_id) and (team_id in viewer.team_ids or viewer.is_admin)
-        if visibility == "agent":
-            agent_id = str(fact.get("agent_id") or "").strip()
-            if agent_id and agent_id == viewer.actor_id:
-                return True
-            return viewer.actor_id in _clean_string_list(fact.get("allowed_agents"))
-        if visibility == "restricted":
-            if viewer.is_admin:
-                return True
-            if viewer.actor_id in _clean_string_list(fact.get("allowed_users")):
-                return True
-            allowed_roles = frozenset(_clean_string_list(fact.get("allowed_roles")))
-            if allowed_roles and allowed_roles & viewer.roles:
-                return True
-            return viewer.actor_id in _clean_string_list(fact.get("allowed_agents"))
-        return False
-    except Exception:  # noqa: BLE001 - visibility check must never break memory read
-        return False
 
 
 def visible_facts_for_viewer(
@@ -730,7 +939,7 @@ def visible_facts_for_viewer(
     for fact in source:
         if not isinstance(fact, dict):
             continue
-        if fact_visible_to(fact, viewer):
+        if fact_is_current(fact) and fact_visible_to(fact, viewer):
             facts.append(fact)
         if len(facts) >= max(1, limit):
             break
@@ -771,10 +980,9 @@ def _facts_for_viewer(viewer: MemoryViewer) -> list[dict[str, Any]]:
     facts: list[dict[str, Any]] = []
     for path in _memory_paths_for_tenant(viewer.tenant_id):
         for fact in _facts_from_memory_file(path):
-            # 分区哈希不可反推租户：以 fact 自带的 tenant_id 为准；legacy
-            # fact（tenant_id 为空）在本地单租户模式下视为同一空间。
+            # Legacy local-only facts cannot be attributed to an authenticated tenant.
             tenant_id = str(fact.get("tenant_id") or "").strip()
-            if tenant_id and viewer.tenant_id and tenant_id != viewer.tenant_id:
+            if tenant_id != viewer.tenant_id:
                 continue
             facts.append(fact)
     return facts

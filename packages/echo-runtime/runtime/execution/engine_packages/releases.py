@@ -28,7 +28,11 @@ PACKAGES = {
     "opencode": "opencode-ai",
     "codebuddy": "@tencent-ai/codebuddy-code",
     "dsh": "@deepseek-ai/dsh",
-    **{spec.id: spec.package for spec in _MANAGED_ACP_SPECS.values()},
+    **{
+        spec.id: spec.package
+        for spec in _MANAGED_ACP_SPECS.values()
+        if spec.delivery == "npm" and spec.package
+    },
 }
 _ALLOW_PRERELEASE_ENGINES = frozenset({"dsh"})
 REGISTRY = "https://registry.npmjs.org"
@@ -134,9 +138,83 @@ def antigravity_latest(*, timeout: float = 30.0, retries: int = 3) -> dict:
     }
 
 
+OPENCODE_V2_RELEASES_API = "https://api.github.com/repos/anomalyco/opencode/releases?per_page=15"
+OPENCODE_V2_DOWNLOAD_PREFIX = "https://github.com/anomalyco/opencode/releases/download/"
+_OPENCODE_V2_ASSETS = {
+    "win32-x64": "opencode-windows-x64.zip",
+    "darwin-arm64": "opencode-darwin-arm64.zip",
+    "darwin-x64": "opencode-darwin-x64.zip",
+    "linux-x64": "opencode-linux-x64.tar.gz",
+    "linux-arm64": "opencode-linux-arm64.tar.gz",
+}
+
+
+def opencode_v2_latest(*, timeout: float = 30.0, retries: int = 3) -> dict:
+    """Discover the latest stable OpenCode v2 CLI release and platform checksum."""
+    asset_name = _OPENCODE_V2_ASSETS.get(platform_key())
+    if not asset_name:
+        raise ValueError("unsupported platform")
+    attempts = max(1, retries)
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for attempt in range(attempts):
+            try:
+                response = client.get(
+                    OPENCODE_V2_RELEASES_API,
+                    headers={
+                        "Accept": "application/vnd.github+json",
+                        "User-Agent": "echo-engine-updater",
+                    },
+                )
+                break
+            except httpx.TransportError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
+        response.raise_for_status()
+        if len(response.content) > 4 * 1024 * 1024:
+            raise ValueError("release metadata too large")
+        releases_list = response.json()
+    if not isinstance(releases_list, list):
+        raise ValueError("unexpected opencode-v2 release payload")
+    for release in releases_list:
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            continue
+        tag = str(release.get("tag_name") or "").strip()
+        match = re.fullmatch(r"v(2\.\d+\.\d+)", tag)
+        if not match:
+            continue
+        version = match.group(1)
+        assets = release.get("assets")
+        if not isinstance(assets, list):
+            continue
+        asset = next(
+            (a for a in assets if isinstance(a, dict) and a.get("name") == asset_name),
+            None,
+        )
+        if not asset:
+            continue
+        download_url = str(asset.get("browser_download_url") or "").strip()
+        digest = str(asset.get("digest") or "").strip().lower()
+        size = int(asset.get("size") or 0)
+        if not download_url.startswith(OPENCODE_V2_DOWNLOAD_PREFIX):
+            raise ValueError("untrusted opencode-v2 release source")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError("opencode-v2 release has no valid sha256")
+        return {
+            "version": version,
+            "asset": asset_name,
+            "url": download_url,
+            "integrity": digest,
+            "size": size,
+        }
+    raise ValueError("no matching stable opencode-v2 release found")
+
+
 def latest(engine, *, timeout: float = 30.0, retries: int = 3):
     if engine == "antigravity":
         return antigravity_latest(timeout=timeout, retries=retries)
+    if engine == "opencode-v2":
+        return opencode_v2_latest(timeout=timeout, retries=retries)
     data = metadata(PACKAGES[engine], timeout=timeout, retries=retries)
     if "-" in data["version"] and engine not in _ALLOW_PRERELEASE_ENGINES:
         raise ValueError("stable channel points to a prerelease")
@@ -145,6 +223,29 @@ def latest(engine, *, timeout: float = 30.0, retries: int = 3):
 
 def native_spec(engine, data):
     key = platform_key()
+    if engine == "opencode-v2":
+        asset_name = str(data.get("asset") or _OPENCODE_V2_ASSETS.get(key) or "").strip()
+        download_url = str(data.get("url") or "").strip()
+        integrity = str(data.get("integrity") or "").strip()
+        if (
+            not asset_name
+            or not download_url.startswith(OPENCODE_V2_DOWNLOAD_PREFIX)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", integrity)
+        ):
+            raise ValueError("invalid opencode-v2 release metadata")
+        windows = key.startswith("win32")
+        artifact = EngineArtifact(
+            asset=asset_name,
+            upstream=download_url,
+            integrity=integrity,
+            size=int(data.get("size") or 0),
+            archive="zip" if asset_name.endswith(".zip") else "tar.gz",
+            root="",
+            entrypoint="opencode.exe" if windows else "opencode",
+            magic=("4d5a" if windows else ("cffaedfe" if key.startswith("darwin") else "7f454c46")),
+            members=(),
+        )
+        return replace(ENGINES[engine], version=data["version"], platforms={key: artifact})
     if engine == "codex":
         template = ENGINES[engine].artifact()
         if template is None:

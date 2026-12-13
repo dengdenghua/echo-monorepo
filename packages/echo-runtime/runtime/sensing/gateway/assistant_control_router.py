@@ -19,13 +19,18 @@ from runtime.memory.users.user_preferences import (
     _load_user_preferences,
     preferences_path,
 )
-from runtime.memory.users.user_store import read_memory, write_memory
+from runtime.memory.users.user_store import delete_fact, read_memory
 from runtime.platform.assistant_actions import (
     approve_and_execute_briefing,
     run_duty_now,
     sync_duty_to_cron,
 )
 from runtime.platform.assistant_duties import AssistantDutyStore
+from runtime.platform.assistant_patrol import PATROL_ID
+from runtime.platform.assistant_pulse import (
+    build_assistant_pulse,
+    generate_pulse_snapshot,
+)
 from runtime.platform.assistant_push import (
     AssistantPushStore,
     dispatch_assistant_push,
@@ -39,6 +44,7 @@ from runtime.safety.approval.approval_gate import ApprovalPolicy, ApprovalRule
 from runtime.safety.approval.approval_policy_store import load_policy, save_policy
 from runtime.safety.auth.principal import resolve_principal
 from runtime.safety.auth.scope import TenantScope, scope_from_principal
+from runtime.sensing.gateway.assistant_companion_routes import register_companion_routes
 
 
 class PauseBody(BaseModel):
@@ -267,10 +273,27 @@ def _register_duty_routes(
     router: APIRouter,
     _scope: Callable[[Request, Response], TenantScope | None],
 ) -> None:
+    def sync_schedule(duty: dict[str, Any] | None, duty_id: str, scope: TenantScope | None) -> None:
+        try:
+            sync_duty_to_cron(duty, duty_id=duty_id, scope=scope, remove=duty is None)
+        except Exception as exc:
+            if duty_id.strip().lower() == PATROL_ID:
+                raise HTTPException(503, "local patrol schedule unavailable") from exc
+
+    @router.get("/pulse")
+    def get_assistant_pulse(request: Request, response: Response) -> dict[str, Any]:
+        scope = _scope(request, response)
+        return build_assistant_pulse(scope=scope)
+
+    @router.post("/pulse/generate")
+    def generate_assistant_pulse(request: Request, response: Response) -> dict[str, Any]:
+        scope = _scope(request, response)
+        return generate_pulse_snapshot(scope=scope)
+
     @router.get("/duties")
     def get_duties(request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
-        return AssistantDutyStore(scope=scope).get_state()
+        return {**AssistantDutyStore(scope=scope).get_state(), "supports_local_patrol": True}
 
     @router.post("/pause")
     def set_pause(body: PauseBody, request: Request, response: Response) -> dict[str, Any]:
@@ -295,18 +318,19 @@ def _register_duty_routes(
     @router.post("/duties")
     def upsert_duty(body: DutyUpsertBody, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
+        store = AssistantDutyStore(scope=scope)
         try:
-            duty = AssistantDutyStore(scope=scope).upsert_duty(
-                duty_id=body.id,
-                title=body.title,
-                instruction=body.instruction,
-                schedule=body.schedule,
-                approval_policy=body.approval_policy,
-                enabled=body.enabled,
-                paused=body.paused,
-            )
-            with contextlib.suppress(Exception):
-                sync_duty_to_cron(duty, scope=scope)
+            with store.schedule_edit():
+                duty = store.upsert_duty(
+                    duty_id=body.id,
+                    title=body.title,
+                    instruction=body.instruction,
+                    schedule=body.schedule,
+                    approval_policy=body.approval_policy,
+                    enabled=body.enabled,
+                    paused=body.paused,
+                )
+                sync_schedule(duty, duty["id"], scope)
             return {"duty": duty}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -316,17 +340,15 @@ def _register_duty_routes(
         duty_id: str, body: DutyPatchBody, request: Request, response: Response
     ) -> dict[str, Any]:
         scope = _scope(request, response)
+        store = AssistantDutyStore(scope=scope)
         try:
-            updated = AssistantDutyStore(scope=scope).patch_duty(
-                duty_id,
-                **body.model_dump(exclude_unset=True),
-            )
+            with store.schedule_edit():
+                updated = store.patch_duty(duty_id, **body.model_dump(exclude_unset=True))
+                if updated is None:
+                    raise HTTPException(404, f"duty not found: {duty_id}")
+                sync_schedule(updated, duty_id, scope)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
-        if updated is None:
-            raise HTTPException(404, f"duty not found: {duty_id}")
-        with contextlib.suppress(Exception):
-            sync_duty_to_cron(updated, scope=scope)
         return {"duty": updated}
 
     @router.post("/duties/{duty_id}/run-now")
@@ -341,14 +363,17 @@ def _register_duty_routes(
             )
         except KeyError:
             raise HTTPException(404, f"duty not found: {duty_id}") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @router.delete("/duties/{duty_id}")
     def delete_duty(duty_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
-        if not AssistantDutyStore(scope=scope).delete_duty(duty_id):
-            raise HTTPException(404, f"duty not found: {duty_id}")
-        with contextlib.suppress(Exception):
-            sync_duty_to_cron(None, duty_id=duty_id, scope=scope, remove=True)
+        store = AssistantDutyStore(scope=scope)
+        with store.schedule_edit():
+            if not store.delete_duty(duty_id):
+                raise HTTPException(404, f"duty not found: {duty_id}")
+            sync_schedule(None, duty_id, scope)
         return {"ok": True, "id": duty_id}
 
     @router.post("/briefings/{item_id}/resolve")
@@ -425,13 +450,10 @@ def _register_privacy_routes(
     @router.delete("/privacy/memories/{fact_id}")
     def delete_memory_fact(fact_id: str, request: Request, response: Response) -> dict[str, Any]:
         scope = _scope(request, response)
-        doc = read_memory(scope)
-        facts = list(doc.get("facts") or [])
-        filtered = [f for f in facts if str(f.get("id") or "") != fact_id]
-        if len(filtered) == len(facts):
+        actor = scope.actor_id if scope is not None else "local-user"
+        _, status = delete_fact(fact_id, actor=actor, scope=scope)
+        if status != "ok":
             raise HTTPException(404, f"memory fact not found: {fact_id}")
-        doc["facts"] = filtered
-        write_memory(doc, scope=scope)
         return {"ok": True, "id": fact_id}
 
     @router.delete("/privacy/preferences/{pref_key}")
@@ -746,6 +768,7 @@ def create_assistant_control_router(
         jwt_audience=jwt_audience,
     )
     _register_recorder_routes(router, scope_fn)
+    register_companion_routes(router, scope_fn)
     return router
 
 

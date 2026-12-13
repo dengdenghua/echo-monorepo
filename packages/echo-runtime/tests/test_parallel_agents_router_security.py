@@ -203,6 +203,53 @@ def test_cancel_task_blocks_non_owner() -> None:
     assert resp.status_code == 403
 
 
+def test_repeated_workflow_ids_require_batch_and_preserve_ownership() -> None:
+    release = threading.Event()
+
+    def run(description, *, cancel_event, **kwargs):
+        while not release.wait(0.01) and not cancel_event.is_set():
+            continue
+        return description
+
+    client, keys = _build_app(task_runner=run)
+    orch = client.orchestrator  # type: ignore[attr-defined]
+    path = "/api/agents/parallel/cancel/report"
+
+    def submit(owner):
+        response = client.post(
+            "/api/agents/parallel/dispatch",
+            json={"tasks": [{"task_id": "report", "description": owner}]},
+            headers=_bearer(keys[owner]),
+        )
+        assert response.status_code == 200
+        return response.json()["batch_id"]
+
+    try:
+        first, second, third = submit("alice"), submit("alice"), submit("bob")
+        assert _wait_until(
+            lambda: all(_task_statuses(orch, bid) == ["running"] for bid in (first, second, third))
+        )
+        assert orch.get_task_owner("report", batch_id=third) == "bob"
+        assert orch.cancel_task("report") is False
+        alice = _bearer(keys["alice"])
+        assert client.post(path, headers=alice).status_code == 409
+        assert client.post(path, params={"batch_id": third}, headers=alice).status_code == 403
+        assert client.post(path, params={"batch_id": first}, headers=alice).status_code == 200
+        assert _wait_until(lambda: _task_statuses(orch, first) == ["cancelled"])
+        assert _task_statuses(orch, second) == ["running"]
+        assert _task_statuses(orch, third) == ["running"]
+        # A late unqualified retry must not cancel another run, even after the first finished.
+        assert client.post(path, headers=alice).status_code == 409
+        assert client.post(path, headers=_bearer(keys["bob"])).status_code == 200
+        assert _wait_until(lambda: _task_statuses(orch, third) == ["cancelled"])
+        assert client.post(path, params={"batch_id": second}, headers=alice).status_code == 200
+        assert _wait_until(lambda: _task_statuses(orch, second) == ["cancelled"])
+    finally:
+        release.set()
+        client.close()
+        orch.shutdown(wait=True)
+
+
 def test_cancel_task_allows_owner() -> None:
     client, keys = _build_app()
     batch_id = _dispatch_batch(client, keys, "alice")

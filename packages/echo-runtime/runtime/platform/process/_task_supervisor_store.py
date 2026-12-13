@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -269,9 +270,13 @@ class TaskSupervisorStore:
     def _write_payload(self, payload: dict[str, Any]) -> None:
         atomic_write_json(self.path, _normalize_payload(payload))
 
-    def _write_lock(self) -> Any:
+    @contextmanager
+    def _write_lock(self) -> Iterator[None]:
         target = self.path.parent / f"{self.path.name}.rw"
-        return _StoreWriteLock(self._lock, target)
+        # The whole read/check/write must be serialized across supervisor
+        # instances. Atomic file replacement alone cannot prevent two winners.
+        with self._lock, _cross_process_lock(target, required=True):
+            yield
 
     def _read_tasks(self) -> _TaskRecordList:
         return self._read_tasks_from_payload(self._read_payload())
@@ -291,22 +296,3 @@ class TaskSupervisorStore:
     @staticmethod
     def _dump_tasks(tasks: _TaskRecordList) -> _TaskDictList:
         return [cast(dict[str, Any], task.model_dump(mode="json")) for task in tasks]
-
-
-class _StoreWriteLock:
-    def __init__(self, thread_lock: threading.RLock, target: Path) -> None:
-        self._thread_lock = thread_lock
-        self._target = target
-        self._process_lock: Any = None
-
-    def __enter__(self) -> None:
-        self._thread_lock.__enter__()
-        self._process_lock = _cross_process_lock(self._target)
-        self._process_lock.__enter__()
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        try:
-            if self._process_lock is not None:
-                self._process_lock.__exit__(exc_type, exc, tb)
-        finally:
-            self._thread_lock.__exit__(exc_type, exc, tb)

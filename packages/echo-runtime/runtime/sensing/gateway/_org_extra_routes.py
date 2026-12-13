@@ -2,61 +2,25 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 
 from runtime.sensing.gateway._org_drive_routes import register_org_drive_routes
 from runtime.sensing.gateway._org_ssh_routes import register_org_ssh_routes
-from runtime.workspace.org_audit import list_org_audit_events, verify_org_audit_chain
+from runtime.workspace.org_audit import (
+    export_org_audit_bundle,
+    list_org_audit_events,
+    verify_org_audit_chain,
+)
 from runtime.workspace.org_blueprints import apply_org_blueprint, list_org_blueprints
 
 
-def register_org_extra_routes(
-    router: APIRouter,
-    *,
-    store: Any,
-    access: Any,
-    audit_fn: Any,
-    audit_chain_path: str | None = None,
-    audit_chain_secret: str | None = None,
-) -> None:
-    """Register blueprint, invite, PATCH update, dept sync, and audit routes.
-
-    Must be called BEFORE ``/api/orgs/{org_id}`` so static routes like
-    ``/api/orgs/blueprints`` are not shadowed by ``{org_id}``.
-    """
-
-    @router.get("/api/orgs/blueprints")
-    def get_org_blueprints() -> dict[str, Any]:
-        return {"blueprints": list_org_blueprints()}
-
-    @router.post("/api/orgs/invites/{token}/join")
-    def join_via_org_invite(token: str, request: Request) -> dict[str, Any]:
-        principal = access.principal(request)
-        actor = principal.actor_id if principal is not None else None
-        if not actor:
-            raise HTTPException(401, "authenticated user required to join via invite")
-        display = str(getattr(principal, "display_name", "") or actor)
-        try:
-            org, member = store.redeem_org_invite(
-                token,
-                member_id=actor,
-                display_name=display,
-            )
-        except ValueError as exc:
-            msg = str(exc)
-            code = 404 if "not found" in msg else 400
-            raise HTTPException(code, msg) from exc
-        audit_fn(
-            "org_invite_redeem",
-            actor,
-            org.id,
-            actor,
-            detail={"role": member.role, "department_id": member.department_id},
-        )
-        return {"organization": org.to_dict(), "member": member.to_dict()}
-
+def _register_org_updates(router: APIRouter, store: Any, access: Any, audit_fn: Any) -> None:
     @router.patch("/api/orgs/{org_id}")
     def update_org(org_id: str, body: dict[str, Any] | None, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
@@ -185,6 +149,14 @@ def register_org_extra_routes(
             )
         return {"added": len(added_ids), "member_ids": added_ids}
 
+
+def _register_org_audit(
+    router: APIRouter,
+    store: Any,
+    access: Any,
+    audit_chain_path: str | None,
+    audit_chain_secret: str | None,
+) -> None:
     @router.get("/api/orgs/{org_id}/audit")
     def get_org_audit(
         org_id: str,
@@ -207,6 +179,124 @@ def register_org_extra_routes(
             audit_chain_secret=audit_chain_secret,
         )
         return {"events": events, "integrity": integrity}
+
+    @router.get("/api/orgs/{org_id}/audit/export")
+    def export_org_audit(
+        org_id: str,
+        request: Request,
+        format: str = Query(default="json"),
+    ) -> Response:
+        fmt = (format or "json").strip().lower()
+        if fmt not in ("json", "csv"):
+            raise HTTPException(400, f"unsupported export format: {format!r}")
+        if store.get_organization(org_id) is None:
+            raise HTTPException(404, "organization not found")
+        principal = access.principal(request)
+        if principal is not None:
+            access.require_org_admin(org_id, principal.actor_id)
+
+        org_events = list_org_audit_events(
+            org_id=org_id,
+            limit=5000,
+            audit_chain_path=audit_chain_path,
+            audit_chain_secret=audit_chain_secret,
+        )
+        if fmt == "json":
+            bundle = export_org_audit_bundle(
+                audit_chain_path=audit_chain_path,
+                audit_chain_secret=audit_chain_secret,
+            )
+            bundle["org_id"] = org_id
+            bundle["org_events"] = org_events
+            return Response(
+                content=json.dumps(bundle, ensure_ascii=False, indent=2),
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="org-audit-{org_id}.json"'},
+            )
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "applied_at",
+                "event_type",
+                "actor",
+                "org_id",
+                "channel_id",
+                "target",
+                "detail_json",
+            ]
+        )
+        for ev in org_events:
+            writer.writerow(
+                [
+                    ev.get("id") or ev.get("event_id") or "",
+                    ev.get("applied_at") or ev.get("timestamp") or "",
+                    ev.get("event_type") or "",
+                    ev.get("actor") or "",
+                    ev.get("org_id") or "",
+                    ev.get("channel_id") or "",
+                    ev.get("target") or "",
+                    json.dumps(ev.get("detail") or {}, ensure_ascii=False),
+                ]
+            )
+        csv_text = "\ufeff" + buf.getvalue()
+        return Response(
+            content=csv_text.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="org-audit-{org_id}.csv"'},
+        )
+
+
+def register_org_extra_routes(
+    router: APIRouter,
+    *,
+    store: Any,
+    access: Any,
+    audit_fn: Any,
+    audit_chain_path: str | None = None,
+    audit_chain_secret: str | None = None,
+) -> None:
+    """Register blueprint, invite, PATCH update, dept sync, and audit routes.
+
+    Must be called BEFORE ``/api/orgs/{org_id}`` so static routes like
+    ``/api/orgs/blueprints`` are not shadowed by ``{org_id}``.
+    """
+
+    @router.get("/api/orgs/blueprints")
+    def get_org_blueprints() -> dict[str, Any]:
+        return {"blueprints": list_org_blueprints()}
+
+    @router.post("/api/orgs/invites/{token}/join")
+    def join_via_org_invite(token: str, request: Request) -> dict[str, Any]:
+        principal = access.principal(request)
+        actor = principal.actor_id if principal is not None else None
+        if not actor:
+            raise HTTPException(401, "authenticated user required to join via invite")
+        display = str(getattr(principal, "display_name", "") or actor)
+        try:
+            org, member = store.redeem_org_invite(
+                token,
+                member_id=actor,
+                display_name=display,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            code = 404 if "not found" in msg else 400
+            raise HTTPException(code, msg) from exc
+        audit_fn(
+            "org_invite_redeem",
+            actor,
+            org.id,
+            actor,
+            detail={"role": member.role, "department_id": member.department_id},
+        )
+        return {"organization": org.to_dict(), "member": member.to_dict()}
+
+    _register_org_updates(router, store, access, audit_fn)
+
+    _register_org_audit(router, store, access, audit_chain_path, audit_chain_secret)
 
     @router.post("/api/orgs/{org_id}/apply-blueprint")
     def apply_blueprint_to_org(

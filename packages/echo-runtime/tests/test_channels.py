@@ -30,6 +30,7 @@ from runtime.execution.agents import (
     make_general_agent,
 )
 from runtime.execution.agents.aliases import canonical_agent_id
+from runtime.platform.process.session import current_channel_target
 
 # Built-in personas carry canonical ids now (general -> eve, coder -> kane).
 # Legacy ids still route, but dispatch reports the canonical persona id.
@@ -592,9 +593,12 @@ class TestManagerProcessInbound:
         )
         manager.register(_FakeChannel("slack"))
         manager._channel_assignments["slack"] = "coder"  # noqa: SLF001
-        manager._plan_and_run = (  # type: ignore[method-assign]
-            lambda agent, _intent: f"handled by {agent.agent_id}"
-        )
+
+        def plan_with_target(agent, _intent):
+            assert current_channel_target() == ("slack", "T")
+            return f"handled by {agent.agent_id}"
+
+        manager._plan_and_run = plan_with_target  # type: ignore[method-assign]
 
         out = manager.process_inbound(
             InboundMessage(channel_id="slack", thread_id="T", content="help")
@@ -602,6 +606,7 @@ class TestManagerProcessInbound:
 
         assert out.metadata["agent_id"] == CODER_ID
         assert out.content == f"handled by {CODER_ID}"
+        assert current_channel_target() is None
 
     def test_saved_group_assignment_runs_members_and_returns_team_metadata(
         self,
@@ -625,15 +630,19 @@ class TestManagerProcessInbound:
         )
         manager.register(_FakeChannel("slack"))
         manager._channel_group_assignments["slack"] = "delivery-team"  # noqa: SLF001
-        manager._plan_and_run = (  # type: ignore[method-assign]
-            lambda agent, _intent: f"{agent.agent_id} 已完成验证"
-        )
+
+        def plan_with_target(agent, _intent):
+            assert current_channel_target() == ("slack", "T")
+            return f"{agent.agent_id} 已完成验证"
+
+        manager._plan_and_run = plan_with_target  # type: ignore[method-assign]
 
         out = manager.process_inbound(
             InboundMessage(channel_id="slack", thread_id="T", content="检查发布")
         )
 
         assert out.metadata["group_id"] == "delivery-team"
+        assert current_channel_target() is None
         assert out.metadata["member_agent_ids"] == [GENERAL_ID, CODER_ID]
         assert out.metadata["collaboration_spoke"] == 2
         assert "交付小队 · 团队回复" in out.content

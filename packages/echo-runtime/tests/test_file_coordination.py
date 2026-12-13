@@ -10,6 +10,7 @@ import pytest
 
 from runtime.platform.io.file_coordination import (
     FileCoordinationConflict,
+    async_coordinate_file_mutations,
     coordinate_file_mutations,
 )
 from runtime.platform.io.file_coordination import (
@@ -51,10 +52,66 @@ def test_async_tasks_on_same_thread_do_not_share_ownership(tmp_path):
             ):
                 pytest.fail("different task entered")
 
-        with coordinate_file_mutations([tmp_path / "f"]):
+        async with async_coordinate_file_mutations([tmp_path / "f"]):
             await asyncio.create_task(competitor())
 
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+async def test_async_reservation_is_task_reentrant_and_never_waits(tmp_path, monkeypatch):
+    from runtime.platform.io import file_coordination
+
+    free, busy = tmp_path / "a", tmp_path / "b"
+    original = file_coordination._cross_process_lock
+    attempts = []
+
+    def tracked(target, *, required, timeout_s):
+        attempts.append((required, timeout_s))
+        return original(target, required=required, timeout_s=timeout_s)
+
+    monkeypatch.setattr(file_coordination, "_cross_process_lock", tracked)
+
+    async def try_both():
+        async with async_coordinate_file_mutations([busy, free]):
+            pytest.fail("another task entered the critical section")
+
+    async with async_coordinate_file_mutations([busy]):
+        async with async_coordinate_file_mutations([busy]):
+            assert attempts == [(True, 0.0)]
+        with pytest.raises(FileCoordinationConflict):
+            await asyncio.create_task(try_both())
+        # The first key was reserved before the second conflicted. It must
+        # have been unwound, even though the first task still holds 'busy'.
+        async with async_coordinate_file_mutations([free]):
+            assert attempts == [(True, 0.0)] * 4
+
+
+@pytest.mark.asyncio
+async def test_async_cancellation_releases_all_paths_for_sync_and_async_callers(tmp_path):
+    paths = [tmp_path / "a", tmp_path / "b"]
+    entered = asyncio.Event()
+
+    async def owner():
+        async with async_coordinate_file_mutations(paths):
+            entered.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(owner())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        with pytest.raises(FileCoordinationConflict):
+            async with async_coordinate_file_mutations(paths):
+                pytest.fail("locked by owner task")
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with coordinate_file_mutations(paths):
+        pass
+    async with async_coordinate_file_mutations(paths):
+        pass
 
 
 def test_process_death_releases_file_lock(tmp_path, lock_root):

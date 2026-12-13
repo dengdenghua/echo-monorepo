@@ -66,7 +66,7 @@ class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="ignore", protected_namespaces=())
 
     tasks: list[DispatchTaskInput]
-    max_concurrency: int | None = None
+    max_concurrency: int | None = Field(default=None, ge=1, strict=True)
     aggregation_strategy: str | None = None  # "concat" | "vote" | ... (stub)
     execution_mode: str | None = None  # "parallel" | "sequential"
     thread_id: str | None = None  # Implementation note.

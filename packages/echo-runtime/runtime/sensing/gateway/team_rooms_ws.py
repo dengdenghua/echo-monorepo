@@ -27,7 +27,6 @@ from runtime.safety.auth.websocket_auth import WebSocketAuthConfig, authenticate
 from .team_speaker_policy import (
     _authorized_to_speak_for,
     _is_moderator,
-    _normalize_participant_role,
     _normalize_speak_mode,
     _normalize_speaker_policy,
     _now,
@@ -524,6 +523,58 @@ async def _dispatch_room_receipt(
     )
 
 
+async def _grant_floor(
+    ctx: TeamRoomWsContext,
+    team_id: str,
+    participant_id: str,
+    active_participant: TeamParticipantWire,
+    msg: dict[str, Any],
+) -> None:
+    # Moderator hands the floor to ``target`` (or, with no
+    # target, re-opens it). roll_call + moderated only.
+    target_id = str(msg.get("target") or "").strip() or None
+    not_moderator = False
+    with ctx.lock:
+        room_now = ctx.teams.get(team_id)
+        floor_team = apply_floor_grant(room_now, active_participant, target_id)
+        if floor_team is not None:
+            ctx.teams[team_id] = floor_team
+            ctx.save()
+        elif (
+            room_now is not None
+            and _normalize_speaker_policy(room_now.speaker_policy) in {"roll_call", "moderated"}
+            and not _is_moderator(room_now, active_participant)
+        ):
+            not_moderator = True
+    if not_moderator:
+        await ctx.broadcast(
+            team_id,
+            {
+                "type": "error",
+                "code": "not_moderator",
+                "message": "only the moderator can move the floor",
+            },
+            include=participant_id,
+        )
+    elif floor_team is not None:
+        await ctx.broadcast_floor(team_id, floor_team)
+        # A twin granted the floor speaks once and keeps it — in
+        # roll_call/moderated the moderator moves the floor on, so
+        # there's no stall to advance past (unlike round_robin).
+        if ctx.twin_responder is not None:
+            granted_id = getattr(floor_team, "current_speaker_id", None)
+            granted = (
+                next(
+                    (p for p in floor_team.participants if p.id == granted_id),
+                    None,
+                )
+                if granted_id
+                else None
+            )
+            if granted is not None:
+                await _twin_speak(ctx, team_id, granted)
+
+
 async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> None:
     """Realtime Team Room presence and lightweight event broadcast."""
     # Bind the shared state / helpers to the names the handler body uses, so
@@ -537,7 +588,10 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
     _broadcast_presence = ctx.broadcast_presence
     _broadcast_floor = ctx.broadcast_floor
     _active_participant = ctx.active_participant
-    from .team_rooms_router import TeamParticipantWire
+    from fastapi import HTTPException
+
+    from ._team_room_persistence import is_room_state_conflict
+    from ._team_room_presence import resolve_socket_participant
 
     async def _emit_to_peers_or_self(payload: dict[str, Any]) -> None:
         """Relay participant-originated events without blocking multi-peer
@@ -563,110 +617,71 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
     actor = auth.actor_id
     await ws.accept(subprotocol=auth.subprotocol)
 
-    ctx.refresh()
-    participant_id = ws.query_params.get("participant_id") or f"guest-{uuid4().hex[:10]}"
+    requested_id = ws.query_params.get("participant_id") or f"guest-{uuid4().hex[:10]}"
     display_name = ws.query_params.get("display_name") or "Guest"
     thread_id = (ws.query_params.get("thread_id") or "").strip() or None
-    now = _now()
     owner_loop = asyncio.get_running_loop()
     ready_payload: dict[str, Any] | None = None
     reject_reason: str | None = None
+    reject_code = 4403
     superseded_ws: WebSocket | None = None
     superseded_loop: asyncio.AbstractEventLoop | None = None
-    with lock:
-        team = teams.get(team_id)
-        if team is not None:
-            existing = next(
-                (p for p in team.participants if p.id == participant_id),
-                None,
-            )
-            if existing and existing.status == "removed":
-                reject_reason = "participant removed"
-            elif ctx.require_auth:
-                if existing is not None and existing.actor_id != actor:
-                    # Shared mode never binds an authenticated actor to a
-                    # legacy/unowned participant merely because they guessed
-                    # its id.
-                    reject_reason = "participant actor mismatch"
-                elif existing is None:
-                    # Browser clients may carry a stale/random local participant
-                    # id. Resolve that to the participant established by the
-                    # invite flow, but never create a new membership here.
-                    existing = next(
-                        (
-                            p
-                            for p in team.participants
-                            if p.actor_id == actor and p.status == "active"
-                        ),
-                        None,
-                    )
-                    if existing is None:
-                        reject_reason = "team invite required"
-                    else:
-                        participant_id = existing.id
-            elif (
-                existing is not None
-                and existing.actor_id
-                and actor is not None
-                and existing.actor_id != actor
-            ):
+    # Another worker may commit a join between refresh and save. Retry the
+    # admission decision, never a stale participant list or a stale identity.
+    for _ in range(3):
+        ctx.refresh()
+        now = _now()
+        with lock:
+            team = teams.get(team_id)
+            if team is None:
+                reject_code = 4404
+                break
+            if ctx.require_auth and team.tenant_id != auth.tenant_id:
+                # A tenant mismatch must reveal nothing about the roster.
                 reject_reason = "participant actor mismatch"
-
-            if reject_reason is None:
-                # In shared mode ``existing`` is guaranteed here: membership is
-                # established only by room creation or the HTTP invite flow.
-                participants = [p for p in team.participants if p.id != participant_id]
-                resolved_display_name = existing.display_name if existing else display_name
-                participant = TeamParticipantWire(
-                    id=participant_id,
-                    # Reconnect is presence, not profile mutation. Preserve
-                    # the server-owned name for established members; the
-                    # participant endpoint remains the explicit rename path.
-                    display_name=resolved_display_name,
-                    role=_normalize_participant_role(existing.role if existing else "member"),
-                    actor_id=existing.actor_id if existing and existing.actor_id else actor,
-                    joined_at=existing.joined_at if existing else now,
-                    last_seen_at=now,
-                    status="active",
-                    # Preserve an admin-imposed mute across reconnects —
-                    # otherwise a muted member could silence-bust by
-                    # simply dropping and re-opening the socket.
-                    muted=bool(existing.muted) if existing else False,
-                    # Likewise preserve the participant's delegation opt-in
-                    # so a reconnect doesn't silently drop their twin/host.
-                    speak_mode=existing.speak_mode if existing else "manual",
-                    twin_agent_id=existing.twin_agent_id if existing else None,
-                    host_id=existing.host_id if existing else None,
-                )
-                participants.append(participant)
-                team = team.model_copy(
-                    update={
-                        "participants": participants,
-                        "updated_at": now,
-                    }
-                )
-                teams[team_id] = team
-                room_sockets = live_sockets.setdefault(team_id, {})
-                room_loops = socket_loops.setdefault(team_id, {})
-                prev_ws = room_sockets.get(participant_id)
-                if prev_ws is not None and prev_ws is not ws:
-                    superseded_ws = prev_ws
-                    superseded_loop = room_loops.get(participant_id)
-                room_sockets[participant_id] = ws
-                room_loops[participant_id] = owner_loop
-                ctx.presence_seen[(team_id, participant_id)] = now
-                display_name = participant.display_name
+                break
+            participant = resolve_socket_participant(
+                team, requested_id, display_name, actor, require_auth=ctx.require_auth, now=now
+            )
+            if isinstance(participant, str):
+                reject_reason = participant
+                break
+            participant_id = participant.id
+            participants = [p for p in team.participants if p.id != participant_id]
+            participants.append(participant)
+            joined = team.model_copy(update={"participants": participants, "updated_at": now})
+            teams[team_id] = joined
+            try:
                 _save()
-                ready_payload = {
-                    "type": "ready",
-                    "team": team.model_dump(),
-                    "participant": participant.model_dump(),
-                    "server_time": now,
-                }
+            except HTTPException as exc:
+                teams[team_id] = team
+                if not is_room_state_conflict(exc, team_id):
+                    reject_reason = "room state unavailable"
+                    reject_code = 1011
+                    break
+                continue
+
+            # Do not displace a working connection or publish presence before commit.
+            room_sockets = live_sockets.setdefault(team_id, {})
+            room_loops = socket_loops.setdefault(team_id, {})
+            prev_ws = room_sockets.get(participant_id)
+            if prev_ws is not None and prev_ws is not ws:
+                superseded_ws = prev_ws
+                superseded_loop = room_loops.get(participant_id)
+            room_sockets[participant_id] = ws
+            room_loops[participant_id] = owner_loop
+            ctx.presence_seen[(team_id, participant_id)] = now
+            display_name = participant.display_name
+            ready_payload = {"type": "ready", "server_time": now}
+            break
+    else:
+        await ws.send_json({"type": "error", "code": "TEAM_ROOM_STATE_CONFLICT", "retryable": True})
+        await ws.close(code=1013)
+        return
 
     if ready_payload is None:
         await ws.send_json({"type": "error", "message": reject_reason or "team not found"})
-        await ws.close(code=4403 if reject_reason else 4404)
+        await ws.close(code=reject_code)
         return
 
     if superseded_ws is not None:
@@ -698,7 +713,29 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                 )
                 await ws.close(code=1013)
                 return
-        await _broadcast(team_id, ready_payload, include=participant_id)
+        # Fetching the epoch may have yielded to a replacement socket. Never
+        # route this handshake to that socket, or expose an outdated roster.
+        ctx.refresh()
+        with lock:
+            if live_sockets.get(team_id, {}).get(participant_id) is not ws:
+                return
+            current_team = teams.get(team_id)
+            member = _active_participant(team_id, participant_id)
+            if (
+                member
+                and current_team
+                and (
+                    not ctx.require_auth
+                    or (member.actor_id == actor and current_team.tenant_id == auth.tenant_id)
+                )
+            ):
+                ready_payload.update(
+                    team=current_team.model_dump(), participant=member.model_dump()
+                )
+        if "participant" not in ready_payload:
+            await ws.close(code=4403)
+            return
+        await asyncio.wait_for(ws.send_json(ready_payload), timeout=5.0)
         await _broadcast_presence(team_id)
 
         while True:
@@ -716,6 +753,8 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                 continue
             msg_type = msg.get("type")
             with lock:
+                if live_sockets.get(team_id, {}).get(participant_id) is not ws:
+                    return
                 active_participant = _active_participant(team_id, participant_id)
                 current_team = teams.get(team_id)
             if active_participant is None:
@@ -920,71 +959,19 @@ async def team_room_ws(ctx: TeamRoomWsContext, ws: WebSocket, team_id: str) -> N
                     "created_at": _now(),
                 }
                 await _emit_to_peers_or_self(payload)
-            elif msg_type == "floor:request":
-                # Raise hand — only meaningful in moderated mode; queued
-                # for the moderator to grant. No-op under other policies.
+            elif msg_type in ("floor:request", "floor:yield"):
+                update_floor = (
+                    apply_floor_request if msg_type == "floor:request" else apply_floor_yield
+                )
                 with lock:
-                    floor_team = apply_floor_request(teams.get(team_id), participant_id)
-                    if floor_team is not None:
-                        teams[team_id] = floor_team
-                        _save()
-                if floor_team is not None:
-                    await _broadcast_floor(team_id, floor_team)
-            elif msg_type == "floor:yield":
-                # The floor holder gives it up: round_robin advances to the
-                # next seat, the moderated/roll_call modes re-open the floor.
-                with lock:
-                    floor_team = apply_floor_yield(teams.get(team_id), participant_id)
+                    floor_team = update_floor(teams.get(team_id), participant_id)
                     if floor_team is not None:
                         teams[team_id] = floor_team
                         _save()
                 if floor_team is not None:
                     await _broadcast_floor(team_id, floor_team)
             elif msg_type == "floor:grant":
-                # Moderator hands the floor to ``target`` (or, with no
-                # target, re-opens it). roll_call + moderated only.
-                target_id = str(msg.get("target") or "").strip() or None
-                not_moderator = False
-                with lock:
-                    room_now = teams.get(team_id)
-                    floor_team = apply_floor_grant(room_now, active_participant, target_id)
-                    if floor_team is not None:
-                        teams[team_id] = floor_team
-                        _save()
-                    elif (
-                        room_now is not None
-                        and _normalize_speaker_policy(room_now.speaker_policy)
-                        in {"roll_call", "moderated"}
-                        and not _is_moderator(room_now, active_participant)
-                    ):
-                        not_moderator = True
-                if not_moderator:
-                    await _broadcast(
-                        team_id,
-                        {
-                            "type": "error",
-                            "code": "not_moderator",
-                            "message": "only the moderator can move the floor",
-                        },
-                        include=participant_id,
-                    )
-                elif floor_team is not None:
-                    await _broadcast_floor(team_id, floor_team)
-                    # A twin granted the floor speaks once and keeps it — in
-                    # roll_call/moderated the moderator moves the floor on, so
-                    # there's no stall to advance past (unlike round_robin).
-                    if ctx.twin_responder is not None:
-                        granted_id = getattr(floor_team, "current_speaker_id", None)
-                        granted = (
-                            next(
-                                (p for p in floor_team.participants if p.id == granted_id),
-                                None,
-                            )
-                            if granted_id
-                            else None
-                        )
-                        if granted is not None:
-                            await _twin_speak(ctx, team_id, granted)
+                await _grant_floor(ctx, team_id, participant_id, active_participant, msg)
     except _SOCKET_ERRORS:  # noqa: BLE001 — WS disconnected or send failed; cleanup proceeds
         pass
     finally:

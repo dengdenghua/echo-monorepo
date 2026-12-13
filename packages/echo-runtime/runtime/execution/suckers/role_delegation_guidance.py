@@ -11,6 +11,14 @@ from __future__ import annotations
 # Role ID → delegation guidance mapping
 # Only roles that benefit from hierarchical decomposition are listed here.
 ROLE_DELEGATION_GUIDANCE: dict[str, str] = {
+    "implementer": """Decompose a change into independent units with clear ownership.
+Use `call_agent_parallel` when separate workers can implement or test those units
+without editing the same files. Give each worker the agreed interface and an
+acceptance check. Integrate the patches yourself and run the combined tests.""",
+    "critic": """Decompose a review into independent questions about assumptions,
+evidence and edge cases. Use `call_agent_parallel` to obtain separate judgments.
+Ask each reviewer for a concrete counterexample or supporting evidence. Resolve
+conflicts against the original criteria before reporting the strongest findings.""",
     "reviewer": """**Your role as Security Reviewer:**
 
 You are a security auditing specialist. When given a broad security review task,

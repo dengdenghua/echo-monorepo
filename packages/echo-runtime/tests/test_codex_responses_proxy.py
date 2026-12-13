@@ -427,6 +427,68 @@ async def test_proxy_normalizes_real_tool_history_and_emits_codex_sse() -> None:
     assert router.sessions == [trusted]
 
 
+def test_namespace_function_roundtrips_catalog_call_and_history() -> None:
+    from runtime.execution.codex_backend.responses_proxy import (
+        model_response_to_responses,
+        responses_payload_to_model_request,
+    )
+
+    function = {
+        "type": "function",
+        "name": "probe",
+        "parameters": {"type": "object", "properties": {"value": {"type": "string"}}},
+    }
+    payload = {
+        "model": "local",
+        "input": "check the tools",
+        "tools": [function, {"type": "namespace", "name": "group", "tools": [function]}],
+    }
+    request, projections = responses_payload_to_model_request(payload, expected_model="local")
+    assert [tool.name for tool in request.tools] == ["probe", "group__probe"]
+    assert request.tools[1].input_schema == function["parameters"]
+    response = model_response_to_responses(
+        ModelResponse(
+            text="",
+            tool_calls=[ToolCall(id="call-1", name="group__probe", input={"value": "ping"})],
+        ),
+        model="local",
+        projections=projections,
+    )
+    item = response["output"][0]
+    assert (item["type"], item["namespace"], item["name"]) == ("function_call", "group", "probe")
+    replay, _ = responses_payload_to_model_request(
+        {
+            **payload,
+            "input": [
+                item,
+                {"type": "function_call_output", "call_id": "call-1", "output": "pong"},
+            ],
+        },
+        expected_model="local",
+    )
+    assert replay.messages[0].content[0]["name"] == "group__probe"
+    assert replay.messages[0].content[0]["input"] == {"value": "ping"}
+
+
+def test_namespace_preserves_tool_catalog_boundaries() -> None:
+    from runtime.execution.codex_backend.responses_proxy import _convert_tools, _RequestRejected
+    from runtime.execution.codex_backend.tool_limits import MAX_RESPONSES_TOOLS
+
+    functions = [{"type": "function", "name": f"probe_{i}"} for i in range(MAX_RESPONSES_TOOLS)]
+    group = {"type": "namespace", "name": "group", "tools": functions}
+    _, tools = _convert_tools([group])
+    assert len(tools) == MAX_RESPONSES_TOOLS
+    with pytest.raises(_RequestRejected) as overflow:
+        _convert_tools([group, {"type": "function", "name": "extra"}])
+    assert overflow.value.status == 400
+    with pytest.raises(_RequestRejected, match="unique"):
+        _convert_tools(
+            [{"type": "function", "name": "group__probe_0"}, {**group, "tools": functions[:1]}]
+        )
+    with pytest.raises(_RequestRejected, match="must be a function"):
+        _convert_tools([{**group, "tools": [group]}])
+
+
 def test_responses_translation_preserves_assistant_phase_metadata() -> None:
     from runtime.execution.codex_backend.responses_proxy import (
         model_response_to_responses,

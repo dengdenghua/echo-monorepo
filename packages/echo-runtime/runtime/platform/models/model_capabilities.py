@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from functools import lru_cache
 from typing import Any
 
@@ -71,6 +72,37 @@ def _record(model: str) -> dict[str, Any]:
         if isinstance(record, dict):
             return record
     return {}
+
+
+_CHATGPT_ROUTE_RE = re.compile(r"^chatgpt[/:]")
+_O34_MODEL_RE = re.compile(r"\bo[34]\b")
+_O1_MODEL_RE = re.compile(r"\bo1\b")
+
+
+def heuristic_model_context_window(model: str | None) -> int | None:
+    """Infer context window purely from model identifier naming conventions."""
+    raw = (model or "").strip()
+    if not raw or raw.lower() == "auto":
+        return None
+    name = raw.lower()
+    if _CHATGPT_ROUTE_RE.match(name):
+        return 64_000
+    if any(
+        tok in name
+        for tok in ("gemini-1.5", "gemini-2", "gemini-3", "gpt-4.1", "gpt-6", "deepseek-v4")
+    ):
+        return 1_000_000
+    if "gpt-5" in name:
+        return 400_000
+    if any(tok in name for tok in ("glm-5", "glm-4.5", "glm-4.6")):
+        return 256_000
+    if "claude" in name or "anthropic" in name or _O34_MODEL_RE.search(name):
+        return 200_000
+    if any(
+        tok in name for tok in ("gpt-4o", "kimi", "moonshot", "deepseek", "qwen")
+    ) or _O1_MODEL_RE.search(name):
+        return 128_000
+    return None
 
 
 def known_model_context_window(model: str) -> int | None:
@@ -167,6 +199,7 @@ def reset_capability_cache() -> None:
 
 
 __all__ = [
+    "heuristic_model_context_window",
     "known_model_context_window",
     "model_is_free",
     "model_is_reasoning",

@@ -15,6 +15,7 @@ from runtime.platform.models.custom_model_selection import (
     find_custom_model_entry,
     resolve_custom_model_selection,
 )
+from runtime.platform.models.model_capabilities import heuristic_model_context_window
 
 
 def read_custom_models() -> dict[str, Any] | None:
@@ -206,8 +207,6 @@ def model_context_window(model: str) -> int | None:
     if upstream is not None:
         return upstream
 
-    from runtime.memory.threads.compaction import heuristic_model_context_window
-
     inferred = heuristic_model_context_window(capability_model)
     if inferred is not None:
         return inferred
@@ -226,7 +225,39 @@ def _upstream_context_window(model: str) -> int | None:
     return value if 8_192 <= value <= 2_000_000 else None
 
 
+def context_budget_tokens_for_model(model: str | None) -> int:
+    """Return the coarse context budget used by pressure + compression.
+
+    The hot path intentionally avoids tokenizer imports.  Budgets are in
+    the same approximate token units as the turn token estimator so Chinese
+    text no longer gets treated as if one character were one English
+    character.
+    """
+    name = (model or "").lower()
+    try:
+        configured_window = model_context_window(model or "")
+    except ImportError:
+        configured_window = None
+    if configured_window is not None:
+        # Reserve 10% for the next response, tool schemas and provider-side
+        # accounting differences instead of filling the advertised window.
+        return max(25_000, int(configured_window * 0.9))
+    # ChatGPT-login Codex requests currently hit a 64k transport boundary even
+    # when the same model family advertises a larger direct-API context window.
+    # Keep this route-specific so direct gpt-5.x API models retain 100k here.
+    if name.startswith(("chatgpt/", "chatgpt:")):
+        return 64_000
+    if any(model_id in name for model_id in ("glm-5.2", "deepseek-v4-flash", "deepseek-v4-pro")):
+        return 230_400
+    if "claude-3-5" in name or "claude-4" in name or "claude-sonnet" in name:
+        return 150_000
+    if "gpt-4o" in name or "gpt-5" in name:
+        return 100_000
+    return 25_000
+
+
 __all__ = [
+    "context_budget_tokens_for_model",
     "custom_model_entry_for",
     "custom_model_default_reasoning_effort",
     "custom_model_supports_thinking",

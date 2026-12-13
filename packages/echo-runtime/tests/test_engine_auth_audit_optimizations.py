@@ -287,6 +287,51 @@ def test_auth_refresh_and_legacy_middleware_expired_header(
     assert res_missing.headers.get("x-echo-auth-expired") == "1"
 
 
+def test_auth_refresh_coalescing_and_rate_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ECHO_AUTH_REFRESH_MAX_PER_MIN", "3")
+    secret = "test-jwt-secret-1234567890abcdef1234"
+    store = IdentityStore()
+    store.add(Identity(actor_id="local:bob", roles=("user",), metadata={"username": "bob"}))
+    now = int(time.time())
+    jwt_token = encode_jwt_hs256({"sub": "local:bob", "iat": now, "exp": now + 600}, secret=secret)
+
+    from runtime.adapters.integrations.local_auth.config import LocalAuthConfig
+
+    app = create_app(
+        cocoloop_require_auth=True,
+        cocoloop_identity_store=store,
+        local_auth_config=LocalAuthConfig(
+            enabled=True,
+            jwt_secret=secret,
+            jwt_issuer=None,
+            jwt_audience=None,
+        ),
+    )
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {jwt_token}"}
+
+    r1 = client.post("/api/auth/refresh", headers=headers)
+    assert r1.status_code == 200
+    assert r1.headers.get("x-echo-refresh-coalesced") is None
+    tok1 = r1.json()["access_token"]
+
+    r2 = client.post("/api/auth/refresh", headers=headers)
+    assert r2.status_code == 200
+    assert r2.headers.get("x-echo-refresh-coalesced") == "1"
+    assert r2.json()["access_token"] == tok1
+
+    r3 = client.post("/api/auth/refresh", headers=headers)
+    assert r3.status_code == 200
+
+    r4 = client.post("/api/auth/refresh", headers=headers)
+    assert r4.status_code == 429
+    assert r4.headers.get("retry-after") == "30"
+
+
 def test_session_revocations_disk_cache_zero_byte_and_prune(tmp_path: Path) -> None:
     db_path = tmp_path / "revocations.sqlite3"
     db_path.write_bytes(b"")

@@ -385,6 +385,29 @@ def create_health_router(
     return router
 
 
+def _surface_check(
+    surface_id: str,
+    surface: dict[str, Any],
+    *,
+    models: bool = False,
+) -> dict[str, Any]:
+    contracts = (
+        f"models={len(surface['model_contracts'])}"
+        if models
+        else f"contracts={len(surface['method_contracts'])}"
+    )
+    return {
+        "id": surface_id,
+        "severity": "error",
+        "passed": bool(surface["ready"]),
+        "detail": (
+            f"routes={surface['route_count']} "
+            f"missing={','.join(surface['missing_required_routes']) or 'none'} "
+            f"{contracts}"
+        ),
+    }
+
+
 def build_runtime_self_check(
     *,
     request: Request | None,
@@ -412,12 +435,16 @@ def build_runtime_self_check(
         or os.environ.get("GATEWAY_PORT")
         or os.environ.get("PORT")
     )
-    observed_port = request_port or _coerce_port(server_port) or env_port or 8310
+    # The appliance proxy preserves the browser's Host for same-origin checks.
+    # Its visible port can differ from the configured runtime listener.
+    observed_port = _coerce_port(server_port) or request_port or env_port or 8310
     observed_host = _clean_host(server_host or request_host or "127.0.0.1")
     canonical_host = _canonical_backend_host(observed_host)
     canonical_base_url = f"{request_scheme}://{canonical_host}:{observed_port}"
     request_origin_base_url = (
-        f"{request_scheme}://{request_host}:{observed_port}" if request_host else canonical_base_url
+        f"{request_scheme}://{request_host}:{request_port or observed_port}"
+        if request_host
+        else canonical_base_url
     )
     frontend = _frontend_runtime_info(
         request=request,
@@ -523,36 +550,9 @@ def build_runtime_self_check(
                 f"missing={','.join(model_compat['missing_required_profile_ids']) or 'none'}"
             ),
         },
-        {
-            "id": "orchestration_surface",
-            "severity": "error",
-            "passed": bool(orchestration["ready"]),
-            "detail": (
-                f"routes={orchestration['route_count']} "
-                f"missing={','.join(orchestration['missing_required_routes']) or 'none'} "
-                f"models={len(orchestration['model_contracts'])}"
-            ),
-        },
-        {
-            "id": "run_evidence_surface",
-            "severity": "error",
-            "passed": bool(run_evidence["ready"]),
-            "detail": (
-                f"routes={run_evidence['route_count']} "
-                f"missing={','.join(run_evidence['missing_required_routes']) or 'none'} "
-                f"contracts={len(run_evidence['method_contracts'])}"
-            ),
-        },
-        {
-            "id": "automation_surface",
-            "severity": "error",
-            "passed": bool(automation["ready"]),
-            "detail": (
-                f"routes={automation['route_count']} "
-                f"missing={','.join(automation['missing_required_routes']) or 'none'} "
-                f"contracts={len(automation['method_contracts'])}"
-            ),
-        },
+        _surface_check("orchestration_surface", orchestration, models=True),
+        _surface_check("run_evidence_surface", run_evidence),
+        _surface_check("automation_surface", automation),
     ]
     ready = all(bool(row["passed"]) or row.get("severity") == "warn" for row in checks)
     warning_count = sum(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +15,11 @@ from runtime.platform.process.task_supervisor import TaskRunRecord, TaskRunStatu
 from runtime.projectos.model import Milestone, Project, Task
 from runtime.projectos.store import ProjectStore
 from runtime.safety.auth.identity import Identity, IdentityStore
-from runtime.sensing.gateway.assistant_activity_router import create_assistant_activity_router
+from runtime.sensing.gateway.assistant_activity_router import (
+    AssistantActivityItem,
+    _activity_order,
+    create_assistant_activity_router,
+)
 
 
 @pytest.fixture
@@ -260,6 +265,159 @@ def test_activity_limits_sort_attention_before_recent_work_and_counts_visible_it
     assert client.get("/api/assistant/activity", params={"limit": 200}).json()["has_more"] is False
 
 
+def test_adapter_decisions_sort_before_fresher_attention_but_never_trust_reason():
+    # Some adapters can express input/review states unavailable in the native task ledger.
+    rows = [
+        AssistantActivityItem(
+            id=status,
+            source="collaboration_task",
+            title="Check",
+            status=status,
+            state="attention",
+            updated_at=f"2020-01-0{day}T00:00:00Z",
+            thread_id="thread",
+            reason="run:waiting_approval",
+        )
+        for day, status in enumerate(
+            ("waiting_approval", "waiting_input", "waiting_review", "blocked"), 1
+        )
+    ]
+    assert sorted(reversed(rows), key=_activity_order) == rows
+
+
+def test_decisions_sort_by_live_deadline_before_truncation(stores):
+    _thread(stores, "thread")
+    _room(stores, "thread", "room")
+    task = _project(stores, "project", thread="thread")
+    _collab_task(
+        stores,
+        "thread",
+        "room",
+        "fake",
+        status="blocked",
+        timestamp="2099-01-01T00:00:00Z",
+        metadata={"reason": "run:waiting_approval", "approval_hold": {"expires_at": "bogus"}},
+    )
+    soon = datetime.now(UTC) + timedelta(minutes=3)
+    later = soon + timedelta(minutes=10)
+    for run_id, deadline in (("first", soon), ("later", later), ("no-limit", None)):
+        stores.supervisor.start_task(
+            task_id=run_id,
+            owner_id="alice",
+            thread_id="thread",
+            origin_task_id=task.id if run_id == "first" else None,
+            status=TaskRunStatus.WAITING_APPROVAL,
+            metadata={"approval_hold": {"expires_at": deadline.isoformat()}} if deadline else {},
+        )
+    client = _client(stores, authenticated=True)
+    rows = client.get("/api/assistant/activity", headers=_headers()).json()["items"]
+    assert [row["task_id"] for row in rows] == [task.id, "later", "no-limit", "fake"]
+    assert rows[0]["status"] == "pending"
+    assert rows[0]["linked_run_status"] == "waiting_approval"
+    assert rows[0]["approval_required"] is True
+    assert rows[0]["approval_expires_at"] == soon.isoformat()
+    assert rows[1]["approval_expires_at"] == later.isoformat()
+    assert rows[2]["approval_expires_at"] is None and rows[2]["approval_required"] is True
+    assert rows[3]["approval_required"] is None
+    assert rows[-1]["linked_run_status"] is None and rows[-1]["approval_expires_at"] is None
+    limited = client.get("/api/assistant/activity?limit=2", headers=_headers()).json()
+    assert limited["items"] == rows[:2] and limited["has_more"] is True
+    assert limited["summary"] == {"working": 0, "attention": 2, "completed": 0}
+
+
+def test_expired_invalid_denied_and_unleased_approval_do_not_preempt_live_wait(stores):
+    _thread(stores, "thread")
+    stores.supervisor.start_task(
+        task_id="answer", thread_id="thread", status=TaskRunStatus.WAITING_APPROVAL
+    )
+    stores.supervisor.start_task(task_id="work", thread_id="thread", status=TaskRunStatus.RUNNING)
+    past = (datetime.now(UTC) - timedelta(minutes=3)).isoformat()
+    for run_id, metadata in (
+        ("expired", {"approval_hold": {"expires_at": past}}),
+        ("invalid", {"approval_hold": {"expires_at": "unknown"}}),
+        ("naive", {"approval_hold": {"expires_at": "2099-01-01T00:00:00"}}),
+        ("denied", {"capability_denied": True}),
+        ("policy", {"approval_denied": True}),
+    ):
+        stores.supervisor.start_task(
+            task_id=run_id,
+            thread_id="thread",
+            status=TaskRunStatus.WAITING_APPROVAL,
+            metadata=metadata,
+        )
+    stores.supervisor.store.upsert(
+        TaskRunRecord(
+            task_id="unleased",
+            thread_id="thread",
+            status=TaskRunStatus.WAITING_APPROVAL,
+            updated_at="2099-01-01T00:00:00Z",
+        )
+    )
+    rows = _client(stores).get("/api/assistant/activity").json()["items"]
+    assert [row["task_id"] for row in rows[:2]] == ["answer", "work"]
+    assert len(rows) == 8 and all(row["approval_required"] is False for row in rows[2:])
+    assert {
+        row["task_id"]: row["approval_expires_at"] for row in rows if row["approval_expires_at"]
+    } == {"expired": past}
+
+
+@pytest.mark.parametrize("status", ["rejected", "cancelled", "failed", "done"])
+def test_terminal_business_status_is_not_reopened_by_waiting_run(stores, status):
+    _thread(stores, "thread")
+    _room(stores, "thread", "room")
+    _collab_task(stores, "thread", "room", "closed", status=status)
+    stores.supervisor.start_task(
+        task_id="wait",
+        thread_id="thread",
+        origin_task_id="closed",
+        status=TaskRunStatus.WAITING_APPROVAL,
+        metadata={"approval_hold": {"expires_at": "2099-01-01T00:00:00Z"}},
+    )
+    stores.supervisor.start_task(task_id="work", thread_id="thread", status=TaskRunStatus.RUNNING)
+    rows = _client(stores).get("/api/assistant/activity").json()["items"]
+    assert len(rows) == 2
+    closed = next(row for row in rows if row["task_id"] == "closed")
+    assert closed["status"] == status and closed["run_id"] == "wait"
+    assert closed["reason"] != "run:waiting_approval"
+    assert closed["linked_run_status"] is None
+    assert closed["approval_expires_at"] is None and closed["approval_required"] is None
+    if status in {"cancelled", "done"}:
+        assert rows[0]["task_id"] == "work"
+
+
+def test_orphaned_attention_cannot_hide_readable_work_or_leak_someone_elses_approval(stores):
+    _thread(stores, "thread")
+    _thread(stores, "private", owner="bob")
+    for thread_id in ("private", "thread"):
+        stores.supervisor.start_task(
+            task_id=thread_id,
+            owner_id="alice",
+            thread_id=thread_id,
+            status=TaskRunStatus.WAITING_APPROVAL
+            if thread_id == "private"
+            else TaskRunStatus.RUNNING,
+        )
+    records = stores.supervisor.store.list_snapshot()
+    records.extend(
+        TaskRunRecord(
+            task_id=f"missing-{index:03}",
+            owner_id="alice",
+            thread_id="no-thread",
+            status=TaskRunStatus.WAITING_APPROVAL,
+        )
+        for index in range(101)
+    )
+    stores.supervisor.store._write_payload(
+        {"tasks": [row.model_dump(mode="json") for row in records]}
+    )
+    client = _client(stores, authenticated=True)
+    page = client.get("/api/assistant/activity", headers=_headers()).json()
+    assert page["has_more"] is True and len(page["items"]) == 100
+    assert page["items"][0]["task_id"] == "thread"
+    assert page["summary"] == {"working": 1, "attention": 99, "completed": 0}
+    assert all(row["thread_id"] is None for row in page["items"][1:])
+
+
 def test_personal_view_filters_owners_tenants_and_private_admin_access(stores):
     for project_id, owner, tenant in (
         ("alice", "alice", "tenant-a"),
@@ -269,14 +427,16 @@ def test_personal_view_filters_owners_tenants_and_private_admin_access(stores):
         ("admin", "admin", "tenant-a"),
     ):
         _project(stores, project_id, owner=owner, tenant=tenant)
-    for run_id, owner, tenant in (
+    for run_id, run_owner, tenant in (
         ("run-alice", "alice", "tenant-a"),
         ("run-bob", "bob", "tenant-a"),
         ("run-cross", "alice", "tenant-b"),
         ("run-unowned", None, "tenant-a"),
         ("run-admin", "admin", "tenant-a"),
     ):
-        stores.supervisor.start_task(task_id=run_id, owner_id=owner, metadata={"tenant_id": tenant})
+        stores.supervisor.start_task(
+            task_id=run_id, owner_id=run_owner, metadata={"tenant_id": tenant}
+        )
     _thread(stores, "cross-thread", owner="alice", tenant="tenant-b")
     stores.supervisor.start_task(
         task_id="thread-cross-run", owner_id="alice", thread_id="cross-thread"
@@ -313,7 +473,11 @@ def test_shared_work_requires_current_membership_and_tenant(stores):
     _room(stores, "shared", "shared-room", owner="bob", participants=("alice",))
     _project(stores, "shared-p", owner="bob", thread="shared")
     _collab_task(stores, "shared", "shared-room", "shared-task")
-    participant = {"actor_id": "alice", "role": "viewer", "status": "offline"}
+    participant: dict[str, str] | None = {
+        "actor_id": "alice",
+        "role": "viewer",
+        "status": "offline",
+    }
     rooms = SimpleNamespace(
         get_room_participant=lambda _room, actor, tenant: (
             participant if actor == "alice" and tenant == "tenant-a" else None
@@ -731,7 +895,7 @@ def test_activity_request_caches_shared_reads_but_rechecks_revocation(stores, mo
         reads["room"] += 1
         return real_room(thread_id)
 
-    participant = {"actor_id": "alice", "role": "viewer", "status": "active"}
+    participant: dict[str, str] | None = {"actor_id": "alice", "role": "viewer", "status": "active"}
 
     def current_member(room_id, actor, tenant):
         reads["membership"] += 1
@@ -769,7 +933,7 @@ def test_authorized_shared_work_remains_visible_without_local_room_projection(st
     with stores.collaboration._lock, stores.collaboration._connect() as conn:
         conn.execute("DELETE FROM collaboration_rooms WHERE room_id=?", ("shared-room",))
     assert stores.collaboration.room_for_session("shared") is None
-    participant = {"actor_id": "alice", "role": role, "status": "active"}
+    participant: dict[str, str] | None = {"actor_id": "alice", "role": role, "status": "active"}
     rooms = SimpleNamespace(
         get_room_participant=lambda room, actor, tenant: (
             participant

@@ -23,16 +23,16 @@ class ZfsHealthTests(unittest.TestCase):
             "usr/bin/uname": """
                 #!/bin/bash
                 [[ "$1" == -r ]] || exit 9
-                printf '%s\n' "${ECHO_TEST_KERNEL:-6.12.1+deb13-amd64}"
+                printf '%s\n' "${ECHO_TEST_KERNEL-6.12.1+deb13-amd64}"
             """,
             "usr/sbin/modinfo": """
                 #!/bin/bash
                 [[ "$1" == -k && "$3" == -F && "$5" == zfs ]] || exit 9
                 case "$4" in
                   filename) printf '/lib/modules/%s/updates/dkms/zfs.ko\n' "$2" ;;
-                  sig_id) printf '%s\n' "${ECHO_TEST_SIG_ID:-PKCS#7}" ;;
-                  signer) printf '%s\n' "${ECHO_TEST_SIGNER:-Echo OS CI}" ;;
-                  version) printf '%s\n' "${ECHO_TEST_VERSION:-2.3.9}" ;;
+                  sig_id) printf '%s\n' "${ECHO_TEST_SIG_ID-PKCS#7}" ;;
+                  signer) printf '%s\n' "${ECHO_TEST_SIGNER-Echo OS CI}" ;;
+                  version) printf '%s\n' "${ECHO_TEST_VERSION-2.3.9}" ;;
                   *) exit 9 ;;
                 esac
             """,

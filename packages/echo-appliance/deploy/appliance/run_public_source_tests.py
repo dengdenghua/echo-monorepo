@@ -182,6 +182,7 @@ EMBEDDED_RUNTIME_TESTS = (
     "tests/appliance/test_lan_discovery_functional_lab.py",
     "tests/appliance/test_local_services.py",
     "tests/appliance/test_native_agent.py",
+    "tests/appliance/test_native_task_auth.py",
     "tests/appliance/test_pm_skills.py",
     "tests/appliance/test_photos.py",
     "tests/appliance/test_photo_readiness.py",
@@ -192,7 +193,9 @@ EMBEDDED_RUNTIME_TESTS = (
     "tests/appliance/test_photo_search_scope.py",
     "tests/appliance/test_photo_tools.py",
     "tests/appliance/test_paperless_functional_lab.py",
+    "tests/appliance/test_remote_desktop.py",
     "tests/appliance/test_state_recovery.py",
+    "tests/appliance/test_super_device.py",
     "tests/appliance/test_task_projection.py",
     "tests/appliance/test_task_changes.py",
     "tests/appliance/test_task_file_changes.py",
@@ -200,6 +203,8 @@ EMBEDDED_RUNTIME_TESTS = (
     "tests/appliance/test_owner_setup.py",
     "tests/appliance/test_sync.py",
     "tests/appliance/test_totp.py",
+    "tests/appliance/test_tv_lite_phase2.py",
+    "tests/appliance/test_tv_lite_profile.py",
     "tests/appliance/test_windows_state.py",
 )
 

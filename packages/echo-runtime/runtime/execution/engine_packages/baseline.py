@@ -21,6 +21,7 @@ _NPM_BASELINES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     **{
         spec.id: (spec.bin_names[0], spec.package, spec.entrypoints)
         for spec in _MANAGED_ACP_SPECS.values()
+        if spec.delivery == "npm" and spec.package and spec.bin_names
     },
 }
 
@@ -78,7 +79,7 @@ def capture(root: Path, engine: str):
         _ensure_windows_medium_integrity(staged)
         _ensure_windows_medium_integrity(staged / entry)
 
-        if engine in _MANAGED_ACP_SPECS:
+        if engine in _MANAGED_ACP_SPECS and _MANAGED_ACP_SPECS[engine].delivery == "npm":
             node = shutil.which("node")
             if not node:
                 raise RuntimeError("Node.js is required")

@@ -1,18 +1,4 @@
-"""Single entry point for the nine mechanical gates.
-
-Runs each gate exactly the way CI runs it, aggregates results into one
-table plus an optional JSON report, and exits non-zero if any gate fails.
-
-Usage:
-    python tools/lint/run_gates.py                    # all nine gates
-    python tools/lint/run_gates.py --only god_file_check,root_hygiene
-    python tools/lint/run_gates.py --json report.json
-
-Why: CI carries one step per gate with individual names and comments; a
-local contributor had to remember nine invocations. This runner keeps a
-single source of truth for the gate list so the reusable workflow
-(.github/workflows/mech-gates.yml) and local runs cannot drift apart.
-"""
+"""Mechanical checks shared by the standalone and monorepo gate runners."""
 
 from __future__ import annotations
 
@@ -37,8 +23,6 @@ class Gate:
     args: tuple[str, ...]
 
 
-# Keep in sync with .github/workflows/ci.yml (lint-and-test job). Order
-# mirrors the CI steps so local failures read the same as CI failures.
 GATES: tuple[Gate, ...] = (
     Gate("untracked_source_check", (PY, "-m", "tools.lint.untracked_source_check")),
     Gate("god_file_check", (PY, "tools/lint/god_file_check.py", "--strict")),
@@ -113,7 +97,12 @@ def run_one(gate: Gate, timeout_s: float, cwd: Path) -> GateResult:
         exit_code = 124
         output = f"TIMEOUT after {timeout_s:.0f}s"
     duration = time.monotonic() - started
-    tail = "\n".join(output.strip().splitlines()[-6:])
+    lines = output.strip().splitlines()
+    # Preserve diagnostics at the top of a failing gate as well as the final
+    # summary. Keeping only the footer hid filenames and error locations.
+    if exit_code and len(lines) > 30:
+        lines = [*lines[:20], f"... {len(lines) - 30} more lines ...", *lines[-10:]]
+    tail = "\n".join(lines if exit_code else lines[-6:])
     return GateResult(gate.name, exit_code, round(duration, 1), tail)
 
 

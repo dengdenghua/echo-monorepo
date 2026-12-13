@@ -372,3 +372,106 @@ def test_compress_context_trims_oversized_structured_tail() -> None:
 
     assert _estimate_messages_tokens(compressed) <= 2_000
     assert compressed[-1].content.startswith("[前文因上下文预算已截断]")
+
+
+def test_local_context_overflow_survives_redaction_and_skips_a_larger_retry():
+    from types import SimpleNamespace
+
+    from runtime.core.cerebrum._react_model_stream_helpers import _handle_model_stream_exception
+    from runtime.sensing.model_router.openai_router import OpenAIRouterError
+
+    error = OpenAIRouterError(
+        "http_400",
+        status_code=400,
+        response_body="request (12595 tokens) exceeds the available context size (12288 tokens) private-debug",
+    )
+    assert _is_context_limit_error(error)
+    assert not _is_context_limit_error(
+        OpenAIRouterError("http_400", status_code=400, response_body="bad tool schema")
+    )
+    assert not _is_context_limit_error(
+        OpenAIRouterError("http_401", status_code=401, response_body="context_length_exceeded")
+    )
+    state = SimpleNamespace(iteration=SimpleNamespace(consecutive_llm_errors=0))
+    messages = [_Msg("hi")]
+    unregistered = []
+
+    def handle():
+        return list(
+            _handle_model_stream_exception(
+                error,
+                state=state,
+                i=0,
+                messages=messages,
+                router=None,
+                effective_model="local",
+                is_code_mode=False,
+                consecutive_llm_errors=0,
+                steps=[],
+                react_task_id="probe",
+                pause_controller=SimpleNamespace(unregister_active=unregistered.append),
+                try_react_model_failover=lambda _: None,
+                error_text_was_exposed=False,
+                auth_failure=False,
+            )
+        )
+
+    events = handle()
+    assert [e["type"] for e in events] == ["react_error"]
+    assert "http_400" in events[0]["message"] and "上下文" in events[0]["message"]
+    assert "private-debug" not in str(events)
+    assert unregistered == ["probe"]
+    assert messages == [_Msg("hi")]
+
+    messages[:] = [_Msg("long history " * 1200) for _ in range(15)] + [_Msg("latest question")]
+    before = _estimate_messages_tokens(messages)
+    events = handle()
+    assert events[-1]["kind"] == "context_compaction"
+    assert events[-1]["attempt"] == state.iteration.consecutive_llm_errors == 1
+    assert _estimate_messages_tokens(messages) < before
+    assert any(m.content == "latest question" for m in messages)
+
+    for inputs in (
+        [_Msg("RULES-START" + "s" * 36_000, role="system"), _Msg("latest question")],
+        [_Msg("rules", "system"), _Msg("中" * 36_000)],
+        [_Msg("rules", "system"), _Msg([{"type": "text", "text": "a" * 50_000}])],
+        [_Msg("rules", "system"), _Msg("latest question"), _Msg("z" * 50_000, "assistant")],
+    ):
+        messages[:] = inputs
+        events = handle()
+        assert [e["type"] for e in events] == ["react_error"]
+        assert messages == inputs
+
+    # Receipts may be bounded when the system and active instruction survive.
+    rules, question = _Msg("rules", "system"), _Msg("latest question")
+    messages[:] = [rules, question, _Msg("Observation:" + "z" * 50_000)]
+    assert handle()[-1]["kind"] == "context_compaction"
+    assert messages[:2] == [rules, question]
+
+
+def test_context_retry_respects_http_status_even_when_router_includes_error_body():
+    from runtime.sensing.model_router.openai_router import OpenAIRouterError
+    from runtime.sensing.model_router.openai_router_wire import _format_openai_http_error
+
+    for status, detail, expected in (
+        (401, "context_length_exceeded", False),
+        (429, "too many tokens", False),
+        (422, "prompt is too long", True),
+        (413, "request_too_large", True),
+        (400, "invalid schema", False),
+    ):
+        error = OpenAIRouterError(
+            _format_openai_http_error(status, detail), status_code=status, response_body=detail
+        )
+        assert _is_context_limit_error(error) is expected
+
+
+def test_multimodal_user_history_survives_context_recovery_without_converting_to_text():
+    from runtime.core.cerebrum._react_model_stream_helpers import _preserves_retry_inputs
+
+    rules = _Msg("system contract", "system")
+    image = _Msg([{"type": "image_url", "image_url": {"url": "fixture"}}])
+    messages = [rules, _Msg([{"text": "prior"}]), *[_Msg("old " * 1000) for _ in range(15)], image]
+    compressed = _compress_context(messages, max_tokens=4_000, router=None)
+    assert _preserves_retry_inputs(messages, compressed)
+    assert not _preserves_retry_inputs(messages, [rules, _Msg("fixture")])

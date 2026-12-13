@@ -17,6 +17,7 @@ from runtime.execution.swarm.session_board import (
     SwarmSession,
     SwarmSessionManager,
     SwarmWorkerState,
+    WorkspaceMode,
 )
 from runtime.platform.process.session import current_session
 
@@ -124,6 +125,38 @@ def _resolve_or_create_session(
     )
 
 
+def _kill_swarm_worker(
+    name: str, force: bool, manager: SwarmSessionManager, session: SwarmSession
+) -> dict[str, Any]:
+    if not str(name or "").strip():
+        return {
+            "success": False,
+            "ok": False,
+            "error": "name is required for swarm(action='kill')",
+        }
+    try:
+        killed = manager.kill_worker(session.session_id, name.strip(), force=bool(force))
+    except ValueError as exc:
+        detail = str(exc)
+        if detail.startswith("unapplied_candidate_patch:"):
+            digest = detail.split(":", 1)[1]
+            return {
+                "success": False,
+                "ok": False,
+                "code": "unapplied_candidate_patch",
+                "candidate_patch_hash": digest,
+                "error": f"Worker @{name.strip()} has unapplied candidate patch {digest[:12]}; inspect/apply it or pass force=True.",
+            }
+        return {"success": False, "ok": False, "error": detail}
+    latest = manager.get_session(session.session_id) or session
+    return {
+        "success": True,
+        "ok": True,
+        "worker": _worker_summary(killed),
+        **_session_snapshot(latest),
+    }
+
+
 def _swarm_handler(
     action: str = "status",
     *,
@@ -152,11 +185,11 @@ def _swarm_handler(
         thread_id, owner_id = _current_coordinates()
         resolved_title = str(title or "").strip() or "Swarm 协同"
         resolved_goal = str(goal or title or "协同推进当前对话任务").strip()
-        existing = (
-            manager.get_session(session_id)
-            if session_id
-            else (manager.list_sessions(owner_id=owner_id, thread_id=thread_id) or [None])[0]
-        )
+        if session_id:
+            existing = manager.get_session(session_id)
+        else:
+            sessions = manager.list_sessions(owner_id=owner_id, thread_id=thread_id)
+            existing = sessions[0] if sessions else None
         if existing is None:
             created = manager.create_session(
                 resolved_title,
@@ -165,18 +198,15 @@ def _swarm_handler(
                 thread_id=thread_id,
             )
             return {"success": True, "ok": True, **_session_snapshot(created)}
-        msg = manager.post_message(
-            existing.session_id,
-            sender="coordinator",
-            content=f"[会话目标] {resolved_title}: {resolved_goal}",
-            kind="status",
-            wake_mentioned=False,
+        if existing.owner_id not in (None, owner_id) or existing.thread_id not in (None, thread_id):
+            return {"success": False, "ok": False, "error": "swarm session not found"}
+        latest, msg = manager.update_session_title(
+            existing.session_id, title=str(title or ""), goal=str(goal or "")
         )
-        latest = manager.get_session(existing.session_id) or existing
         return {
             "success": True,
             "ok": True,
-            "message_id": msg.message_id,
+            "message_id": msg.id,
             **_session_snapshot(latest),
         }
 
@@ -201,7 +231,7 @@ def _swarm_handler(
             create_if_missing=True,
         )
         assert session is not None
-        workspace_mode = (
+        workspace_mode: WorkspaceMode = (
             "worktree"
             if str(workspace or "").strip().lower() in {"worktree", "share", "branch"}
             else "inherit"
@@ -286,33 +316,7 @@ def _swarm_handler(
         }
 
     if op == "kill":
-        if not str(name or "").strip():
-            return {
-                "success": False,
-                "ok": False,
-                "error": "name is required for swarm(action='kill')",
-            }
-        try:
-            killed = manager.kill_worker(session.session_id, name.strip(), force=bool(force))
-        except ValueError as exc:
-            detail = str(exc)
-            if detail.startswith("unapplied_candidate_patch:"):
-                digest = detail.split(":", 1)[1]
-                return {
-                    "success": False,
-                    "ok": False,
-                    "code": "unapplied_candidate_patch",
-                    "candidate_patch_hash": digest,
-                    "error": f"Worker @{name.strip()} has unapplied candidate patch {digest[:12]}; inspect/apply it or pass force=True.",
-                }
-            return {"success": False, "ok": False, "error": detail}
-        latest = manager.get_session(session.session_id) or session
-        return {
-            "success": True,
-            "ok": True,
-            "worker": _worker_summary(killed),
-            **_session_snapshot(latest),
-        }
+        return _kill_swarm_worker(name, force, manager, session)
 
     if op == "wait":
         bounded = max(0.5, min(180.0, float(timeout_s or 60.0)))

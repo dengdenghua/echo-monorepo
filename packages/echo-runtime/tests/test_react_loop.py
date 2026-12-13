@@ -6221,6 +6221,36 @@ def test_explicit_no_tool_short_answer_finishes_on_first_response() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("912", "61"),
+        ("Final Answer: 2", "61"),
+        ("Thought: Check the record.\nFinal Answer: 2", "61"),
+        ("<final_answer>912</final_answer>", "61"),
+        ("**Final Answer:** 2", "61"),
+        ("**Final Answer:** 61", "61"),
+        ("<final_answer>I cannot help.</final_answer>", "I cannot help."),
+        ("61", "61"),
+        ("I cannot help.", "I cannot help."),
+    ],
+)
+def test_numeric_lookup_holds_partial_digits_until_source_check(reply, expected):
+    prompt = (
+        '不要使用工具。库存的值是多少？只回复数字，不要解释。\n{"id":"912ac","库存":61,"在途":2}'
+    )
+    router = _ChunkedCapturingRouter([reply], chunks_by_call={1: list(reply)})
+    events, result = _drain(
+        stream_react_loop(_build_stack_with_executor(router), _intent(prompt), agent=None)
+    )
+    assert router.calls == 1
+    assert router.requests[0].messages[-1].content.startswith(prompt)
+    assert result is not None and result.success
+    assert result.final_answer == expected
+    assert [e["delta"] for e in events if e["type"] == "text_delta"] == [expected]
+    assert not any(e["type"] == "tool_start" for e in events)
+
+
 def test_zero_anchor_answer_after_tool_evidence_finishes_on_first_response() -> None:
     plain_answer = "组件在 `idle` 和 `streaming` 这两个 phase 会直接返回 null。"
     stack = _build_stack_with_executor(

@@ -5,8 +5,11 @@ when orchestration_token_budget is set (e.g. via ultracode mode), the system
 automatically enables recursive delegation by seeding subdelegation_budget.
 """
 
+import logging
+
 import pytest
 
+from runtime.execution.suckers._delegation_skills_agent import _propagate_hierarchical_delegation
 from runtime.execution.suckers.ephemeral_runner import (
     _clone_registry_with_delegation,
 )
@@ -53,6 +56,16 @@ def test_auto_seeding_only_at_depth_zero():
     NOT be auto-seeded. (The seeding lives at depth=0 only — verified by the
     root-layer test above.)
     """
+    child = {}
+    _propagate_hierarchical_delegation(
+        child,
+        {},
+        {"delegation_depth": None, "orchestration_token_budget": 100_000},
+        {"_subagent_depth": 1},
+        2,
+        logging.getLogger(__name__),
+    )
+    assert child == {"delegation_depth": 2}
 
 
 def test_explicit_subdelegation_budget_overrides_auto_seeding():
@@ -61,6 +74,31 @@ def test_explicit_subdelegation_budget_overrides_auto_seeding():
     An explicit budget wins over the auto-seeded 25% — the seed branch only
     fires when no subdelegation_budget is present.
     """
+    child = {}
+    _propagate_hierarchical_delegation(
+        child,
+        {},
+        {"delegation_depth": 0, "subdelegation_budget": 8_000},
+        {"delegation_depth": 2, "orchestration_token_budget": 100_000},
+        2,
+        logging.getLogger(__name__),
+    )
+    assert child["delegation_depth"] == 1
+    assert child["orchestration_token_budget"] == 4_000
+    assert child["subdelegation_budget"] == 2_000
+
+
+def test_explicit_zero_budgets_do_not_fall_back_to_parent_values():
+    child = {}
+    _propagate_hierarchical_delegation(
+        child,
+        {},
+        {"subdelegation_budget": 0, "orchestration_token_budget": 0},
+        {"subdelegation_budget": 5_000, "orchestration_token_budget": 100_000},
+        2,
+        logging.getLogger(__name__),
+    )
+    assert child == {"delegation_depth": 1}
 
 
 def test_no_auto_seeding_without_orchestration_budget():

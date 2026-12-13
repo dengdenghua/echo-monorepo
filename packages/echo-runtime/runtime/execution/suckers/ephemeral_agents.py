@@ -717,7 +717,7 @@ def run_ephemeral_definition(
         # EphemeralRoundCapExceeded carries partial_text — surface it as
         # a partial answer with explicit success=false so callers don't
         # silently accept "(exceeded round cap)" as a valid result.
-        from runtime.execution.suckers.ephemeral_runner import (
+        from runtime.execution.suckers._ephemeral_contracts import (
             EphemeralConvergedIncomplete,
             EphemeralRoundCapExceeded,
         )

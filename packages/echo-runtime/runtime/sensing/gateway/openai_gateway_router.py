@@ -129,14 +129,14 @@ def _collect_profile_memories(
     tenant_id = getattr(principal, "tenant_id", None)
     owner_actor_id = getattr(principal, "actor_id", None) or actor
     from runtime.memory.users.profile import (
-        memories_from_messages,
+        current_turn_memories,
         merge_profile_memories,
     )
     from runtime.safety.auth.scope import scope_from_principal
 
     memory_tenant_scope = scope_from_principal(principal)
     conversation_messages = _normalize_conversation_messages(messages)
-    explicit_memories = memories_from_messages(conversation_messages)
+    explicit_memories = current_turn_memories(conversation_messages)
     stored_memories: list[str] = []
     written_memory_count = 0
     raw_context = body.get("context")
@@ -146,8 +146,10 @@ def _collect_profile_memories(
         request_context.get("agent") or request_context.get("agent_id") or body.get("agent") or "",
     ).strip()
     project_for_memory = str(request_context.get("project") or "").strip()
-    allow_memory_read = page_memory_mode != "ephemeral"
-    allow_memory_write = page_memory_mode in ("", "write_allowed")
+    scoped = not require_auth or memory_tenant_scope is not None
+    allow_memory_read = scoped and page_memory_mode != "ephemeral"
+    allow_memory_write = scoped and page_memory_mode in ("", "write_allowed")
+    applicable_updates: list[str] = []
     if (
         allow_memory_write
         and agent_name_for_memory
@@ -194,7 +196,12 @@ def _collect_profile_memories(
                     is not None
                 ):
                     written_memory_count += 1
-        if allow_memory_read:
+        if (
+            allow_memory_read
+            and memory_config.get("enabled", True)
+            and memory_config.get("injection_enabled", True)
+            and memory_config.get("max_injection_tokens", 2000) > 0
+        ):
             stored_memories = relevant_memory_texts(
                 _extract_goal(messages),
                 limit=8,
@@ -202,13 +209,18 @@ def _collect_profile_memories(
                 project=project_for_memory or None,
                 scope=memory_tenant_scope,
             )
+            applicable_updates = [
+                update
+                for update in explicit_memories
+                if not any(update in stored for stored in stored_memories)
+            ]
     except (OSError, ValueError) as _e:
         logging.getLogger(__name__).warning("memory read/write failed: %s", _e)
         stored_memories = []
         written_memory_count = 0
     profile_memories = merge_profile_memories(
         stored_memories,
-        explicit_memories if page_memory_mode != "ephemeral" else [],
+        applicable_updates,
     )
     return (
         tenant_id,

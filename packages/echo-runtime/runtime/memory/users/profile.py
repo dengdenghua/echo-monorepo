@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from runtime.memory.semantics import memory_data_notice
+from runtime.memory.users._memory_intelligence import extract_slot_key
 from runtime.platform.process.utils import message_text as _message_text
 
 _MAX_MEMORY_CHARS = 500
@@ -44,6 +45,23 @@ def memories_from_messages(messages: list[dict[str, Any]]) -> list[str]:
         text = _message_text(content)
         memories.extend(extract_profile_memories(text))
     return memories
+
+
+def current_turn_memories(messages: list[dict[str, Any]]) -> list[str]:
+    """Do not replay 'remember' from an answered turn after an edit or forget."""
+    start = len(messages)
+    while start and messages[start - 1].get("role") in {"user", "human"}:
+        start -= 1
+    selected: list[str] = []
+    seen_slots: set[str] = set()
+    for content in reversed(memories_from_messages(messages[start:])):
+        slot = extract_slot_key(content)
+        if slot and slot in seen_slots:
+            continue
+        if slot:
+            seen_slots.add(slot)
+        selected.append(content)
+    return selected[::-1]
 
 
 def merge_profile_memories(

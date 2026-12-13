@@ -182,7 +182,12 @@ def _validate_link(root: Path, item: Path, relative: Path) -> bytes:
     if lexical == ".." or lexical.startswith("../"):
         raise RestoreTransactionError("restored tree contains an escaping symlink")
     try:
-        resolved = (item.parent / target).resolve(strict=False)
+        # Python 3.13 silently truncates symlink loops in non-strict mode.
+        # Resolve strictly first, tolerating only genuinely missing targets.
+        try:
+            resolved = item.resolve(strict=True)
+        except FileNotFoundError:
+            resolved = (item.parent / target).resolve(strict=False)
         resolved.relative_to(root)
     except (OSError, RuntimeError, ValueError) as error:
         raise RestoreTransactionError("restored tree contains an escaping symlink") from error

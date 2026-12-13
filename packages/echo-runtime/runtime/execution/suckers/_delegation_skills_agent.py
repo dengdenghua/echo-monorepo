@@ -10,7 +10,8 @@ at call time — the same pattern used by ``_write_skills_background``.
 from __future__ import annotations
 
 import json
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypedDict
 
 from ._delegation_skills_common import (
     _DEFAULT_SUBAGENT_TIMEOUT_S,
@@ -161,33 +162,32 @@ def _propagate_hierarchical_delegation(
     """Propagate recursion depth and split subdelegation budget across child lanes."""
     meta = parent_meta if isinstance(parent_meta, dict) else {}
     ctx = context if isinstance(context, dict) else {}
-    parent_depth = int(
-        ctx.get("delegation_depth")
-        if ctx.get("delegation_depth") is not None
-        else (meta.get("delegation_depth") or meta.get("_subagent_depth") or 0)
-    )
-    parent_budget = int(
-        ctx.get("subdelegation_budget")
-        if ctx.get("subdelegation_budget") is not None
-        else (meta.get("subdelegation_budget") or 0)
-    )
+
+    def inherited_int(key: str, *, legacy_key: str | None = None) -> int:
+        # Explicit zero overrides a parent's budget or recursion depth.
+        value = ctx.get(key)
+        if value is not None:
+            return int(value)
+        return int(meta.get(key) or (meta.get(legacy_key) if legacy_key else 0) or 0)
+
+    parent_depth = inherited_int("delegation_depth", legacy_key="_subagent_depth")
+    parent_budget = inherited_int("subdelegation_budget")
     if parent_depth == 0 and parent_budget == 0:
-        orch_budget_val = int(
-            ctx.get("orchestration_token_budget")
-            if ctx.get("orchestration_token_budget") is not None
-            else (meta.get("orchestration_token_budget") or 0)
-        )
+        orch_budget_val = inherited_int("orchestration_token_budget")
         if orch_budget_val > 0:
             parent_budget = orch_budget_val // 4
 
     call_context["delegation_depth"] = parent_depth + 1
+    # The lane starts with a copy of its parent's context. Only the child's
+    # own role and remaining depth can grant fresh delegation guidance.
+    call_context.pop("delegation_guidance", None)
     if parent_budget <= 0:
         return
 
     per_node_budget = parent_budget // lane_count if lane_count else 0
     call_context["orchestration_token_budget"] = per_node_budget
     call_context["subdelegation_budget"] = per_node_budget // 2
-    from runtime.execution.suckers.ephemeral_runner import MAX_DELEGATION_DEPTH
+    from runtime.execution.suckers._ephemeral_contracts import MAX_DELEGATION_DEPTH
 
     can_spawn_further = (parent_depth + 1) < MAX_DELEGATION_DEPTH
     call_context["allow_subdelegation"] = (
@@ -204,6 +204,52 @@ def _propagate_hierarchical_delegation(
                 call_context["delegation_guidance"] = guidance
         except (ImportError, KeyError, AttributeError) as exc:
             logger.debug("optional delegation guidance unavailable", exc_info=exc)
+
+
+def _invoke_with_transient_retry(
+    invoke: Callable[[], dict[str, Any]], *, orch_budget: Any, allow_retry: bool
+) -> dict[str, Any]:
+    result = invoke()
+    # Retry once on transient failure. Critical: retry does NOT bump
+    # the budget counter — that happens in ``_record_delegation`` based
+    # on the FINAL result (success vs. repeat-failure vs. first-failure).
+    if allow_retry and result.get("retry_allowed") is not False and _should_auto_retry(result):
+        if orch_budget is not None and not orch_budget.try_charge():
+            result["retry_skipped"] = True
+            existing_err = result.get("error") or ""
+            result["error"] = (
+                f"{existing_err} (retry skipped: "
+                f"{_delegation_budget_exhausted_message(orch_budget.used, budget=orch_budget, action='Retry skipped.')})"
+            )
+        else:
+            retry_result = invoke()
+            if retry_result.get("success"):
+                retry_result.setdefault("retried", True)
+                result = retry_result
+            else:
+                # Both attempts failed — surface that fact in the error
+                result["retried"] = True
+                existing_err = result.get("error") or ""
+                result["error"] = (
+                    f"{existing_err} (retry also failed: {retry_result.get('error') or 'unknown'})"
+                )
+    return result
+
+
+class _DelegationOptions(TypedDict, total=False):
+    isolate: bool
+    input_files: list[str] | None
+    output_files: list[str] | None
+
+
+def _output_schema(value: object) -> dict[str, Any] | None:
+    """Some callers stringify the schema. Ignore malformed or non-object JSON."""
+    if isinstance(value, str) and value.strip():
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) else None
 
 
 def _call_agent(
@@ -375,20 +421,7 @@ def _call_agent(
     # correctly regardless of which retry branch we end up in.
     fingerprint = _compute_fingerprint(target, final_prompt)
 
-    # Optional structured output: the model (or an internal caller) may ask the
-    # subagent for a JSON value matching a schema. Accept a dict, or a JSON
-    # string some models stringify; anything else is ignored (no enforcement)
-    # rather than crashing the delegation.
-    schema_arg: dict[str, Any] | None = None
-    if isinstance(output_schema, dict):
-        schema_arg = output_schema
-    elif isinstance(output_schema, str) and output_schema.strip():
-        try:
-            _loaded = json.loads(output_schema)
-        except (json.JSONDecodeError, ValueError):
-            _loaded = None
-        if isinstance(_loaded, dict):
-            schema_arg = _loaded
+    schema_arg = _output_schema(output_schema)
 
     # First attempt
     subagent_context = _skill_context_from_spec(
@@ -420,59 +453,31 @@ def _call_agent(
             ),
             "error_type": "budget_exhausted",
         }
-    result = call_subagent(
-        agent_id=target,
-        prompt=final_prompt,
-        context=subagent_context,
-        timeout_s=timeout_s,
-        session=session,
-        output_schema=schema_arg,
-        **({"isolate": True} if isolate else {}),
-        **(
-            {"input_files": input_files, "output_files": output_files}
-            if input_files is not None or output_files is not None
-            else {}
-        ),
-        continue_session_id=continue_session_id,
-    )
 
-    # Retry once on transient failure. Critical: retry does NOT bump
-    # the budget counter — that happens in ``_record_delegation`` based
-    # on the FINAL result (success vs. repeat-failure vs. first-failure).
-    if (
-        not isolate
-        and input_files is None
-        and output_files is None
-        and result.get("retry_allowed") is not False
-        and _should_auto_retry(result)
-    ):
-        if orch_budget is not None and not orch_budget.try_charge():
-            result["retry_skipped"] = True
-            existing_err = result.get("error") or ""
-            result["error"] = (
-                f"{existing_err} (retry skipped: "
-                f"{_delegation_budget_exhausted_message(orch_budget.used, budget=orch_budget, action='Retry skipped.')})"
-            )
-        else:
-            retry_result = call_subagent(
-                agent_id=target,
-                prompt=final_prompt,
-                context=subagent_context,
-                timeout_s=timeout_s,
-                session=session,
-                output_schema=schema_arg,
-                continue_session_id=continue_session_id,
-            )
-            if retry_result.get("success"):
-                retry_result.setdefault("retried", True)
-                result = retry_result
-            else:
-                # Both attempts failed — surface that fact in the error
-                result["retried"] = True
-                existing_err = result.get("error") or ""
-                result["error"] = (
-                    f"{existing_err} (retry also failed: {retry_result.get('error') or 'unknown'})"
-                )
+    options: _DelegationOptions = {}
+    if isolate:
+        options["isolate"] = True
+    if input_files is not None or output_files is not None:
+        options["input_files"] = input_files
+        options["output_files"] = output_files
+
+    def invoke() -> dict[str, Any]:
+        return call_subagent(
+            agent_id=target,
+            prompt=final_prompt,
+            context=subagent_context,
+            timeout_s=timeout_s,
+            session=session,
+            output_schema=schema_arg,
+            continue_session_id=continue_session_id,
+            **options,
+        )
+
+    result = _invoke_with_transient_retry(
+        invoke,
+        orch_budget=orch_budget,
+        allow_retry=not isolate and input_files is None and output_files is None,
+    )
 
     # Record against budget AFTER we know the outcome. Smart-budget:
     # first-time failures get a free pass; repeat failures + successes

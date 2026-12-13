@@ -1,24 +1,9 @@
-"""Run every Python gate ``ci.yml`` runs, from one local command.
+"""Run the full Python gate registry used by monorepo-ci.yml.
 
-Why this exists
----------------
-``make lint`` used to run five groups (invariants, fixtures, untracked sources,
-mypy, ruff) while the ``lint-and-test`` CI job ran roughly thirty separate
-steps. A contributor could therefore be green locally and red in CI on a gate
-they never invoked — exactly the mismatch that let twelve machine-local tests
-survive undetected in the 2026-08 audit.
-
-``tools/lint/run_gates.py`` already covers the thirteen "mechanical" gates and
-is the source of truth for those (``mech-gates.yml`` calls it). This runner
-composes that list with the remaining CI steps so the two sets cannot drift:
-
-    python tools/lint/run_ci_gates.py              # everything CI runs
-    python tools/lint/run_ci_gates.py --only ruff_format,exception_audit
-    python tools/lint/run_ci_gates.py --skip mypy_ratchet  # slow ones
-    python tools/lint/run_ci_gates.py --json report.json
-
-Frontend gates (eslint / tsc / vitest) live in the separate ``frontend`` CI job
-and are not covered here; run them from ``frontend/`` or ``make frontend-*``.
+From packages/echo-runtime:
+    python -m tools.lint.run_ci_gates --list
+    python -m tools.lint.run_ci_gates --only ruff_format,exception_audit
+    python -m tools.lint.run_ci_gates --json report.json
 """
 
 from __future__ import annotations
@@ -32,9 +17,7 @@ from tools.lint.run_gates import GATES, REPO_ROOT, Gate, render_table, run_one
 
 PY = sys.executable or "python"
 
-# Steps from .github/workflows/ci.yml's `lint-and-test` job that run_gates.py
-# does not already carry. Keep this list in the same order as the workflow so a
-# local failure reads like the CI failure above it.
+# These complement the checks in run_gates.py. CI uses both lists directly.
 EXTRA_GATES: tuple[Gate, ...] = (
     Gate(
         "invariant_check",
@@ -88,6 +71,7 @@ def _select(only: str | None, skip: str | None) -> tuple[Gate, ...]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--list", action="store_true", help="print selected gate names and exit")
     parser.add_argument("--only", default=None, help="comma-separated gate names")
     parser.add_argument("--skip", default=None, help="comma-separated gate names")
     parser.add_argument("--timeout", type=float, default=900.0, help="per-gate timeout")
@@ -95,6 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     gates = _select(args.only, args.skip)
+    if args.list:
+        for gate in gates:
+            print(gate.name)
+        return 0
     results = [run_one(gate, args.timeout, REPO_ROOT) for gate in gates]
 
     print(render_table(results))

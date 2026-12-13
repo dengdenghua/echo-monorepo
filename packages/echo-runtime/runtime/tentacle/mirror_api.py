@@ -22,6 +22,103 @@ TOOLS = {
 }
 
 
+def _register_mirror_stream(router: APIRouter, coordinator_provider: Callable[[], Any]) -> None:
+    @router.get("/devices/{device_id}/mirror/stream")
+    async def stream_frames(
+        device_id: str,
+        request: Request,
+        fps: int = Query(12, ge=2, le=20),
+        quality: int = Query(50, ge=30, le=75),
+        max_width: int = Query(720, ge=360, le=1080),
+    ) -> StreamingResponse:
+        coordinator = coordinator_provider()
+        device = coordinator.pool.get(device_id) if coordinator else None
+        if device is None or not device.is_online:
+            raise HTTPException(409, "设备已离线，请重新连接")
+        if getattr(
+            device, "platform", ""
+        ) != "android" or "android.mirror_frame" not in device.meta.get(
+            "reported_capabilities", []
+        ):
+            raise HTTPException(409, "设备未启用此能力，请更新手机应用并检查工具权限后重连")
+
+        from .mirror_frames import MirrorFrames
+
+        if not hasattr(coordinator, "_mirror_frames"):
+            coordinator._mirror_frames = MirrorFrames()
+        interval = 1.0 / max(2, min(20, int(fps)))
+        frame_args = {"fast": True, "quality": quality, "max_width": max_width}
+
+        async def _mjpeg_generator():
+            consecutive_failures = 0
+            while True:
+                if await request.is_disconnected():
+                    break
+                cur_coord = coordinator_provider()
+                cur_device = cur_coord.pool.get(device_id) if cur_coord else None
+                if cur_device is None or not cur_device.is_online:
+                    break
+                socket = getattr(cur_coord.ws_server, "_connections", {}).get(device_id)
+
+                async def execute_stream(coord=cur_coord):
+                    return await asyncio.wait_for(
+                        coord.ws_server.send_tool_execute(
+                            device_id,
+                            ToolCall(
+                                call_id=f"mirror-stream-{uuid.uuid4().hex}",
+                                tentacle_id=device_id,
+                                tool="android.mirror_frame",
+                                args=frame_args,
+                            ),
+                            timeout_ms=10_000,
+                        ),
+                        timeout=11,
+                    )
+
+                try:
+                    result = await cur_coord._mirror_frames.capture(
+                        device_id,
+                        socket,
+                        frame_args,
+                        execute_stream,
+                        min_interval=interval,
+                    )
+                    if not result.success:
+                        consecutive_failures += 1
+                        if consecutive_failures >= 3:
+                            break
+                        await asyncio.sleep(0.3)
+                        continue
+                    payload = (
+                        json.loads(result.data) if isinstance(result.data, str) else result.data
+                    )
+                    b64 = payload.get("jpeg") if isinstance(payload, dict) else None
+                    if not isinstance(b64, str) or not b64:
+                        consecutive_failures += 1
+                        if consecutive_failures >= 3:
+                            break
+                        continue
+                    raw = base64.b64decode(b64)
+                    consecutive_failures = 0
+                    header = (
+                        f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(raw)}\r\n\r\n"
+                    ).encode("ascii")
+                    yield header + raw + b"\r\n"
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    consecutive_failures += 1
+                    if consecutive_failures >= 3:
+                        break
+                    await asyncio.sleep(0.25)
+
+        return StreamingResponse(
+            _mjpeg_generator(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store"},
+        )
+
+
 def create_mirror_router(coordinator_provider: Callable[[], Any]) -> APIRouter:
     # Authentication is supplied by the owning appliance/dashboard router.
     router = APIRouter()
@@ -147,99 +244,6 @@ def create_mirror_router(coordinator_provider: Callable[[], Any]) -> APIRouter:
             if not active[device_id]:
                 active.pop(device_id, None)
 
-    @router.get("/devices/{device_id}/mirror/stream")
-    async def stream_frames(
-        device_id: str,
-        request: Request,
-        fps: int = Query(12, ge=2, le=20),
-        quality: int = Query(50, ge=30, le=75),
-        max_width: int = Query(720, ge=360, le=1080),
-    ) -> StreamingResponse:
-        coordinator = coordinator_provider()
-        device = coordinator.pool.get(device_id) if coordinator else None
-        if device is None or not device.is_online:
-            raise HTTPException(409, "设备已离线，请重新连接")
-        if getattr(
-            device, "platform", ""
-        ) != "android" or "android.mirror_frame" not in device.meta.get(
-            "reported_capabilities", []
-        ):
-            raise HTTPException(409, "设备未启用此能力，请更新手机应用并检查工具权限后重连")
-
-        from .mirror_frames import MirrorFrames
-
-        if not hasattr(coordinator, "_mirror_frames"):
-            coordinator._mirror_frames = MirrorFrames()
-        interval = 1.0 / max(2, min(20, int(fps)))
-        frame_args = {"fast": True, "quality": quality, "max_width": max_width}
-
-        async def _mjpeg_generator():
-            consecutive_failures = 0
-            while True:
-                if await request.is_disconnected():
-                    break
-                cur_coord = coordinator_provider()
-                cur_device = cur_coord.pool.get(device_id) if cur_coord else None
-                if cur_device is None or not cur_device.is_online:
-                    break
-                socket = getattr(cur_coord.ws_server, "_connections", {}).get(device_id)
-
-                async def execute_stream(coord=cur_coord):
-                    return await asyncio.wait_for(
-                        coord.ws_server.send_tool_execute(
-                            device_id,
-                            ToolCall(
-                                call_id=f"mirror-stream-{uuid.uuid4().hex}",
-                                tentacle_id=device_id,
-                                tool="android.mirror_frame",
-                                args=frame_args,
-                            ),
-                            timeout_ms=10_000,
-                        ),
-                        timeout=11,
-                    )
-
-                try:
-                    result = await cur_coord._mirror_frames.capture(
-                        device_id,
-                        socket,
-                        frame_args,
-                        execute_stream,
-                        min_interval=interval,
-                    )
-                    if not result.success:
-                        consecutive_failures += 1
-                        if consecutive_failures >= 3:
-                            break
-                        await asyncio.sleep(0.3)
-                        continue
-                    payload = (
-                        json.loads(result.data) if isinstance(result.data, str) else result.data
-                    )
-                    b64 = payload.get("jpeg") if isinstance(payload, dict) else None
-                    if not isinstance(b64, str) or not b64:
-                        consecutive_failures += 1
-                        if consecutive_failures >= 3:
-                            break
-                        continue
-                    raw = base64.b64decode(b64)
-                    consecutive_failures = 0
-                    header = (
-                        f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(raw)}\r\n\r\n"
-                    ).encode("ascii")
-                    yield header + raw + b"\r\n"
-                except asyncio.CancelledError:
-                    break
-                except Exception:
-                    consecutive_failures += 1
-                    if consecutive_failures >= 3:
-                        break
-                    await asyncio.sleep(0.25)
-
-        return StreamingResponse(
-            _mjpeg_generator(),
-            media_type="multipart/x-mixed-replace; boundary=frame",
-            headers={"Cache-Control": "no-store"},
-        )
+    _register_mirror_stream(router, coordinator_provider)
 
     return router

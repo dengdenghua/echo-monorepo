@@ -243,6 +243,7 @@ def atomic_write_bytes(
     keep_backup: bool = True,
     fsync: bool = True,
     mode: int | None = None,
+    lock_target: Path | None = None,
 ) -> None:
     """Write ``data`` to ``path`` atomically.
 
@@ -262,6 +263,8 @@ def atomic_write_bytes(
             otherwise have doing ``atomic_write_json(...)`` then
             ``os.chmod(..., 0o600)`` on a secret file. ``None`` keeps the
             default (0o644 minus umask).
+        lock_target: An alternative base for the process lock when sidecar
+            files cannot live among user documents. Its lock is mandatory.
 
     Raises:
         AtomicWriteError: on any filesystem error after attempting
@@ -274,7 +277,12 @@ def atomic_write_bytes(
     tmp_name = f".{target.name}.tmp-{os.getpid()}-{uuid.uuid4().hex}"
     tmp_path = parent / tmp_name
 
-    with _lock_for(target), _cross_process_lock(target):
+    process_lock = (
+        _cross_process_lock(target)
+        if lock_target is None
+        else _cross_process_lock(lock_target, required=True, timeout_s=5.0)
+    )
+    with _lock_for(target), process_lock:
         try:
             # Write + fsync the temp file.
             fd = os.open(

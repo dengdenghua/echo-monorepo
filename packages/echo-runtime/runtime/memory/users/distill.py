@@ -28,6 +28,7 @@ from typing import Any
 from runtime.memory.semantics import MemoryAuthor, fact_origin
 
 from . import user_store
+from ._memory_intelligence import fact_is_current
 
 _log = logging.getLogger(__name__)
 
@@ -73,8 +74,80 @@ _PERSONAL_KEYWORDS = (
     "family",
     "personal",
 )
-_WORK_CATEGORIES = {"work", "project", "task", "code", "job"}
+_WORK_CATEGORIES = {"work", "project", "task", "code", "job", "architecture", "ops", "rule"}
 _PERSONAL_CATEGORIES = {"personal", "preference", "profile"}
+
+
+def consolidate_facts(
+    facts: list[dict[str, Any]], *, now_dt: datetime, stale_days: int
+) -> tuple[int, int]:
+    """Mark conflicts and stale notes before distillation, without touching storage."""
+    now = now_dt.isoformat()
+
+    superseded_count = 0
+    archived_count = 0
+    kept_active_so_far: list[dict[str, Any]] = []
+
+    # An unverified note may never displace an explicit correction.
+    for fact in sorted(
+        reversed(facts), key=lambda f: f["origin"]["author"] == "user", reverse=True
+    ):
+        if not isinstance(fact, dict):
+            continue
+        if not user_store.fact_is_current(fact, now=now_dt):
+            continue
+        conflict_ids = set(
+            user_store.find_conflicting_fact_ids(
+                str(fact.get("content") or ""),
+                [
+                    f
+                    for f in kept_active_so_far
+                    if f["owner"] == fact["owner"] and f["tenant_id"] == fact["tenant_id"]
+                ],
+                scope=str(fact.get("scope") or "global"),
+                agent_id=str(fact.get("agent_id") or ""),
+                project=str(fact.get("project") or ""),
+                new_slot_key=str(fact.get("slot_key") or ""),
+            )
+        )
+        if conflict_ids:
+            # A newer fact in kept_active_so_far supersedes this older fact
+            newer_id = str(kept_active_so_far[0].get("id") or "")
+            for candidate in kept_active_so_far:
+                if str(candidate.get("id") or "") in conflict_ids:
+                    newer_id = str(candidate.get("id") or "")
+                    break
+            fact["status"] = "superseded"
+            fact["valid_until"] = now
+            fact["superseded_by"] = newer_id
+            fact["updatedAt"] = now
+            superseded_count += 1
+            continue
+
+        is_pinned = bool(fact.get("pinned")) or str(fact.get("layer") or "L1").upper() == "L0"
+        if (
+            not is_pinned
+            and user_store._coerce_int(fact.get("hit_count"), 0) == 0
+            and user_store._coerce_float(fact.get("confidence"), 0.85) < 0.45
+        ):
+            raw_ts = str(fact.get("updatedAt") or fact.get("createdAt") or "").replace(
+                "Z", "+00:00"
+            )
+            try:
+                fact_dt = datetime.fromisoformat(raw_ts).astimezone(UTC)
+            except ValueError:
+                # An unreadable date cannot establish that the fact is stale.
+                fact_dt = None
+            if fact_dt is not None and (now_dt - fact_dt).total_seconds() >= stale_days * 86_400:
+                fact["status"] = "archived"
+                fact["valid_until"] = now
+                fact["updatedAt"] = now
+                archived_count += 1
+                continue
+
+        kept_active_so_far.append(fact)
+
+    return superseded_count, archived_count
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -157,16 +230,13 @@ def _bucket_facts(
     facts: list[dict[str, Any]],
     now: datetime,
 ) -> dict[str, dict[str, Any]]:
-    """Group facts into the six buckets.
-
-    Returns ``{section: {"group": "user"|"history", "facts": [...]}}``
-    for buckets that have at least one supporting fact.
-    """
-    work = [f for f in facts if _classify_user_bucket(f) == "workContext"]
-    personal = [f for f in facts if _classify_user_bucket(f) == "personalContext"]
-    top = facts[-_TOP_OF_MIND_FACTS:]
+    """Group active facts into the six buckets (skipping superseded/archived ones)."""
+    active_facts = [f for f in facts if fact_is_current(f, now=now)]
+    work = [f for f in active_facts if _classify_user_bucket(f) == "workContext"]
+    personal = [f for f in active_facts if _classify_user_bucket(f) == "personalContext"]
+    top = active_facts[-_TOP_OF_MIND_FACTS:]
     recent, earlier, longterm = [], [], []
-    for fact in facts:
+    for fact in active_facts:
         bucket = _age_bucket(fact, now)
         if bucket == "recentMonths":
             recent.append(fact)
@@ -233,7 +303,19 @@ def distill_user_memory(
         if not written:
             return {"ok": True, "buckets_written": 0, "buckets": [], "used_llm": False}
 
-        user_store.write_memory(memory)
+        # Never hold the writer lock while running the optional model. A concurrent
+        # edit, deletion, import or clear invalidates every summary from this snapshot.
+        with user_store.memory_transaction():
+            current = user_store.read_memory()
+            if current["lastUpdated"] != memory["lastUpdated"] or current["facts"] != facts:
+                return {
+                    "ok": False,
+                    "error": "memory changed during distillation",
+                    "buckets_written": 0,
+                    "buckets": [],
+                    "used_llm": used_llm,
+                }
+            user_store.write_memory(memory)
         return {
             "ok": True,
             "buckets_written": len(written),

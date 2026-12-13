@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import sys
 
-import pytest
-
 from runtime.execution.suckers.registry import SkillRegistry
 from runtime.platform.plugins.plugin_hub import PluginHub
 from runtime.platform.process.block_manifest import BlockKind, BlockManifest
@@ -22,10 +20,6 @@ from runtime.platform.process.composition import build_default_service_bus
 from tests._repo_paths import repo_path
 
 DEMO_ARMS = repo_path("demos", "arms")
-pytestmark = pytest.mark.skipif(
-    not DEMO_ARMS.is_dir(),
-    reason="standalone demos/arms not present in echo-monorepo layout",
-)
 ARM_NAME = "memory_arm"
 SKILL_NAME = "memory_arm.recall"
 

@@ -41,6 +41,8 @@ if FASTAPI_AVAILABLE:
         content: str
         lines: list[str]
         truncated: bool
+        # Only complete, lossless workspace text is a valid editor snapshot.
+        sha256: str | None = None
 
     class FsWriteResponse(BaseModel):
         success: bool

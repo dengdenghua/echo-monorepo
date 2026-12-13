@@ -9,6 +9,7 @@ from fastapi import HTTPException, Query, Request
 
 from runtime.execution.antigravity_account import launch_login, login_launch_supported
 from runtime.execution.antigravity_backend import (
+    clear_login_status_cache,
     inspect_readiness,
     model_capabilities,
     model_catalog,
@@ -24,8 +25,13 @@ if TYPE_CHECKING:
 
 def _register_antigravity(router: Any, ctx: _ConfigCtx) -> None:
     @router.get("/api/config/antigravity/status", tags=["config"])
-    async def antigravity_status(request: Request) -> dict[str, Any]:
+    async def antigravity_status(
+        request: Request,
+        force: bool = Query(default=False),
+    ) -> dict[str, Any]:
         scope = scope_from_request(request)
+        if force:
+            clear_login_status_cache()
         ready = await asyncio.to_thread(inspect_readiness, scope)
         return {
             **ready,

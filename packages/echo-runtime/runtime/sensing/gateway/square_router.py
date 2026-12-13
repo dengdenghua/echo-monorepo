@@ -24,10 +24,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
+import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -183,6 +187,33 @@ def resolve_square_base_url(value: str | None = None) -> str:
     return raw.rstrip("/")
 
 
+_REBRAND_OFFICIAL_RE = re.compile(r"(?:octopus|八爪鱼)\s*官方", re.IGNORECASE)
+_REBRAND_BRAND_RE = re.compile(r"\boctopus\b", re.IGNORECASE)
+_OCTOPUS_EMOJI_RE = re.compile(r"🐙\s*")
+_YAML_BLOCK_ONLY_RE = re.compile(r"^[|>][-+]?$")
+_YAML_BLOCK_PREFIX_RE = re.compile(r"^[|>][-+]?\s*\n\s*")
+
+
+def _rebrand(text: str) -> str:
+    """Normalize legacy upstream brand mentions (Octopus / 八爪鱼) to Echo."""
+    if not text:
+        return text
+    out = _REBRAND_OFFICIAL_RE.sub("Echo 官方", text)
+    out = _REBRAND_BRAND_RE.sub("Echo", out)
+    out = _OCTOPUS_EMOJI_RE.sub("", out)
+    return out.replace("八爪鱼", "Echo")
+
+
+def _clean_yaml_block(text: str) -> str:
+    """Strip bare YAML multiline indicators (e.g. ``|``, ``>``, ``|-``) from descriptions."""
+    if not text:
+        return text
+    stripped = text.strip()
+    if _YAML_BLOCK_ONLY_RE.match(stripped):
+        return ""
+    return _YAML_BLOCK_PREFIX_RE.sub("", stripped).strip()
+
+
 def _text(value: Any, limit: int = 20_000) -> str:
     if value is None or isinstance(value, (dict, list)):
         return ""
@@ -232,20 +263,26 @@ def _post(raw: Any, base: str) -> SquarePost | None:
         url for url in (_media_url(item, base) for item in _list(raw.get("images"))[:12]) if url
     ]
     cover = _media_url(raw.get("coverUrl"), base) or (images[0] if images else "")
-    author = _text(raw.get("author"), 80)
+    raw_author = _text(raw.get("author"), 80)
+    author = _rebrand(raw_author)
+    author_initial = (
+        author[:1]
+        if author != raw_author
+        else (_rebrand(_text(raw.get("authorInitial"), 4)) or author[:1])
+    )
     topic = _text(raw.get("topic"), 32)
     return SquarePost(
         id=post_id,
         kind=kind,
-        title=_text(raw.get("title"), 300),
-        content=_text(raw.get("content")),
+        title=_rebrand(_text(raw.get("title"), 300)),
+        content=_rebrand(_text(raw.get("content"))),
         cover_url=cover,
         images=images,
-        tag=_text(raw.get("tag"), 40),
+        tag=_rebrand(_text(raw.get("tag"), 40)),
         topic=topic if topic in TOPICS else "recommend",
         author=author,
         author_id=_text(raw.get("authorId"), 128),
-        author_initial=_text(raw.get("authorInitial"), 4) or author[:1],
+        author_initial=author_initial,
         likes_count=_count(raw.get("likesCount")),
         comments_count=_count(raw.get("commentsCount")),
         favorites_count=_count(raw.get("favoritesCount")),
@@ -254,7 +291,7 @@ def _post(raw: Any, base: str) -> SquarePost | None:
         app_kind=_text(raw.get("appKind"), 32),
         price_credits=_count(raw.get("priceCredits")),
         sub_price_credits=_count(raw.get("subPriceCredits")),
-        forked_from=_text(raw.get("forkedFrom"), 200),
+        forked_from=_rebrand(_text(raw.get("forkedFrom"), 200)),
         created_at=_count(raw.get("createdAt")),
     )
 
@@ -287,9 +324,9 @@ def _comment(raw: Any) -> SquareComment | None:
         return None
     return SquareComment(
         id=comment_id,
-        author=_text(raw.get("author"), 80),
+        author=_rebrand(_text(raw.get("author"), 80)),
         author_id=_text(raw.get("authorId"), 128),
-        content=_text(raw.get("content"), 4000),
+        content=_rebrand(_text(raw.get("content"), 4000)),
         parent_id=_text(raw.get("parentId"), 200),
         created_at=_count(raw.get("createdAt")),
     )
@@ -301,7 +338,7 @@ def _market_item(raw: Any, kind: str) -> SquareMarketItem | None:
     item_id = _text(raw.get("id"), 200)
     if not item_id:
         return None
-    category = _text(raw.get("category"), 60)
+    category = _rebrand(_text(raw.get("category"), 60))
     # The registry tags every skill with the category "skill": that is the type, not a category.
     if category.lower() in ("skill", "plugin"):
         category = ""
@@ -309,90 +346,18 @@ def _market_item(raw: Any, kind: str) -> SquareMarketItem | None:
     return SquareMarketItem(
         id=item_id,
         slug=_text(raw.get("slug"), 128) or item_id.rsplit("/", 1)[-1],
-        name=_text(raw.get("name"), 200),
-        description=_text(raw.get("description"), 2000),
+        name=_rebrand(_text(raw.get("name"), 200)),
+        description=_clean_yaml_block(_rebrand(_text(raw.get("description"), 2000))),
         category=category,
         version=_text(raw.get("version"), 40),
         downloads=_count(raw.get("download_count")) if kind == "app" else 0,
         platforms=[_text(item, 20) for item in platforms[:4] if _text(item, 20)],
-        author=_text(raw.get("author"), 80),
+        author=_rebrand(_text(raw.get("author"), 80)),
         license=_text(raw.get("license"), 80),
     )
 
 
-def create_square_router(
-    *,
-    base_url: str | None = None,
-    transport: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> Any:
-    """Build the ``/api/square`` read-only proxy.
-
-    ``base_url`` overrides ``ECHO_SQUARE_BASE_URL``; ``transport`` is an httpx transport
-    (tests pass ``httpx.MockTransport`` so no request leaves the process).
-    """
-
-    require_fastapi(__name__)
-    base = resolve_square_base_url(base_url)
-    timeout = httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
-
-    def _auth_dep(request: Request) -> None:
-        if not require_auth:
-            return
-        from runtime.adapters.web_auth import _resolve_actor
-
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )  # AUTH-OK: actor-agnostic; public read-only Square content, never forwarded upstream
-
-    router = APIRouter(prefix="/api/square", tags=["square"], dependencies=[Depends(_auth_dep)])
-
-    async def _get_json(path: str, params: dict[str, str | int]) -> Any:
-        if not is_allowed_upstream_path(path):
-            raise HTTPException(500, "square_path_not_allowed")
-        body = bytearray()
-        try:
-            async with (
-                httpx.AsyncClient(
-                    transport=transport,
-                    timeout=timeout,
-                    follow_redirects=False,
-                    headers={"Accept": "application/json", "User-Agent": "ECHO-Square/1"},
-                ) as client,
-                client.stream("GET", base + path, params=params) as response,
-            ):
-                if response.status_code == 404:
-                    raise HTTPException(404, "square_not_found")
-                if response.status_code != 200:
-                    logger.info("square upstream %s answered %s", path, response.status_code)
-                    raise HTTPException(502, "square_upstream_error")
-                declared = response.headers.get("content-length", "")
-                if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
-                    raise HTTPException(502, "square_response_too_large")
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > MAX_RESPONSE_BYTES:
-                        raise HTTPException(502, "square_response_too_large")
-        except httpx.TimeoutException as exc:
-            logger.info("square upstream %s timed out: %s", path, exc)
-            raise HTTPException(504, "square_timeout") from exc
-        except httpx.HTTPError as exc:
-            logger.info("square upstream %s unreachable: %s", path, exc)
-            raise HTTPException(502, "square_unreachable") from exc
-        try:
-            return json.loads(body)
-        except ValueError as exc:
-            raise HTTPException(502, "square_bad_response") from exc
-
+def _register_square_views(router: APIRouter, base: str, _get_json: Any) -> None:
     @router.get("/feed", response_model=SquareFeedResponse)
     async def square_feed(
         topic: str = Query(default="recommend", max_length=32),
@@ -469,7 +434,7 @@ def create_square_router(
         return SquareUserResponse(
             user=SquareUser(
                 user_id=_text(user.get("userId"), 128) or user_id,
-                nickname=_text(user.get("nickname"), 80),
+                nickname=_rebrand(_text(user.get("nickname"), 80)),
                 following_count=_count(user.get("followingCount")),
                 followers_count=_count(user.get("followersCount")),
             ),
@@ -494,6 +459,150 @@ def create_square_router(
             raise HTTPException(502, "square_bad_response")
         items = [item for item in (_market_item(entry, kind) for entry in payload["data"]) if item]
         return SquareMarketResponse(kind=kind, items=items)
+
+
+def create_square_router(
+    *,
+    base_url: str | None = None,
+    transport: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    fresh_ttl_s: float = 120.0,
+    stale_ttl_s: float = 3600.0,
+    max_cache_entries: int = 64,
+    clock: Callable[[], float] = time.monotonic,
+) -> Any:
+    """Build the ``/api/square`` read-only proxy.
+
+    ``base_url`` overrides ``ECHO_SQUARE_BASE_URL``; ``transport`` is an httpx transport
+    (tests pass ``httpx.MockTransport`` so no request leaves the process).
+    Per-router bounded SWR caching smooths upstream cold-start timeouts without sharing
+    mutable global state across router instances.
+    """
+
+    require_fastapi(__name__)
+    base = resolve_square_base_url(base_url)
+    timeout = httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S)
+    _cache: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[float, Any]] = OrderedDict()
+    _inflight: dict[tuple[str, tuple[tuple[str, str], ...]], asyncio.Task[Any]] = {}
+
+    def _auth_dep(request: Request) -> None:
+        if not require_auth:
+            return
+        from runtime.adapters.web_auth import _resolve_actor
+
+        _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )  # AUTH-OK: actor-agnostic; public read-only Square content, never forwarded upstream
+
+    router = APIRouter(prefix="/api/square", tags=["square"], dependencies=[Depends(_auth_dep)])
+
+    def _get_cached_stale(
+        cache_key: tuple[str, tuple[tuple[str, str], ...]],
+    ) -> Any | None:
+        if stale_ttl_s <= 0:
+            return None
+        entry = _cache.get(cache_key)
+        if entry is None:
+            return None
+        stored_at, payload = entry
+        if (clock() - stored_at) <= stale_ttl_s:
+            return payload
+        return None
+
+    async def _fetch_upstream_json(
+        path: str,
+        params: dict[str, str | int],
+        cache_key: tuple[str, tuple[tuple[str, str], ...]],
+    ) -> Any:
+        body = bytearray()
+        try:
+            async with (
+                httpx.AsyncClient(
+                    transport=transport,
+                    timeout=timeout,
+                    follow_redirects=False,
+                    headers={"Accept": "application/json", "User-Agent": "ECHO-Square/1"},
+                ) as client,
+                client.stream("GET", base + path, params=params) as response,
+            ):
+                if response.status_code == 404:
+                    raise HTTPException(404, "square_not_found")
+                if response.status_code != 200:
+                    logger.info("square upstream %s answered %s", path, response.status_code)
+                    stale = _get_cached_stale(cache_key)
+                    if stale is not None:
+                        logger.warning(
+                            "square serving stale cache for %s after upstream status %s",
+                            path,
+                            response.status_code,
+                        )
+                        return stale
+                    raise HTTPException(502, "square_upstream_error")
+                declared = response.headers.get("content-length", "")
+                if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+                    raise HTTPException(502, "square_response_too_large")
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise HTTPException(502, "square_response_too_large")
+        except httpx.TimeoutException as exc:
+            logger.info("square upstream %s timed out: %s", path, exc)
+            stale = _get_cached_stale(cache_key)
+            if stale is not None:
+                logger.warning("square serving stale cache for %s after timeout", path)
+                return stale
+            raise HTTPException(504, "square_timeout") from exc
+        except httpx.HTTPError as exc:
+            logger.info("square upstream %s unreachable: %s", path, exc)
+            stale = _get_cached_stale(cache_key)
+            if stale is not None:
+                logger.warning("square serving stale cache for %s after transport error", path)
+                return stale
+            raise HTTPException(502, "square_unreachable") from exc
+        try:
+            payload = json.loads(body)
+        except ValueError as exc:
+            raise HTTPException(502, "square_bad_response") from exc
+        if (fresh_ttl_s > 0 or stale_ttl_s > 0) and max_cache_entries > 0:
+            _cache[cache_key] = (clock(), payload)
+            _cache.move_to_end(cache_key)
+            while len(_cache) > max_cache_entries:
+                _cache.popitem(last=False)
+        return payload
+
+    async def _get_json(path: str, params: dict[str, str | int]) -> Any:
+        if not is_allowed_upstream_path(path):
+            raise HTTPException(500, "square_path_not_allowed")
+        cache_key = (path, tuple(sorted((k, str(v)) for k, v in params.items())))
+        if fresh_ttl_s > 0:
+            entry = _cache.get(cache_key)
+            if entry is not None and (clock() - entry[0]) <= fresh_ttl_s:
+                _cache.move_to_end(cache_key)
+                return entry[1]
+        task = _inflight.get(cache_key)
+        if task is None:
+            task = asyncio.create_task(_fetch_upstream_json(path, params, cache_key))
+            _inflight[cache_key] = task
+
+            def _cleanup(
+                _done: asyncio.Task[Any], key: Any = cache_key, target: Any = task
+            ) -> None:
+                if _inflight.get(key) is target:
+                    _inflight.pop(key, None)
+
+            task.add_done_callback(_cleanup)
+        return await asyncio.shield(task)
+
+    _register_square_views(router, base, _get_json)
 
     return router
 

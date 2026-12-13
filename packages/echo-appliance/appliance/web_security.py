@@ -278,14 +278,18 @@ class ApplianceWebSecurityMiddleware:
         return "; ".join(directives)
 
     def _response_send(self, scope: dict[str, Any], host_header: str, send: Any) -> Any:
-        security_headers = {
-            b"content-security-policy": self._content_security_policy(scope, host_header).encode(
-                "ascii"
-            ),
+        is_embed_proxy_fetch = str(scope.get("path") or "").startswith(
+            "/api/appliance/embed-proxy/fetch"
+        )
+        security_headers: dict[bytes, bytes] = {
             b"referrer-policy": b"no-referrer",
             b"x-content-type-options": b"nosniff",
             b"x-frame-options": b"SAMEORIGIN",
         }
+        if not is_embed_proxy_fetch:
+            security_headers[b"content-security-policy"] = self._content_security_policy(
+                scope, host_header
+            ).encode("ascii")
 
         async def _send(message: dict[str, Any]) -> None:
             if message.get("type") == "http.response.start":

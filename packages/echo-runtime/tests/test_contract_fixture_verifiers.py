@@ -12,10 +12,6 @@ import pytest
 from tests._repo_paths import MONOREPO_ROOT
 
 REPO_ROOT = MONOREPO_ROOT
-pytestmark = pytest.mark.skipif(
-    not (REPO_ROOT / "benchmarks" / "fixtures").is_dir(),
-    reason="standalone benchmarks/fixtures not present in echo-monorepo layout",
-)
 
 
 def _write(path: Path, content: str) -> None:

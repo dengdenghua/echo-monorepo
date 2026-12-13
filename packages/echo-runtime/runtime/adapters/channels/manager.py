@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
-import contextvars
 import logging
 import sys
 import threading
@@ -19,6 +18,12 @@ from runtime.platform.models import (
     ParsedIntent,
 )
 from runtime.platform.process.daemon_executor import DaemonThreadPoolExecutor
+from runtime.platform.process.session import (
+    channel_target_scope,
+)
+from runtime.platform.process.session import (
+    current_channel_target as current_channel_target,
+)
 from runtime.platform.step_format import (
     step_effective_success as _step_effective_success,
 )
@@ -35,21 +40,6 @@ logger = logging.getLogger(__name__)
 
 class ChannelRoutingError(RuntimeError):
     pass
-
-
-# Task/thread-local delivery target · set around an inbound IM turn so an
-# agent (e.g. 章鱼助手 echo) can remember which channel/thread a cron
-# delivery (订阅推送) should be pushed back to. ContextVars propagate to
-# child tasks/threads spawned within the turn, so skills called by the
-# planner can read it via ``current_channel_target()``.
-_current_channel_target: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
-    "ch_current_channel_target", default=None
-)
-
-
-def current_channel_target() -> tuple[str, str] | None:
-    """Return the ``(channel_id, thread_id)`` of the current IM turn, if any."""
-    return _current_channel_target.get()
 
 
 class ChannelManager:
@@ -293,15 +283,11 @@ class ChannelManager:
                     outbound_meta.update(collaboration_meta)
                 else:
                     agent = self._pick_agent(msg)
-                    with journal_context(
-                        agent_id=agent.agent_id,
-                        conversation_id=conv_id,
+                    with (
+                        journal_context(agent_id=agent.agent_id, conversation_id=conv_id),
+                        channel_target_scope(msg.channel_id, msg.thread_id),
                     ):
-                        tok = _current_channel_target.set((msg.channel_id, msg.thread_id))
-                        try:
-                            reply_text = self._plan_and_run(agent, intent)
-                        finally:
-                            _current_channel_target.reset(tok)
+                        reply_text = self._plan_and_run(agent, intent)
                     outbound_meta.pop("group_id", None)
                     outbound_meta["agent_id"] = agent.agent_id
                 outbound_meta["conversation_id"] = conv_id
@@ -568,12 +554,11 @@ class ChannelManager:
             del timeout_s  # The graph runtime owns its per-step timeouts.
             agent = self._agent_registry.get(agent_id)
             intent = ParsedIntent(raw=prompt, intent_type="task", normalized_goal=prompt)
-            with journal_context(agent_id=agent_id, conversation_id=conversation_id):
-                tok = _current_channel_target.set((msg.channel_id, msg.thread_id))
-                try:
-                    output = self._plan_and_run(agent, intent)
-                finally:
-                    _current_channel_target.reset(tok)
+            with (
+                journal_context(agent_id=agent_id, conversation_id=conversation_id),
+                channel_target_scope(msg.channel_id, msg.thread_id),
+            ):
+                output = self._plan_and_run(agent, intent)
             failed = output.startswith(("（无法", "[planner error]", "[runner error]"))
             return {
                 "success": not failed,

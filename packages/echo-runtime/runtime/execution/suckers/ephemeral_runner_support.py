@@ -10,16 +10,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from runtime.execution.suckers._ephemeral_contracts import MAX_DELEGATION_DEPTH
+
 _log = logging.getLogger("runtime.execution.ephemeral_runner")
 
 # Margin below the parent/bridge timeout so the loop can hand back partial
 # findings before the bridge force-kills the whole sub-agent call.
 _LOOP_DEADLINE_MARGIN_S = 10.0
-
-# Maximum delegation depth. 0 = planner (root), 1 = ephemeral sub-agent,
-# 2 = ephemeral sub-agent's sub-agent. Prevents infinite recursion while
-# allowing hierarchical orchestration (give dimension → sub-agent self-organizes).
-MAX_DELEGATION_DEPTH: int = 2
 
 _LENGTH_LIMIT_FINISH_REASONS = {
     "length",

@@ -56,6 +56,27 @@ def test_call_agent_uses_900s_timeout_by_default(mock_subagent, mock_builtins):
     # Check the timeout_s kwarg passed to call_subagent
     call_kwargs = mock_subagent.call_args[1]
     assert call_kwargs["timeout_s"] == 900
+    assert {"input_files", "output_files", "isolate"}.isdisjoint(call_kwargs)
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected"),
+    [('{"type":"object"}', {"type": "object"}), ("[1]", None), ("not JSON", None)],
+)
+def test_call_agent_preserves_explicit_isolation_and_empty_inputs(
+    mock_subagent, mock_builtins, schema, expected
+):
+    from runtime.execution.suckers.delegation_skills import _call_agent
+
+    mock_subagent.return_value = {"agent_id": "researcher", "success": True, "output": "ok"}
+    _call_agent(
+        agent_id="researcher", prompt="test", isolate=True, input_files=[], output_schema=schema
+    )
+    kwargs = mock_subagent.call_args.kwargs
+    assert kwargs["isolate"] is True
+    assert kwargs["input_files"] == []
+    assert kwargs["output_files"] is None
+    assert kwargs["output_schema"] == expected
 
 
 def test_call_agent_parallel_uses_900s_timeout_by_default(mock_subagent, mock_builtins):

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -218,10 +219,19 @@ def test_skill_candidate_is_visible_only_to_its_canary_cohort(
     selector = CandidateRuntimeSelector(registry, data_dir / "candidate_canary_states")
     selected, control = _routing_keys(selector, candidate_id)
 
-    with session_scope(Session(thread_id=selected)):
-        assert skill_registry.has("governed-flow") is True
-    with session_scope(Session(thread_id=control)):
-        assert skill_registry.has("governed-flow") is False
+    # Reading an already-deployed candidate must not require the registration path.
+    from runtime.safety.evolution import rollout_visibility, runtime_deployment
+
+    assert (
+        runtime_deployment.is_rollout_candidate_visible
+        is rollout_visibility.is_rollout_candidate_visible
+    )
+    with monkeypatch.context() as no_deployment:
+        no_deployment.setitem(sys.modules, "runtime.safety.evolution.runtime_deployment", None)
+        with session_scope(Session(thread_id=selected)):
+            assert skill_registry.has("governed-flow") is True
+        with session_scope(Session(thread_id=control)):
+            assert skill_registry.has("governed-flow") is False
 
     manager.force_rollback(candidate_id, reason="regression")
     with session_scope(Session(thread_id=selected)):

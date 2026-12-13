@@ -447,7 +447,6 @@ class TaskSupervisor:
         expected_approval_version: str | None = None,
         resume_status: TaskRunStatus = TaskRunStatus.RUNNING,
     ) -> TaskRunRecord:
-        now = _now_iso()
         clean_reason = str(reason or "").strip()
         clean_actor = str(decided_by or "").strip() or None
         next_status = resume_status if approved else TaskRunStatus.PAUSED
@@ -466,6 +465,7 @@ class TaskSupervisor:
             blocked = approval_block_reason(current)
             if blocked is not None:
                 raise ValueError(blocked)
+            now = _now_iso()
             metadata = dict(current.metadata)
             decisions = list(metadata.get("approval_decisions") or [])
             decision = {

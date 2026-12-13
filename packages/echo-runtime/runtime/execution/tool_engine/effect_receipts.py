@@ -160,14 +160,14 @@ def _canonical_effect_class(skill: Any, *, handler_executed: bool) -> EffectClas
     name = str(getattr(skill, "name", "") or getattr(skill, "skill_id", ""))
     handler = getattr(skill, "handler", None)
 
-    from runtime.execution.suckers.agent_meta_skills import _todo_read, _todo_write
-    from runtime.execution.suckers.builtins import (
+    from runtime.execution.suckers._builtin_read_handlers import (
         _count_words,
         _file_stats,
         _hash_text,
         _list_cwd,
         _read_file,
     )
+    from runtime.execution.suckers._todo_handlers import _todo_read, _todo_write
     from runtime.execution.suckers.computer_uia_skills import (
         _computer_uia_find,
         _computer_uia_status,

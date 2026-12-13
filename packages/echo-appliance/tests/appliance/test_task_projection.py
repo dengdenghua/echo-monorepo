@@ -5,14 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
-
 from appliance.audit import ApplianceAudit, AuditIntegrityError
 from appliance.task_projection import create_task_projection_router
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from runtime.platform.process.task_supervisor import TaskRunStatus, TaskSupervisor
 from runtime.platform.runtime_policy.workspaces import WorkspaceManager
-from runtime.safety.auth.identity import encode_jwt_hs256
+from runtime.safety.auth.identity import Identity, IdentityStore, encode_jwt_hs256
+from runtime.sensing.gateway.task_runs_router import create_task_runs_router
 
 JWT_SECRET = "task-projection-test-secret-which-is-not-production"
 
@@ -863,6 +863,48 @@ def test_a_waiting_approval_projects_when_it_expires(tmp_path):
     assert task["canRerun"] is False
 
 
+@pytest.mark.parametrize(
+    ("deadline", "decidable"),
+    [("2999-01-01T00:00:00Z", True), ("2000-01-01T00:00:00Z", False), ("bad", False)],
+)
+def test_approval_projection_and_decision_enforce_the_same_deadline(tmp_path, deadline, decidable):
+    supervisor = TaskSupervisor.from_path(tmp_path / "task-runs.json", holder_id="worker")
+    task_id = _expired_codex_task(supervisor)
+    waiting = supervisor.transition(
+        task_id,
+        TaskRunStatus.WAITING_APPROVAL,
+        metadata_patch={"approval_hold": {"tool_call_id": "call-1", "expires_at": deadline}},
+    )
+    identities = IdentityStore()
+    identities.add(Identity(actor_id="local:admin"), api_key_plaintext="sk-test")
+    app = FastAPI()
+    app.include_router(create_task_projection_router(supervisor=supervisor, jwt_secret=JWT_SECRET))
+    app.include_router(
+        create_task_runs_router(
+            supervisor=supervisor,
+            identity_store=identities,
+            require_auth=True,
+            jwt_secret=JWT_SECRET,
+        )
+    )
+    with _client(app) as phone, _client(app) as desktop:
+        approval = phone.get("/api/appliance/tasks").json()["tasks"][0]["approval"]
+        assert approval["required"] is decidable
+        assert approval["expiresAt"] == deadline
+        url = f"/api/task-runs/{task_id}/approval-decision"
+        decision = {"approved": True, "expected_approval_version": approval["version"]}
+        result = phone.post(url, json=decision)
+        assert result.status_code == (200 if decidable else 409)
+        assert desktop.post(url, json=decision).status_code == 409
+        after = desktop.get("/api/appliance/tasks").json()["tasks"][0]["approval"]
+    if decidable:
+        assert after is None
+        assert len(result.json()["task_run"]["metadata"]["approval_decisions"]) == 1
+    else:
+        assert after == approval
+        assert supervisor.store.get(task_id) == waiting
+
+
 def test_a_bare_approval_request_projects_no_reason_instead_of_the_status_text(tmp_path):
     supervisor = TaskSupervisor.from_path(tmp_path / "task-runs.json", holder_id="worker-a")
     supervisor.start_task(task_id="bare", kind="realtime_codex", owner_id="local:admin", title="ls")
@@ -1031,8 +1073,7 @@ def test_completed_task_projects_result_summary_over_goal(tmp_path):
         "已完成京都住宿对比与指标汇总：\n\n"
         "```echo-ui\n"
         '{"kind":"metrics","title":"京都房源对比","items":[{"label":"评分","value":"4.92","numeric":98,"unit":"%"}]}\n'
-        "```\n"
-        + ("补充说明。" * 250)
+        "```\n" + ("补充说明。" * 250)
     )
     supervisor.start_task(
         task_id="task-ephemeral-done",
@@ -1070,10 +1111,7 @@ def test_completed_task_projects_result_summary_over_goal(tmp_path):
 
     app = FastAPI()
     app.include_router(create_task_projection_router(supervisor=supervisor, jwt_secret=JWT_SECRET))
-    tasks = {
-        item["id"]: item
-        for item in _client(app).get("/api/appliance/tasks").json()["tasks"]
-    }
+    tasks = {item["id"]: item for item in _client(app).get("/api/appliance/tasks").json()["tasks"]}
 
     assert tasks["task-ephemeral-done"]["summary"] == echo_ui_answer
     assert "```echo-ui" in tasks["task-ephemeral-done"]["summary"]

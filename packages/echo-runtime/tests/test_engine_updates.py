@@ -247,13 +247,27 @@ def test_managed_acp_engines_catalog_status_and_custom_acp_bridge(tmp_path, monk
     monkeypatch.setenv("ECHO_DATA_DIR", str(data_dir))
     monkeypatch.delenv("ECHO_ENGINES_STRICT", raising=False)
 
-    expected_ids = {"claude-code", "qwen-code", "kimi-code", "pi", "zcode", "hermes"}
+    expected_ids = {"claude-code", "qwen-code", "kimi-code", "pi", "zcode", "hermes", "opencode-v2"}
     assert set(MANAGED_ACP_SPECS) == expected_ids
+    assert MANAGED_ACP_SPECS["pi"].version == "0.0.36"
+    assert MANAGED_ACP_SPECS["hermes"].version == "1.0.2"
+    assert MANAGED_ACP_SPECS["opencode-v2"].version == "2.5.1"
     for eid, spec in MANAGED_ACP_SPECS.items():
         assert eid in lock.ENGINES
-        assert releases.PACKAGES[eid] == spec.package
         assert store.EXECUTABLE_ENV[eid] == spec.env_var
-        assert updates._NPM_PACKAGES[eid] == spec.package
+        if spec.delivery == "npm":
+            assert releases.PACKAGES[eid] == spec.package
+            assert updates._NPM_PACKAGES[eid] == spec.package
+        else:
+            assert eid not in releases.PACKAGES
+            assert eid not in updates._NPM_PACKAGES
+            assert set(lock.ENGINES[eid].platforms) == {
+                "win32-x64",
+                "darwin-arm64",
+                "darwin-x64",
+                "linux-x64",
+                "linux-arm64",
+            }
 
     # Simulate an installed managed ACP release in the store (e.g., qwen-code).
     spec = MANAGED_ACP_SPECS["qwen-code"]
@@ -288,3 +302,101 @@ def test_managed_acp_engines_catalog_status_and_custom_acp_bridge(tmp_path, monk
     assert bridged.id == "qwen-code"
     assert bridged.args[-1] == "--acp"
     assert "qwen-code" in acp_custom_backend.model_catalog()
+
+
+def test_opencode_v2_release_discovery_and_sqlite_oauth_detection(tmp_path, monkeypatch):
+    import os
+    import sqlite3
+
+    from runtime.execution.engine_packages import acp_account, releases
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    if "LOCALAPPDATA" in os.environ:
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    # Mock GitHub release API for opencode-v2
+    asset_name = releases._OPENCODE_V2_ASSETS[lock.platform_key()]
+    fake_digest = "sha256:" + ("a" * 64)
+    fake_url = f"https://github.com/anomalyco/opencode/releases/download/v2.6.0/{asset_name}"
+
+    class _Resp:
+        content = b"{}"
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return [
+                {
+                    "tag_name": "v2.6.0-beta.1",
+                    "prerelease": True,
+                    "draft": False,
+                    "assets": [],
+                },
+                {
+                    "tag_name": "v2.6.0",
+                    "prerelease": False,
+                    "draft": False,
+                    "assets": [
+                        {
+                            "name": asset_name,
+                            "browser_download_url": fake_url,
+                            "digest": fake_digest,
+                            "size": 123456,
+                        }
+                    ],
+                },
+            ]
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, **kwargs):
+            return _Resp()
+
+    monkeypatch.setattr(releases.httpx, "Client", _Client)
+    meta = releases.latest("opencode-v2")
+    assert meta["version"] == "2.6.0"
+    assert meta["integrity"] == fake_digest
+    spec = releases.native_spec("opencode-v2", meta)
+    assert spec.version == "2.6.0"
+    assert spec.artifact().upstream == fake_url
+
+    # SQLite opencode.db detection: empty table => False, credential row => True
+    db_path = tmp_path / ".local" / "share" / "opencode" / "opencode.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE credential (id TEXT PRIMARY KEY)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert acp_account.detect_auth_state("opencode-v2")["authenticated"] is False
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT INTO credential (id) VALUES ('google-ai-plan')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    auth_state = acp_account.detect_auth_state("opencode-v2")
+    assert auth_state["authenticated"] is True
+    assert auth_state["method"] == "oauth"
+
+    fake_bin = tmp_path / ("opencode.exe" if os.name == "nt" else "opencode")
+    fake_bin.write_text("", encoding="utf-8")
+    monkeypatch.setenv("ECHO_OPENCODE_V2_BIN", str(fake_bin))
+    cmd = acp_account._build_login_powershell_command("opencode-v2")
+    assert "auth" in cmd and "login" in cmd

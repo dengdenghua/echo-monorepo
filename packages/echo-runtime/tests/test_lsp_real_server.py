@@ -16,7 +16,7 @@ uses a genuine language server when available.
 
 from __future__ import annotations
 
-import subprocess
+import os
 import sys
 import threading
 import time
@@ -378,6 +378,16 @@ def test_interpreter_adjacent_bin_wins_over_path(
     assert lsp_skills._resolve_server_argv("python") == [str(pinned), "--stdio"]
 
 
+def test_resolution_prefers_interpreter_launcher(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    launcher = tmp_path / ("pyright-langserver.exe" if os.name == "nt" else "pyright-langserver")
+    launcher.touch(mode=0o755)
+    monkeypatch.setattr(lsp_skills, "_local_bin_dirs", lambda: [str(tmp_path)])
+    monkeypatch.setattr(lsp_skills.shutil, "which", lambda exe: f"/other/{exe}")
+    assert lsp_skills._resolve_server_argv("python") == [str(launcher), "--stdio"]
+
+
 def test_resolution_falls_back_to_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(lsp_skills, "_local_bin_dirs", lambda: [str(tmp_path)])
     monkeypatch.setattr(lsp_skills.shutil, "which", lambda exe: f"/usr/bin/{exe}")
@@ -398,12 +408,11 @@ def test_no_runnable_candidate_returns_none(
 
 
 def _pyright_available() -> bool:
-    exe = ROOT / ".venv" / "bin" / "pyright-langserver"
-    return exe.exists()
+    return lsp_skills._resolve_executable("pyright-langserver") is not None
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(not _pyright_available(), reason="pyright-langserver not in .venv")
+@pytest.mark.skipif(not _pyright_available(), reason="pyright-langserver not resolvable")
 def test_references_finds_cross_file_uses_against_real_pyright(tmp_path: Path) -> None:
     """The bug, reproduced and fixed against the server that exhibits it.
 
@@ -415,16 +424,13 @@ def test_references_finds_cross_file_uses_against_real_pyright(tmp_path: Path) -
     (tmp_path / "a.py").write_text("from d import target\n\nprint(target())\n", encoding="utf-8")
     (tmp_path / "b.py").write_text("from d import target\n\nprint(target())\n", encoding="utf-8")
 
-    env_path = f"{ROOT / '.venv' / 'bin'}:{subprocess.os.environ.get('PATH', '')}"
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("PATH", env_path)
+    lsp_skills._reset_clients_for_test()
+    try:
+        result = lsp_skills._lsp_references(
+            path=str(tmp_path / "d.py"), line=1, column=5, sandbox_dir=str(tmp_path)
+        )
+    finally:
         lsp_skills._reset_clients_for_test()
-        try:
-            result = lsp_skills._lsp_references(
-                path=str(tmp_path / "d.py"), line=1, column=5, sandbox_dir=str(tmp_path)
-            )
-        finally:
-            lsp_skills._reset_clients_for_test()
 
     assert result["ok"] is True, result
     assert result["count"] >= 3, result

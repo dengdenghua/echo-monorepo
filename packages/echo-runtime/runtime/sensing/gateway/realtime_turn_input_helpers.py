@@ -19,7 +19,7 @@ from runtime.sensing.gateway.turn_session import is_conversation_mode
 
 _logger = logging.getLogger(__name__)
 _RESUME_CONFIRM_RE = re.compile(
-    r"(?:确认|同意|开始|继续)\s*恢复\s*checkpoint\s*#?\s*(\d+)",
+    r"\s*(?:确认|同意|开始|继续)\s*恢复\s*checkpoint\s*#?\s*(\d+)\s*[。！.!]?\s*",
     re.IGNORECASE,
 )
 _CODEX_COMPOSER_MODE_RE = re.compile(
@@ -409,7 +409,8 @@ def _extract_resume_proposal_json(text: str) -> str | None:
 
 
 def _parse_resume_confirmation(text: str) -> int | None:
-    match = _RESUME_CONFIRM_RE.search(text or "")
+    # A quote, question or refusal can contain the exact confirmation phrase.
+    match = _RESUME_CONFIRM_RE.fullmatch(text or "")
     if match is None:
         return None
     return _safe_int(match.group(1))

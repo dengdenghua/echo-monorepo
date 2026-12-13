@@ -444,9 +444,8 @@ def register_web_skills(registry: SkillRegistry) -> int:
             ],
         )
     )
-    # Native multi-platform reach shares the web capability gate. Importing
-    # here avoids a module cycle because reach routes reuse _web_search and
-    # _fetch_url at execution time.
+    # Reach shares this capability gate. Its adapters consume the catalog
+    # functions directly, without importing this registration layer.
     from .reach_skills import register_reach_skills
 
     return 3 + register_reach_skills(registry)

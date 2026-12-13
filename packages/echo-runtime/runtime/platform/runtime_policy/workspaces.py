@@ -319,6 +319,17 @@ class WorkspaceManager:
         safe = _safe_slug(thread_id)
         return self.root / safe
 
+    def legacy_upload_for(self, thread_id: str) -> Path | None:
+        """Locate pre-hash uploads only if the manifest records the full thread ID."""
+        original = self.root / _legacy_slug(thread_id)
+        try:
+            manifest = json.loads(self._read_manifest_text(original))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(manifest, dict) or manifest.get("thread_id") != thread_id:
+            return None
+        return original / "upload"
+
     def bind_managed(self, thread_id: str, workspace_path: str | Path) -> WorkspaceLayout:
         """Bind ``thread_id`` to a server-verified path below ``root``.
 
@@ -809,7 +820,7 @@ class WorkspaceManager:
         return manifest.read_text(encoding="utf-8")
 
 
-def _safe_slug(thread_id: str) -> str:
+def _legacy_slug(thread_id: str) -> str:
     """Turn an arbitrary thread id into a safe directory name.
 
     Allow-list approach: keep alphanumerics, dash, underscore, dot. Anything
@@ -825,6 +836,17 @@ def _safe_slug(thread_id: str) -> str:
             chars.append("_")
     slug = "".join(chars).strip("._") or "thread"
     return slug[:64]
+
+
+def _safe_slug(thread_id: str) -> str:
+    """Keep existing short names and distinguish long IDs by their full digest."""
+    slug = _legacy_slug(thread_id)
+    if len(thread_id or "") <= 64:
+        return slug
+    # A bare truncation lets unrelated long IDs share the same workspace.
+    # The separator cannot occur in an ordinary sanitized short ID.
+    digest = hashlib.sha256(thread_id.encode("utf-8")).hexdigest()[:32]
+    return f"{slug[:31]}~{digest}"
 
 
 __all__ = [

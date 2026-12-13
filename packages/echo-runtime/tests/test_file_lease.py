@@ -53,6 +53,47 @@ def test_acquire_success(tmp_path: Path) -> None:
     assert lease.expires_at - lease.acquired_at == pytest.approx(60, abs=1)
 
 
+def test_takeover_survives_migration_reopen_and_renewal_without_stealing(tmp_path: Path) -> None:
+    from runtime.platform.io.lease import _MIGRATIONS
+    from runtime.platform.io.sqlite_schema import migrate
+    from runtime.safety.auth.scope import TenantScope
+
+    path = tmp_path / "file_leases.db"
+    conn = sqlite3.connect(path)
+    try:
+        migrate(conn, _MIGRATIONS[:2], name="file_leases")
+        conn.execute(
+            "INSERT INTO file_leases VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("old", "ws", "note", "alice", time.time(), time.time() + 120, "exclusive", "team"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    store = _store(tmp_path)
+    (old,) = store.list_active("ws")
+    assert old.takeover_requested_by is None
+    other = store.with_scope(TenantScope(tenant_id="other", actor_id="bob"))
+    with pytest.raises(LeaseNotFoundError):
+        other.request_takeover("ws", "old", "bob")
+    with pytest.raises(LeaseNotFoundError):
+        store.request_takeover("other-ws", "old", "bob")
+    team = store.with_scope(TenantScope(tenant_id="team", actor_id="bob"))
+    pending = team.request_takeover("ws", "old", "bob")
+    assert pending.holder_id == old.holder_id
+    assert pending.expires_at == old.expires_at
+    assert pending.takeover_requested_by == "bob"
+    assert team.request_takeover("ws", "old", "bob") == pending
+    with pytest.raises(LeaseConflictError):
+        team.request_takeover("ws", "old", "carol")
+    reopened = _store(tmp_path)
+    assert reopened.renew("old").takeover_requested_by == "bob"
+    assert reopened.acquire("ws", "note", "alice").takeover_requested_by == "bob"
+    _backdate(reopened, "old")
+    with pytest.raises(LeaseNotFoundError):
+        reopened.request_takeover("ws", "old", "carol")
+    assert reopened.acquire("ws", "note", "carol").takeover_requested_by is None
+
+
 def test_acquire_conflict(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.acquire("ws1", "src/main.py", "alice", ttl_seconds=60)

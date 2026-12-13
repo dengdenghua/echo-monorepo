@@ -157,10 +157,10 @@ class TestBrowserGet:
             "_check_url_safe",
             lambda url, allow_private: None,
         )
-        from runtime.execution.suckers import web_skills
+        from runtime.execution.suckers import web_skills_catalog
 
         monkeypatch.setattr(
-            web_skills,
+            web_skills_catalog,
             "_fetch_url",
             lambda *args, **kwargs: {
                 "url": "https://a",

@@ -10,19 +10,18 @@ logic in execution. The router now imports it from here.
 
 from __future__ import annotations
 
-import contextlib
 import json
-import threading
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 
-from runtime.platform.io import atomic_write_json
+from runtime.platform.io import atomic_write_json, path_transaction
+from runtime.platform.io.atomic import _cross_process_lock
 from runtime.safety.auth.scope import TenantScope
 
 _T = TypeVar("_T")
-_CRON_STORE_FALLBACK_LOCK = threading.RLock()
 
 # These values were historically written by anonymous/local callers or by the
 # model-callable schedule skill.  They describe provenance, not an authenticated
@@ -90,30 +89,15 @@ def _cron_store_lock(path: Path) -> Iterator[None]:
     lock so nested persistence cannot deadlock.
     """
 
-    lock_path = path.with_name(path.name + ".mutation.lock")
-    handle = None
-    fallback_acquired = False
-    try:
-        try:
-            import fcntl
-
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            handle = lock_path.open("a+", encoding="utf-8")
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        except ImportError:
-            _CRON_STORE_FALLBACK_LOCK.acquire()
-            fallback_acquired = True
+    if sys.platform == "win32":
+        # The API and the scheduler can run in different Windows processes.
+        # A process-local RLock loses concurrent edits.
+        with path_transaction(path):
+            yield
+        return
+    # Preserve the existing POSIX .mutation.lock sidecar.
+    with _cross_process_lock(path.with_name(path.name + ".mutation"), required=True):
         yield
-    finally:
-        if fallback_acquired:
-            _CRON_STORE_FALLBACK_LOCK.release()
-        if handle is not None:
-            with contextlib.suppress(Exception):
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            with contextlib.suppress(Exception):
-                handle.close()
 
 
 def _mutate_cron_jobs(

@@ -62,18 +62,17 @@ async def _record_pending_resume_intent(
     thread_id: str,
     resume_intent: dict[str, Any],
 ) -> None:
-    async with runtime._resume_intents_lock:
-        runtime._pending_resume_intents[thread_id] = dict(resume_intent)
     if runtime._trace_store is None:
+        async with runtime._resume_intents_lock:
+            runtime._pending_resume_intents[thread_id] = dict(resume_intent)
         return
-    with contextlib.suppress(Exception):
-        runtime._trace_store.record_resume_request(
-            thread_id=thread_id,
-            checkpoint_id=int(resume_intent.get("checkpoint_id") or 0),
-            task_id=resume_intent.get("task_id"),
-            status="pending",
-            intent=resume_intent,
-        )
+    runtime._trace_store.record_resume_request(
+        thread_id=thread_id,
+        checkpoint_id=int(resume_intent.get("checkpoint_id") or 0),
+        task_id=resume_intent.get("task_id"),
+        status="pending",
+        intent=resume_intent,
+    )
 
 
 async def _consume_confirmed_resume_intent(
@@ -84,33 +83,25 @@ async def _consume_confirmed_resume_intent(
     checkpoint_id = _parse_resume_confirmation(text)
     if checkpoint_id is None:
         return None
+    if runtime._trace_store is not None:
+        # The persistent store is shared across workers. A process-local copy
+        # must never authorize execution if a different worker already won.
+        confirmed = runtime._trace_store.confirm_resume_request(
+            thread_id=thread_id,
+            checkpoint_id=checkpoint_id,
+            confirmation_text=f"确认恢复 checkpoint #{checkpoint_id}",
+            consume=True,
+        )
+        if confirmed is None:
+            return None
+        return _execution_resume_intent(confirmed["intent"], checkpoint_id)
     async with runtime._resume_intents_lock:
         pending = runtime._pending_resume_intents.get(thread_id)
-        pending_request_id: int | None = None
-        if not isinstance(pending, dict) and runtime._trace_store is not None:
-            with contextlib.suppress(Exception):
-                request = runtime._trace_store.latest_pending_resume_request(thread_id=thread_id)
-                if isinstance(request, dict):
-                    pending = request.get("intent")
-                    pending_request_id = _safe_int(request.get("id"))
         if not isinstance(pending, dict):
             return None
         if _safe_int(pending.get("checkpoint_id")) != checkpoint_id:
             return None
         runtime._pending_resume_intents.pop(thread_id, None)
-    if runtime._trace_store is not None:
-        with contextlib.suppress(Exception):
-            confirmed = runtime._trace_store.confirm_resume_request(
-                thread_id=thread_id,
-                checkpoint_id=checkpoint_id,
-                confirmation_text=f"确认恢复 checkpoint #{checkpoint_id}",
-            )
-            if isinstance(confirmed, dict):
-                confirmed_intent = confirmed.get("intent")
-                pending = confirmed_intent if isinstance(confirmed_intent, dict) else pending
-                pending_request_id = _safe_int(confirmed.get("id")) or pending_request_id
-            if pending_request_id is not None:
-                runtime._trace_store.consume_resume_request(pending_request_id)
     return _execution_resume_intent(pending, checkpoint_id)
 
 

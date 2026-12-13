@@ -239,14 +239,10 @@ def test_appliance_python_install_uses_only_hash_locked_binary_dependencies() ->
     assert "/build-tools" not in runtime_section
 
 
-@pytest.mark.skipif(
-    not RELEASE_WORKFLOW.exists(),
-    reason="standalone echo-os artifact not present in monorepo",
-)
-def test_appliance_heif_binary_license_notice_is_shipped_and_release_visible() -> None:
+def test_appliance_heif_binary_license_notice_is_shipped_in_container() -> None:
     dockerfile = (MONOREPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    notice = (ROOT / "deploy/appliance/PYTHON_RUNTIME_NOTICES.md").read_text(encoding="utf-8")
+    notice_path = ROOT / "deploy/appliance/PYTHON_RUNTIME_NOTICES.md"
+    notice = notice_path.read_text(encoding="utf-8")
     runtime_lock = (ROOT / "deploy/appliance/runtime-requirements.lock").read_text(encoding="utf-8")
 
     assert "pillow-heif==1.7.0" in runtime_lock
@@ -261,9 +257,17 @@ def test_appliance_heif_binary_license_notice_is_shipped_and_release_visible() -
     ):
         assert commit in notice
     assert (
-        "COPY deploy/appliance/PYTHON_RUNTIME_NOTICES.md "
+        f"COPY {notice_path.relative_to(MONOREPO_ROOT).as_posix()} "
         "/usr/share/doc/echo-os/PYTHON_RUNTIME_NOTICES.md"
     ) in dockerfile
+
+
+@pytest.mark.skipif(
+    not RELEASE_WORKFLOW.exists(),
+    reason="standalone echo-os artifact not present in monorepo",
+)
+def test_appliance_heif_binary_license_notice_is_shipped_and_release_visible() -> None:
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     assert (
         "cp deploy/appliance/PYTHON_RUNTIME_NOTICES.md dist/PYTHON_RUNTIME_NOTICES.md" in workflow
     )

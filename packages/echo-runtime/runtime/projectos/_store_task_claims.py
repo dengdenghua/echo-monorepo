@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -600,47 +601,51 @@ def assert_no_active_claims(
     """Fail atomically when an operator mutation would cross a live claim."""
 
     safe_project_id = _require_id(project_id, label="project_id")
-    selected = tuple(
-        sorted({_require_id(task_id, label="task_id") for task_id in (task_ids or [])})
-    )
     with store._lock, store._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
         project = store._project_doc_for_scope(conn, safe_project_id, scope)
         if project is None:
             raise PermissionError("project belongs to another tenant or does not exist")
-        task_sql = (
+        assert_no_claims_in_transaction(conn, project, task_ids=task_ids)
+        return project
+
+
+def assert_no_claims_in_transaction(
+    conn: sqlite3.Connection,
+    project: Project,
+    *,
+    task_ids: list[str] | tuple[str, ...] | None = None,
+) -> None:
+    """Check the scoped project under the same write lock as its mutation."""
+    selected = (
+        {_require_id(task_id, label="task_id") for task_id in task_ids}
+        if task_ids is not None
+        else None
+    )
+    tasks = tuple(
+        str(row[0])
+        for row in conn.execute(
             "SELECT tc.task_id FROM task_claims tc "
             "INNER JOIN tasks t ON t.id=tc.task_id "
             "INNER JOIN milestones m ON m.id=t.milestone_id "
-            "WHERE m.project_id=?"
+            "WHERE m.project_id=? ORDER BY tc.task_id",
+            (project.id,),
         )
-        params: list[str] = [safe_project_id]
-        if task_ids is not None:
-            if not selected:
-                task_rows: list[Any] = []
-            else:
-                placeholders = ",".join("?" for _ in selected)
-                task_rows = conn.execute(
-                    f"{task_sql} AND tc.task_id IN ({placeholders}) ORDER BY tc.task_id",
-                    (*params, *selected),
-                ).fetchall()
-        else:
-            task_rows = conn.execute(f"{task_sql} ORDER BY tc.task_id", params).fetchall()
-        milestone_rows = conn.execute(
+        if selected is None or row[0] in selected
+    )
+    milestones = tuple(
+        str(row[0])
+        for row in conn.execute(
             "SELECT mc.milestone_id FROM milestone_claims mc "
             "INNER JOIN milestones m ON m.id=mc.milestone_id "
             "WHERE m.project_id=? ORDER BY mc.milestone_id",
-            (safe_project_id,),
-        ).fetchall()
-        if task_rows or milestone_rows:
-            from runtime.projectos._store_thread_bindings import ProjectClaimActiveError
+            (project.id,),
+        )
+    )
+    if tasks or milestones:
+        from runtime.projectos._store_thread_bindings import ProjectClaimActiveError
 
-            raise ProjectClaimActiveError(
-                project,
-                task_ids=tuple(str(row[0]) for row in task_rows),
-                milestone_ids=tuple(str(row[0]) for row in milestone_rows),
-            )
-        return project
+        raise ProjectClaimActiveError(project, task_ids=tasks, milestone_ids=milestones)
 
 
 @dataclass(frozen=True, slots=True)

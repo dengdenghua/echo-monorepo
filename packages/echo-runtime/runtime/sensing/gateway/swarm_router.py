@@ -321,7 +321,74 @@ def _register_patch_routes(
     router: Any,
     session_manager: SwarmSessionManager,
     actor_fn: Callable[[Request], str | None],
+    require_session_fn: Callable[[Request, str], Any],
 ) -> None:
+    @router.post("/sessions/{session_id}/patches/preflight")
+    def preflight_patches(request: Request, session_id: str) -> dict[str, Any]:
+        from runtime.execution.subagents.candidate_patch import inspect_candidate_patch
+
+        session = require_session_fn(request, session_id)
+        pending_workers = [
+            worker
+            for worker in session.workers.values()
+            if getattr(worker, "candidate_patch_hash", None)
+            and not getattr(worker, "patch_applied", False)
+        ]
+
+        file_owners: dict[str, list[str]] = {}
+        workers_out: list[dict[str, Any]] = []
+        for worker in pending_workers:
+            digest = str(worker.candidate_patch_hash or "").strip()
+            inspected = inspect_candidate_patch(digest)
+            ok = bool(inspected.get("ok"))
+            contract_valid = bool(inspected.get("contract_valid", True))
+            files = [str(f) for f in (inspected.get("files") or []) if f]
+            for file_path in files:
+                owners = file_owners.setdefault(file_path, [])
+                if worker.name not in owners:
+                    owners.append(worker.name)
+            workers_out.append(
+                {
+                    "worker": worker.name,
+                    "patch_hash": digest,
+                    "inspection_id": inspected.get("inspection_id"),
+                    "ok": ok,
+                    "contract_valid": contract_valid,
+                    "files": files,
+                    "error": inspected.get("error"),
+                }
+            )
+
+        conflicts = [
+            {"file": file_path, "workers": owners}
+            for file_path, owners in sorted(file_owners.items())
+            if len(owners) > 1
+        ]
+        conflict_workers = {w for item in conflicts for w in item["workers"]}
+        clean_workers = sorted(
+            [w for w in workers_out if w["worker"] not in conflict_workers and w["ok"]],
+            key=lambda w: (len(w["files"]), w["worker"]),
+        )
+        other_workers = sorted(
+            [w for w in workers_out if w["worker"] in conflict_workers or not w["ok"]],
+            key=lambda w: (len(w["files"]), w["worker"]),
+        )
+        recommended_order = [w["worker"] for w in clean_workers] + [
+            w["worker"] for w in other_workers
+        ]
+        safe_to_batch = len(conflicts) == 0 and all(
+            w["ok"] and w["contract_valid"] for w in workers_out
+        )
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "total_pending": len(workers_out),
+            "safe_to_batch_apply": safe_to_batch,
+            "conflicts": conflicts,
+            "workers": workers_out,
+            "recommended_order": recommended_order,
+        }
+
     @router.post("/patches/inspect")
     def inspect_patch(request: Request, body: SwarmPatchActionRequest) -> dict[str, Any]:
         actor_fn(request)
@@ -409,5 +476,5 @@ def create_swarm_router(
         router, session_manager, orchestrator, _actor, _require_session, require_auth
     )
     _register_worker_routes(router, session_manager, _require_session)
-    _register_patch_routes(router, session_manager, _actor)
+    _register_patch_routes(router, session_manager, _actor, _require_session)
     return router

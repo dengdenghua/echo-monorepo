@@ -197,13 +197,18 @@ class AsyncWorkStore:
         value: str,
         *,
         writer: str,
+        explicit_key: bool,
     ) -> None:
         payload = json.dumps(value, ensure_ascii=False, default=str)
         row = conn.execute(
             "SELECT writers_json FROM group_board.blackboard WHERE turn_id=? AND key=?",
             (thread_id, key),
         ).fetchone()
-        if row is None:
+        if row is None or not explicit_key:
+            # Keep the original short key for the first task. A colliding ID
+            # prefix is not permission to replace a previous deliverable.
+            if row is not None:
+                key = f"task:{uuid4().hex}"
             conn.execute(
                 "INSERT INTO group_board.blackboard(turn_id, key, value_json, writers_json, "
                 "write_count, overwrite_count, updated_at) VALUES(?,?,?,?,?,?,?)",
@@ -560,6 +565,7 @@ class AsyncWorkStore:
                 key,
                 result,
                 writer=task.assignee,
+                explicit_key=blackboard_key is not None,
             )
             return True
 

@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 
 from runtime.platform.io.atomic import atomic_write_bytes
+from runtime.platform.io.file_coordination import mount_write_lock_target
 
 from ._mount_backend_types import DirEntry, FileStat, MountBackend
 from .local import LocalBackend
@@ -50,6 +51,7 @@ class LocalMountBackend(MountBackend):
         allowed_read_roots: list[Path] | None = None,
         allowed_write_roots: list[Path] | None = None,
         ignored_dirs: frozenset[str] | None = None,
+        keep_backup: bool = True,
     ) -> None:
         self.root_path = Path(root_path).expanduser().resolve()
         if not self.root_path.exists():
@@ -71,6 +73,7 @@ class LocalMountBackend(MountBackend):
             allowed_write_roots=write_roots,
         )
         self.ignored_dirs = ignored_dirs if ignored_dirs is not None else DEFAULT_IGNORED_DIRS
+        self._keep_backup = keep_backup
 
     # ── path resolution ───────────────────────────────────
 
@@ -102,7 +105,13 @@ class LocalMountBackend(MountBackend):
 
     async def write_file(self, path: str, content: bytes) -> None:
         resolved = self._check_write(self._resolve(path))
-        await asyncio.to_thread(atomic_write_bytes, resolved, content)
+        await asyncio.to_thread(
+            atomic_write_bytes,
+            resolved,
+            content,
+            keep_backup=self._keep_backup,
+            lock_target=mount_write_lock_target(resolved),
+        )
 
     async def list_dir(self, path: str, depth: int = 1) -> list[DirEntry]:
         resolved = self._check_read(self._resolve(path))

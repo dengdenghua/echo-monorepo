@@ -6,6 +6,8 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -120,7 +122,98 @@ CREATE INDEX IF NOT EXISTS idx_org_drive_mounts_org ON org_drive_mounts(org_id);
 CREATE INDEX IF NOT EXISTS idx_org_drive_files_lookup ON org_drive_files(org_id, drive_id, space, scope_id);
 """
 
-_MIGRATIONS = (Migration(1, _SCHEMA_V1),)
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS org_drive_versions (
+    version_id  TEXT PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    drive_id    TEXT NOT NULL,
+    space       TEXT NOT NULL,
+    scope_id    TEXT NOT NULL DEFAULT '',
+    rel_path    TEXT NOT NULL,
+    version_num INTEGER NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    sha256      TEXT NOT NULL DEFAULT '',
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    storage_rel TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_drive_versions_lookup
+    ON org_drive_versions(org_id, drive_id, space, scope_id, rel_path, version_num);
+
+CREATE TABLE IF NOT EXISTS org_drive_trash (
+    trash_id          TEXT PRIMARY KEY,
+    org_id            TEXT NOT NULL,
+    drive_id          TEXT NOT NULL,
+    space             TEXT NOT NULL,
+    scope_id          TEXT NOT NULL DEFAULT '',
+    rel_path          TEXT NOT NULL,
+    is_dir            INTEGER NOT NULL DEFAULT 0,
+    size              INTEGER NOT NULL DEFAULT 0,
+    deleted_by        TEXT NOT NULL DEFAULT '',
+    original_uploader TEXT NOT NULL DEFAULT '',
+    storage_rel       TEXT NOT NULL,
+    deleted_at        REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_drive_trash_org
+    ON org_drive_trash(org_id, deleted_at);
+
+CREATE TABLE IF NOT EXISTS org_drive_shares (
+    token          TEXT PRIMARY KEY,
+    org_id         TEXT NOT NULL,
+    drive_id       TEXT NOT NULL,
+    space          TEXT NOT NULL,
+    scope_id       TEXT NOT NULL DEFAULT '',
+    rel_path       TEXT NOT NULL,
+    created_by     TEXT NOT NULL DEFAULT '',
+    password_hash  TEXT NOT NULL DEFAULT '',
+    max_downloads  INTEGER NOT NULL DEFAULT 0,
+    download_count INTEGER NOT NULL DEFAULT 0,
+    expires_at     REAL NOT NULL DEFAULT 0.0,
+    revoked_at     REAL NOT NULL DEFAULT 0.0,
+    created_at     REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_drive_shares_org
+    ON org_drive_shares(org_id, created_at);
+
+CREATE TABLE IF NOT EXISTS org_drive_index (
+    org_id       TEXT NOT NULL,
+    drive_id     TEXT NOT NULL,
+    space        TEXT NOT NULL,
+    scope_id     TEXT NOT NULL DEFAULT '',
+    rel_path     TEXT NOT NULL,
+    file_name    TEXT NOT NULL,
+    mime_type    TEXT NOT NULL DEFAULT '',
+    content_text TEXT NOT NULL DEFAULT '',
+    indexed_at   REAL NOT NULL,
+    PRIMARY KEY (org_id, drive_id, space, scope_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS idx_org_drive_index_org_scope
+    ON org_drive_index(org_id, space, scope_id);
+"""
+
+_SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS org_drive_chunks (
+    org_id     TEXT NOT NULL,
+    drive_id   TEXT NOT NULL,
+    space      TEXT NOT NULL,
+    scope_id   TEXT NOT NULL DEFAULT '',
+    rel_path   TEXT NOT NULL,
+    chunk_idx  INTEGER NOT NULL,
+    chunk_text TEXT NOT NULL,
+    vec_model  TEXT NOT NULL DEFAULT 'local-ngram-v1',
+    vec_blob   BLOB NOT NULL,
+    indexed_at REAL NOT NULL,
+    PRIMARY KEY (org_id, drive_id, space, scope_id, rel_path, chunk_idx)
+);
+CREATE INDEX IF NOT EXISTS idx_org_drive_chunks_org_scope
+    ON org_drive_chunks(org_id, space, scope_id);
+"""
+
+_MIGRATIONS = (
+    Migration(1, _SCHEMA_V1),
+    Migration(2, _SCHEMA_V2),
+    Migration(3, _SCHEMA_V3),
+)
 
 
 def _default_paths() -> tuple[Path, Path]:
@@ -201,6 +294,26 @@ class OrgDriveStore:
         conn = connect_closing(str(self._db), timeout=10.0)
         conn.execute("PRAGMA journal_mode=WAL")
         return conn
+
+    def connect(self) -> sqlite3.Connection:
+        """Open a short-lived WAL-enabled connection to ``org_drive.db``."""
+        return self._connect()
+
+    @contextmanager
+    def write_transaction(
+        self, conn: sqlite3.Connection | None = None
+    ) -> Iterator[sqlite3.Connection]:
+        """Join the file publication transaction when updating its metadata and index."""
+        if conn is not None:
+            yield conn
+            return
+        with self._lock, self._connect() as db:
+            yield db
+
+    @property
+    def lock(self) -> threading.Lock:
+        """Return the store mutex guarding SQLite write transactions."""
+        return self._lock
 
     def builtin_root(self, org_id: str) -> Path:
         """Return (and lazily initialize) the local enterprise drive root for ``org_id``."""
@@ -345,10 +458,11 @@ class OrgDriveStore:
         rel_path: str,
         uploaded_by: str,
         size: int,
+        conn: sqlite3.Connection | None = None,
     ) -> OrgDriveFileMeta:
         clean_path = sanitize_drive_rel_path(rel_path)
         now = time.time()
-        with self._lock, self._connect() as conn:
+        with self.write_transaction(conn) as conn:
             conn.execute(
                 "INSERT INTO org_drive_files ("
                 "org_id, drive_id, space, scope_id, rel_path, uploaded_by, size, updated_at"
@@ -407,6 +521,56 @@ class OrgDriveStore:
                 "AND (rel_path=? OR rel_path LIKE ?)",
                 (org_id, drive_id, space, scope_id, clean_path, f"{prefix}%"),
             )
+
+    def rename_file_meta(
+        self,
+        org_id: str,
+        *,
+        drive_id: str,
+        space: str,
+        scope_id: str,
+        old_rel_path: str,
+        new_rel_path: str,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
+        old_clean = sanitize_drive_rel_path(old_rel_path)
+        new_clean = sanitize_drive_rel_path(new_rel_path)
+        if not old_clean or not new_clean or old_clean == new_clean:
+            return
+        old_prefix = f"{old_clean}/"
+        now = time.time()
+        with self.write_transaction(conn) as conn:
+            rows = conn.execute(
+                "SELECT rel_path FROM org_drive_files "
+                "WHERE org_id=? AND drive_id=? AND space=? AND scope_id=? "
+                "AND (rel_path=? OR instr(rel_path, ?)=1)",
+                (org_id, drive_id, space, scope_id, old_clean, old_prefix),
+            ).fetchall()
+            for (rel_item,) in rows:
+                rel_str = str(rel_item)
+                if rel_str == old_clean:
+                    target_rel = new_clean
+                else:
+                    suffix = rel_str[len(old_prefix) :]
+                    target_rel = f"{new_clean}/{suffix}"
+                conn.execute(
+                    "UPDATE org_drive_files SET rel_path=?, updated_at=? "
+                    "WHERE org_id=? AND drive_id=? AND space=? AND scope_id=? AND rel_path=?",
+                    (target_rel, now, org_id, drive_id, space, scope_id, rel_str),
+                )
+                # Keep version ids stable for open editors. A deleted destination
+                # may still have retained versions, so do not reuse its numbers.
+                key = (org_id, drive_id, space, scope_id)
+                offset = conn.execute(
+                    "SELECT COALESCE(MAX(version_num), 0) FROM org_drive_versions "
+                    "WHERE org_id=? AND drive_id=? AND space=? AND scope_id=? AND rel_path=?",
+                    (*key, target_rel),
+                ).fetchone()[0]
+                conn.execute(
+                    "UPDATE org_drive_versions SET rel_path=?, version_num=version_num+? "
+                    "WHERE org_id=? AND drive_id=? AND space=? AND scope_id=? AND rel_path=?",
+                    (target_rel, offset, *key, rel_str),
+                )
 
 
 __all__ = [

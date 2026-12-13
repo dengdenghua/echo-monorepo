@@ -356,19 +356,9 @@ def _coordination_stream_forwarder(coordination: Any, task: AsyncTask):
     return on_event
 
 
-def _execute_subagent_task(
-    task: AsyncTask,
-    context: dict[str, Any],
-    *,
-    collaboration_store: CollaborationStore | None = None,
-    async_store: AsyncWorkStore | None = None,
-    thread_store: Any = None,
-    workspace_root: Any = None,
-    logs_root: Any = None,
-    coordination: Any = None,
-) -> str:
-    from runtime.execution.subagents import call_subagent
-
+def _build_cowork_host_session(
+    task: AsyncTask, thread_store: Any, workspace_root: Any, logs_root: Any, coordination: Any
+) -> tuple[Any, Any]:
     actor: str | None = None
     tenant: str | None = None
     thread_metadata: dict[str, Any] = {}
@@ -422,7 +412,7 @@ def _execute_subagent_task(
         recorder = HandoffRecorder(write_handoff, read_handoffs)
     from runtime.execution.host_boundary import create_host_execution_boundary
 
-    host_session = create_host_execution_boundary(
+    boundary = create_host_execution_boundary(
         task_id=f"cowork-{task.task_id}",
         thread_id=task.thread_id,
         goal=task.prompt,
@@ -431,7 +421,8 @@ def _execute_subagent_task(
         tenant_id=tenant,
         metadata=metadata,
         handoff_recorder=recorder,
-    ).session
+    )
+    host_session = boundary.session
     if coordinated_task and policy.get("scope"):
         import time
         from dataclasses import replace
@@ -446,7 +437,7 @@ def _execute_subagent_task(
                 # Restore the host-only Path lost in JSON persistence. The child
                 # still intersects all derived grants with the saved ceiling.
                 host_session.metadata["_host_workspace_read_root"] = workspace
-        boundary_task = host_session.metadata["_execution_task"]
+        boundary_task = boundary.request.task
         resources = boundary_task.resources
         if policy.get("expires_at"):
             remaining = float(policy["expires_at"]) - time.time()
@@ -462,8 +453,27 @@ def _execute_subagent_task(
         host_session.metadata["_execution_task"] = restored_task
         host_session = replace(
             host_session,
-            execution_request=replace(host_session.execution_request, task=restored_task),
+            execution_request=replace(boundary.request, task=restored_task),
         )
+    return host_session, coordinated_task
+
+
+def _execute_subagent_task(
+    task: AsyncTask,
+    context: dict[str, Any],
+    *,
+    collaboration_store: CollaborationStore | None = None,
+    async_store: AsyncWorkStore | None = None,
+    thread_store: Any = None,
+    workspace_root: Any = None,
+    logs_root: Any = None,
+    coordination: Any = None,
+) -> str:
+    from runtime.execution.subagents import call_subagent
+
+    host_session, coordinated_task = _build_cowork_host_session(
+        task, thread_store, workspace_root, logs_root, coordination
+    )
     binding = (
         collaboration_store.collaboration_collector_retry_task(task.task_id)
         if collaboration_store is not None
@@ -570,9 +580,11 @@ def _execute_subagent_task(
     )
 
     cancellation = CancellationSource()
-    unlink_parent = current_cancellation_token().on_cancelled(
-        lambda reason: cancellation.cancel(reason=reason)
-    )
+
+    def cancel_child(reason: str) -> None:
+        cancellation.cancel(reason=reason)
+
+    unlink_parent = current_cancellation_token().on_cancelled(cancel_child)
     monitor_stop = threading.Event()
 
     def monitor_cancelled_task() -> None:
@@ -649,9 +661,7 @@ def _execute_subagent_task(
         raise RuntimeError(str(result.get("error") or "subagent failed"))
     output = result.get("output")
     if output is None:
-        parsed = result.get("parsed")
-        if parsed is not None:
-            output = parsed
+        output = result.get("parsed")
     return str(output or "")
 
 

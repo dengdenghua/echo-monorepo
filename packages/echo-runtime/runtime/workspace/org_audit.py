@@ -72,7 +72,15 @@ EVENT_TYPES = frozenset(
         "org_drive_mount_test",
         "org_drive_mkdir",
         "org_drive_upload",
+        "org_drive_edit",
         "org_drive_delete",
+        "org_drive_rename",
+        "org_drive_version_restore",
+        "org_drive_trash_restore",
+        "org_drive_trash_purge",
+        "org_drive_share_create",
+        "org_drive_share_revoke",
+        "org_drive_share_download",
     }
 )
 

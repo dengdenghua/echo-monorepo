@@ -33,11 +33,12 @@ class NfsMountBackend(MountBackend):
         mount_point: str | Path,
         host: str | None = None,
         export: str | None = None,
+        keep_backup: bool = True,
     ) -> None:
         self.mount_point = Path(mount_point).expanduser().resolve()
         self.host = host
         self.export = export
-        self._local = LocalMountBackend(self.mount_point)
+        self._local = LocalMountBackend(self.mount_point, keep_backup=keep_backup)
 
     async def read_file(self, path: str) -> bytes:
         return await self._local.read_file(path)

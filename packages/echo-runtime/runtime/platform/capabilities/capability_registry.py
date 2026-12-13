@@ -14,6 +14,7 @@ WorkBuddy 连接器(108)、Codex 格式插件(~/.echo/plugins/codex)本质都是
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import hashlib
 import json
@@ -180,10 +181,10 @@ class CapabilityRegistry:
                 and status.get("trust", {}).get("integrity_verified") is True
             )
             dependency_item = catalog_items.get(dependency_id)
-            available = dependency_item is not None
-            if available and not ready:
+            if dependency_item is not None and not ready:
                 for nested in dependency_item.get("dependencies") or []:
                     resolve_dependency(str(nested), required_by=dependency_id)
+            available = dependency_item is not None
             dependencies.append(
                 {
                     "id": dependency_id,
@@ -250,7 +251,7 @@ class CapabilityRegistry:
         payload["plan_id"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return payload
 
-    def _list_connectors(self) -> list[dict[str, Any]]:
+    def _list_connectors(self) -> builtins.list[dict[str, Any]]:
         out = []
         cloud_by_plugin = self._cloud_marketplace_items("connector")
         for c in self._connectors.list():
@@ -380,7 +381,7 @@ class CapabilityRegistry:
         )
 
     @staticmethod
-    def _runtime_sources(item: dict[str, Any], *, kind: str) -> list[str]:
+    def _runtime_sources(item: dict[str, Any], *, kind: str) -> builtins.list[str]:
         capability_id = str(item.get("id") or "")
         sources = [f"plugin://{capability_id}/"] if kind == "codex" else []
         for server in item.get("mcp_servers") or []:
@@ -411,7 +412,7 @@ class CapabilityRegistry:
         path = Path(raw) if raw else None
         return path if path is not None and path.is_file() else None
 
-    def _list_codex_plugins(self) -> list[dict[str, Any]]:
+    def _list_codex_plugins(self) -> builtins.list[dict[str, Any]]:
         from runtime.platform.capabilities.tenant_context import (
             current_capability_scope,
         )
@@ -567,7 +568,7 @@ class CapabilityRegistry:
         return tuple(parts)
 
     # ── Codex 插件扫描 ──────────────────────────────────────
-    def _scan_codex_plugins(self) -> list[tuple[dict[str, Any], Path]]:
+    def _scan_codex_plugins(self) -> builtins.list[tuple[dict[str, Any], Path]]:
         """遍历 ~/.echo/plugins/codex/<plugin>/.codex-plugin/plugin.json。
 
         首次调用会把旧 Codex 缓存(~/.codex/plugins/cache)同步进来,
@@ -857,7 +858,7 @@ class CapabilityRegistry:
 
         return bool(self._mutate_state(remove)) or cloud_removed
 
-    def _install_skills(self, cid: str, skills_dir: Path | None) -> list[str]:
+    def _install_skills(self, cid: str, skills_dir: Path | None) -> builtins.list[str]:
         if not skills_dir or not skills_dir.exists():
             return []
         self._skills_root.mkdir(parents=True, exist_ok=True)

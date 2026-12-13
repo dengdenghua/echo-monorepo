@@ -11,13 +11,11 @@ from tests._repo_paths import MONOREPO_ROOT
 REPO_ROOT = MONOREPO_ROOT
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 GITHUB_JOB_TIMEOUT_LIMIT_MINUTES = 360
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.skipif(
-        not (WORKFLOWS_DIR / "ci.yml").is_file(),
-        reason="standalone ci.yml not present in echo-monorepo layout",
-    ),
-]
+pytestmark = pytest.mark.contract
+requires_standalone_ci = pytest.mark.skipif(
+    not (WORKFLOWS_DIR / "ci.yml").is_file(),
+    reason="standalone ci.yml not present in echo-monorepo layout",
+)
 
 
 def _ci_jobs() -> dict[str, Any]:
@@ -39,7 +37,7 @@ def _steps_by_name(job: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _workflow_jobs() -> list[tuple[Path, str, dict[str, Any]]]:
     jobs: list[tuple[Path, str, dict[str, Any]]] = []
-    for path in sorted(WORKFLOWS_DIR.glob("*.yml")):
+    for path in sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")]):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert isinstance(workflow, dict), f"{path} must contain a workflow mapping"
         raw_jobs = workflow.get("jobs")
@@ -47,6 +45,7 @@ def _workflow_jobs() -> list[tuple[Path, str, dict[str, Any]]]:
         for name, raw_job in raw_jobs.items():
             assert isinstance(raw_job, dict), f"{path}: job {name!r} must be a mapping"
             jobs.append((path, str(name), raw_job))
+    assert jobs, f"No workflow jobs found under {WORKFLOWS_DIR}"
     return jobs
 
 
@@ -79,6 +78,7 @@ def test_job_environment_avoids_step_only_runner_context() -> None:
     )
 
 
+@requires_standalone_ci
 def test_ci_runs_the_complete_suite_once_and_keeps_python_312_compatibility() -> None:
     jobs = _ci_jobs()
     lint_job = jobs["lint-and-test"]
@@ -126,6 +126,7 @@ def test_ci_runs_the_complete_suite_once_and_keeps_python_312_compatibility() ->
     assert len(pytest_steps) == 2
 
 
+@requires_standalone_ci
 def test_ci_cross_platform_lane_is_focused_on_portability_contracts() -> None:
     jobs = _ci_jobs()
     step = _steps_by_name(jobs["pytest-cross-platform"])["pytest (cross-platform subset)"]

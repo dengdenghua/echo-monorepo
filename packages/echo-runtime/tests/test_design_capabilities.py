@@ -104,13 +104,13 @@ def test_role_policy_cannot_be_expanded_by_design_preferences():
 
 
 def test_only_task_prompt_instructions_are_loaded_from_trusted_roots(monkeypatch, tmp_path):
-    from runtime.execution.tool_engine import role_instructions
+    from runtime.execution.tool_engine import explicit_skill_instructions
 
     for name in ("frontend-ui-engineering", "webapp-building", "presentations"):
         folder = tmp_path / name
         folder.mkdir()
         (folder / "SKILL.md").write_text(f"Instructions for {name}", encoding="utf-8")
-    monkeypatch.setattr(role_instructions, "_prompt_skill_roots", lambda: (tmp_path,))
+    monkeypatch.setattr(explicit_skill_instructions, "_prompt_skill_roots", lambda: (tmp_path,))
     agent = SimpleNamespace(soul="", skill_policy=lambda: SimpleNamespace(allows=lambda name: True))
     result = compose_role_instructions(
         agent, context=context(), goal="制作网页", registry=registry()
@@ -140,6 +140,16 @@ def test_only_task_prompt_instructions_are_loaded_from_trusted_roots(monkeypatch
         registry=registry(),
     )
     assert picker.count("Instructions for presentations") == 1
+
+    # Native design turns call the design resolver without a role composer.
+    direct = design_instructions(
+        "$presentations @skill:presentations",
+        context=context(mode="manual", skills=["presentations", "webapp-building"]),
+        registry=registry(),
+        agent=agent,
+    )
+    assert direct.count("Instructions for presentations") == 1
+    assert direct.count("Instructions for webapp-building") == 1
 
 
 def test_generation_without_execution_tool_is_blocked():

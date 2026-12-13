@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import contextlib
 import re
-import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from runtime.platform.io import atomic_write_json, read_json_file
+from runtime.platform.assistant_patrol import (
+    PATROL_ID,
+    is_patrol_item,
+    patrol_counts,
+    validate_patrol_template,
+)
+from runtime.platform.io import atomic_write_json, path_transaction, read_json_file
 from runtime.platform.process.paths import app_paths
 from runtime.safety.auth.scope import TenantScope, tenant_scoped_path
 
@@ -23,9 +29,8 @@ VALID_APPROVAL_POLICIES = frozenset({"auto_readonly", "draft_for_approval", "ask
 VALID_BRIEFING_KINDS = frozenset({"briefing", "email_draft", "watch_alert", "suggestion"})
 _SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _MAX_DUTIES = 50
-_MAX_BRIEFINGS = 100
+_MAX_BRIEFINGS = 100  # Regular feed, plus at most one replaceable patrol snapshot.
 _MAX_JOB_DESC_CHARS = 2000
-_STORE_LOCK = threading.RLock()
 
 
 def _now_iso() -> str:
@@ -83,22 +88,23 @@ class AssistantDutyStore:
             return base
         return tenant_scoped_path(base, _active_scope(self._scope))
 
+    def transaction(self) -> contextlib.AbstractContextManager[Path]:
+        """Keep each actor's read/check/write atomic across workers without a global mutex."""
+        return path_transaction(self._effective_path())
+
     def _read(self) -> dict[str, Any]:
-        target = self._effective_path()
-        with _STORE_LOCK:
-            data = read_json_file(
-                target,
-                default_factory=_default_state,
-                validate=_validate_state,
-            )
-            return dict(data)
+        data = read_json_file(
+            self._effective_path(),
+            default_factory=_default_state,
+            validate=_validate_state,
+        )
+        return dict(data)
 
     def _write(self, state: dict[str, Any]) -> dict[str, Any]:
         target = self._effective_path()
         state["schema"] = DUTIES_SCHEMA
         state["updated_at"] = _now_iso()
-        with _STORE_LOCK:
-            atomic_write_json(target, state)
+        atomic_write_json(target, state)
         return state
 
     def get_state(self) -> dict[str, Any]:
@@ -113,6 +119,19 @@ class AssistantDutyStore:
             "updated_at": str(state.get("updated_at") or ""),
         }
 
+    @contextlib.contextmanager
+    def schedule_edit(self) -> Iterator[None]:
+        """Serialize actor edits with scheduler dispatch, undoing a failed sync."""
+        with self.transaction() as target:
+            original = self._read()
+            try:
+                yield
+            except Exception:
+                # Distinct writes can share one Windows clock tick.
+                if target.exists() and self._read() != original:
+                    self._write(original)
+                raise
+
     def is_globally_paused(self) -> bool:
         target = self._effective_path()
         if not target.exists():
@@ -120,7 +139,7 @@ class AssistantDutyStore:
         return bool(self._read().get("global_paused", False))
 
     def set_global_paused(self, paused: bool) -> dict[str, Any]:
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             state["global_paused"] = bool(paused)
             state["paused_at"] = _now_iso() if paused else None
@@ -128,7 +147,7 @@ class AssistantDutyStore:
 
     def update_job_description(self, text: str) -> dict[str, Any]:
         cleaned = (text or "").strip()[:_MAX_JOB_DESC_CHARS]
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             state["job_description"] = cleaned
             return self._write(state)
@@ -163,7 +182,7 @@ class AssistantDutyStore:
             resolved_id = f"duty_{uuid4().hex[:10]}"
 
         now = _now_iso()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             duties = list(state.get("duties") or [])
             existing_idx = next(
@@ -187,6 +206,9 @@ class AssistantDutyStore:
                 "created_at": prev.get("created_at") or now,
                 "updated_at": now,
             }
+            validate_patrol_template(record)
+            if resolved_id == PATROL_ID:
+                record["last_scheduled_for"] = prev.get("last_scheduled_for")
             if existing_idx is not None:
                 duties[existing_idx] = record
             else:
@@ -197,7 +219,7 @@ class AssistantDutyStore:
 
     def patch_duty(self, duty_id: str, **fields: Any) -> dict[str, Any] | None:
         clean_id = (duty_id or "").strip().lower()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             duties = list(state.get("duties") or [])
             for idx, item in enumerate(duties):
@@ -227,6 +249,7 @@ class AssistantDutyStore:
                     if bool_key in fields and fields[bool_key] is not None:
                         updated[bool_key] = bool(fields[bool_key])
                 updated["updated_at"] = _now_iso()
+                validate_patrol_template(updated)
                 duties[idx] = updated
                 state["duties"] = duties
                 self._write(state)
@@ -242,7 +265,7 @@ class AssistantDutyStore:
 
     def mark_duty_run(self, duty_id: str, *, summary: str = "") -> dict[str, Any] | None:
         clean_id = (duty_id or "").strip().lower()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             duties = list(state.get("duties") or [])
             for idx, item in enumerate(duties):
@@ -260,15 +283,82 @@ class AssistantDutyStore:
 
     def delete_duty(self, duty_id: str) -> bool:
         clean_id = (duty_id or "").strip().lower()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             duties = list(state.get("duties") or [])
             filtered = [d for d in duties if d.get("id") != clean_id]
             if len(filtered) == len(duties):
                 return False
             state["duties"] = filtered
+            if clean_id == PATROL_ID:
+                state["briefing_items"] = [
+                    item for item in state["briefing_items"] if not is_patrol_item(item)
+                ]
             self._write(state)
             return True
+
+    def run_local_patrol(
+        self,
+        *,
+        now: datetime | None = None,
+        scheduled_for: datetime | None = None,
+        catch_up: bool = False,
+        revision: str | None = None,
+    ) -> dict[str, Any]:
+        """Commit a single snapshot and its calendar checkpoint in one transaction.
+
+        A worker can crash after this commit but before cron settles. Replaying
+        that slot must not mark a previously dismissed briefing unread.
+        """
+        current = (now or datetime.now(UTC)).astimezone(UTC)
+        timestamp = current.isoformat().replace("+00:00", "Z")
+        slot = (
+            scheduled_for.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            if scheduled_for
+            else None
+        )
+        with self.transaction():
+            state = self._read()
+            duty = next((d for d in state["duties"] if d["id"] == PATROL_ID), None)
+            if duty is None:
+                raise KeyError("local patrol not configured")
+            validate_patrol_template(duty)
+            if state.get("global_paused") or not duty.get("enabled") or duty.get("paused"):
+                raise ValueError("local patrol is paused or disabled")
+            if slot:
+                if revision != duty["updated_at"]:
+                    raise ValueError("local patrol schedule changed")
+                if slot <= (duty.get("last_scheduled_for") or ""):
+                    return {"duty": duty, "briefing": None}
+            items = [item for item in state["briefing_items"] if not is_patrol_item(item)]
+            scope = _active_scope(self._scope)
+            if scope and scope.allow_cross_tenant:
+                scope = TenantScope(scope.tenant_id, scope.actor_id)
+            counts = patrol_counts(scope, items, current)
+            summary = f"待处理 {counts['pending']} 项，跟进中的目标 {counts['goals']} 项。"
+            item = {
+                "id": f"brf_{uuid4().hex[:10]}",
+                "kind": "briefing",
+                "title": duty["title"],
+                "summary": summary,
+                "source_duty_id": PATROL_ID,
+                "status": "unread",
+                "created_at": timestamp,
+                "resolved_at": None,
+                "action_payload": {
+                    "source": "duty_patrol",
+                    "counts": counts,
+                    "scheduled_for": slot,
+                    "catch_up": catch_up,
+                },
+            }
+            # This single replaceable snapshot must never displace an approval.
+            state["briefing_items"] = [item, *items]
+            duty.update(last_run_at=timestamp, last_summary=summary, last_status="ok")
+            if slot:
+                duty["last_scheduled_for"] = slot
+            self._write(state)
+            return {"duty": duty, "briefing": item}
 
     def add_briefing_item(
         self,
@@ -279,6 +369,7 @@ class AssistantDutyStore:
         source_duty_id: str | None = None,
         action_payload: dict[str, Any] | None = None,
         item_id: str | None = None,
+        created_at: datetime | None = None,
     ) -> dict[str, Any]:
         clean_kind = (kind or "briefing").strip()
         if clean_kind not in VALID_BRIEFING_KINDS:
@@ -288,7 +379,11 @@ class AssistantDutyStore:
         if not clean_title:
             raise ValueError("briefing title must not be empty")
         resolved_id = (item_id or f"brf_{uuid4().hex[:10]}").strip().lower()
-        now = _now_iso()
+        now = (
+            _now_iso()
+            if created_at is None
+            else created_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        )
         record = {
             "id": resolved_id,
             "kind": clean_kind,
@@ -300,13 +395,22 @@ class AssistantDutyStore:
             "created_at": now,
             "resolved_at": None,
         }
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             items = [
                 it for it in list(state.get("briefing_items") or []) if it.get("id") != resolved_id
             ]
             items.insert(0, record)
-            state["briefing_items"] = items[:_MAX_BRIEFINGS]
+            if len(items) > _MAX_BRIEFINGS:
+                # Keep the separately bounded patrol in its original position.
+                patrol = next((it for it in items if is_patrol_item(it)), None)
+                if patrol is not None:
+                    position = items.index(patrol)
+                    items = [it for it in items if not is_patrol_item(it)][:_MAX_BRIEFINGS]
+                    items.insert(position, patrol)
+                else:
+                    items = items[:_MAX_BRIEFINGS]
+            state["briefing_items"] = items
             self._write(state)
         return record
 
@@ -323,7 +427,7 @@ class AssistantDutyStore:
         result: dict[str, Any],
     ) -> dict[str, Any] | None:
         clean_id = (item_id or "").strip().lower()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             items = list(state.get("briefing_items") or [])
             for idx, item in enumerate(items):
@@ -345,7 +449,7 @@ class AssistantDutyStore:
         if status not in {"approved", "dismissed"}:
             raise ValueError("invalid briefing resolution status")
         clean_id = (item_id or "").strip().lower()
-        with _STORE_LOCK:
+        with self.transaction():
             state = self._read()
             items = list(state.get("briefing_items") or [])
             for idx, item in enumerate(items):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
+import sys
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,11 +20,14 @@ from runtime.execution.misc import image_generation as ig
 from runtime.execution.suckers import kimi_media_skills, media_gateway
 from runtime.execution.suckers.registry import Skill, SkillRegistry
 from runtime.execution.tool_engine.host_tool_broker import _advertised_name
+from runtime.platform import media_config, media_oct
 from runtime.platform.plugins.bundled import echo_media as echo_media_pkg
 from runtime.platform.plugins.bundled.echo_media.config_store import (
     load_raw_config,
     public_config,
+    save_config,
 )
+from runtime.platform.plugins.plugin_base import ModuleContext
 from runtime.platform.plugins.plugin_hub import PluginHub
 from runtime.sensing.gateway.plugin_hub_router import create_plugin_hub_router
 
@@ -69,9 +73,9 @@ def _isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("ECHO_HOME", str(home / ".echo"))
     for key in _MEDIA_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(echo_media_pkg, "_ACTIVE_PLUGIN", None)
+    monkeypatch.setattr(media_config, "_active_directory", None)
     yield home
-    monkeypatch.setattr(echo_media_pkg, "_ACTIVE_PLUGIN", None)
+    monkeypatch.setattr(media_config, "_active_directory", None)
 
 
 def _build_hub(
@@ -141,6 +145,57 @@ def test_echo_media_install_lifecycle_registers_and_restores_non_dotted_skills(
     assert not reg.has("echo_media_status")
     assert echo_media_pkg.active_echo_media_config() is None
     assert client.get("/api/plugins/echo-media/status").status_code == 404
+
+
+def test_gateway_reads_live_config_across_overlapping_unloads(tmp_path: Path) -> None:
+    first, second = echo_media_pkg.EchoMediaPlugin(), echo_media_pkg.EchoMediaPlugin()
+    contexts = [
+        ModuleContext("echo_media", str(BUNDLED), None, data_dir=str(tmp_path / name))
+        for name in ("first", "second")
+    ]
+    for plugin, ctx in zip((first, second), contexts, strict=True):
+        assert ctx.data_dir is not None
+        model = Path(ctx.data_dir).name
+        plugin.on_load(ctx)
+        plugin.update_runtime_config(
+            {
+                "provider": "echo_gateway",
+                "base_url": "https://gateway.test/v1",
+                "api_key": "fixture",
+                "image_model": model,
+            }
+        )
+        assert media_gateway.model_catalog()["image"]["default"] == model
+
+    first.on_unload(contexts[0])
+    assert media_gateway.model_catalog()["image"]["default"] == "second"
+    second.update_runtime_config({"image_model": "updated"})
+    assert media_gateway.model_catalog()["image"]["default"] == "updated"
+    second.on_unload(contexts[1])
+    assert echo_media_pkg.active_echo_media_config() is None
+    assert not media_gateway.selected()
+
+
+def test_gateway_without_plugin_only_checks_oct_when_explicit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, echo_media_pkg.__name__, None)
+    monkeypatch.setattr(media_config, "default_data_dir", lambda: tmp_path)
+    lookups: list[bool] = []
+
+    def credentials() -> dict[str, str]:
+        lookups.append(True)
+        return {"api_key": "fixture", "base_url": "https://gateway.test/v1"}
+
+    monkeypatch.setattr(media_oct, "oct_gateway_credentials", credentials)
+    assert media_gateway.selected() is False
+    assert not lookups
+    save_config({"provider": "echo_account"})
+    assert media_gateway.selected() is True
+    assert len(lookups) == 1
+    monkeypatch.setenv("ECHO_MEDIA_BASE_URL", "https://env.test")
+    assert media_gateway.configuration_error("image")
+    assert len(lookups) == 1
 
 
 def test_echo_media_config_store_preserves_and_hides_api_key(tmp_path: Path) -> None:

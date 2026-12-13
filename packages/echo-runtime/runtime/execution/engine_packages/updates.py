@@ -30,7 +30,11 @@ _VERSION_FIND_RE = re.compile(r"(?<![\d.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)")
 _NPM_PACKAGES: dict[str, str] = {
     "codebuddy": "@tencent-ai/codebuddy-code",
     "dsh": "@deepseek-ai/dsh",
-    **{spec.id: spec.package for spec in _MANAGED_ACP_SPECS.values()},
+    **{
+        spec.id: spec.package
+        for spec in _MANAGED_ACP_SPECS.values()
+        if spec.delivery == "npm" and spec.package
+    },
 }
 
 

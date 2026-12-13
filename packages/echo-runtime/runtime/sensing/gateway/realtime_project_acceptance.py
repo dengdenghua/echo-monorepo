@@ -1,6 +1,13 @@
 """Review actual deliverables before advancing an owner-gated milestone."""
 
-from runtime.projectos.acceptance import delivery_fingerprint, has_delivery_content
+from runtime.projectos.acceptance import (
+    DeliveryChangedError,
+    delivery_accepted,
+    delivery_fingerprint,
+    has_delivery_content,
+    record_delivery_acceptance,
+)
+from runtime.projectos.store import ProjectBindingChangedError
 from runtime.protocol import ServerMethod
 
 
@@ -10,7 +17,25 @@ async def accept_delivery(
     async def emit(text):
         await runtime._emit_agent_message(turn, log, emitter, text)
 
-    project = project_store.project_for_thread(thread_id)
+    def check_access():
+        if owner_id:
+            from runtime.sensing.gateway.thread_access import ThreadAccessResolver
+
+            access = ThreadAccessResolver(
+                thread_store=runtime._thread_store,
+                group_store=runtime._cowork_group_store,
+                collaboration_store=runtime._collaboration_store,
+            ).resolve(thread_id, owner_id, tenant_id)
+            if not access.can_manage:
+                raise PermissionError("project acceptance access changed")
+
+    binding = {}
+    snapshot = getattr(project_store, "binding_snapshot", None)
+    if callable(snapshot):
+        project, generation = snapshot(thread_id)
+        binding = {"expected_thread_id": thread_id, "expected_binding_generation": generation}
+    else:
+        project = project_store.project_for_thread(thread_id)
     if project is None:
         await emit("当前对话尚未建立项目计划。")
         return
@@ -33,6 +58,10 @@ async def accept_delivery(
         )
         return
     fingerprint = delivery_fingerprint(milestone, tasks)
+    if delivery_accepted(project_store, project.id, milestone, tasks):
+        check_access()
+        await emit("本阶段交付已通过验收，无需重复确认。")
+        return
     preview = "\n".join(
         [
             f"阶段验收：{milestone.name}",
@@ -66,30 +95,27 @@ async def accept_delivery(
     if (result or {}).get("action") != "accept" or emitter.is_turn_interrupted(turn.id):
         await emit("本阶段尚未通过验收，可以提出修改要求后重新交付。")
         return
-    if owner_id:
-        from runtime.sensing.gateway.thread_access import ThreadAccessResolver
-
-        access = ThreadAccessResolver(
-            thread_store=runtime._thread_store,
-            group_store=runtime._cowork_group_store,
-            collaboration_store=runtime._collaboration_store,
-        ).resolve(thread_id, owner_id, tenant_id)
-        if not access.can_manage:
-            raise PermissionError("project acceptance access changed")
+    check_access()
     current = project_store.project_for_thread(thread_id)
     fresh = project_store.get_milestone(milestone.id)
     if (
         current is None
         or current.id != project.id
+        or milestone.id not in current.milestone_ids
         or fresh is None
         or fingerprint
         != delivery_fingerprint(fresh, project_store.tasks_for_milestone(milestone.id))
     ):
         await emit("交付内容或项目已变化，请重新验收最新版本。")
         return
-    project_store.append_event(
-        project.id,
-        kind="project.delivery_accepted",
-        payload={"milestone_id": milestone.id, "fingerprint": fingerprint, "actor": owner_id},
-    )
+    try:
+        record_delivery_acceptance(
+            project_store,
+            project.id,
+            {"milestone_id": milestone.id, "fingerprint": fingerprint, "actor": owner_id},
+            **binding,
+        )
+    except (DeliveryChangedError, ProjectBindingChangedError):
+        await emit("交付内容或项目已变化，请重新验收最新版本。")
+        return
     await emit("阶段验收已记录。发送 /project run 可继续推进项目；未自动启动下一阶段。")

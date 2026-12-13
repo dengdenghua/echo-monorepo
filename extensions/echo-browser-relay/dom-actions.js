@@ -48,17 +48,26 @@
     }
     const clientX = x * innerWidth / width;
     const clientY = y * innerHeight / height;
-    let element = document.elementFromPoint(clientX, clientY);
-    while (element?.shadowRoot) {
-      const child = element.shadowRoot.elementFromPoint(clientX, clientY);
-      if (!child || child === element) break;
-      element = child;
-    }
+    const targetAtPoint = () => {
+      let element = document.elementFromPoint(clientX, clientY);
+      while (element?.shadowRoot) {
+        const child = element.shadowRoot.elementFromPoint(clientX, clientY);
+        if (!child || child === element) break;
+        element = child;
+      }
+      return element;
+    };
+    const element = targetAtPoint();
     if (!element || element.matches("iframe,frame")) {
       throw new Error("visual_target_unavailable: use a frame-aware browser tool");
     }
     assertActionable(element, "click");
-    focusElement(element);
+    // This point is already visible. Centering the element would move the
+    // screenshot target, especially on canvases larger than the scrollport.
+    element.focus?.({ preventScroll: true });
+    if (!sameVisualViewport(params.expected_viewport, visualState()) || targetAtPoint() !== element) {
+      throw new Error("stale_visual_snapshot: target moved while focusing");
+    }
     const init = { bubbles: true, cancelable: true, composed: true,
       clientX, clientY, button: 0, view: window };
     element.dispatchEvent(new PointerEvent("pointerdown", { ...init, buttons: 1, pointerId: 1, pointerType: "mouse", isPrimary: true }));

@@ -30,7 +30,7 @@ import asyncio
 import contextlib
 import ipaddress
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -38,10 +38,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from runtime.platform.io.lease import (
+    FileLease,
     LeaseConflictError,
     LeaseNotFoundError,
     LeaseStore,
 )
+from runtime.platform.process.invalidation_feed import InvalidationFeed
 from runtime.safety.auth.principal import CurrentPrincipal, resolve_principal
 from runtime.safety.auth.scope import scope_from_principal
 from runtime.safety.auth.url_guard import check_host
@@ -54,7 +56,8 @@ from runtime.workspace import (
     VALID_MOUNT_TYPES,
     WorkspaceStore,
 )
-from runtime.workspace.access import authorized_workspace
+from runtime.workspace.access import authorized_workspace, workspace_leases
+from runtime.workspace.model import Workspace
 from runtime.workspace.paths import conflicting_workspace_lease, workspace_relative_path
 
 # ═══════════════════════════════════════════════════════════
@@ -248,6 +251,7 @@ def create_workspace_api_router(
     *,
     workspace_store: WorkspaceStore | None = None,
     lease_store: LeaseStore | None = None,
+    file_updates: InvalidationFeed | None = None,
     registry: MountBackendRegistry | None = None,
     identity_store: Any = None,
     require_auth: bool = False,
@@ -305,50 +309,15 @@ def create_workspace_api_router(
             )
         )
 
-    def _scoped_leases(request: Request) -> LeaseStore:
-        principal = _principal(request)
-        if principal is None:
-            return leases
-        return leases.with_scope(
-            scope_from_principal(
-                principal,
-                allow_cross_tenant=bool(principal.roles.intersection({"admin", "operator"})),
-            )
-        )
-
-    def _workspace_or_404(workspace_id: str):
-        ws = store.get_workspace(workspace_id)
-        if ws is None:
-            raise HTTPException(404, f"workspace {workspace_id!r} not found")
-        return ws
-
     def _workspace_access(
         request: Request,
         workspace_id: str,
         *,
         action: str = "read",
-    ) -> tuple[Any, CurrentPrincipal | None]:
+    ) -> tuple[Workspace, CurrentPrincipal | None]:
         """Load a workspace, then authorize against its persisted ACL."""
         principal = _principal(request)
         return authorized_workspace(store, workspace_id, principal, action=action), principal
-
-    def _lease_or_404(request: Request, lease_id: str):
-        for lease in _scoped_leases(request).list_active():
-            if lease.lease_id == lease_id:
-                return lease
-        raise HTTPException(404, f"lease {lease_id!r} not found")
-
-    def _require_lease_owner(
-        request: Request,
-        lease: Any,
-        principal: CurrentPrincipal | None,
-    ) -> None:
-        if principal is None:
-            return
-        if lease.holder_id != principal.actor_id and not principal.roles.intersection(
-            {"admin", "operator"}
-        ):
-            raise HTTPException(403, "lease holder or operator role required")
 
     def _bad_request(exc: ValueError) -> HTTPException:
         return HTTPException(400, str(exc))
@@ -389,6 +358,10 @@ def create_workspace_api_router(
         except Exception as exc:  # noqa: BLE001 — probe must not raise
             return False, f"test_connection raised: {exc}"
         return ok, "" if ok else "mount unreachable"
+
+    def _notify(workspace_id: str) -> None:
+        if file_updates is not None:
+            file_updates.notify(workspace_id)
 
     router = APIRouter(tags=["workspace-api"])
 
@@ -492,6 +465,7 @@ def create_workspace_api_router(
         _workspace_access(request, workspace_id, action="admin")
         _scoped_store(request).delete_workspace(workspace_id)
         backend_registry.invalidate(workspace_id)
+        _notify(workspace_id)
         return {"ok": True, "workspace_id": workspace_id}
 
     # ─── Members ───────────────────────────────────────────────────────────
@@ -522,6 +496,7 @@ def create_workspace_api_router(
             member = _scoped_store(request).add_member(workspace_id, body.member_id, role=body.role)
         except ValueError as exc:
             raise _bad_request(exc) from exc
+        _notify(workspace_id)
         return {"member": member.to_dict()}
 
     @router.delete(
@@ -537,102 +512,10 @@ def create_workspace_api_router(
                 404,
                 f"member {member_id!r} not in workspace {workspace_id!r}",
             )
+        _notify(workspace_id)
         return {"ok": True, "member_id": member_id}
 
-    # ─── File leases ───────────────────────────────────────────────────────
-
-    @router.post(
-        "/api/workspaces/{workspace_id}/lease",
-        dependencies=[Depends(_auth_dep)],
-    )
-    def acquire_lease(
-        request: Request, workspace_id: str, body: AcquireLeaseBody
-    ) -> dict[str, Any]:
-        _require_flag()
-        _, principal = _workspace_access(request, workspace_id, action="write")
-        holder_id = body.holder_id
-        if principal is not None:
-            if body.holder_id != principal.actor_id:
-                raise HTTPException(403, "holder_id must match the authenticated actor")
-            holder_id = principal.actor_id
-        try:
-            file_path = workspace_relative_path(body.file_path)
-            conflict = conflicting_workspace_lease(leases, workspace_id, file_path, holder_id)
-            if conflict is not None:
-                raise LeaseConflictError(conflict)
-            lease = _scoped_leases(request).acquire(
-                workspace_id=workspace_id,
-                file_path=file_path,
-                holder_id=holder_id,
-                ttl_seconds=body.ttl_seconds,
-                kind=body.kind,
-            )
-        except LeaseConflictError as exc:
-            raise HTTPException(
-                409,
-                {
-                    "error": "lease_conflict",
-                    "conflict": exc.lease.to_dict()
-                    if hasattr(exc.lease, "to_dict")
-                    else _lease_dict(exc.lease),
-                    "holder_id": exc.lease.holder_id,
-                    "file_path": exc.lease.file_path,
-                    "expires_at": exc.lease.expires_at,
-                },
-            ) from exc
-        except ValueError as exc:
-            raise _bad_request(exc) from exc
-        return {"lease": _lease_dict(lease)}
-
-    @router.delete(
-        "/api/workspaces/{workspace_id}/lease/{lease_id}",
-        dependencies=[Depends(_auth_dep)],
-    )
-    def release_lease(request: Request, workspace_id: str, lease_id: str) -> dict[str, Any]:
-        _require_flag()
-        _, principal = _workspace_access(request, workspace_id, action="write")
-        lease = _lease_or_404(request, lease_id)
-        if lease.workspace_id != workspace_id:
-            raise HTTPException(404, f"lease {lease_id!r} not found")
-        _require_lease_owner(request, lease, principal)
-        released = _scoped_leases(request).release(lease_id)
-        if not released:
-            raise HTTPException(404, f"lease {lease_id!r} not found")
-        return {"ok": True, "lease_id": lease_id}
-
-    @router.post(
-        "/api/workspaces/{workspace_id}/lease/{lease_id}/renew",
-        dependencies=[Depends(_auth_dep)],
-    )
-    def renew_lease(
-        request: Request,
-        workspace_id: str,
-        lease_id: str,
-        body: RenewLeaseBody,
-    ) -> dict[str, Any]:
-        _require_flag()
-        _, principal = _workspace_access(request, workspace_id, action="write")
-        lease = _lease_or_404(request, lease_id)
-        if lease.workspace_id != workspace_id:
-            raise HTTPException(404, f"lease {lease_id!r} not found")
-        _require_lease_owner(request, lease, principal)
-        try:
-            lease = _scoped_leases(request).renew(lease_id, ttl_seconds=body.ttl_seconds)
-        except LeaseNotFoundError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except ValueError as exc:
-            raise _bad_request(exc) from exc
-        return {"lease": _lease_dict(lease)}
-
-    @router.get(
-        "/api/workspaces/{workspace_id}/leases",
-        dependencies=[Depends(_auth_dep)],
-    )
-    def list_leases(request: Request, workspace_id: str) -> dict[str, Any]:
-        _require_flag()
-        _workspace_access(request, workspace_id)
-        active = _scoped_leases(request).list_active(workspace_id=workspace_id)
-        return {"leases": [_lease_dict(lease) for lease in active]}
+    _register_lease_routes(router, leases, _auth_dep, _principal, store, _notify)
 
     # ─── Health ────────────────────────────────────────────────────────────
 
@@ -693,28 +576,155 @@ def create_workspace_api_router(
     return router
 
 
-def _lease_dict(lease: Any) -> dict[str, Any]:
-    """Best-effort lease serialisation.
+def _register_lease_routes(
+    router: APIRouter,
+    leases: LeaseStore,
+    _auth_dep: Callable[[Request], None],
+    resolve: Callable[[Request], CurrentPrincipal | None],
+    store: WorkspaceStore,
+    notify: Callable[[str], None],
+) -> None:
+    def _access(
+        request: Request, workspace_id: str, *, action: str
+    ) -> tuple[LeaseStore, CurrentPrincipal | None]:
+        _require_flag()
+        principal = resolve(request)
+        ws = authorized_workspace(store, workspace_id, principal, action=action)
+        actor = principal.actor_id if principal is not None else ""
+        return workspace_leases(leases, ws, actor), principal
 
-    ``FileLease`` is a dataclass without ``to_dict``; fall back to
-    ``dataclasses.asdict`` if needed.
-    """
-    if hasattr(lease, "to_dict") and callable(lease.to_dict):
-        return lease.to_dict()
-    try:
-        from dataclasses import asdict
+    def _require_holder(
+        scoped: LeaseStore,
+        workspace_id: str,
+        lease_id: str,
+        principal: CurrentPrincipal | None,
+    ) -> None:
+        active = scoped.list_active(workspace_id)
+        lease = next((item for item in active if item.lease_id == lease_id), None)
+        if lease is None:
+            raise HTTPException(404, "lease not found")
+        if (
+            principal is not None
+            and lease.holder_id != principal.actor_id
+            and not principal.roles.intersection({"admin", "operator"})
+        ):
+            raise HTTPException(403, "lease holder or operator role required")
 
-        return asdict(lease)
-    except Exception:  # noqa: BLE001
-        return {
-            "lease_id": getattr(lease, "lease_id", ""),
-            "workspace_id": getattr(lease, "workspace_id", ""),
-            "file_path": getattr(lease, "file_path", ""),
-            "holder_id": getattr(lease, "holder_id", ""),
-            "acquired_at": getattr(lease, "acquired_at", 0.0),
-            "expires_at": getattr(lease, "expires_at", 0.0),
-            "kind": getattr(lease, "kind", "exclusive"),
-        }
+    @router.post(
+        "/api/workspaces/{workspace_id}/lease/{lease_id}/takeover",
+        dependencies=[Depends(_auth_dep)],
+    )
+    def request_lease_takeover(
+        request: Request, workspace_id: str, lease_id: str
+    ) -> dict[str, Any]:
+        """Ask the current editor to release a lease, without changing ownership."""
+        scoped, principal = _access(request, workspace_id, action="write")
+        if principal is None:
+            raise HTTPException(401, "requesting a takeover requires authentication")
+        try:
+            lease = scoped.request_takeover(workspace_id, lease_id, principal.actor_id)
+        except LeaseNotFoundError as exc:
+            raise HTTPException(404, "lease not found") from exc
+        except LeaseConflictError as exc:
+            raise HTTPException(409, {"error": "takeover_pending"}) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        notify(workspace_id)
+        return {"lease": _lease_dict(lease)}
+
+    @router.post(
+        "/api/workspaces/{workspace_id}/lease",
+        dependencies=[Depends(_auth_dep)],
+    )
+    def acquire_lease(
+        request: Request, workspace_id: str, body: AcquireLeaseBody
+    ) -> dict[str, Any]:
+        scoped, principal = _access(request, workspace_id, action="write")
+        holder_id = body.holder_id
+        if principal is not None:
+            if body.holder_id != principal.actor_id:
+                raise HTTPException(403, "holder_id must match the authenticated actor")
+            holder_id = principal.actor_id
+        try:
+            file_path = workspace_relative_path(body.file_path)
+            if not file_path:
+                raise ValueError("file path required")
+            conflict = conflicting_workspace_lease(
+                scoped, workspace_id, file_path, holder_id, legacy_store=leases
+            )
+            if conflict is not None:
+                raise LeaseConflictError(conflict)
+            lease = scoped.acquire(
+                workspace_id=workspace_id,
+                file_path=file_path,
+                holder_id=holder_id,
+                ttl_seconds=body.ttl_seconds,
+                kind=body.kind,
+            )
+        except LeaseConflictError as exc:
+            raise HTTPException(
+                409,
+                {
+                    "error": "lease_conflict",
+                    "conflict": _lease_dict(exc.lease),
+                    "holder_id": exc.lease.holder_id,
+                    "file_path": exc.lease.file_path,
+                    "expires_at": exc.lease.expires_at,
+                },
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        notify(workspace_id)
+        return {"lease": _lease_dict(lease)}
+
+    @router.delete(
+        "/api/workspaces/{workspace_id}/lease/{lease_id}",
+        dependencies=[Depends(_auth_dep)],
+    )
+    def release_lease(request: Request, workspace_id: str, lease_id: str) -> dict[str, Any]:
+        scoped, principal = _access(request, workspace_id, action="write")
+        _require_holder(scoped, workspace_id, lease_id, principal)
+        released = scoped.release(lease_id)
+        if not released:
+            raise HTTPException(404, f"lease {lease_id!r} not found")
+        notify(workspace_id)
+        return {"ok": True, "lease_id": lease_id}
+
+    @router.post(
+        "/api/workspaces/{workspace_id}/lease/{lease_id}/renew",
+        dependencies=[Depends(_auth_dep)],
+    )
+    def renew_lease(
+        request: Request,
+        workspace_id: str,
+        lease_id: str,
+        body: RenewLeaseBody,
+    ) -> dict[str, Any]:
+        scoped, principal = _access(request, workspace_id, action="write")
+        _require_holder(scoped, workspace_id, lease_id, principal)
+        try:
+            lease = scoped.renew(lease_id, ttl_seconds=body.ttl_seconds)
+        except LeaseNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        notify(workspace_id)
+        return {"lease": _lease_dict(lease)}
+
+    @router.get(
+        "/api/workspaces/{workspace_id}/leases",
+        dependencies=[Depends(_auth_dep)],
+    )
+    def list_leases(request: Request, workspace_id: str) -> dict[str, Any]:
+        scoped, _ = _access(request, workspace_id, action="read")
+        active = scoped.list_active(workspace_id=workspace_id)
+        return {"leases": [_lease_dict(lease) for lease in active]}
+
+
+def _lease_dict(lease: FileLease) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    return asdict(lease)
 
 
 def register_workspace_api_router(app: Any, **kwargs: Any) -> APIRouter:

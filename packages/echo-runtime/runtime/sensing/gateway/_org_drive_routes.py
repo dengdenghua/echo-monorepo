@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import mimetypes
 import re
+from collections.abc import AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, TypeGuard
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from runtime.platform.io.atomic import AtomicWriteError, _cross_process_lock
 from runtime.sensing.server.mount_backend import (
     BackendUnavailableError,
     LocalMountBackend,
     default_registry,
 )
+from runtime.workspace.org_drive_features import OrgDriveFeatureService, OrgDriveVersion
 from runtime.workspace.org_drive_store import (
     VALID_DRIVE_SCOPES,
+    DriveScope,
+    OrgDriveFileMeta,
     OrgDriveMount,
     OrgDriveStore,
     sanitize_drive_rel_path,
@@ -25,6 +34,179 @@ from runtime.workspace.org_drive_store import (
 
 _MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 _GLOBAL_READ_ROLES = frozenset({"admin", "operator"})
+_WRITE_TIMEOUT = 10.0
+
+
+def _is_drive_scope(value: object) -> TypeGuard[DriveScope]:
+    return isinstance(value, str) and value in VALID_DRIVE_SCOPES
+
+
+class _DriveFile(TypedDict):
+    org_id: str
+    drive_id: str
+    space: DriveScope
+    scope_id: str
+    rel_path: str
+
+
+@dataclass(frozen=True)
+class _DriveRoutes:
+    store: Any
+    access: Any
+    audit_fn: Any
+    dstore: OrgDriveStore
+    features: OrgDriveFeatureService
+
+    @asynccontextmanager
+    async def write_guard(self, org_id: str) -> AsyncIterator[None]:
+        """Coordinate all workers using this drive root, including folder moves and aliases."""
+        # A document lock alone cannot exclude a concurrent rename/delete of its parent.
+        # Keep the stable sidecar outside all user-writable spaces. Never block the
+        # event loop here: the current owner may be awaiting I/O on this very loop.
+        key = hashlib.sha256(org_id.encode()).hexdigest()
+        target = self.dstore.drive_root / ".write-locks" / key
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _WRITE_TIMEOUT
+        with ExitStack() as stack:
+            while True:
+                try:
+                    stack.enter_context(_cross_process_lock(target, required=True, timeout_s=0))
+                    break
+                except AtomicWriteError as exc:
+                    if loop.time() >= deadline:
+                        raise HTTPException(
+                            503, "drive write lock unavailable, retry later"
+                        ) from exc
+                    await asyncio.sleep(0.025)
+            yield
+
+    async def mutation(self, org_id: str, request: Request) -> AsyncIterator[None]:
+        self.access.require_org_reader(request, org_id)
+        async with self.write_guard(org_id):
+            yield
+
+
+def _org_mount_options(mount: OrgDriveMount) -> dict[str, Any]:
+    # Rotating the current file to a sibling .bak exposes old content and
+    # briefly removes the head before replace. Use one atomic swap instead.
+    if mount.mount_type in ("local", "nfs"):
+        return {**mount.mount_options, "keep_backup": False}
+    return mount.mount_options
+
+
+async def _save_content(
+    ctx: _DriveRoutes,
+    org_id: str,
+    *,
+    drive_id: str,
+    space: DriveScope,
+    scope_id: str,
+    rel_path: str,
+    actor: str | None,
+    data: bytes,
+    expected_sha256: str,
+    force: bool = False,
+    upload: bool = False,
+) -> tuple[OrgDriveFileMeta, OrgDriveVersion | None]:
+    """Read, compare and publish under the caller's organization mutation guard."""
+    backend, _ = _open_drive_backend(
+        drive_store=ctx.dstore,
+        store=ctx.store,
+        org_id=org_id,
+        drive_id=drive_id,
+        space=space,
+        scope_id=scope_id,
+        actor=actor,
+    )
+    # Unconditional uploads to external providers can use write-only mounts.
+    if upload and drive_id != "builtin" and not expected_sha256:
+        previous = None
+    else:
+        try:
+            previous = await backend.read_file(rel_path)
+        except FileNotFoundError:
+            # A deleted file has no current revision. A stale SHA must still conflict.
+            previous = None
+        except BackendUnavailableError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"failed to read current file: {exc}") from exc
+    current_sha = hashlib.sha256(previous).hexdigest() if previous is not None else ""
+    if expected_sha256 and expected_sha256 != current_sha and not force:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "revision_conflict",
+                "current_sha256": current_sha,
+                "current_content": (previous or b"").decode("utf-8", errors="replace"),
+                "message": "文档已被其他成员更新，请刷新对比或确认覆盖保存。",
+            },
+        )
+    file: _DriveFile = {
+        "org_id": org_id,
+        "drive_id": drive_id,
+        "space": space,
+        "scope_id": scope_id,
+        "rel_path": rel_path,
+    }
+
+    async def publish() -> tuple[OrgDriveFileMeta, OrgDriveVersion | None]:
+        parent = Path(rel_path).parent.as_posix()
+        if parent != ".":
+            await backend.mkdir(parent)
+        version = None
+        if drive_id == "builtin" and previous is not None and previous != data:
+            meta = ctx.dstore.get_file_meta(**file)
+            version = await asyncio.to_thread(
+                ctx.features.snapshot_file,
+                org_id,
+                space=space,
+                scope_id=scope_id,
+                rel_path=rel_path,
+                existing_bytes=previous,
+                uploaded_by=meta.uploaded_by if meta else "",
+                defer_prune=True,
+            )
+        try:
+            await backend.write_file(rel_path, data)
+        except BaseException:
+            if version:
+                ctx.features.discard_version(version)
+            raise
+        try:
+            updated = await asyncio.to_thread(
+                ctx.features.record_file,
+                **file,
+                uploaded_by=actor or "",
+                data=data,
+                index=drive_id == "builtin" or upload,
+                version=version,
+            )
+        except Exception:
+            # Retain the recovery snapshot if even compensation fails.
+            if drive_id == "builtin":
+                if previous is None:
+                    await backend.remove(rel_path)
+                elif version:
+                    await backend.write_file(rel_path, previous)
+                    ctx.features.discard_version(version)
+            raise
+        return updated, version
+
+    # A cancelled HTTP request must not release the guard while a backend
+    # worker thread is still replacing the file or committing its metadata.
+    task = asyncio.create_task(publish())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+    except BackendUnavailableError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, "drive write failed") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"failed to save file: {exc}") from exc
 
 
 def _get_drive_store(drive_store: OrgDriveStore | None, store: Any) -> OrgDriveStore:
@@ -123,7 +305,7 @@ def _open_drive_backend(
         else:
             target_dir = base / "channels" / _safe_scope_id(scope_id)
         target_dir.mkdir(parents=True, exist_ok=True)
-        return LocalMountBackend(target_dir), str(target_dir)
+        return LocalMountBackend(target_dir, keep_backup=False), str(target_dir)
 
     mount: OrgDriveMount | None = drive_store.get_mount(org_id, drive_id)
     if mount is None:
@@ -140,7 +322,7 @@ def _open_drive_backend(
             f"orgdrv_{mount.id}",
             mount.mount_type,
             mount.mount_target,
-            mount.mount_options,
+            _org_mount_options(mount),
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"failed to initialize mount: {exc}") from exc
@@ -157,7 +339,19 @@ def register_org_drive_routes(
     drive_store: OrgDriveStore | None = None,
 ) -> None:
     """Register ``/api/orgs/{org_id}/drive/*`` endpoints."""
+    from runtime.sensing.gateway._org_drive_v2_routes import register_org_drive_v2_routes
+
     dstore = _get_drive_store(drive_store, store)
+    ctx = _DriveRoutes(store, access, audit_fn, dstore, OrgDriveFeatureService(dstore))
+    _register_mounts(router, ctx)
+    _register_directories(router, ctx)
+    _register_upload(router, ctx)
+    _register_file_access(router, ctx)
+    register_org_drive_v2_routes(router, ctx)
+
+
+def _register_mounts(router: APIRouter, ctx: _DriveRoutes) -> None:
+    store, access, audit_fn, dstore = ctx.store, ctx.access, ctx.audit_fn, ctx.dstore
 
     @router.get("/api/orgs/{org_id}/drive/mounts")
     def list_drive_mounts(org_id: str, request: Request) -> dict[str, Any]:
@@ -221,7 +415,9 @@ def register_org_drive_routes(
         )
         return {"mount": mount.to_public_dict()}
 
-    @router.delete("/api/orgs/{org_id}/drive/mounts/{mount_id}")
+    @router.delete(
+        "/api/orgs/{org_id}/drive/mounts/{mount_id}", dependencies=[Depends(ctx.mutation)]
+    )
     def delete_drive_mount(org_id: str, mount_id: str, request: Request) -> dict[str, Any]:
         actor = access.auth(request, force=True)
         if store.get_organization(org_id) is None:
@@ -251,7 +447,7 @@ def register_org_drive_routes(
                 f"orgdrv_{mount.id}",
                 mount.mount_type,
                 mount.mount_target,
-                mount.mount_options,
+                _org_mount_options(mount),
             )
             ok = bool(await backend.test_connection())
             detail = "存储挂载连通正常" if ok else "无法连接该存储目标或权限不足"
@@ -278,6 +474,10 @@ def register_org_drive_routes(
             "detail": detail,
             "mount": updated.to_public_dict(),
         }
+
+
+def _register_directories(router: APIRouter, ctx: _DriveRoutes) -> None:
+    store, access, audit_fn, dstore = ctx.store, ctx.access, ctx.audit_fn, ctx.dstore
 
     @router.get("/api/orgs/{org_id}/drive/files")
     async def list_drive_files(
@@ -326,9 +526,13 @@ def register_org_drive_routes(
         meta_map = dstore.list_file_meta(org_id, drive_id=drive_id, space=space, scope_id=scope_id)
         entries: list[dict[str, Any]] = []
         for entry in raw_entries:
+            if entry.name in (".versions", ".trash"):
+                continue
             if not entry.is_dir and entry.name.endswith(".lock"):
                 continue
             norm_path = entry.path.replace("\\", "/").lstrip("/")
+            if any(part in (".versions", ".trash") for part in norm_path.split("/")):
+                continue
             if (
                 search_term
                 and search_term not in entry.name.lower()
@@ -355,7 +559,7 @@ def register_org_drive_routes(
             "entries": entries,
         }
 
-    @router.post("/api/orgs/{org_id}/drive/folders")
+    @router.post("/api/orgs/{org_id}/drive/folders", dependencies=[Depends(ctx.mutation)])
     async def create_drive_folder(
         org_id: str, body: dict[str, Any] | None, request: Request
     ) -> dict[str, Any]:
@@ -404,6 +608,10 @@ def register_org_drive_routes(
         )
         return {"ok": True, "path": rel_path}
 
+
+def _register_upload(router: APIRouter, ctx: _DriveRoutes) -> None:
+    store, access, audit_fn = ctx.store, ctx.access, ctx.audit_fn
+
     @router.post("/api/orgs/{org_id}/drive/upload")
     async def upload_drive_file(
         org_id: str,
@@ -416,6 +624,8 @@ def register_org_drive_routes(
         upload: Any = file
         drive_id = str(form.get("drive_id") or "builtin")
         space = str(form.get("space") or "shared")
+        if not _is_drive_scope(space):
+            raise HTTPException(400, "invalid drive space")
         scope_id = str(form.get("scope_id") or "")
         path = str(form.get("path") or "")
         actor, _ = _authorize_space_access(
@@ -442,33 +652,20 @@ def register_org_drive_routes(
         if len(content) > _MAX_UPLOAD_BYTES:
             raise HTTPException(413, "file exceeds 50 MB upload limit")
 
-        backend, _ = _open_drive_backend(
-            drive_store=dstore,
-            store=store,
-            org_id=org_id,
-            drive_id=drive_id,
-            space=space,
-            scope_id=scope_id,
-            actor=actor,
-        )
-        try:
-            if parent_rel:
-                await backend.mkdir(parent_rel)
-            await backend.write_file(target_rel, content)
-        except BackendUnavailableError as exc:
-            raise HTTPException(502, str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(400, f"failed to upload file: {exc}") from exc
-
-        meta = dstore.upsert_file_meta(
-            org_id,
-            drive_id=drive_id,
-            space=space,  # type: ignore[arg-type]
-            scope_id=scope_id,
-            rel_path=target_rel,
-            uploaded_by=actor or "",
-            size=len(content),
-        )
+        # Read multipart data before taking the organization write lock.
+        async with ctx.write_guard(org_id):
+            meta, version_saved = await _save_content(
+                ctx,
+                org_id,
+                drive_id=drive_id,
+                space=space,
+                scope_id=scope_id,
+                rel_path=target_rel,
+                actor=actor,
+                data=content,
+                expected_sha256=str(form.get("expected_sha256") or "").strip().lower(),
+                upload=True,
+            )
         audit_fn(
             "org_drive_upload",
             actor,
@@ -479,9 +676,24 @@ def register_org_drive_routes(
                 "space": space,
                 "scope_id": scope_id,
                 "size": len(content),
+                "version_saved": version_saved.version_num if version_saved else None,
             },
         )
-        return {"ok": True, "file": meta.to_dict()}
+        return {
+            "ok": True,
+            "file": meta.to_dict(),
+            "version_saved": version_saved.to_dict() if version_saved else None,
+        }
+
+
+def _register_file_access(router: APIRouter, ctx: _DriveRoutes) -> None:
+    store, access, audit_fn, dstore, features = (
+        ctx.store,
+        ctx.access,
+        ctx.audit_fn,
+        ctx.dstore,
+        ctx.features,
+    )
 
     @router.get("/api/orgs/{org_id}/drive/download")
     async def download_drive_file(
@@ -537,7 +749,7 @@ def register_org_drive_routes(
             },
         )
 
-    @router.delete("/api/orgs/{org_id}/drive/files")
+    @router.delete("/api/orgs/{org_id}/drive/files", dependencies=[Depends(ctx.mutation)])
     async def delete_drive_file(
         org_id: str,
         request: Request,
@@ -545,6 +757,7 @@ def register_org_drive_routes(
         space: str = Query(default="shared"),
         scope_id: str = Query(default=""),
         path: str = Query(...),
+        permanent: bool = Query(default=False),
     ) -> dict[str, Any]:
         actor, org_role = _authorize_space_access(
             store=store,
@@ -571,7 +784,7 @@ def register_org_drive_routes(
                 403, "only org admins or the original uploader may delete this item"
             )
 
-        backend, _ = _open_drive_backend(
+        backend, local_root = _open_drive_backend(
             drive_store=dstore,
             store=store,
             org_id=org_id,
@@ -580,6 +793,40 @@ def register_org_drive_routes(
             scope_id=scope_id,
             actor=actor,
         )
+        if drive_id == "builtin" and not permanent and local_root:
+            root_resolved = Path(local_root).resolve()
+            source_path = (root_resolved / rel_path).resolve()
+            if not source_path.is_relative_to(root_resolved) or not source_path.exists():
+                raise HTTPException(404, "file not found")
+            trash_item = features.move_to_trash(
+                org_id,
+                space=space,  # type: ignore[arg-type]
+                scope_id=scope_id,
+                rel_path=rel_path,
+                source_path=source_path,
+                deleted_by=actor or "",
+                original_uploader=meta.uploaded_by if meta else "",
+            )
+            audit_fn(
+                "org_drive_delete",
+                actor,
+                org_id,
+                rel_path,
+                detail={
+                    "drive_id": drive_id,
+                    "space": space,
+                    "scope_id": scope_id,
+                    "trashed": True,
+                    "trash_id": trash_item.trash_id,
+                },
+            )
+            return {
+                "ok": True,
+                "path": rel_path,
+                "trashed": True,
+                "trash_id": trash_item.trash_id,
+            }
+
         try:
             await backend.remove(rel_path)
         except FileNotFoundError as exc:
@@ -592,11 +839,19 @@ def register_org_drive_routes(
         dstore.delete_file_meta(
             org_id, drive_id=drive_id, space=space, scope_id=scope_id, rel_path=rel_path
         )
+        features.remove_index(
+            org_id, drive_id=drive_id, space=space, scope_id=scope_id, rel_path=rel_path
+        )
         audit_fn(
             "org_drive_delete",
             actor,
             org_id,
             rel_path,
-            detail={"drive_id": drive_id, "space": space, "scope_id": scope_id},
+            detail={
+                "drive_id": drive_id,
+                "space": space,
+                "scope_id": scope_id,
+                "trashed": False,
+            },
         )
-        return {"ok": True, "path": rel_path}
+        return {"ok": True, "path": rel_path, "trashed": False}

@@ -1,9 +1,11 @@
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from runtime.adapters.integrations.local_auth.config import LocalAuthConfig, hash_password
 from runtime.adapters.integrations.local_auth.router import create_local_auth_router
+from runtime.safety.auth.identity import Identity, IdentityStore
+from runtime.safety.auth.scope import TenantScope
 
 
 @pytest.mark.parametrize(
@@ -170,7 +172,15 @@ def test_desktop_owner_login_requires_the_shell_token(
     desktop_owner, host, origin, password, status
 ):
     app = FastAPI()
-    app.include_router(create_local_auth_router(config=_desktop_config()))
+    identities = IdentityStore()
+    identities.add(
+        Identity(
+            actor_id="local:owner", metadata={"tenant_id": "installed-tenant", "provider": "local"}
+        )
+    )
+    app.include_router(
+        create_local_auth_router(config=_desktop_config(), identity_store=identities)
+    )
     body = {"username": "owner"}
     if password is not None:
         body["password"] = password
@@ -184,6 +194,64 @@ def test_desktop_owner_login_requires_the_shell_token(
     if status == 200:
         assert response.json()["access_token"]
         assert response.json()["actor_id"] == "local:owner"
+        assert app.state.echo_desktop_owner_scope == TenantScope("installed-tenant", "local:owner")
+    else:
+        assert not hasattr(app.state, "echo_desktop_owner_scope")
+
+
+def test_development_login_cannot_bind_the_desktop_identity(desktop_owner, monkeypatch):
+    monkeypatch.setenv("ECHO_ENV", "development")
+    app = FastAPI()
+    app.include_router(
+        create_local_auth_router(config=_desktop_config(), identity_store=IdentityStore())
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        for password in (None, _DESKTOP_OWNER_TOKEN):
+            assert (
+                client.post(
+                    "/api/auth/local/login", json={"username": "owner", "password": password}
+                ).status_code
+                == 200
+            )
+            assert not hasattr(app.state, "echo_desktop_owner_scope")
+
+
+@pytest.mark.parametrize("host,status", [("127.0.0.1", 401), ("192.0.2.1", 403)])
+def test_desktop_binding_requires_local_client_and_all_factors(desktop_owner, host, status):
+    def reject_factor(username, factor, request):
+        raise HTTPException(401, "Second factor required")
+
+    app = FastAPI()
+    app.include_router(
+        create_local_auth_router(
+            config=_desktop_config(),
+            identity_store=IdentityStore(),
+            second_factor_verifier=reject_factor,
+        )
+    )
+    with TestClient(app, client=(host, 50000)) as client:
+        result = client.post(
+            "/api/auth/local/login", json={"username": "owner", "password": _DESKTOP_OWNER_TOKEN}
+        )
+    assert result.status_code == status
+    assert not hasattr(app.state, "echo_desktop_owner_scope")
+
+
+def test_password_login_preserves_existing_desktop_binding(desktop_owner):
+    config = _desktop_config(users={"other": hash_password("test-local-password")})
+    app = FastAPI()
+    app.include_router(create_local_auth_router(config=config, identity_store=IdentityStore()))
+    owner = TenantScope("desktop-tenant", "local:owner")
+    app.state.echo_desktop_owner_scope = owner
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        assert (
+            client.post(
+                "/api/auth/local/login",
+                json={"username": "other", "password": "test-local-password"},
+            ).status_code
+            == 200
+        )
+    assert app.state.echo_desktop_owner_scope == owner
 
 
 @pytest.mark.parametrize(

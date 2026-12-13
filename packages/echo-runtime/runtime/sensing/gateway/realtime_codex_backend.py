@@ -363,6 +363,172 @@ def _steer_was_not_submitted(error: RemoteError) -> bool:
     )
 
 
+async def _stream_codex_session(
+    runtime: Any,
+    turn: Any,
+    log: Any,
+    emitter: Any,
+    agent: Any,
+    lifecycle_task_id: TaskId,
+    request: CodexExecutionRequest,
+    history: Any,
+    prepared: Any,
+) -> bool:
+    session = prepared.session
+    try:
+        await session.start()
+        history.mark_delivered()
+    except CodexBackendUnavailable:
+        if session.turn_started or _deployment_mode() in _PRODUCTION_MODES:
+            raise
+        # Keep one execution and security model.  The retired one-shot CLI
+        # bridge must not be resurrected as a silent fallback.
+        raise
+
+    bridge_state = runtime._make_bridge_state(turn.thread_id, turn.id, agent=agent)
+    event_state = CodexEventState()
+    started_at = time.monotonic()
+    last_heartbeat = started_at
+    supervisor = getattr(runtime, "_task_supervisor", None)
+    last_supervisor_heartbeat = started_at
+    supervisor_interval = 0.0
+    if supervisor is not None:
+        with contextlib.suppress(Exception):
+            ttl = float(supervisor.lease_ttl_seconds)
+            supervisor_interval = max(15.0, min(120.0, ttl / 3.0))
+    interrupt_started: float | None = None
+    interrupt_requested = False
+    saw_terminal = False
+    live_steering_supported = True
+    timeout_s = _turn_timeout_s()
+    from runtime.sensing.gateway.realtime_react_stream_drive_verify import (
+        _start_subagent_lifecycle_bridge,
+    )
+
+    unsubscribe_lifecycle = (
+        None
+        if request.tool_free
+        else _start_subagent_lifecycle_bridge(
+            runtime,
+            turn,
+            log,
+            emitter,
+            asyncio.get_running_loop(),
+            str(lifecycle_task_id),
+        )
+    )
+    try:
+        while not saw_terminal:
+            now = time.monotonic()
+            if now - started_at >= timeout_s and not interrupt_requested:
+                interrupt_requested = True
+                interrupt_started = now
+                turn.status = TurnStatus.CANCELLED
+                turn.outcome_reason = "codex_timeout"
+                turn.interrupt_reason = "Codex 代码任务超过运行时限"
+                with contextlib.suppress(Exception):
+                    await session.interrupt(timeout_s=2.0)
+            elif emitter.is_turn_interrupted(turn.id) and not interrupt_requested:
+                interrupt_requested = True
+                interrupt_started = now
+                turn.status = TurnStatus.CANCELLED
+                turn.outcome_reason = "user_cancelled"
+                turn.interrupt_reason = emitter.get_interrupt_reason(turn.id) or "用户停止了任务"
+                with contextlib.suppress(Exception):
+                    await session.interrupt(timeout_s=2.0)
+
+            if interrupt_started is not None and now - interrupt_started >= _INTERRUPT_GRACE_S:
+                await runtime._apply_react_event(
+                    turn,
+                    log,
+                    emitter,
+                    bridge_state,
+                    {
+                        "type": "react_cancelled",
+                        "reason": turn.interrupt_reason or turn.outcome_reason,
+                    },
+                )
+                break
+
+            if not interrupt_requested:
+                await runtime._publish_discovered_steering(turn, emitter)
+                if live_steering_supported:
+                    corrections = runtime._drain_turn_steering(turn.id)
+                    if corrections:
+                        try:
+                            await session.steer("\n\n".join(corrections), timeout_s=2.0)
+                        except RemoteError as exc:
+                            if not _steer_was_not_submitted(exc):
+                                raise
+                            # The peer proved it did not accept the steer. Put
+                            # the payload back so the outer lifecycle continues
+                            # it on the same durable Codex thread after terminal.
+                            runtime._restore_turn_steering(turn.id, corrections)
+                            live_steering_supported = False
+
+            if now - last_heartbeat >= _HEARTBEAT_INTERVAL_S:
+                last_heartbeat = now
+                await _heartbeat(emitter, turn, started_at=started_at)
+                task_id_attr = getattr(turn, "task_id", None)
+                if (
+                    supervisor is not None
+                    and task_id_attr
+                    and supervisor_interval > 0.0
+                    and now - last_supervisor_heartbeat >= supervisor_interval
+                ):
+                    last_supervisor_heartbeat = now
+                    with contextlib.suppress(Exception):
+                        supervisor.heartbeat(task_id_attr)
+
+            try:
+                notification = await session.next_notification(timeout_s=_NOTIFICATION_POLL_S)
+            except RequestTimeoutError:
+                continue
+
+            for event in translate_notification(notification, event_state):
+                await runtime._apply_react_event(
+                    turn,
+                    log,
+                    emitter,
+                    bridge_state,
+                    event,
+                )
+            if notification.method == "turn/completed":
+                saw_terminal = True
+    finally:
+        if unsubscribe_lifecycle is not None:
+            with contextlib.suppress(Exception):
+                unsubscribe_lifecycle()
+
+    if not saw_terminal and turn.status == TurnStatus.IN_PROGRESS:
+        await runtime._apply_react_event(
+            turn,
+            log,
+            emitter,
+            bridge_state,
+            {
+                "type": "react_error",
+                "kind": "codex_missing_terminal",
+                "message": "Codex App Server ended without a terminal turn event",
+            },
+        )
+    with contextlib.suppress(Exception):
+        await bridge_state.flush(
+            turn,
+            log,
+            emitter,
+            status=bridge_state.prose_status_for_turn(turn.status),
+        )
+    answer = _final_agent_text(turn)
+    if answer:
+        harvest_to_blackboard(
+            str(getattr(turn, "id", "") or ""),
+            str(getattr(agent, "agent_id", "") or "codex-cli"),
+            answer,
+        )
+    return True
+
+
 async def drive_codex_app_server(
     runtime: Any,
     turn: Any,
@@ -438,161 +604,9 @@ async def drive_codex_app_server(
         process_backend=resolved_process_backend(effective_process_sandbox_mode()),
         session_factory=CodexExecutionSession,
     ) as prepared:
-        session = prepared.session
-        try:
-            await session.start()
-            history.mark_delivered()
-        except CodexBackendUnavailable:
-            if session.turn_started or _deployment_mode() in _PRODUCTION_MODES:
-                raise
-            # Keep one execution and security model.  The retired one-shot CLI
-            # bridge must not be resurrected as a silent fallback.
-            raise
-
-        bridge_state = runtime._make_bridge_state(turn.thread_id, turn.id, agent=agent)
-        event_state = CodexEventState()
-        started_at = time.monotonic()
-        last_heartbeat = started_at
-        supervisor = getattr(runtime, "_task_supervisor", None)
-        last_supervisor_heartbeat = started_at
-        supervisor_interval = 0.0
-        if supervisor is not None:
-            with contextlib.suppress(Exception):
-                ttl = float(supervisor.lease_ttl_seconds)
-                supervisor_interval = max(15.0, min(120.0, ttl / 3.0))
-        interrupt_started: float | None = None
-        interrupt_requested = False
-        saw_terminal = False
-        live_steering_supported = True
-        timeout_s = _turn_timeout_s()
-        from runtime.sensing.gateway.realtime_react_stream_drive_verify import (
-            _start_subagent_lifecycle_bridge,
+        return await _stream_codex_session(
+            runtime, turn, log, emitter, agent, lifecycle_task_id, request, history, prepared
         )
-
-        unsubscribe_lifecycle = (
-            None
-            if request.tool_free
-            else _start_subagent_lifecycle_bridge(
-                runtime,
-                turn,
-                log,
-                emitter,
-                asyncio.get_running_loop(),
-                str(lifecycle_task_id),
-            )
-        )
-        try:
-            while not saw_terminal:
-                now = time.monotonic()
-                if now - started_at >= timeout_s and not interrupt_requested:
-                    interrupt_requested = True
-                    interrupt_started = now
-                    turn.status = TurnStatus.CANCELLED
-                    turn.outcome_reason = "codex_timeout"
-                    turn.interrupt_reason = "Codex 代码任务超过运行时限"
-                    with contextlib.suppress(Exception):
-                        await session.interrupt(timeout_s=2.0)
-                elif emitter.is_turn_interrupted(turn.id) and not interrupt_requested:
-                    interrupt_requested = True
-                    interrupt_started = now
-                    turn.status = TurnStatus.CANCELLED
-                    turn.outcome_reason = "user_cancelled"
-                    turn.interrupt_reason = (
-                        emitter.get_interrupt_reason(turn.id) or "用户停止了任务"
-                    )
-                    with contextlib.suppress(Exception):
-                        await session.interrupt(timeout_s=2.0)
-
-                if interrupt_started is not None and now - interrupt_started >= _INTERRUPT_GRACE_S:
-                    await runtime._apply_react_event(
-                        turn,
-                        log,
-                        emitter,
-                        bridge_state,
-                        {
-                            "type": "react_cancelled",
-                            "reason": turn.interrupt_reason or turn.outcome_reason,
-                        },
-                    )
-                    break
-
-                if not interrupt_requested:
-                    await runtime._publish_discovered_steering(turn, emitter)
-                    if live_steering_supported:
-                        corrections = runtime._drain_turn_steering(turn.id)
-                        if corrections:
-                            try:
-                                await session.steer("\n\n".join(corrections), timeout_s=2.0)
-                            except RemoteError as exc:
-                                if not _steer_was_not_submitted(exc):
-                                    raise
-                                # The peer proved it did not accept the steer. Put
-                                # the payload back so the outer lifecycle continues
-                                # it on the same durable Codex thread after terminal.
-                                runtime._restore_turn_steering(turn.id, corrections)
-                                live_steering_supported = False
-
-                if now - last_heartbeat >= _HEARTBEAT_INTERVAL_S:
-                    last_heartbeat = now
-                    await _heartbeat(emitter, turn, started_at=started_at)
-                    task_id_attr = getattr(turn, "task_id", None)
-                    if (
-                        supervisor is not None
-                        and task_id_attr
-                        and supervisor_interval > 0.0
-                        and now - last_supervisor_heartbeat >= supervisor_interval
-                    ):
-                        last_supervisor_heartbeat = now
-                        with contextlib.suppress(Exception):
-                            supervisor.heartbeat(task_id_attr)
-
-                try:
-                    notification = await session.next_notification(timeout_s=_NOTIFICATION_POLL_S)
-                except RequestTimeoutError:
-                    continue
-
-                for event in translate_notification(notification, event_state):
-                    await runtime._apply_react_event(
-                        turn,
-                        log,
-                        emitter,
-                        bridge_state,
-                        event,
-                    )
-                if notification.method == "turn/completed":
-                    saw_terminal = True
-        finally:
-            if unsubscribe_lifecycle is not None:
-                with contextlib.suppress(Exception):
-                    unsubscribe_lifecycle()
-
-        if not saw_terminal and turn.status == TurnStatus.IN_PROGRESS:
-            await runtime._apply_react_event(
-                turn,
-                log,
-                emitter,
-                bridge_state,
-                {
-                    "type": "react_error",
-                    "kind": "codex_missing_terminal",
-                    "message": "Codex App Server ended without a terminal turn event",
-                },
-            )
-        with contextlib.suppress(Exception):
-            await bridge_state.flush(
-                turn,
-                log,
-                emitter,
-                status=bridge_state.prose_status_for_turn(turn.status),
-            )
-        answer = _final_agent_text(turn)
-        if answer:
-            harvest_to_blackboard(
-                str(getattr(turn, "id", "") or ""),
-                str(getattr(agent, "agent_id", "") or "codex-cli"),
-                answer,
-            )
-        return True
 
 
 __all__ = ["agent_is_codex_app_server_partner", "drive_codex_app_server"]

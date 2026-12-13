@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 
 from runtime.execution.antigravity_backend import (
     child_environment,
+    clear_login_status_cache,
     executable,
     inspect_readiness,
 )
@@ -16,11 +16,7 @@ from runtime.platform.process.paths import app_paths
 
 
 def login_launch_supported() -> bool:
-    return os.name == "nt"
-
-
-def _quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    return True
 
 
 def launch_login() -> dict[str, object]:
@@ -28,34 +24,28 @@ def launch_login() -> dict[str, object]:
     if not ready["available"]:
         raise AntigravityError(ready["reason"])
     binary = executable()
-    if not binary or not login_launch_supported() or not (shell := shutil.which("powershell.exe")):
-        raise AntigravityError("请在本机终端运行 Antigravity CLI（agy），按提示完成 Google 登录。")
+    if not binary:
+        raise AntigravityError("请先安装 Antigravity CLI（agy），再发起 Google 账号登录。")
+    clear_login_status_cache()
     root = app_paths().data_dir / "execution" / "antigravity-login"
     root.mkdir(parents=True, exist_ok=True)
-    interactive = "$Host.UI.RawUI.WindowTitle='Antigravity CLI'; & " + _quote(binary)
-    launcher = (
-        "$ErrorActionPreference='Stop'; Start-Process -FilePath "
-        + _quote(shell)
-        + " -WindowStyle Normal -WorkingDirectory "
-        + _quote(str(root))
-        + " -ArgumentList @('-NoProfile','-NoExit','-Command',"
-        + _quote(interactive)
-        + ")"
+    kwargs: dict[str, object] = (
+        {"creationflags": subprocess.CREATE_NO_WINDOW}
+        if os.name == "nt"
+        else {"start_new_session": True}
     )
     try:
-        subprocess.run(
-            [shell, "-NoProfile", "-NonInteractive", "-Command", launcher],
+        subprocess.Popen(
+            [binary, "login"],
             env=child_environment(),
             cwd=root,
-            check=True,
-            timeout=10,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+            **kwargs,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError:
         raise AntigravityError(
-            "无法打开 Antigravity CLI 登录窗口，请在本机终端运行 agy 完成登录。"
+            "无法拉起 Google 账号登录，请检查本机 Antigravity CLI 或运行 agy login。"
         ) from None
-    return {"launched": True, "flow": "official_cli"}
+    return {"launched": True, "flow": "official_browser_oauth"}

@@ -12,6 +12,16 @@ from ._team_rooms_state import _room_storage_payload
 from .team_rooms_models import TeamRoomWire
 
 
+def is_room_state_conflict(exc: HTTPException, team_id: str) -> bool:
+    """Only a stale revision of this very room is safe to refresh and retry."""
+    return (
+        exc.status_code == 409
+        and isinstance(exc.detail, dict)
+        and exc.detail.get("code") == "TEAM_ROOM_STATE_CONFLICT"
+        and exc.detail.get("team_id") == team_id
+    )
+
+
 def _same_exact_room(left: TeamRoomWire, right: TeamRoomWire) -> bool:
     if not str(left.thread_id or "").strip() or left.thread_id != right.thread_id:
         return False

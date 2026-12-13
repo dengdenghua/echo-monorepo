@@ -267,7 +267,7 @@ class TestPromptCatalogDistribution:
     def test_cloud_installed_skill_survives_registry_rebuild(self, tmp_path, monkeypatch):
         from types import SimpleNamespace
 
-        from runtime.execution.tool_engine import role_instructions
+        from runtime.execution.tool_engine import explicit_skill_instructions
         from runtime.platform.process import paths
 
         data = tmp_path / "data"
@@ -289,9 +289,9 @@ class TestPromptCatalogDistribution:
                 == 2
             )
             assert registry.has("cloud-extra")
-        assert data / "skills" in role_instructions._prompt_skill_roots()
+        assert data / "skills" in explicit_skill_instructions._prompt_skill_roots()
         monkeypatch.setenv("ECHO_DEPLOYMENT_MODE", "shared")
-        assert data / "skills" not in role_instructions._prompt_skill_roots()
+        assert data / "skills" not in explicit_skill_instructions._prompt_skill_roots()
 
     @staticmethod
     def _write_skill(root: Path, name: str, body: str = "body") -> None:

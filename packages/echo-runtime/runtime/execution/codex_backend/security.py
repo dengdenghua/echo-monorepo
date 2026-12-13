@@ -746,12 +746,16 @@ def _tool_environment(context: CodexSidecarContext) -> dict[str, str]:
         "USERPROFILE": str(context.tool_home),
         **({"LOCALAPPDATA": str(context.tool_home)} if os.name == "nt" else {}),
         "TMPDIR": str(context.tool_tmp),
-        "TMP": str(context.tool_tmp),
-        "TEMP": str(context.tool_tmp),
         "XDG_CACHE_HOME": str(context.tool_home / ".cache"),
         "XDG_CONFIG_HOME": str(context.tool_home / ".config"),
         "XDG_DATA_HOME": str(context.tool_home / ".local" / "share"),
     }
+    # MXC resolves :tmpdir against the Windows TEMP/TMP aliases before it
+    # replaces them with AppContainer paths. Pointing either alias at the
+    # task directory can therefore deny our own TMPDIR. Leave the native
+    # aliases to MXC (inherit = "none"), keeping the global temp denial.
+    if not context.prefer_mxc:
+        tool_env.update(TMP=str(context.tool_tmp), TEMP=str(context.tool_tmp))
     for name, value in launch_env.items():
         upper = name.upper()
         if upper in {

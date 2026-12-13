@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import os
 import stat
+from copy import copy
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -15,12 +18,45 @@ from runtime.platform.process.paths import app_paths
 from runtime.platform.runtime_policy.workspaces import WorkspaceManager
 
 _MAX_UPLOAD_FILENAME_LENGTH = 255
+_SCOPED_PREFIX = "upload-v2-"
 
 
 class UploadStorage:
     def __init__(self, workspace_root: Path | None, legacy_root: Path | None):
         self.legacy_root = legacy_root
         self.workspace_manager = WorkspaceManager(workspace_root) if workspace_root else None
+        self.instance_prefix = "upload-"
+        self._include_legacy = True
+        self._thread_id: str | None = None
+
+    def scoped(
+        self, scope: tuple[str, str, str, str], *, include_legacy: bool = False
+    ) -> UploadStorage:
+        """Bind a per-request view to the same immutable scope as the review."""
+        key = hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()[:32]
+        view = copy(self)
+        view._thread_id = scope[0]
+        view.instance_prefix = f"{_SCOPED_PREFIX}{key}-"
+        # Unmarked historical attachments remain downloadable on the original
+        # thread. They cannot be trusted for new approvals or after recreation.
+        view._include_legacy = include_legacy
+        return view
+
+    def _visible(self, path: Path, root: Path) -> bool:
+        parts = path.relative_to(root.resolve()).parts
+        if len(parts) >= 2 and parts[0].lower().startswith(_SCOPED_PREFIX):
+            return (
+                len(parts) == 2
+                and self._thread_id is not None
+                and parts[0].startswith(self.instance_prefix)
+            )
+        if not self._include_legacy:
+            return False
+        if self._thread_id is None:
+            return True
+        if self.workspace_manager and root.parent.parent == self.workspace_manager.root:
+            return self.workspace_manager.legacy_upload_for(self._thread_id) == root
+        return root.resolve().name == self._thread_id
 
     def _has_control_chars(self, value: str) -> bool:
         return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
@@ -95,6 +131,8 @@ class UploadStorage:
         return path
 
     def _upload_dir(self, thread_id: str) -> Path:
+        if self._thread_id is not None and self._thread_id != thread_id:
+            raise HTTPException(404, "thread not found")
         if self.workspace_manager is not None:
             workspace = self.workspace_manager.path_for(thread_id)
             if self._contained_path(self.workspace_manager.root, workspace / "upload") is None:
@@ -110,6 +148,14 @@ class UploadStorage:
 
     def _upload_dirs_for_read(self, thread_id: str) -> list[Path]:
         dirs = [self._upload_dir(thread_id)]
+        if self.workspace_manager and self._include_legacy and len(thread_id) > 64:
+            old = self.workspace_manager.legacy_upload_for(thread_id)
+            if (
+                old is not None
+                and old not in dirs
+                and self._contained_path(self.workspace_manager.root, old) is not None
+            ):
+                dirs.append(old)
         legacy = self._legacy_upload_dir(thread_id)
         if legacy is not None and legacy not in dirs:
             dirs.append(legacy)
@@ -124,7 +170,7 @@ class UploadStorage:
 
     def _safe_file_candidate(self, path: Path, root: Path) -> Path | None:
         resolved = self._contained_path(root, path)
-        if resolved is None or not resolved.is_file():
+        if resolved is None or not resolved.is_file() or not self._visible(resolved, root):
             return None
         return resolved
 
@@ -134,11 +180,19 @@ class UploadStorage:
             return []
         files = []
         for path in sorted(upload_dir.iterdir(), key=lambda p: p.name.lower()):
-            if self._contained_path(upload_dir, path) is None:
+            resolved = self._contained_path(upload_dir, path)
+            if resolved is None:
                 continue
-            if path.is_file():
-                files.append(path)
+            if path.is_file() and self._visible(resolved, upload_dir):
+                files.append(resolved)
             elif path.is_dir() and path.name.startswith("upload-"):
+                # A previous generation may still have files here. Avoid
+                # enumerating them, even when the caller asks only for names.
+                if path.name.startswith(_SCOPED_PREFIX):
+                    if not self._thread_id or not path.name.startswith(self.instance_prefix):
+                        continue
+                elif not self._include_legacy:
+                    continue
                 files.extend(
                     candidate
                     for p in path.iterdir()

@@ -599,6 +599,8 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
         filters: dict[str, str | None] = {}
         if thread_id is not None:
             filters["thread_id"] = thread_id
+        if checkpoint_id is not None:
+            filters["checkpoint_id"] = str(checkpoint_id)
         if status is not None:
             filters["status"] = status
         filters.update(self._scope_filters(scope))
@@ -608,12 +610,7 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
             limit=limit,
             offset=offset,
         )
-        items = [_decode_row(row, json_fields=("intent",)) for row in rows]
-        if checkpoint_id is not None:
-            items = [
-                row for row in items if int(row.get("checkpoint_id") or 0) == int(checkpoint_id)
-            ]
-        return items
+        return [_decode_row(row, json_fields=("intent",)) for row in rows]
 
     def latest_pending_resume_request(
         self,
@@ -621,8 +618,18 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
         thread_id: str,
         scope: TenantScope | None = None,
     ) -> dict[str, Any] | None:
-        rows = self.resume_requests(thread_id=thread_id, status="pending", limit=1, scope=scope)
-        return rows[0] if rows else None
+        # A new proposal replaces the previous one, including after a restart.
+        # Filtering by pending first would resurrect an old proposal after the
+        # newest one was consumed.
+        where, params = self._where_params({"thread_id": thread_id, **self._scope_filters(scope)})
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT * FROM resume_requests{where} ORDER BY id DESC LIMIT 1",  # nosec B608 - allowlisted columns, bound values
+                params,
+            ).fetchone()
+        if row is None or row["status"] != "pending":
+            return None
+        return _decode_row(row, json_fields=("intent",))
 
     def confirm_resume_request(
         self,
@@ -631,6 +638,7 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
         checkpoint_id: int,
         confirmation_text: str = "",
         scope: TenantScope | None = None,
+        consume: bool = False,
     ) -> dict[str, Any] | None:
         request = self.latest_pending_resume_request(thread_id=thread_id, scope=scope)
         if request is None or int(request.get("checkpoint_id") or 0) != int(checkpoint_id or 0):
@@ -641,32 +649,34 @@ class _TraceStoreStorageMixin(_TraceStoreSqlMixin, _TraceStoreTaskRunMixin, _Tra
         if confirmation_text:
             intent["confirmation_text"] = confirmation_text
         confirmed_at = _now_iso()
+        status = "consumed" if consume else "confirmed"
+        consumed_at = confirmed_at if consume else None
+        where, params = self._where_params({"thread_id": thread_id, **self._scope_filters(scope)})
         with self._lock:
-            # Atomic compare-and-set: only the caller that flips a STILL-pending
-            # request wins. The latest_pending lookup above can be stale across
-            # connections, so the ``status = 'pending'`` guard (not just id) is
-            # what stops two racing confirms from both succeeding (TOCTOU).
+            # Another worker can confirm or supersede this request after the
+            # lookup. A realtime resume records both timestamps in one write.
             cur = self._conn.execute(
-                "UPDATE resume_requests SET status = ?, confirmed_at = ?, intent = ? "
-                "WHERE id = ? AND status = ?",
+                "UPDATE resume_requests SET status = ?, confirmed_at = ?, consumed_at = ?, intent = ? "
+                "WHERE id = ? AND status = 'pending' "
+                f"AND id = (SELECT MAX(id) FROM resume_requests{where})",  # nosec B608 - allowlisted columns, bound values
                 (
-                    "confirmed",
+                    status,
                     confirmed_at,
+                    consumed_at,
                     _json_dumps(intent),
                     int(request["id"]),
-                    "pending",
+                    *params,
                 ),
             )
             if cur.rowcount == 0:
-                return None  # lost the race — already confirmed/consumed elsewhere
-        confirmed_rows = self.resume_requests(
-            thread_id=thread_id,
-            checkpoint_id=checkpoint_id,
-            status="confirmed",
-            limit=1,
-            scope=scope,
-        )
-        return confirmed_rows[0] if confirmed_rows else None
+                return None
+        return {
+            **request,
+            "status": status,
+            "confirmed_at": confirmed_at,
+            "consumed_at": consumed_at,
+            "intent": intent,
+        }
 
     def consume_resume_request(
         self, request_id: int, *, scope: TenantScope | None = None

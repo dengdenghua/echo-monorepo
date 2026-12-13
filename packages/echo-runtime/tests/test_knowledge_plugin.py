@@ -11,12 +11,14 @@ from runtime.execution.suckers.registry import SkillRegistry
 from runtime.platform.plugins.knowledge_storage import ManagedStorage
 from runtime.platform.plugins.plugin_hub import PluginHub
 from runtime.sensing.gateway.storage_proxy_router import create_storage_proxy_router
+from tests._repo_paths import MONOREPO_ROOT, RUNTIME_ROOT
 
 
 def _has_echo_storage() -> bool:
-    return (
-        Path(__file__).resolve().parents[2] / "echo-storage" / "octopus_storage" / "cli.py"
-    ).is_file()
+    return any(
+        (root.parent / "echo-storage" / "octopus_storage" / "cli.py").is_file()
+        for root in (MONOREPO_ROOT, RUNTIME_ROOT)
+    )
 
 
 @pytest.fixture

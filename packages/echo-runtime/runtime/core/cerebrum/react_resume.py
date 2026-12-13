@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from runtime.core.cerebrum.react_checkpointing import _rehydrate_messages_from_steps
 from runtime.core.cerebrum.react_context import (
@@ -21,8 +22,10 @@ from runtime.core.cerebrum.react_context import (
     context_budget_tokens_for_model,
 )
 from runtime.core.cerebrum.react_types import ReActStep
+from runtime.memory.journal.journal_context import current_owner_actor_id, current_tenant_id
 from runtime.platform.config.builder import StackProtocol
 from runtime.platform.models import ParsedIntent, TaskId
+from runtime.safety.auth.scope import TenantScope
 from runtime.safety.validation.prompt_injection import (
     mark_injection_taint,
     reset_injection_taint,
@@ -93,30 +96,50 @@ def _resume_context_text(value: Any, limit: int) -> str:
     return text[: max(0, limit - 3)] + "..."
 
 
-def _carry_prior_spend(stack: Any, resume_task_id: Any) -> tuple[int, float]:
-    """Sum historical token/cost spend for a task from the journal.
+def _resume_scope() -> TenantScope | None:
+    """Use the producer's trusted journal identity, never the resume prompt."""
+    tenant = current_tenant_id()
+    owner = current_owner_actor_id()
+    if tenant is None and owner is None:
+        return None
+    return TenantScope(tenant_id=tenant or "", actor_id=owner or "")
 
-    Run AFTER ``_resume_or_register_turn`` registers the task but guards the
-    carry so a missing journal degrades to (0, 0.0) instead of failing resume.
-    """
+
+@dataclass
+class _PriorSpend:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cost_usd: float = 0.0
+
+
+def _carry_prior_spend(stack: Any, resume_task_id: Any) -> _PriorSpend:
+    """Rebuild cumulative usage only. The next model call sets live context size."""
+    spent = _PriorSpend()
     if resume_task_id is None:
-        return 0, 0.0
+        return spent
     journal = getattr(stack, "journal", None)
     if journal is None or not hasattr(journal, "read_by_task"):
-        return 0, 0.0
+        return spent
     try:
-        events = journal.read_by_task(str(resume_task_id))
-    except (AttributeError, TypeError, ValueError):  # noqa: BLE001
-        return 0, 0.0
-    total_tokens = 0
-    total_cost = 0.0
+        # JournalEvent.task_id is a UUID even when write_token_usage took text.
+        task_id = TaskId(UUID(str(resume_task_id)))
+        scope = _resume_scope()
+        events = (
+            journal.read_by_task(task_id, scope=scope)
+            if scope is not None
+            else journal.read_by_task(task_id)
+        )
+    except (AttributeError, TypeError, ValueError):
+        return spent
     for event in events:
         if getattr(event, "event_type", "") != "token_usage":
             continue
-        total_tokens += max(0, int(getattr(event, "input_tokens", 0) or 0))
-        total_tokens += max(0, int(getattr(event, "output_tokens", 0) or 0))
-        total_cost += max(0.0, float(getattr(event, "cost_usd", 0.0) or 0.0))
-    return total_tokens, total_cost
+        spent.input_tokens += max(0, int(getattr(event, "input_tokens", 0) or 0))
+        spent.output_tokens += max(0, int(getattr(event, "output_tokens", 0) or 0))
+        spent.cache_read_tokens += max(0, int(getattr(event, "cached_tokens", 0) or 0))
+        spent.cost_usd += max(0.0, float(getattr(event, "cost_usd", 0.0) or 0.0))
+    return spent
 
 
 def _resume_model_name(stack: Any, intent: Any) -> str:
@@ -146,13 +169,15 @@ def _load_resume_checkpoint_snapshot(
             return trace_snapshot
     journal = getattr(stack, "journal", None)
     if journal is not None:
-        ckpts = [
-            e
-            for e in journal.read_by_type("react_checkpoint")
-            if str(getattr(e, "task_id", "")) == str(resume_task_id)
-        ]
-        if ckpts:
-            return _checkpoint_snapshot_from_journal_event(ckpts[-1])
+        scope = _resume_scope()
+        checkpoints = (
+            journal.read_by_type("react_checkpoint", scope=scope)
+            if scope is not None
+            else journal.read_by_type("react_checkpoint")
+        )
+        for event in reversed(checkpoints):
+            if str(getattr(event, "task_id", "")) == str(resume_task_id):
+                return _checkpoint_snapshot_from_journal_event(event)
     return _load_trace_resume_checkpoint_snapshot(intent, resume_task_id)
 
 
@@ -191,7 +216,12 @@ def _load_trace_resume_checkpoint_snapshot(
     trace_store = metadata.get("_trace_store") if isinstance(metadata, dict) else None
     if trace_store is None or not hasattr(trace_store, "checkpoint_by_id"):
         return None
-    checkpoint = trace_store.checkpoint_by_id(checkpoint_id)
+    scope = _resume_scope()
+    checkpoint = (
+        trace_store.checkpoint_by_id(checkpoint_id, scope=scope)
+        if scope is not None
+        else trace_store.checkpoint_by_id(checkpoint_id)
+    )
     if not isinstance(checkpoint, dict):
         return None
     if str(checkpoint.get("task_id") or "") != str(resume_task_id):
@@ -442,7 +472,7 @@ def _resume_or_register_turn(
     _agent_id_for_pause = str(getattr(agent, "agent_id", "") or "")
     # Resume a paused long task with its historical spend carried over so the
     # cumulative budget stays accurate instead of restarting from zero.
-    _carry_tokens, _carry_cost = _carry_prior_spend(stack, resume_task_id)
+    spent = _carry_prior_spend(stack, resume_task_id)
     _pause.register_active(
         str(react_task_id),
         thread_id=thread_id or "",
@@ -451,8 +481,11 @@ def _resume_or_register_turn(
         max_tokens=active_max_tokens_budget,
         max_usd=active_max_usd_budget,
         max_wall_time_seconds=max_wall_time_seconds,
-        carry_tokens=_carry_tokens,
-        carry_cost_usd=_carry_cost,
+        carry_tokens=spent.input_tokens + spent.output_tokens,
+        carry_input_tokens=spent.input_tokens,
+        carry_output_tokens=spent.output_tokens,
+        carry_cache_read_tokens=spent.cache_read_tokens,
+        carry_cost_usd=spent.cost_usd,
     )
     steps: list[ReActStep] = []
     # Clear any prompt-injection taint from a prior turn in this context,

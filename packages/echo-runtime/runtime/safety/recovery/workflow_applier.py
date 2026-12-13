@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from runtime.core.cerebrum.planner import Rule
+from runtime.core.cerebrum.planner_rule import Rule
 
 from .workflow_rewriter import RewriteProposal, Severity
 

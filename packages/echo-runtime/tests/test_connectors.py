@@ -24,11 +24,26 @@ from runtime.platform.capabilities.tenant_context import use_capability_scope
 from runtime.platform.connectors.auth_orchestrator import AuthOrchestrator, DeviceFlowSession
 from runtime.platform.connectors.connector_registry import ConnectorDefinition, ConnectorRegistry
 from runtime.platform.connectors.credential_store import CredentialStore
+from runtime.platform.io import path_transaction
 from runtime.safety.auth.scope import TenantScope
 from tests._repo_paths import EXTENSIONS_ROOT
 
 # 仓库内 WorkBuddy 连接器 fork(与 ConnectorRegistry 默认一致)
 FORK = EXTENSIONS_ROOT / "workbuddy-connectors"
+
+
+def _observe_json_file(path: Path) -> None:
+    """Validate every snapshot independently, including during concurrent writes."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        # Windows can deny the open while os.replace is swapping the file.
+        # Wait for that commit and try once more. Parse failures always surface.
+        with path_transaction(path) as committed:
+            raw = committed.read_text(encoding="utf-8")
+    json.loads(raw)
 
 
 def _refresh_process_connector() -> ConnectorDefinition:
@@ -275,7 +290,7 @@ class TestCredentialStore:
         def observe_json() -> None:
             while not stop_reader.wait(0.0005):
                 try:
-                    json.loads(credential_file.read_text(encoding="utf-8"))
+                    _observe_json_file(credential_file)
                     reader_ready.set()
                 except Exception as exc:  # pragma: no cover - regression evidence
                     parse_errors.append(exc)
@@ -438,25 +453,30 @@ class TestConnectorRegistry:
         from runtime.platform.connectors import cli_lifecycle
 
         calls: list[str] = []
+
+        def record(step: str) -> dict[str, bool]:
+            calls.append(step)
+            return {"found" if step == "detect" else "ok": True}
+
         monkeypatch.setattr(
             cli_lifecycle,
             "detect_command",
-            lambda _conn: calls.append("detect") or {"found": True},
+            lambda _conn: record("detect"),
         )
         monkeypatch.setattr(
             cli_lifecycle,
             "check_runtime",
-            lambda _conn: calls.append("runtime") or {"ok": True},
+            lambda _conn: record("runtime"),
         )
         monkeypatch.setattr(
             cli_lifecycle,
             "run_init",
-            lambda _conn, env=None: calls.append("init") or {"ok": True},
+            lambda _conn, env=None: record("init"),
         )
         monkeypatch.setattr(
             cli_lifecycle,
             "check_version",
-            lambda _conn: calls.append("version") or {"ok": True},
+            lambda _conn: record("version"),
         )
         reg = ConnectorRegistry(
             marketplace_root=FORK,
@@ -542,7 +562,7 @@ class TestConnectorRegistry:
         def observe_json() -> None:
             while not stop_reader.wait(0.0005):
                 try:
-                    json.loads(state_file.read_text(encoding="utf-8"))
+                    _observe_json_file(state_file)
                     reader_ready.set()
                 except Exception as exc:  # pragma: no cover - regression evidence
                     parse_errors.append(exc)
@@ -680,6 +700,7 @@ class TestAuthOrchestrator:
         orch = AuthOrchestrator(credentials=creds)
         reg = ConnectorRegistry(marketplace_root=FORK)
         conn = reg.get("feishu")
+        assert conn is not None
         orch.connect(conn, tokens={"LARK_TOKEN": "env-val"})
         env = orch.resolve_env(conn)
         assert env.get("LARK_TOKEN") == "env-val"

@@ -40,6 +40,7 @@ from runtime.execution.cron_store import (
     cron_job_visible_to_scope,
 )
 from runtime.platform.process.paths import app_paths
+from runtime.platform.process.session import current_channel_target
 from runtime.safety.auth.scope import TenantScope
 from runtime.safety.recovery.tenant_scope import trusted_scope_from_user_context
 
@@ -153,16 +154,7 @@ def _schedule_task(
 
     # Delivery target · default to the IM conversation this task was
     # scheduled from (章鱼助手订阅推送), if any; explicit args win.
-    try:
-        from runtime.adapters.channels.manager import current_channel_target
-
-        _target = current_channel_target()
-    except Exception:  # noqa: BLE001 — channels optional; fall back to no target
-        _target = None
-    if _target is not None:
-        ch_ctx, th_ctx = _target
-    else:
-        ch_ctx, th_ctx = "", ""
+    ch_ctx, th_ctx = current_channel_target() or ("", "")
     channel_id = (channel_id or "").strip() or ch_ctx
     thread_id = (thread_id or "").strip() or th_ctx
 

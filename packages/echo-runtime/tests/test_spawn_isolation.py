@@ -27,6 +27,8 @@ import pytest
 
 from runtime.execution.subagents import bridge
 from runtime.execution.suckers import delegation_skills as ds
+from runtime.platform.process.session import Session
+from tests.test_subagent_execution_context import _parent
 
 
 @pytest.fixture(autouse=True)
@@ -162,19 +164,21 @@ def test_graph_node_surfaces_its_isolated_diff(monkeypatch: Any) -> None:
     assert node.get("files_touched") == ["f"]
 
 
-def test_diff_is_captured_before_the_worktree_is_removed(monkeypatch: Any) -> None:
+def test_diff_is_captured_before_the_worktree_is_removed(monkeypatch: Any, tmp_path: Path) -> None:
     """The isolated scope DELETES the tree on exit. Exporting the patch after the
     scope would silently turn isolation into "discard the work".
     """
     order: list[str] = []
     prompts = _counting_runner(monkeypatch)
+    parent = _parent(tmp_path)
 
     def export(result: dict[str, Any], *, cancelled: bool) -> dict[str, Any]:
         order.append("capture")
         return {**result, "isolated": True, "diff": "diff --git a/f b/f", "files_touched": ["f"]}
 
     @contextlib.contextmanager
-    def fake_scope(_parent: Any, **_kw: Any) -> Any:
+    def fake_scope(host: Session, **_kw: Any) -> Any:
+        assert host is parent
         order.append("enter")
         try:
             yield SimpleNamespace(
@@ -190,7 +194,7 @@ def test_diff_is_captured_before_the_worktree_is_removed(monkeypatch: Any) -> No
         "runtime.execution.subagents.isolated_worktree.isolated_worktree_scope", fake_scope
     )
 
-    env = ds._call_agent_parallel(specs=[_spec(isolate=True)])
+    env = ds._call_agent_parallel(specs=[_spec(isolate=True)], session=parent)
     assert order == ["enter", "capture", "exit"]
     assert len(prompts) == 1 and "wt-probe" in prompts[0]
     assert env["successes"][0]["isolated"] is True
@@ -216,18 +220,24 @@ def test_unavailable_isolation_fails_the_lane_instead_of_writing_live(
     assert failure["retry_allowed"] is False
 
 
-def test_isolation_failure_degrades_one_lane_not_the_batch(monkeypatch: Any) -> None:
+def test_isolation_failure_degrades_one_lane_not_the_batch(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
     """A git/filesystem OSError in one lane must leave siblings' results intact."""
     prompts = _counting_runner(monkeypatch)
+    parent = _parent(tmp_path)
 
-    def boom(_parent: Any, **_kw: Any) -> Any:
+    def boom(host: Session, **_kw: Any) -> Any:
+        assert host is parent
         raise OSError("git worktree add failed: disk full")
 
     monkeypatch.setattr(
         "runtime.execution.subagents.isolated_worktree.isolated_worktree_scope", boom
     )
 
-    env = ds._call_agent_parallel(specs=[_spec(isolate=True), _spec(prompt="read only")])
+    env = ds._call_agent_parallel(
+        specs=[_spec(isolate=True), _spec(prompt="read only")], session=parent
+    )
     assert env["ok"] is True, "one isolation failure sank the whole batch"
     assert len(env["successes"]) == 1
     assert len(env["failures"]) == 1

@@ -12,8 +12,8 @@ import asyncio
 import hashlib
 import os
 import threading
-from collections.abc import Iterable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncIterator, Iterable, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from pathlib import Path
 
 from runtime.platform.io.atomic import AtomicWriteError, _cross_process_lock
@@ -33,6 +33,17 @@ def _lock_root() -> Path:
             raise FileCoordinationConflict("ECHO_FILE_LOCK_DIR must be an absolute directory")
         return root.resolve()
     return Path.home() / ".echo" / "coordination" / "file-locks-v1"
+
+
+def mount_write_lock_target(path: Path) -> Path:
+    """Keep atomic-write sidecars outside user files and shared across mount aliases.
+
+    A workspace editor can already hold the mutation lock in another thread.
+    A separate namespace lets the inner rename lock also protect direct mount
+    callers without trying to reacquire the editor's own transaction lock.
+    """
+    canonical = os.path.normcase(str(path.resolve()))
+    return _lock_root() / "mount-writes-v1" / hashlib.sha256(canonical.encode()).hexdigest()
 
 
 @contextmanager
@@ -69,3 +80,18 @@ def coordinate_file_mutations(
         held.difference_update(added)
         if not held:
             owners.pop(owner, None)
+
+
+@asynccontextmanager
+async def async_coordinate_file_mutations(paths: Iterable[str | Path]) -> AsyncIterator[None]:
+    """Try to reserve the paths for the current asyncio task without waiting.
+
+    Enter and unwind on the task's thread. A worker thread would lose task
+    identity and could acquire a lock after its caller was cancelled. The
+    synchronous context shares the process lock protocol and releases every
+    handle before cancellation propagates, with no await during cleanup.
+    """
+    if asyncio.current_task() is None:
+        raise RuntimeError("file coordination requires an asyncio task")
+    with coordinate_file_mutations(paths, timeout_s=0.0):
+        yield

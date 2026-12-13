@@ -99,11 +99,30 @@ def test_render_table_and_exit_semantics() -> None:
     assert "1/1 gates passed" in run_gates.render_table(all_ok)
 
 
-def test_aggregate_exit_code_is_nonzero_on_any_failure() -> None:
-    """main()'s contract: any failing gate -> exit 1 (asserted via results)."""
-    results = [
-        run_gates.GateResult("a", 0, 1.0, ""),
-        run_gates.GateResult("b", 2, 1.0, ""),
-    ]
-    assert 0 if all(r.exit_code == 0 for r in results) else 1
-    assert not all(r.exit_code == 0 for r in results)
+def test_ci_list_and_failure_exit(monkeypatch, capsys) -> None:
+    from tools.lint import run_ci_gates
+
+    def fake_run(gate, timeout, cwd):
+        exit_code = 2 if gate.name == "inline_locale_check" else 0
+        return run_gates.GateResult(gate.name, exit_code, 1.0, "test failure")
+
+    monkeypatch.setattr(run_ci_gates, "run_one", fake_run)
+    assert run_ci_gates.main(["--list"]) == 0
+    listed = capsys.readouterr().out.splitlines()
+    assert listed == [gate.name for gate in run_ci_gates.ALL_GATES]
+    assert len(listed) == len(set(listed))
+    assert run_ci_gates.main([]) == 1
+    assert "test failure" in capsys.readouterr().out
+    assert run_ci_gates.main(["--only", "god_file_check"]) == 0
+
+
+def test_failed_collection_does_not_count_partial_results(monkeypatch) -> None:
+    from tools.lint import count_tests
+
+    result = run_gates.subprocess.CompletedProcess([], 2, "123 tests collected", "missing module")
+    monkeypatch.setattr(count_tests.subprocess, "run", lambda *a, **k: result)
+    with pytest.raises(RuntimeError, match="missing module"):
+        count_tests.count_live_tests()
+    result.returncode = 0
+    result.stdout = "1 test collected in 0.1s"
+    assert count_tests.count_live_tests() == 1

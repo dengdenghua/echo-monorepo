@@ -9,13 +9,14 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from runtime.platform.io import atomic_write_json
 
 from .base import Tentacle, ToolCall, ToolResult
 from .contract import manifest_for
-from .execution import ApprovalEnvelope, DeviceActionExecutor
+from .execution import ApprovalEnvelope
+from .pool import TentaclePool
 
 
 class ProcedureStatus(StrEnum):
@@ -171,12 +172,28 @@ class ProcedureCheckpointStore:
         return procedures
 
 
+class ProcedureActionExecutor(Protocol):
+    """The leased action path used by procedures, including workspace guards."""
+
+    @property
+    def pool(self) -> TentaclePool: ...
+
+    async def execute(
+        self,
+        device: Tentacle,
+        call: ToolCall,
+        *,
+        envelope: ApprovalEnvelope | None = None,
+        lease_owner: str | None = None,
+    ) -> ToolResult: ...
+
+
 class ProcedureExecutor:
     """Runs validated steps without asking a model to drive every transition."""
 
     def __init__(
         self,
-        action_executor: DeviceActionExecutor,
+        action_executor: ProcedureActionExecutor,
         checkpoint_store: ProcedureCheckpointStore | None = None,
         event_sink: Callable[[str, str, dict[str, Any]], None] | None = None,
     ) -> None:

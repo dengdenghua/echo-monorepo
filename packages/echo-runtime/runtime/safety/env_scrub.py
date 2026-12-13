@@ -62,6 +62,12 @@ def scrub_credential_env(overlay: dict[str, str] | None = None) -> dict[str, str
     safe: dict[str, str] = {}
     for name, value in os.environ.items():
         upper = name.upper()
+        # Git requires every counted key/value pair. The KEY filter strips
+        # the names, so also drop the count and potentially sensitive values.
+        if upper == "GIT_CONFIG_COUNT" or upper.startswith(
+            ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+        ):
+            continue
         if upper not in SENSITIVE_ENV_NAME_KEEP:
             if any(hint in upper for hint in SENSITIVE_ENV_NAME_HINTS):
                 continue

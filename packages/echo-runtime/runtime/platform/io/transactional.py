@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import ntpath
 import os
 import tempfile
 import threading
@@ -42,8 +43,22 @@ _PATH_LOCKS_GUARD = threading.Lock()
 _THREAD_STATE = threading.local()
 
 
+def _windows_lock_key(path: str) -> str:
+    """Collapse Win32 extended aliases for lock identity only, never for I/O."""
+    key = ntpath.normcase(path)
+    if key.startswith("\\\\?\\unc\\"):
+        return "\\\\" + key[8:]
+    if key.startswith("\\\\?\\") and key[4:5].isalpha() and key[5:7] == ":\\":
+        return key[4:]
+    return key
+
+
 def _canonical(path: Path) -> tuple[str, Path]:
     target = path.expanduser().resolve(strict=False)
+    if os.name == "nt":
+        # A concurrent mkdir can cause resolve(strict=False) to return either
+        # representation. Re-locking the same Windows byte twice deadlocks.
+        return _windows_lock_key(str(target)), target
     return os.path.normcase(str(target)), target
 
 

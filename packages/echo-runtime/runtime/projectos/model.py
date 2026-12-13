@@ -125,19 +125,21 @@ class Task:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Task:
+        task_type = raw.get("type")
+        priority = raw.get("priority")
+        status = raw.get("status")
+        review_mode = raw.get("review_mode")
         return cls(
             id=str(raw["id"]),
             milestone_id=str(raw.get("milestone_id") or ""),
-            type=raw.get("type")
-            if raw.get("type") in ("design", "code", "research", "analysis", "review")
+            type=task_type
+            if task_type in ("design", "code", "research", "analysis", "review")
             else "code",
             goal=str(raw.get("goal") or ""),
             assigned_role=str(raw.get("assigned_role") or "engineer"),
             assigned_agent=str(raw.get("assigned_agent") or ""),
             team_mode=normalize_team_mode(raw.get("team_mode")),
-            priority=raw.get("priority")
-            if raw.get("priority") in ("P0", "P1", "P2", "P3")
-            else "P2",
+            priority=priority if priority in ("P0", "P1", "P2", "P3") else "P2",
             estimate=float(raw.get("estimate") or 0)
             if _is_finite_num(raw.get("estimate"))
             else 0.0,
@@ -150,17 +152,16 @@ class Task:
                 in ("inherit", "share", "branch")
                 else ""
             ),
-            status=raw.get("status")
-            if raw.get("status")
-            in ("pending", "ready", "running", "blocked", "done", "failed", "rejected")
+            status=status
+            if status in ("pending", "ready", "running", "blocked", "done", "failed", "rejected")
             else "pending",
             depends_on=[str(d) for d in (raw.get("depends_on") or [])],
             input=dict(raw.get("input") or {}),
             output=raw.get("output"),
             qa_verdict=raw.get("qa_verdict"),
             attempts=int(raw.get("attempts") or 0),
-            review_mode=raw.get("review_mode")
-            if raw.get("review_mode") in ("", "ai_auto", "operator", "human_run")
+            review_mode=review_mode
+            if review_mode in ("", "ai_auto", "operator", "human_run")
             else "",
             reviewed_by=str(raw.get("reviewed_by") or ""),
         )
@@ -189,15 +190,14 @@ class Milestone:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Milestone:
         status = raw.get("status")
+        priority = raw.get("priority")
         return cls(
             id=str(raw["id"]),
             name=str(raw.get("name") or raw["id"]),
             goal=str(raw.get("goal") or ""),
             spec=dict(raw.get("spec") or {}),
             success_criteria=[str(s) for s in (raw.get("success_criteria") or [])],
-            priority=raw.get("priority")
-            if raw.get("priority") in ("P0", "P1", "P2", "P3")
-            else "P2",
+            priority=priority if priority in ("P0", "P1", "P2", "P3") else "P2",
             planned_start=str(raw.get("planned_start") or ""),
             due_at=str(raw.get("due_at") or ""),
             status=status

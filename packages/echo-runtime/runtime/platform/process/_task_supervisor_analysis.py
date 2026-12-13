@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from runtime.platform.process._task_approval_identity import approval_block_reason
 from runtime.platform.process._task_supervisor_models import (
     TERMINAL_TASK_STATUSES,
     TaskRunRecord,
@@ -89,6 +90,10 @@ def task_recovery_advice(
             can_takeover = True
             action = "takeover_for_approval"
             reason = "task is waiting for approval but has no live lease"
+        elif blocked := approval_block_reason(record):
+            # The worker is still settling the wait. Do not queue a decision
+            # the write path would refuse even though the lease is alive.
+            reason = blocked
         else:
             action = "await_operator_approval"
             reason = "task is waiting for approval"

@@ -890,13 +890,17 @@ def _steering_metrics(root: Path) -> dict[str, Any]:
 def _channel_ingress_metrics(root: Path) -> dict[str, Any]:
     path = root / "channel-operations.json"
     stores = [ChannelOperationsStore(path), ChannelOperationsStore(path)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        claims = list(
-            pool.map(
-                lambda store: store.claim_inbound("slack", "message_id:benchmark-event"),
-                stores,
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            claims = list(
+                pool.map(
+                    lambda store: store.claim_inbound("slack", "message_id:benchmark-event"),
+                    stores,
+                )
             )
-        )
+    finally:
+        for store in stores:
+            store.close()
     return {
         "channel_claim_winners": sum(bool(claim) for claim in claims),
         "channel_duplicate_executions": max(0, sum(bool(claim) for claim in claims) - 1),

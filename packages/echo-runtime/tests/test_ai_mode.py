@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from runtime.core.cerebrum import ai_mode
+from runtime.platform.process import ai_mode_policy
+from runtime.safety import privacy
 
 
 @pytest.fixture
@@ -23,6 +25,24 @@ def tmp_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_default_is_efficiency(tmp_state: Path) -> None:
     assert ai_mode.current_ai_mode() == "efficiency"
+
+
+def test_planner_and_privacy_guard_share_fail_closed_policy(
+    tmp_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert ai_mode.current_ai_mode is ai_mode_policy.current_ai_mode
+    assert ai_mode.set_ai_mode is ai_mode_policy.set_ai_mode
+    assert not privacy.privacy_enabled()
+    tmp_state.write_text("{incomplete", encoding="utf-8")
+    assert privacy.privacy_enabled() and ai_mode.apply_ai_mode_override("value") == "local"
+    ai_mode.set_ai_mode("efficiency")
+    assert not privacy.privacy_enabled()
+    persisted = tmp_state.read_bytes()
+    monkeypatch.setenv("ECHO_AI_MODE", "privacy")
+    with pytest.raises(ValueError):
+        ai_mode.set_ai_mode("efficiency")
+    assert tmp_state.read_bytes() == persisted
+    assert privacy.privacy_enabled() and ai_mode.current_ai_mode() == "privacy"
 
 
 def test_env_override_wins(monkeypatch: pytest.MonkeyPatch, tmp_state: Path) -> None:

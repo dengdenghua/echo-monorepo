@@ -13,7 +13,9 @@ from runtime.execution.codex_backend.account import (
     CodexAccountCapacityError,
     CodexAccountConflict,
     CodexAccountLeaseError,
+    CodexAccountStatus,
 )
+from runtime.execution.codex_backend.command import CodexExecutableUnavailable
 from runtime.execution.codex_backend.model_profile import (
     CodexModelPreference,
     codex_proxy_route_available,
@@ -47,44 +49,9 @@ if TYPE_CHECKING:
     from ._config_endpoints import _ConfigCtx
 
 
-def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
+def _register_codex_auth(router: Any, ctx: _ConfigCtx) -> None:
     accounts = ctx.codex_accounts
     preferences = ctx.codex_preferences
-    updates = ctx.codex_updates
-
-    @router.get(
-        "/api/coder/codex/upstream-update",
-        response_model=CodexUpdateStatusResponse,
-        tags=["coder"],
-    )
-    async def api_coder_codex_upstream_update() -> dict[str, object]:
-        return updates.read().to_wire()
-
-    @router.post(
-        "/api/coder/codex/upstream-update/check",
-        response_model=CodexUpdateStatusResponse,
-        tags=["coder"],
-    )
-    async def api_check_coder_codex_upstream_update(
-        request: Request,
-    ) -> dict[str, object]:
-        ctx.require_admin(request)
-        return (await asyncio.to_thread(updates.check)).to_wire()
-
-    @router.post(
-        "/api/coder/codex/upstream-update/approve",
-        response_model=CodexUpdateStatusResponse,
-        tags=["coder"],
-    )
-    async def api_approve_coder_codex_upstream_update(
-        request: Request,
-        body: CodexUpdateApprovalBody,
-    ) -> dict[str, object]:
-        ctx.require_admin(request)
-        try:
-            return updates.approve(body.version).to_wire()
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from None
 
     @router.get(
         "/api/coder/codex/account",
@@ -95,6 +62,12 @@ def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
         scope = scope_from_request(request)
         try:
             status = await accounts.run_on_runtime_loop(scope, lambda: accounts.read_account(scope))
+        except CodexExecutableUnavailable:
+            # Opening a workspace probes this optional integration even when
+            # the device has no Codex installation. No login was attempted.
+            status = CodexAccountStatus(
+                account=None, requires_openai_auth=True, login_pending=False
+            )
         except Exception as exc:
             raise _account_http_error(exc, operation="read") from None
         return status.to_wire()
@@ -193,50 +166,10 @@ def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
         except Exception as exc:
             raise _account_http_error(exc, operation="logout") from None
 
-    @router.get(
-        "/api/coder/codex/models",
-        response_model=CodexModelsResponse,
-        tags=["coder"],
-    )
-    async def api_coder_codex_models(
-        request: Request,
-        include_hidden: bool = False,
-    ) -> dict[str, object]:
-        try:
-            scope = scope_from_request(request)
-            models = await accounts.run_on_runtime_loop(
-                scope,
-                lambda: accounts.list_models(scope, include_hidden=include_hidden),
-            )
-        except Exception as exc:
-            raise _account_http_error(exc, operation="models") from None
-        return {"models": models, "source": "codex_account"}
 
-    @router.get(
-        "/api/coder/codex/rate-limits",
-        response_model=CodexRateLimitsResponse,
-        tags=["coder"],
-    )
-    async def api_coder_codex_rate_limits(request: Request) -> dict[str, object]:
-        try:
-            scope = scope_from_request(request)
-            return await accounts.run_on_runtime_loop(
-                scope, lambda: accounts.read_rate_limits(scope)
-            )
-        except Exception as exc:
-            raise _account_http_error(exc, operation="rate limits") from None
-
-    @router.get(
-        "/api/coder/codex/usage",
-        response_model=CodexUsageResponse,
-        tags=["coder"],
-    )
-    async def api_coder_codex_usage(request: Request) -> dict[str, object]:
-        try:
-            scope = scope_from_request(request)
-            return await accounts.run_on_runtime_loop(scope, lambda: accounts.read_usage(scope))
-        except Exception as exc:
-            raise _account_http_error(exc, operation="usage") from None
+def _register_codex_preferences(router: Any, ctx: _ConfigCtx) -> None:
+    accounts = ctx.codex_accounts
+    preferences = ctx.codex_preferences
 
     @router.get(
         "/api/coder/codex/apps",
@@ -358,6 +291,94 @@ def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
         except OSError:
             raise HTTPException(503, "Model selection could not be saved; please retry") from None
         return _resolved_profile(ctx, preference, scope)
+
+
+def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
+    accounts = ctx.codex_accounts
+    updates = ctx.codex_updates
+
+    @router.get(
+        "/api/coder/codex/upstream-update",
+        response_model=CodexUpdateStatusResponse,
+        tags=["coder"],
+    )
+    async def api_coder_codex_upstream_update() -> dict[str, object]:
+        return updates.read().to_wire()
+
+    @router.post(
+        "/api/coder/codex/upstream-update/check",
+        response_model=CodexUpdateStatusResponse,
+        tags=["coder"],
+    )
+    async def api_check_coder_codex_upstream_update(
+        request: Request,
+    ) -> dict[str, object]:
+        ctx.require_admin(request)
+        return (await asyncio.to_thread(updates.check)).to_wire()
+
+    @router.post(
+        "/api/coder/codex/upstream-update/approve",
+        response_model=CodexUpdateStatusResponse,
+        tags=["coder"],
+    )
+    async def api_approve_coder_codex_upstream_update(
+        request: Request,
+        body: CodexUpdateApprovalBody,
+    ) -> dict[str, object]:
+        ctx.require_admin(request)
+        try:
+            return updates.approve(body.version).to_wire()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    _register_codex_auth(router, ctx)
+
+    @router.get(
+        "/api/coder/codex/models",
+        response_model=CodexModelsResponse,
+        tags=["coder"],
+    )
+    async def api_coder_codex_models(
+        request: Request,
+        include_hidden: bool = False,
+    ) -> dict[str, object]:
+        try:
+            scope = scope_from_request(request)
+            models = await accounts.run_on_runtime_loop(
+                scope,
+                lambda: accounts.list_models(scope, include_hidden=include_hidden),
+            )
+        except Exception as exc:
+            raise _account_http_error(exc, operation="models") from None
+        return {"models": models, "source": "codex_account"}
+
+    @router.get(
+        "/api/coder/codex/rate-limits",
+        response_model=CodexRateLimitsResponse,
+        tags=["coder"],
+    )
+    async def api_coder_codex_rate_limits(request: Request) -> dict[str, object]:
+        try:
+            scope = scope_from_request(request)
+            return await accounts.run_on_runtime_loop(
+                scope, lambda: accounts.read_rate_limits(scope)
+            )
+        except Exception as exc:
+            raise _account_http_error(exc, operation="rate limits") from None
+
+    @router.get(
+        "/api/coder/codex/usage",
+        response_model=CodexUsageResponse,
+        tags=["coder"],
+    )
+    async def api_coder_codex_usage(request: Request) -> dict[str, object]:
+        try:
+            scope = scope_from_request(request)
+            return await accounts.run_on_runtime_loop(scope, lambda: accounts.read_usage(scope))
+        except Exception as exc:
+            raise _account_http_error(exc, operation="usage") from None
+
+    _register_codex_preferences(router, ctx)
 
 
 def _resolved_profile(ctx: _ConfigCtx, preference: CodexModelPreference, scope: Any = None):

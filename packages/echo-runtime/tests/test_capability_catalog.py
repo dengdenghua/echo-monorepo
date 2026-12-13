@@ -197,3 +197,39 @@ def _tool_registry() -> ToolRegistry:
         provider_id="demo",
     )
     return registry
+
+
+def test_permissions_need_only_catalog_metadata_in_a_fresh_process():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            """
+import sys
+from runtime.execution.misc import capability_permissions as permissions
+assert permissions.skill_group("fetch_url") == "web"
+assert "read_file" in permissions.skills_in_group("builtin")
+assert "runtime.execution.all_skills" not in sys.modules
+assert "runtime.execution.suckers.browser_skills" not in sys.modules
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+    )
+
+
+def test_permission_and_registration_catalogs_share_ids_and_aliases():
+    from runtime.execution import all_skills, skill_catalog
+
+    assert all_skills.ALL_SKILL_IDS is skill_catalog.ALL_SKILL_IDS
+    assert all_skills.skill_group is skill_catalog.skill_group
+    assert all_skills.skills_in_group is skill_catalog.skills_in_group
+    bundled = Path(all_skills.__file__).resolve().parent
+    for skill_file in bundled.glob("*/SKILL.md"):
+        assert skill_file.parent.name in all_skills.ALL_SKILL_IDS
+        for alias in skill_catalog._peek_aliases(skill_file.read_text(encoding="utf-8")):
+            assert alias in all_skills.ALL_SKILL_IDS

@@ -209,6 +209,9 @@ class _BatchEntry:
     aggregated_content: str | None = None
     conflicts: list[str] = field(default_factory=list)
     plan: BatchPlan | None = None
+    # Explicit per-batch backpressure. With no local limit the pool owns its
+    # queue, including queue deadlines and migration to a replacement pool.
+    submission_limit: int | None = None
     runtime_session_metadata: dict[str, Any] = field(default_factory=dict)
     timeout_policy: dict[str, float] = field(default_factory=dict)
     worker_replacements: list[dict[str, Any]] = field(default_factory=list)

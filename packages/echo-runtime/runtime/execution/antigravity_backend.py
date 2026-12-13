@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -150,29 +151,103 @@ def _read_settings() -> dict[str, Any]:
     return {}
 
 
-def _detect_auth_hint() -> str:
-    settings = _read_settings()
-    if os.environ.get("GEMINI_API_KEY") or settings.get("modelProvider") == "gemini":
-        return "api_key"
-    if _settings_path().is_file():
-        return "configured"
-    return "unknown"
+_LOGIN_STATUS_TTL_SECONDS = 15.0
+_LOGIN_STATUS_RE = re.compile(r"signed\s+in\s+as\s+([^\s()]+@[^\s()]+)", re.IGNORECASE)
+_LOGIN_STATUS_LOCK = threading.Lock()
+_LOGIN_STATUS_CACHE: dict[tuple[str, int, int], tuple[float, tuple[bool | None, str | None]]] = {}
 
 
-def inspect_readiness(scope: Any = None) -> dict[str, Any]:
+def clear_login_status_cache() -> None:
+    """Clear the cached Antigravity CLI login status."""
+    with _LOGIN_STATUS_LOCK:
+        _LOGIN_STATUS_CACHE.clear()
+
+
+def _probe_login_status(binary: str) -> tuple[bool | None, str | None]:
+    """Run ``agy login --status`` to detect Google OAuth state without touching creds."""
+    try:
+        st = Path(binary).stat()
+        cache_key = (binary, st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = (binary, 0, 0)
+    now = time.monotonic()
+    with _LOGIN_STATUS_LOCK:
+        cached = _LOGIN_STATUS_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _LOGIN_STATUS_TTL_SECONDS:
+            return cached[1]
+    try:
+        result = subprocess.run(
+            [binary, "login", "--status"],
+            env=child_environment(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=6,
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return (None, None)
+    combined = "\n".join(
+        str(part) for part in (getattr(result, "stdout", ""), getattr(result, "stderr", "")) if part
+    ).strip()
+    if result.returncode == 0:
+        match = _LOGIN_STATUS_RE.search(combined)
+        outcome: tuple[bool | None, str | None] = (True, match.group(1) if match else None)
+    else:
+        lowered = combined.lower()
+        if any(
+            marker in lowered
+            for marker in ("unknown command", "flag provided but not defined", "unknown flag")
+        ):
+            return (None, None)
+        outcome = (False, None)
+    with _LOGIN_STATUS_LOCK:
+        if len(_LOGIN_STATUS_CACHE) >= 8:
+            _LOGIN_STATUS_CACHE.clear()
+        _LOGIN_STATUS_CACHE[cache_key] = (time.monotonic(), outcome)
+    return outcome
+
+
+def inspect_readiness(scope: Any = None, *, probe_auth: bool = True) -> dict[str, Any]:
     if os.environ.get("ECHO_DEPLOYMENT_MODE", "local").strip().lower() != "local":
         return {
             "available": False,
             "reason_code": "local_only",
             "reason": "Google Antigravity CLI 目前仅支持本机模式。",
         }
-    if not executable():
+    binary = executable()
+    if not binary:
         return {
             "available": False,
             "reason_code": "not_installed",
             "reason": "请先安装 Antigravity CLI（agy），并在终端运行 agy 完成登录。",
         }
-    auth_hint = _detect_auth_hint()
+    settings = _read_settings()
+    if os.environ.get("GEMINI_API_KEY") or settings.get("modelProvider") == "gemini":
+        return {
+            "available": True,
+            "reason_code": None,
+            "reason": None,
+            "authentication": "cli_managed",
+            "billing": "google_antigravity",
+            "auth_hint": "api_key",
+            "authenticated": True,
+            "account": None,
+        }
+    probed, account = _probe_login_status(binary) if probe_auth else (None, None)
+    if probed is True:
+        auth_hint = "oauth"
+        authenticated: bool | None = True
+    elif probed is False:
+        auth_hint = "not_signed_in"
+        authenticated = False
+        account = None
+    else:
+        auth_hint = "configured" if _settings_path().is_file() else "unknown"
+        authenticated = auth_hint != "unknown"
+        account = None
     return {
         "available": True,
         "reason_code": None,
@@ -180,7 +255,8 @@ def inspect_readiness(scope: Any = None) -> dict[str, Any]:
         "authentication": "cli_managed",
         "billing": "google_antigravity",
         "auth_hint": auth_hint,
-        "authenticated": auth_hint != "unknown",
+        "authenticated": authenticated,
+        "account": account,
     }
 
 
@@ -328,7 +404,7 @@ def _catalog_specs() -> tuple[_ModelSpec, ...]:
 
 
 def model_catalog() -> list[str]:
-    if not inspect_readiness()["available"]:
+    if not inspect_readiness(probe_auth=False)["available"]:
         return []
     return [spec.model_id for spec in _catalog_specs()]
 

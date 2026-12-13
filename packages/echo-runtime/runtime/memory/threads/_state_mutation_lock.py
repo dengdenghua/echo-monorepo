@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 
-def _open_rb_with_retry(path: Path) -> BinaryIO | None:
+def _open_rb_with_retry(path: Path, *, strict_io: bool = False) -> BinaryIO | None:
     for attempt in range(8):
         try:
             return path.open("rb")
@@ -24,6 +24,8 @@ def _open_rb_with_retry(path: Path) -> BinaryIO | None:
                 raise
             time.sleep(0.01 * (attempt + 1))
         except OSError:
+            if strict_io:
+                raise
             return None
     return None
 
@@ -52,6 +54,7 @@ def iter_jsonl_records_reverse(
     path: Path,
     *,
     block_size: int = 64 * 1024,
+    strict_io: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield valid JSON-object records from *path*, newest first.
 
@@ -65,7 +68,7 @@ def iter_jsonl_records_reverse(
 
     if block_size < 1:
         raise ValueError("block_size must be positive")
-    handle = _open_rb_with_retry(path)
+    handle = _open_rb_with_retry(path, strict_io=strict_io)
     if handle is None:
         return
     with handle:
@@ -73,6 +76,8 @@ def iter_jsonl_records_reverse(
             handle.seek(0, os.SEEK_END)
             position = handle.tell()
         except OSError:
+            if strict_io:
+                raise
             return
         suffix = b""
         while position > 0:
@@ -83,6 +88,8 @@ def iter_jsonl_records_reverse(
             except PermissionError:
                 raise
             except OSError:
+                if strict_io:
+                    raise
                 return
             parts = (chunk + suffix).split(b"\n")
             suffix = parts[0]
@@ -205,11 +212,12 @@ def latest_persisted_thread(
     per_agent_base: Path | None,
     thread_id: str,
     source_hint: Path | None = None,
+    strict_io: bool = False,
 ) -> PersistedThread:
     """Read the newest durable operation for ``thread_id`` while its lock is held."""
 
     if source_hint is not None and source_hint.exists():
-        hinted = _latest_candidate_from_path(source_hint, thread_id)
+        hinted = _latest_candidate_from_path(source_hint, thread_id, strict_io=strict_io)
         if hinted is not None:
             revision, _operation_at, _updated_at, thread = hinted
             return PersistedThread(
@@ -221,7 +229,7 @@ def latest_persisted_thread(
 
     candidates: list[tuple[int, str, str, dict[str, Any] | None, Path]] = []
     for path in _candidate_paths(journal_path, per_agent_base, thread_id):
-        candidate = _latest_candidate_from_path(path, thread_id)
+        candidate = _latest_candidate_from_path(path, thread_id, strict_io=strict_io)
         if candidate is not None:
             candidates.append((*candidate, path))
     if not candidates:
@@ -241,8 +249,10 @@ def latest_persisted_thread(
 def _latest_candidate_from_path(
     path: Path,
     thread_id: str,
+    *,
+    strict_io: bool = False,
 ) -> tuple[int, str, str, dict[str, Any] | None] | None:
-    for record in iter_jsonl_records_reverse(path):
+    for record in iter_jsonl_records_reverse(path, strict_io=strict_io):
         if record.get("thread_id") != thread_id:
             continue
         raw_revision = record.get("revision")

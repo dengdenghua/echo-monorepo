@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from runtime.platform.process.invalidation_feed import InvalidationFeed
+from runtime.workspace.model import Workspace
 
 from ._fs_router_models import TREE_IGNORED_DIRS
 from ._fs_router_paths import (
@@ -533,7 +534,7 @@ def _check_acl(
 
 def _check_lease_conflict_or_acquire(
     ctx: _FsContext,
-    workspace_id: str,
+    workspace: Workspace,
     file_path: str,
     holder_id: str | None,
 ) -> None:
@@ -550,35 +551,45 @@ def _check_lease_conflict_or_acquire(
     """
     if ctx.lease_store is None:
         return
-    try:
-        existing = ctx.lease_store.get_by_path(workspace_id, file_path)
-        if existing is None or existing.holder_id == holder_id:
-            from runtime.workspace.paths import conflicting_workspace_lease
+    from runtime.workspace.access import workspace_leases
 
-            existing = (
-                conflicting_workspace_lease(ctx.lease_store, workspace_id, file_path, holder_id)
-                or existing
-            )
-    except Exception as exc:
-        raise HTTPException(503, "file lease service unavailable; write was not performed") from exc
-    if existing is not None and existing.holder_id != holder_id:
-        raise HTTPException(
+    workspace_id = workspace.id
+    leases = workspace_leases(ctx.lease_store, workspace, holder_id or "")
+
+    def conflict(lease: Any) -> HTTPException:
+        return HTTPException(
             409,
             {
                 "error": "lease_conflict",
                 "workspace_id": workspace_id,
                 "file_path": file_path,
-                "holder_id": existing.holder_id,
-                "expires_at": existing.expires_at,
-                "lease_id": existing.lease_id,
+                "holder_id": lease.holder_id,
+                "expires_at": lease.expires_at,
+                "lease_id": lease.lease_id,
             },
         )
+
+    try:
+        existing = leases.get_by_path(workspace_id, file_path)
+        if existing is None or existing.holder_id == holder_id:
+            from runtime.workspace.paths import conflicting_workspace_lease
+
+            existing = (
+                conflicting_workspace_lease(
+                    leases, workspace_id, file_path, holder_id, legacy_store=ctx.lease_store
+                )
+                or existing
+            )
+    except Exception as exc:
+        raise HTTPException(503, "file lease service unavailable; write was not performed") from exc
+    if existing is not None and existing.holder_id != holder_id:
+        raise conflict(existing)
     if not holder_id:
         return
     # Auto-acquire (or renew-in-place for the same holder) so the
     # write is exclusive for the lease TTL window.
     try:
-        ctx.lease_store.acquire(
+        leases.acquire(
             workspace_id=workspace_id,
             file_path=file_path,
             holder_id=holder_id,
@@ -589,7 +600,7 @@ def _check_lease_conflict_or_acquire(
         from runtime.platform.io.lease import LeaseConflictError
 
         if isinstance(exc, LeaseConflictError):
-            raise HTTPException(409, "file lease is held by another writer") from exc
+            raise conflict(exc.lease) from exc
         raise HTTPException(503, "file lease service unavailable; write was not performed") from exc
 
 

@@ -45,6 +45,37 @@ from runtime.sensing.gateway.config_router import create_config_router
 _FAKE_COMMAND = ("fake-codex", "app-server", "--strict-config", "--listen", "stdio://")
 
 
+def test_missing_codex_allows_account_probe_but_not_login(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "runtime.execution.codex_backend.command.installed_executable", lambda _engine: None
+    )
+    monkeypatch.setenv("ECHO_CODEX_EXECUTABLE", str(tmp_path / "missing" / "codex"))
+    bundle = create_config_router(
+        stack=SimpleNamespace(planner=None),
+        custom_models_path=tmp_path / "models.json",
+        codex_account_service=CodexAccountService(tmp_path / "state"),
+        codex_preference_store=CodexModelPreferenceStore(tmp_path / "profile.json"),
+    )
+    app = FastAPI()
+    app.include_router(bundle.router)
+    with TestClient(app) as client:
+        account = client.get("/api/coder/codex/account")
+        assert account.status_code == 200
+        assert account.json() == {
+            "account": None,
+            "requires_openai_auth": True,
+            "login_pending": False,
+            "login_id": None,
+            "login_error": None,
+        }
+        login = client.post("/api/coder/codex/login", json={"type": "chatgpt"})
+        assert login.status_code == 400
+
+        # A broken configuration (a directory in place of a binary) still fails.
+        monkeypatch.setenv("ECHO_CODEX_EXECUTABLE", str(tmp_path))
+        assert client.get("/api/coder/codex/account").status_code == 400
+
+
 def test_model_save_validates_uncached_catalog_and_preserves_preference_on_failure(
     tmp_path, monkeypatch
 ):
@@ -859,25 +890,39 @@ async def test_two_service_instances_cannot_own_one_principal_control_home(
 @pytest.mark.asyncio
 async def test_reaper_never_closes_an_inflight_model_request(tmp_path: Path) -> None:
     factory = _ControlFactory()
+    idle_timeout = 60
     service = CodexAccountService(
         tmp_path / "state",
         command=_FAKE_COMMAND,
         client_factory=factory,
-        idle_timeout_s=0.001,
+        idle_timeout_s=idle_timeout,
     )
-    await service.read_account(None)
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    factory.clients[0].model_gate = (entered, release)
-    task = asyncio.create_task(service.list_models(None))
-    await entered.wait()
-    await asyncio.sleep(0.005)
+    try:
+        await service.read_account(None)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        client = factory.clients[0]
+        client.model_gate = (entered, release)
+        task = asyncio.create_task(service.list_models(None))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            # _runtime() reaps before dispatch. Age this session only after the
+            # request holds its lock so the gated client cannot be replaced.
+            (runtime,) = service._runtimes.values()
+            assert runtime.client is client and runtime.lock.locked()
+            runtime.last_used = time.monotonic() - idle_timeout - 1
+            assert await asyncio.wait_for(service.reap_idle(), timeout=5) == 0
+            assert client.closed is False
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=5)
 
-    assert await service.reap_idle() == 0
-    assert factory.clients[0].closed is False
-    release.set()
-    await task
-    await service.close_all()
+        # Positive control: at the same idle age, an unlocked client is reaped.
+        runtime.last_used = time.monotonic() - idle_timeout - 1
+        assert await asyncio.wait_for(service.reap_idle(), timeout=5) == 1
+        assert client.closed is True
+    finally:
+        await service.close_all()
 
 
 @pytest.mark.asyncio

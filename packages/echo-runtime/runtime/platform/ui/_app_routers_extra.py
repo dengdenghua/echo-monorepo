@@ -183,6 +183,7 @@ def _mount_workspace_api(ctx: AppContext) -> None:
             create_workspace_api_router(
                 workspace_store=ctx.workspace_store,
                 lease_store=ctx.workspace_leases,
+                file_updates=ctx.workspace_updates,
                 registry=ctx.workspace_mounts,
                 identity_store=ctx.identity_store,
                 require_auth=ctx.require_auth,

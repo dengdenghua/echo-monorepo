@@ -18,6 +18,11 @@ from fastapi import APIRouter, HTTPException
 
 from runtime.execution.suckers import kimi_media_skills, media_gateway
 from runtime.execution.suckers.registry import Skill
+from runtime.platform.media_config import (
+    activate_media_config,
+    active_echo_media_config,
+    deactivate_media_config,
+)
 from runtime.platform.plugins.plugin_base import ModuleContext, ModulePlugin, ProvidedCapability
 
 from .config_store import (
@@ -37,16 +42,6 @@ _BUNDLED_DEFAULT_URLS = {
     "volcano": "https://ark.cn-beijing.volces.com/api/plan/v3",
     "agnes": "https://apihub.agnes-ai.com/v1",
 }
-_ACTIVE_PLUGIN: EchoMediaPlugin | None = None
-
-
-def active_echo_media_config() -> dict[str, Any] | None:
-    """Return raw server-side config when ``echo_media`` is actively loaded."""
-
-    plugin = _ACTIVE_PLUGIN
-    if plugin is None:
-        return None
-    return load_raw_config(plugin._data_dir())
 
 
 class EchoMediaPlugin(ModulePlugin):
@@ -65,14 +60,11 @@ class EchoMediaPlugin(ModulePlugin):
         return default_data_dir()
 
     def on_load(self, ctx: ModuleContext) -> None:
-        global _ACTIVE_PLUGIN  # noqa: PLW0603 — tracks live active bundled plugin
-        _ACTIVE_PLUGIN = self
         super().on_load(ctx)
+        activate_media_config(self._data_dir)
 
     def on_unload(self, ctx: ModuleContext) -> None:
-        global _ACTIVE_PLUGIN  # noqa: PLW0603 — clears active plugin handle on teardown
-        if _ACTIVE_PLUGIN is self:
-            _ACTIVE_PLUGIN = None
+        deactivate_media_config(self._data_dir)
         super().on_unload(ctx)
 
     def status_snapshot(self) -> dict[str, Any]:

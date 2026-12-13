@@ -97,28 +97,25 @@ def _isolate_execution_security_environment():
 
 
 @pytest.fixture(autouse=True)
-def _isolate_default_capabilities_file():
-    """Prevent tests writing data/capabilities.json from poisoning later tests."""
-    data_dir = Path(__file__).resolve().parents[1] / "data"
-    targets = (
-        data_dir / "capabilities.json",
-        data_dir / "capabilities.json.bak",
-        data_dir / "capabilities.json.lock",
-    )
-    saved: dict[Path, bytes] = {}
-    for path in targets:
-        if path.is_file():
-            saved[path] = path.read_bytes()
-            path.unlink(missing_ok=True)
-    try:
-        yield
-    finally:
-        for path in targets:
-            if path in saved:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(saved[path])
-            else:
-                path.unlink(missing_ok=True)
+def _isolate_default_capabilities_file(monkeypatch, tmp_path_factory):
+    """Keep parallel workers away from each other's stores and real user files."""
+    from runtime.platform.runtime_policy import capabilities
+
+    default_dir = capabilities.app_paths().data_dir
+    original_path = capabilities._store_path
+    local_path: Path | None = None
+
+    def isolated_path() -> Path:
+        nonlocal local_path
+        # Explicit, per-test data directory overrides must still exercise the
+        # production path resolver (including creation of the directory).
+        if capabilities.app_paths().data_dir != default_dir:
+            return original_path()
+        if local_path is None:
+            local_path = tmp_path_factory.mktemp("capabilities") / "capabilities.json"
+        return local_path
+
+    monkeypatch.setattr(capabilities, "_store_path", isolated_path)
 
 
 @pytest.fixture

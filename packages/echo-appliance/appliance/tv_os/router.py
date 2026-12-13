@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from ipaddress import ip_address
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..security import ApplianceAuthenticator
 from .remote_html import render_mobile_remote_html
-from .service import TVOSService
+from .service import TVOSService, WorkspaceHandoff
 
 
 class TVProfileUpdatePayload(BaseModel):
@@ -120,13 +121,122 @@ class TVRemoteSessionRequest(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
 
 
+def create_tv_transport_router(
+    *,
+    service: TVOSService,
+    authenticator: ApplianceAuthenticator,
+    loopback_only: bool = False,
+) -> APIRouter:
+    """Expose authenticated per-actor handoffs without TV control endpoints."""
+
+    def require_loopback(request: Request) -> None:
+        try:
+            local = request.client is not None and ip_address(request.client.host).is_loopback
+        except ValueError:
+            local = False
+        if not local:
+            raise HTTPException(status_code=403, detail="loopback required")
+        if not authenticator.required:
+            raise HTTPException(status_code=401, detail="authentication required")
+
+    router = APIRouter(
+        prefix="/api/appliance/tv-os",
+        tags=["appliance-tv-os"],
+        dependencies=[Depends(require_loopback)] if loopback_only else [],
+    )
+    require_auth = authenticator.dependency()
+
+    @router.post("/handoffs")
+    async def dispatch_workspace_handoff(
+        body: WorkspaceHandoff,
+        response: Response,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        try:
+            entry = service.enqueue_handoff(actor=actor, handoff=body)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, "command": entry}
+
+    @router.get("/commands/pending")
+    async def poll_pending_tv_commands(
+        response: Response,
+        since_seq: int = Query(0, ge=0),
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        return service.poll_commands(actor=actor, since_seq=since_seq)
+
+    @router.get("/commands/{command_id}/receipt")
+    @router.post("/commands/{command_id}/receipt")
+    async def workspace_handoff_receipt(
+        command_id: str,
+        request: Request,
+        response: Response,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, bool]:
+        received = service.handoff_receipt(
+            actor=actor, command_id=command_id, acknowledge=request.method == "POST"
+        )
+        if received is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="handoff not found",
+                headers={"Cache-Control": "no-store"},
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, "received": received}
+
+    @router.get("/events")
+    async def stream_tv_events(
+        request: Request,
+        once: bool = Query(False),
+        actor: str = Depends(require_auth),
+    ) -> StreamingResponse:
+        loop = asyncio.get_running_loop()
+        queue = service.subscribe_events(actor=actor, loop=loop)
+
+        async def _generate():
+            try:
+                ready_payload = json.dumps(
+                    {"schema": "echo.tv_os.events.v1", "actor": actor}, ensure_ascii=False
+                )
+                yield f"event: ready\ndata: {ready_payload}\n\n"
+                if once:
+                    return
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        msg = await asyncio.wait_for(queue.get(), timeout=20.0)
+                        encoded = json.dumps(msg["data"], ensure_ascii=False)
+                        yield f"event: {msg['event']}\ndata: {encoded}\n\n"
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                service.unsubscribe_events(queue)
+
+        return StreamingResponse(
+            _generate(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    return router
+
+
 def create_tv_os_router(
     *,
     service: TVOSService,
     authenticator: ApplianceAuthenticator,
 ) -> APIRouter:
     """Create the ``/api/appliance/tv-os`` router."""
-    router = APIRouter(prefix="/api/appliance/tv-os", tags=["appliance-tv-os"])
+    router = create_tv_transport_router(service=service, authenticator=authenticator)
     require_auth = authenticator.dependency()
     require_operator = authenticator.operator_dependency()
 
@@ -248,7 +358,9 @@ def create_tv_os_router(
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
         _ = actor
-        discovered = await service.discover_home_assistant(candidates=(body.candidates if body else None))
+        discovered = await service.discover_home_assistant(
+            candidates=(body.candidates if body else None)
+        )
         return {"ok": True, "discovered": discovered}
 
     @router.post("/smart-home/ha/entities")
@@ -271,56 +383,15 @@ def create_tv_os_router(
         body: TVCommandDispatchPayload,
         actor: str = Depends(require_auth),
     ) -> dict[str, Any]:
-        entry = service.enqueue_command(
-            actor=actor,
-            action_type=body.type,
-            payload=body.payload,
-        )
+        try:
+            entry = service.enqueue_command(
+                actor=actor,
+                action_type=body.type,
+                payload=body.payload,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {"ok": True, "command": entry}
-
-    @router.get("/commands/pending")
-    async def poll_pending_tv_commands(
-        since_seq: int = Query(0, ge=0),
-        actor: str = Depends(require_auth),
-    ) -> dict[str, Any]:
-        return service.poll_commands(actor=actor, since_seq=since_seq)
-
-    @router.get("/events")
-    async def stream_tv_events(
-        request: Request,
-        once: bool = Query(False),
-        actor: str = Depends(require_auth),
-    ) -> StreamingResponse:
-        loop = asyncio.get_running_loop()
-        queue = service.subscribe_events(actor=actor, loop=loop)
-
-        async def _generate():
-            try:
-                ready_payload = json.dumps({"schema": "echo.tv_os.events.v1", "actor": actor}, ensure_ascii=False)
-                yield f"event: ready\ndata: {ready_payload}\n\n"
-                if once:
-                    return
-                while True:
-                    if await request.is_disconnected():
-                        break
-                    try:
-                        msg = await asyncio.wait_for(queue.get(), timeout=20.0)
-                        encoded = json.dumps(msg["data"], ensure_ascii=False)
-                        yield f"event: {msg['event']}\ndata: {encoded}\n\n"
-                    except TimeoutError:
-                        yield ": keepalive\n\n"
-            finally:
-                service.unsubscribe_events(queue)
-
-        return StreamingResponse(
-            _generate(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
-        )
 
     @router.post("/frame-snapshot")
     async def upload_frame_snapshot(
@@ -405,7 +476,7 @@ def create_tv_os_router(
 
     @router.post("/voice/transcribe")
     async def transcribe_voice(
-        file: UploadFile = File(...),
+        file: Annotated[UploadFile, File()],
         actor: str = Depends(require_auth),
     ) -> dict[str, Any]:
         _ = actor

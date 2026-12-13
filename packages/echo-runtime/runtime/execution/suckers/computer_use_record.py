@@ -62,10 +62,29 @@ def loop_result_to_trajectory(loop_result: Any) -> Trajectory | None:
         return None
 
     actions = loop_result.get("actions_taken") or []
-    steps: list[Step] = []
+    flat_actions: list[dict[str, Any]] = []
     for action in actions:
         if not isinstance(action, dict):
             continue
+        if action.get("action") == "batch" and isinstance(action.get("steps"), list):
+            for sub in action["steps"]:
+                if isinstance(sub, dict):
+                    flat_actions.append(sub)
+        elif action.get("action") == "zoom_click":
+            flat_actions.append(
+                {
+                    "action": "click",
+                    "x": int(action.get("resolved_x", action.get("x", 0))),
+                    "y": int(action.get("resolved_y", action.get("y", 0))),
+                    "button": str(action.get("button", "left")),
+                    "clicks": int(action.get("clicks", 1)),
+                }
+            )
+        else:
+            flat_actions.append(action)
+
+    steps: list[Step] = []
+    for action in flat_actions:
         skill_name = _ACTION_TO_SKILL.get(action.get("action"))
         if skill_name is None:
             continue  # drop wait / unknown — not a reusable capability

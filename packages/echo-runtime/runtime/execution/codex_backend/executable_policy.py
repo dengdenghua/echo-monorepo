@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypedDict
 
 from .feature_support import (
     accepts_config_overrides,
@@ -59,9 +60,14 @@ _SKILL_ISOLATION = ("skills.include_instructions=false", "skills.bundled.enabled
 _ISOLATED_SKILLS = {"bundled": {"enabled": False}, "include_instructions": False}
 
 
+class _ExecutablePolicy(TypedDict):
+    locked_off_features: tuple[str, ...]
+    host_skills_isolated: bool
+
+
 def executable_policy(
     codex_executable: str | None, *, state_root: Path | None = None
-) -> dict[str, object]:
+) -> _ExecutablePolicy:
     """``CodexSidecarContext`` fields that depend on the executable."""
 
     supported = supported_codex_features(codex_executable)

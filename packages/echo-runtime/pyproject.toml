@@ -121,6 +121,8 @@ desktop-core = [
     "python-pptx>=1.0.2",
     "pypdf>=6.21.4",
     "reportlab>=4.4.4",
+    # Clip Studio's bundled video exporter imports NumPy on plugin discovery.
+    "numpy>=2.0,<2.5",
     "aiortc>=1.14,<2",
     "mss>=10,<11",
     "pyaudiowpatch>=0.2.12.8,<0.3; sys_platform == 'win32'",

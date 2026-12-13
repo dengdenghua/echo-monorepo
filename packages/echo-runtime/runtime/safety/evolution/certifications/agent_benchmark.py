@@ -264,17 +264,18 @@ BENCHMARK_CASES: tuple[AgentBenchmarkCase, ...] = (
         weight=11,
         paths=(
             "runtime/core/cerebrum/react_loop.py",
-            # The loop body moved into ``react_loop_impl`` in the 2026-10-19 god-file
-            # split; keep both so the guard symbols stay pinned to their real home.
             "runtime/core/cerebrum/react_loop_impl.py",
+            # Check the retry cutoff and the actual guard call after the loop split.
+            "runtime/core/cerebrum/_react_phase_6c_helpers.py",
+            "runtime/core/cerebrum/react_final_answer_guards_soft.py",
             "runtime/core/cerebrum/react_guards.py",
             "runtime/safety/sandboxing/container_sandbox.py",
             "tests/test_react_guard_registry.py",
             "tests/test_container_sandbox.py",
         ),
         required_terms=(
-            "evaluate_guards",
-            "_format_violation_bail_at",
+            "return evaluate_guards(",
+            "consecutive_format_violations < state.wiring.format_violation_bail_at",
             "sys.stdin.read",
             "test_write_file_uses_docker_exec_stdin_without_shell",
         ),

@@ -336,6 +336,22 @@ class SwarmSessionManager:
             session = self._sessions.get(session_id)
             return session.model_copy(deep=True) if session is not None else None
 
+    def update_session_title(
+        self, session_id: str, *, title: str, goal: str
+    ) -> tuple[SwarmSession, SwarmBoardMessage]:
+        """Publish the new title and goal with the matching board receipt."""
+        with self._lock:
+            session = self._require_session_locked(session_id)
+            session.title = title.strip() or session.title
+            session.goal = goal.strip() or session.goal
+            message = self._append_message_locked(
+                session,
+                sender="coordinator",
+                content=f"[会话目标] {session.title}: {session.goal}",
+                kind="status",
+            )
+            return session.model_copy(deep=True), message
+
     def _build_fork_context_locked(
         self, session: SwarmSession, fork_from: str | None
     ) -> tuple[str | None, str]:
@@ -531,7 +547,7 @@ class SwarmSessionManager:
                 kind="steer",
             )
             if interrupt and worker.status == "running" and worker.task_id and self._orchestrator:
-                self._orchestrator.cancel_task(worker.task_id)
+                self._orchestrator.cancel_task(worker.task_id, batch_id=worker.batch_id)
                 worker.status = "queued"
             if worker.status != "running":
                 self._launch_worker_locked(session, worker)
@@ -610,7 +626,7 @@ class SwarmSessionManager:
             ):
                 raise ValueError(f"unapplied_candidate_patch:{worker.candidate_patch_hash}")
             if worker.task_id and self._orchestrator is not None:
-                self._orchestrator.cancel_task(worker.task_id)
+                self._orchestrator.cancel_task(worker.task_id, batch_id=worker.batch_id)
             now_ts = time.time()
             worker.status = "cancelled"
             worker.completed_at = now_ts
@@ -683,7 +699,7 @@ class SwarmSessionManager:
                     if elapsed < session.watchdog_timeout_s:
                         continue
                     if worker.task_id and self._orchestrator is not None:
-                        self._orchestrator.cancel_task(worker.task_id)
+                        self._orchestrator.cancel_task(worker.task_id, batch_id=worker.batch_id)
                     worker.status = "stalled"
                     worker.error = f"watchdog stalled after {elapsed:.1f}s"
                     fallback = (

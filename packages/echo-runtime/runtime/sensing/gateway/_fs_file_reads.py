@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -121,16 +122,23 @@ def register_file_read_endpoints(router: Any, ctx: _FsContext) -> None:
                 raise HTTPException(404, str(exc)) from exc
             except Exception as exc:  # noqa: BLE001 — backend error
                 raise HTTPException(500, f"backend read_file failed: {exc}") from exc
-            if isinstance(raw, (bytes, bytearray)):
-                content = raw.decode("utf-8", errors="replace")
-            else:
-                content = str(raw)
+            data = bytes(raw) if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")
+            try:
+                content = data.decode("utf-8")
+                editable = "\0" not in content
+            except UnicodeDecodeError:
+                content = data.decode("utf-8", errors="replace")
+                editable = False
             lines = content.splitlines()
+            truncated = len(lines) > max_lines
             return {
                 "path": f"{ws.id}:{rel_path}",
-                "content": "\n".join(lines[:max_lines]),
+                # Preserve CRLF, BOM and final line breaks for editing. A preview
+                # with replacement characters or omitted lines cannot be saved.
+                "content": "\n".join(lines[:max_lines]) if truncated else content,
                 "lines": lines[:max_lines],
-                "truncated": len(lines) > max_lines,
+                "truncated": truncated,
+                "sha256": hashlib.sha256(data).hexdigest() if editable and not truncated else None,
             }
         # Local-path fallback (existing behaviour).
         _assert_local_request_scope(

@@ -7,7 +7,7 @@ import base64
 import binascii
 import json
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 from uuid import uuid4
@@ -43,6 +43,7 @@ class ResponsesProxyError(ConfigurationError):
 class _ToolProjection:
     name: str
     response_type: Literal["function", "custom", "local_shell"]
+    namespace: str | None = None
 
 
 class _RequestRejected(Exception):
@@ -185,7 +186,8 @@ def model_response_to_responses(
                     "type": "function_call",
                     "status": "completed",
                     "call_id": call_id,
-                    "name": call.name,
+                    "name": projection.name,
+                    **({"namespace": projection.namespace} if projection.namespace else {}),
                     "arguments": json.dumps(
                         call.input,
                         ensure_ascii=False,
@@ -438,6 +440,8 @@ def _history_tool_call(
     call_id = _safe_call_id(item.get("call_id") or item.get("id"))
     if item_type == "function_call":
         name = _safe_tool_name(item.get("name"))
+        if item.get("namespace") is not None:
+            name = _qualified_function_name(_safe_tool_name(item["namespace"]), name)
         arguments = item.get("arguments", "{}")
         if isinstance(arguments, str):
             try:
@@ -458,6 +462,29 @@ def _history_tool_call(
     return call_id, name, tool_input
 
 
+def _qualified_function_name(namespace: str, name: str) -> str:
+    """Use the same flat name in the provider catalog and replayed history."""
+    return _safe_tool_name(f"{namespace}__{name}")
+
+
+def _tool_entries(raw_tools: Sequence[Any]) -> Iterator[tuple[str | None, Mapping[str, Any]]]:
+    """Codex can advertise a group of functions under a single namespace."""
+    for entry in raw_tools:
+        if not isinstance(entry, Mapping):
+            raise _RequestRejected(400, "Responses tool entry is invalid")
+        if entry.get("type") != "namespace":
+            yield None, entry
+            continue
+        namespace = _safe_tool_name(entry.get("name"))
+        functions = entry.get("tools")
+        if not isinstance(functions, list) or not functions:
+            raise _RequestRejected(400, "Responses namespace tools must be a non-empty list")
+        for function in functions:
+            if not isinstance(function, Mapping) or function.get("type") != "function":
+                raise _RequestRejected(400, "Responses namespace tool must be a function")
+            yield namespace, function
+
+
 def _convert_tools(raw_tools: Any) -> tuple[dict[str, _ToolProjection], list[ToolSpec]]:
     if raw_tools is None:
         return {}, []
@@ -467,9 +494,9 @@ def _convert_tools(raw_tools: Any) -> tuple[dict[str, _ToolProjection], list[Too
         raise _RequestRejected(400, TOOL_CATALOG_MESSAGE)
     projections: dict[str, _ToolProjection] = {}
     tools: list[ToolSpec] = []
-    for raw_tool in raw_tools:
-        if not isinstance(raw_tool, Mapping):
-            raise _RequestRejected(400, "Responses tool entry is invalid")
+    for namespace, raw_tool in _tool_entries(raw_tools):
+        if len(tools) >= MAX_RESPONSES_TOOLS:
+            raise _RequestRejected(400, TOOL_CATALOG_MESSAGE)
         tool_type = str(raw_tool.get("type") or "").strip()
         if tool_type == "function":
             name = _safe_tool_name(raw_tool.get("name"))
@@ -499,15 +526,16 @@ def _convert_tools(raw_tools: Any) -> tuple[dict[str, _ToolProjection], list[Too
             response_type = "local_shell"
         else:
             raise _RequestRejected(400, "Responses tool type is unsupported")
-        if name in projections:
+        provider_name = _qualified_function_name(namespace, name) if namespace else name
+        if provider_name in projections:
             raise _RequestRejected(400, "Responses tool names must be unique")
         if not isinstance(schema, Mapping):
             raise _RequestRejected(400, "Responses tool schema is invalid")
         description = raw_tool.get("description")
-        projections[name] = _ToolProjection(name, response_type)
+        projections[provider_name] = _ToolProjection(name, response_type, namespace)
         tools.append(
             ToolSpec(
-                name=name,
+                name=provider_name,
                 description=description if isinstance(description, str) else "",
                 input_schema=dict(schema),
             )

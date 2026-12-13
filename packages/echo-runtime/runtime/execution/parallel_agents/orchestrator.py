@@ -99,7 +99,7 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
         self._retired_pools: dict[int, ThreadPoolExecutor] = {}
         self._lock = threading.RLock()
         self._batches: dict[str, _BatchEntry] = {}
-        self._task_index: dict[str, str] = {}  # task_id → batch_id
+        self._task_index: dict[str, set[str]] = {}  # Workflow task IDs are local to a batch.
         self._runner: TaskRunner = task_runner or _default_runner
         self._splitter = splitter
         self._closed = False
@@ -114,7 +114,7 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
         self,
         tasks: list[DispatchTaskInput] | list[dict[str, Any]],
         *,
-        max_concurrency: int | None = None,  # Implementation note.
+        max_concurrency: int | None = None,
         aggregation_strategy: str | None = None,
         execution_mode: str | None = None,
         thread_id: str | None = None,
@@ -130,6 +130,14 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
         unscoped (legacy / dev mode) and is visible to everyone.
         """
         self._guard_open()
+        if max_concurrency is not None and (
+            type(max_concurrency) is not int or max_concurrency < 1
+        ):
+            raise ValueError("dispatch: max_concurrency must be a positive integer")
+        if execution_mode == "sequential":
+            max_concurrency = 1
+        if max_concurrency is not None:
+            max_concurrency = min(max_concurrency, self._max_concurrency)
 
         raw: list[DispatchTaskInput] = [
             t if isinstance(t, DispatchTaskInput) else DispatchTaskInput(**t) for t in tasks
@@ -159,6 +167,7 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
             tasks=entries,
             created_at=now,
             aggregation_strategy=aggregation_strategy,
+            submission_limit=max_concurrency,
             runtime_session_metadata=_initial_runtime_session_metadata(context),
             owner_id=owner_id,
         )
@@ -209,7 +218,7 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
 
             journal_batch_lifecycle(batch_id, status="running", detail="parallel batch started")
             for tid in entries:
-                self._task_index[tid] = batch_id
+                self._task_index.setdefault(tid, set()).add(batch_id)
             self._publish_stage_change_locked(
                 batch,
                 stage="task_analysis",
@@ -274,9 +283,10 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
                 return None
             return _build_recovery_snapshot(batch)
 
-    def cancel_task(self, task_id: str) -> bool:
+    def cancel_task(self, task_id: str, *, batch_id: str | None = None) -> bool:
+        """Cancel a specific batch member. Ambiguous legacy requests never choose a winner."""
         with self._lock:
-            bid = self._task_index.get(task_id)
+            bid = self._resolve_task_batch_locked(task_id, batch_id)
             if bid is None:
                 return False
             batch = self._batches[bid]
@@ -467,8 +477,10 @@ class ParallelAgentOrchestrator(OwnershipMixin, _SchedulerMixin):
         for batch in completed[:overflow]:
             self._batches.pop(batch.batch_id, None)
             for task_id in batch.tasks:
-                if self._task_index.get(task_id) == batch.batch_id:
-                    self._task_index.pop(task_id, None)
+                ids = self._task_index[task_id]
+                ids.discard(batch.batch_id)
+                if not ids:
+                    del self._task_index[task_id]
 
     def _publish_task_update_locked(
         self,

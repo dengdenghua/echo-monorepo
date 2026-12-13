@@ -203,9 +203,13 @@ def test_verify_codex_sidecar_compatibility_accepts_safe_and_rejects_unsafe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from runtime.execution.codex_backend import executable_policy as policy_module
+    from runtime.execution.codex_backend import security as security_module
 
     exe = tmp_path / "codex.exe"
     exe.write_bytes(b"MZ")
+    # Windows also probes capabilities from security.prepare. Patch its own
+    # imported reference so the fixture never tries to launch the stub file.
+    monkeypatch.setattr(security_module, "supported_codex_features", lambda _exe: frozenset())
     monkeypatch.setattr(policy_module, "supported_codex_features", lambda _exe: frozenset())
     monkeypatch.setattr(
         policy_module,

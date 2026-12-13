@@ -60,6 +60,8 @@ def register_app(app: Any, _context: Any) -> None:
         )
         from appliance.files import create_files_router
         from appliance.security import ApplianceAuthenticator
+        from appliance.tv_os.router import create_tv_transport_router
+        from appliance.tv_os.service import TVOSService
 
         context = _context
         provider = desktop_file_manager()
@@ -74,6 +76,18 @@ def register_app(app: Any, _context: Any) -> None:
                 authenticator=authenticator,
             )
         )
+
+        # A dedicated in-process bus cannot receive LAN remote or device-link
+        # commands. Only registered desktop users on loopback may access it.
+        data_dir = os.environ.get("ECHO_DATA_DIR") or os.environ.get("ECHO_DATA")
+        if data_dir:
+            app.include_router(
+                create_tv_transport_router(
+                    service=TVOSService(data_dir),
+                    authenticator=NativeTaskAuthenticator(context),
+                    loopback_only=True,
+                )
+            )
 
         # A full Agent process already mounts this same-origin proxy from the
         # collaboration router.  The native desktop entrypoint can be a

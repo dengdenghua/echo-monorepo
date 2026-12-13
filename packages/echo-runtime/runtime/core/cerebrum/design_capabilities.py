@@ -291,7 +291,7 @@ def design_instructions(
         parts.append("按当前操作需要调用上述技能获取专项说明，不要预读全部技能。")
     if agent is not None and plan["skills"]:
         from runtime.core.cerebrum.input_mentions import parse_input_mentions
-        from runtime.execution.tool_engine.role_instructions import (
+        from runtime.execution.tool_engine.explicit_skill_instructions import (
             resolve_explicit_skill_instructions,
         )
 

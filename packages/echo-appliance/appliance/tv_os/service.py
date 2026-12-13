@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from copy import deepcopy
 import importlib.util
 import os
-from pathlib import Path
 import secrets
 import shutil
 import threading
 import time
-from typing import Any
+from contextlib import suppress
+from copy import deepcopy
+from pathlib import Path
+from typing import Annotated, Any, Self
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .home_assistant import (
     _DEFAULT_AUTOMATIONS,
-    _DEFAULT_PROFILES,
-    _DEFAULT_SCENES,
     build_default_tv_os_state,
     discover_home_assistant_hubs,
     execute_scene_webhooks_and_ha,
@@ -26,11 +26,6 @@ from .home_assistant import (
     load_tv_os_state,
 )
 from .media_voice import (
-    _DATA_URL_RE,
-    _MAX_SNAPSHOT_BYTES,
-    _MAX_SNAPSHOT_FILES,
-    _MAX_VOICE_AUDIO_BYTES,
-    _SNAPSHOT_ID_RE,
     extract_frame_snapshot_with_ffmpeg,
     resolve_snapshot_path,
     save_frame_snapshot_file,
@@ -38,22 +33,12 @@ from .media_voice import (
     transcribe_audio_bytes_with_whisper,
 )
 from .security import (
-    _BLOCKED_WEBHOOK_NETS,
-    _HA_ENTITY_ID_RE,
-    _HA_SERVICE_RE,
-    _MAX_HA_ACTIONS_PER_SCENE,
-    _MAX_HA_ENTITIES,
     _PAIRED_DEVICE_TV_ACTIONS,
     _PIN_RE,
     _REMOTE_ACTION_ALLOWLIST,
-    _REMOTE_KEYS_ALLOWLIST,
-    _REMOTE_SECTIONS_ALLOWLIST,
-    _SAFE_HA_DOMAINS,
     _atomic_write_json,
     _detect_lan_ipv4,
     _hash_pin,
-    _is_blocked_webhook_ip,
-    _is_rfc1918_lan,
     _sanitize_ha_actions,
     _sanitize_remote_action_payload,
     _sanitize_scene,
@@ -62,9 +47,31 @@ from .security import (
 
 _MAX_COMMANDS = 50
 _COMMAND_TTL_SECONDS = 60.0
+WORKSPACE_HANDOFF = "workspace.handoff"
 _REMOTE_SESSION_TTL_SECONDS = 1800.0
 _MAX_REMOTE_SESSIONS_PER_ACTOR = 4
 _MAX_SSE_SUBSCRIBERS = 16
+
+
+class WorkspaceHandoff(BaseModel):
+    """Only the dedicated authenticated handoff route accepts workspace context."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    handoff_id: str = Field(alias="handoffId", min_length=1, max_length=128)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    thread_id: str | None = Field(alias="threadId", min_length=1, max_length=256)
+    prompt: str = Field(default="", max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_destination(self) -> Self:
+        if not self.handoff_id.strip():
+            raise ValueError("handoffId must not be blank")
+        if self.thread_id is not None and not self.thread_id.strip():
+            raise ValueError("threadId must be nonblank or null")
+        if self.thread_id is None and not self.prompt.strip():
+            raise ValueError("a threadId or a prompt is required")
+        return self
 
 
 class TVOSService:
@@ -79,7 +86,9 @@ class TVOSService:
         self._commands: list[dict[str, Any]] = []
         self._command_seq = 0
         self._remote_sessions: dict[str, dict[str, Any]] = {}
-        self._sse_subscribers: list[tuple[str, asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = []
+        self._sse_subscribers: list[
+            tuple[str, asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]
+        ] = []
         self._whisper_model: Any = None
         self._state = self._load_or_init_state()
 
@@ -103,23 +112,21 @@ class TVOSService:
             if loop.is_closed():
                 continue
 
-            def _push(q: asyncio.Queue[dict[str, Any]] = queue, item: dict[str, Any] = payload) -> None:
+            def _push(
+                q: asyncio.Queue[dict[str, Any]] = queue, item: dict[str, Any] = payload
+            ) -> None:
                 if q.full():
-                    try:
+                    with suppress(asyncio.QueueEmpty):
                         q.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
-                try:
+                with suppress(asyncio.QueueFull):
                     q.put_nowait(item)
-                except asyncio.QueueFull:
-                    pass
 
-            try:
+            with suppress(RuntimeError):
                 loop.call_soon_threadsafe(_push)
-            except RuntimeError:
-                pass
 
-    def subscribe_events(self, *, actor: str, loop: asyncio.AbstractEventLoop) -> asyncio.Queue[dict[str, Any]]:
+    def subscribe_events(
+        self, *, actor: str, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Queue[dict[str, Any]]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=64)
         with self._lock:
             if len(self._sse_subscribers) >= _MAX_SSE_SUBSCRIBERS:
@@ -129,7 +136,9 @@ class TVOSService:
 
     def unsubscribe_events(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
         with self._lock:
-            self._sse_subscribers = [entry for entry in self._sse_subscribers if entry[2] is not queue]
+            self._sse_subscribers = [
+                entry for entry in self._sse_subscribers if entry[2] is not queue
+            ]
 
     def probe_voice_runtime(self) -> dict[str, Any]:
         whisper_ready = importlib.util.find_spec("faster_whisper") is not None
@@ -137,7 +146,9 @@ class TVOSService:
         piper_path = shutil.which("piper")
         return {
             "asr_backend": "faster-whisper" if whisper_ready else "browser-webspeech",
-            "tts_backend": "edge-tts" if edge_tts_ready else ("piper" if piper_path else "browser-webspeech"),
+            "tts_backend": "edge-tts"
+            if edge_tts_ready
+            else ("piper" if piper_path else "browser-webspeech"),
             "backend_asr_available": whisper_ready,
             "backend_tts_available": bool(edge_tts_ready or piper_path),
             "edge_tts_available": edge_tts_ready,
@@ -369,8 +380,12 @@ class TVOSService:
             raw_url = str(scene.get("webhook_url") or "").strip()
             method = str(scene.get("webhook_method") or "POST").upper()
             token = str(scene.get("webhook_token") or "").strip()
-            body = deepcopy(scene.get("webhook_body") if isinstance(scene.get("webhook_body"), dict) else {})
-            ha_actions = deepcopy(scene.get("ha_actions") if isinstance(scene.get("ha_actions"), list) else [])
+            body = deepcopy(
+                scene.get("webhook_body") if isinstance(scene.get("webhook_body"), dict) else {}
+            )
+            ha_actions = deepcopy(
+                scene.get("ha_actions") if isinstance(scene.get("ha_actions"), list) else []
+            )
             sh = self._state.get("smart_home") or {}
             ha_url = str(sh.get("ha_url") or "").strip().rstrip("/")
             ha_token = str(sh.get("ha_token") or "").strip()
@@ -396,7 +411,7 @@ class TVOSService:
 
     def _prune_commands_locked(self, now: float) -> None:
         self._commands = [
-            cmd for cmd in self._commands if now - float(cmd["created_at"]) <= _COMMAND_TTL_SECONDS
+            cmd for cmd in self._commands if now - float(cmd["created_at"]) < _COMMAND_TTL_SECONDS
         ][-_MAX_COMMANDS:]
 
     def enqueue_command(
@@ -406,8 +421,24 @@ class TVOSService:
         action_type: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        now = time.time()
+        if action_type == WORKSPACE_HANDOFF:
+            raise ValueError("workspace handoffs require the dedicated endpoint")
+        return self._queue_command(actor=actor, action_type=action_type, payload=payload)
+
+    def enqueue_handoff(self, *, actor: str, handoff: WorkspaceHandoff) -> dict[str, Any]:
+        if not actor.strip() or actor == "*":
+            raise ValueError("workspace handoffs require an individual actor")
+        return self._queue_command(
+            actor=actor,
+            action_type=WORKSPACE_HANDOFF,
+            payload=handoff.model_dump(by_alias=True, exclude_unset=True),
+        )
+
+    def _queue_command(
+        self, *, actor: str, action_type: str, payload: dict[str, Any] | None
+    ) -> dict[str, Any]:
         with self._lock:
+            now = time.time()
             self._prune_commands_locked(now)
             self._command_seq += 1
             entry = {
@@ -422,20 +453,41 @@ class TVOSService:
             self._commands = self._commands[-_MAX_COMMANDS:]
             result = deepcopy(entry)
         target_actor = None if actor == "*" else actor
-        self._publish_event(target_actor, "command", {"command": result, "latest_seq": result["seq"]})
+        self._publish_event(
+            target_actor, "command", {"command": result, "latest_seq": result["seq"]}
+        )
         return result
 
     def poll_commands(self, *, actor: str, since_seq: int = 0) -> dict[str, Any]:
-        now = time.time()
         with self._lock:
-            self._prune_commands_locked(now)
+            self._prune_commands_locked(time.time())
             matched = [
                 deepcopy(cmd)
                 for cmd in self._commands
-                if cmd["actor"] in {actor, "*"} and int(cmd["seq"]) > since_seq
+                if cmd["actor"] in {actor, "*"}
+                and int(cmd["seq"]) > since_seq
+                and not cmd.get("received")
             ]
             latest_seq = self._command_seq
             return {"commands": matched, "latest_seq": latest_seq}
+
+    def handoff_receipt(
+        self, *, actor: str, command_id: str, acknowledge: bool = False
+    ) -> bool | None:
+        """Keep only a receipt after delivery, under the original queue TTL and capacity."""
+        with self._lock:
+            self._prune_commands_locked(time.time())
+            for cmd in self._commands:
+                if (
+                    cmd["id"] == command_id
+                    and cmd["actor"] == actor
+                    and cmd["type"] == WORKSPACE_HANDOFF
+                ):
+                    if acknowledge:
+                        cmd["received"] = True
+                        cmd.pop("payload", None)
+                    return bool(cmd.get("received"))
+        return None
 
     def _prune_remote_sessions_locked(self, now: float) -> None:
         self._remote_sessions = {
@@ -499,7 +551,9 @@ class TVOSService:
 
     def revoke_remote_sessions(self, *, actor: str) -> int:
         with self._lock:
-            to_delete = [tok for tok, sess in self._remote_sessions.items() if sess["actor"] == actor]
+            to_delete = [
+                tok for tok, sess in self._remote_sessions.items() if sess["actor"] == actor
+            ]
             for tok in to_delete:
                 del self._remote_sessions[tok]
             return len(to_delete)
@@ -588,7 +642,9 @@ class TVOSService:
             subtitle_cue=subtitle_cue,
         )
 
-    async def synthesize_tts_audio(self, text: str, *, voice: str = "zh-CN-XiaoxiaoNeural") -> bytes | None:
+    async def synthesize_tts_audio(
+        self, text: str, *, voice: str = "zh-CN-XiaoxiaoNeural"
+    ) -> bytes | None:
         return await synthesize_tts_audio_bytes(text, voice=voice)
 
     async def transcribe_audio_bytes(self, raw_bytes: bytes) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 {
   "schema": "echo.kernel-release.v1",
-  "manifestVersion": "1.0.13",
+  "manifestVersion": "1.0.14",
   "authority": "echo-ai",
   "scope": "selected shared cross-device and safety sources; not the entire runtime or a signed bundle",
   "deviceProtocolVersion": "1.0",
@@ -17,7 +17,7 @@
     },
     {
       "path": "runtime/tentacle/task_workspace.py",
-      "sha256": "d9988f130f0de346587e4345f4fd2778a6361623f8266cdec9de9a5eecba6d9a"
+      "sha256": "5a53e36f9de39a2dbdb3475f1456fdc500a75b79efe0d60bb7bd229eeaa290cc"
     },
     {
       "path": "runtime/tentacle/task_workspace_api.py",
@@ -25,7 +25,7 @@
     },
     {
       "path": "runtime/tentacle/procedure.py",
-      "sha256": "05129ce12eac200643b8af718dddd5e1ebe1dd9bb297e388b549cd7c4ea871a2"
+      "sha256": "781f706f6c8bb90ea3682beb10a8158bc6715acf7d62e0432187e771af9b8254"
     },
     {
       "path": "runtime/tentacle/transfer_journal.py",
@@ -114,5 +114,5 @@
       ]
     }
   },
-  "revision": "sha256:c2643ed2a61c2aab07c1c6feb4d2a937591284d6840cf0480e637d3ea5c018f4"
+  "revision": "sha256:2a69c074bd4c660ed1c1f9836b0f54810ff0ab01c72079bb7ffa60c7aa7d36a7"
 }

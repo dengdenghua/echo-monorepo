@@ -31,6 +31,7 @@ from runtime.core.cerebrum.react_parsing import (
 )
 from runtime.core.cerebrum.react_types import _safe_react_error_message
 from runtime.platform.models.llm import Message
+from runtime.platform.models.provider_errors import ModelProviderHTTPError, describes_context_limit
 from runtime.platform.models.rescue_policy import (
     is_retryable_model_error,
     is_transient_rate_limit_error,
@@ -57,26 +58,31 @@ _REACT_STREAM_LEADERS = (
 
 
 def _is_context_limit_error(exc: BaseException) -> bool:
-    text = f"{type(exc).__name__}: {exc}".casefold()
-    return any(
-        marker in text
-        for marker in (
-            "context_length_exceeded",
-            "maximum context length",
-            "context window",
-            "too many tokens",
-            "input is too long",
-            "prompt is too long",
-            "request_too_large",
-            "exceeds the context",
-            "exceeds the maximum context",
-            "reduce the length of the messages",
-            "token limit exceeded",
-            "上下文超过",
-            "上下文长度超",
-            "输入过长",
-        )
-    )
+    if isinstance(exc, ModelProviderHTTPError) and exc.status_code is not None:
+        return exc.context_exceeded
+    return describes_context_limit(f"{type(exc).__name__}: {exc}")
+
+
+def _preserves_retry_inputs(original: list[Any], compacted: list[Any]) -> bool:
+    """Never retry a cheaper prompt that truncated its rules or active turn."""
+    head = 0
+    for message in original:
+        if message.role != "system":
+            break
+        head += 1
+    if compacted[:head] != original[:head]:
+        return False
+    # Tool observations and runtime reminders also occupy the user lane.
+    # Keep the latest actual question (including structured content) intact.
+    for message in reversed(original[head:]):
+        if message.role != "user":
+            continue
+        if isinstance(message.content, str) and message.content.startswith(
+            ("Observation:", "[SYSTEM CHECK", "<continuation-state>")
+        ):
+            continue
+        return any(item is message for item in compacted[head:])
+    return False
 
 
 def _stream_answer_body(text: str) -> str:
@@ -364,6 +370,9 @@ def _record_model_stream_usage(
         in_tok = int(getattr(resp, "input_tokens", 0) or 0)
         out_tok = int(getattr(resp, "output_tokens", 0) or 0)
         cache_read_tok = int(getattr(resp, "cache_read_tokens", 0) or 0)
+        thinking_tok = int(
+            getattr(resp, "thinking_tokens", 0) or getattr(resp, "reasoning_tokens", 0) or 0
+        )
         tok = in_tok + out_tok
         cost_obj = getattr(resp, "cost", None)
         cost = float(getattr(cost_obj, "usd", 0) or 0) if cost_obj else 0.0
@@ -377,6 +386,8 @@ def _record_model_stream_usage(
                     iteration=iteration_idx + 1,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
+                    cached_tokens=cache_read_tok,
+                    thinking_tokens=thinking_tok,
                     cost_usd=cost,
                     model=model_name,
                 )
@@ -485,7 +496,8 @@ def _handle_model_stream_exception(
     wait_rate_limit_backoff: Callable[..., bool] | None = None,
 ) -> Generator[dict[str, Any], None, _LoopControl]:
     """Handle LLM streaming exceptions with compaction, backoff, failover, or fatal emit."""
-    if not error_text_was_exposed and _is_context_limit_error(exc) and consecutive_llm_errors < 2:
+    over_limit = not auth_failure and _is_context_limit_error(exc)
+    if not error_text_was_exposed and over_limit and consecutive_llm_errors < 2:
         _before_tokens = _estimate_messages_tokens(messages)
         _capacity_tokens = context_budget_tokens_for_model(effective_model)
         _target_tokens = max(
@@ -499,33 +511,36 @@ def _handle_model_stream_exception(
             model=effective_model,
             is_code_mode=is_code_mode,
         )
-        messages[:] = _compacted
-        consecutive_llm_errors = state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1
-        messages.append(
-            Message(
-                role="user",
-                content=(
-                    "[SYSTEM CHECK - context recovery]\n"
-                    "The provider rejected the previous request for context size. "
-                    "The conversation has been compacted while preserving successful "
-                    "tool results and workspace state. Continue from the next unfinished "
-                    "action; do not repeat completed writes."
-                ),
-            )
+        reminder = Message(
+            role="user",
+            content=(
+                "[SYSTEM CHECK - context recovery]\n"
+                "The provider rejected the previous request for context size. "
+                "The conversation has been compacted while preserving successful "
+                "tool results and workspace state. Continue from the next unfinished "
+                "action; do not repeat completed writes."
+            ),
         )
-        yield {
-            "type": "commentary_delta",
-            "delta": "模型上下文已接近上限，已保留工作状态并压缩后继续。",
-            "progress_source": "runtime",
-            "iteration": i + 1,
-        }
-        yield {
-            "type": "react_retry",
-            "kind": "context_compaction",
-            "iteration": i + 1,
-            "attempt": consecutive_llm_errors,
-        }
-        return _LoopControl.NEXT_ITERATION
+        # A short turn with a large fixed system prompt may have no compressible
+        # history. Repeating it with an added recovery note only increases pressure.
+        if _estimate_messages_tokens(
+            [*_compacted, reminder]
+        ) < _before_tokens and _preserves_retry_inputs(messages, _compacted):
+            messages[:] = [*_compacted, reminder]
+            state.iteration.consecutive_llm_errors = consecutive_llm_errors + 1
+            yield {
+                "type": "commentary_delta",
+                "delta": "模型上下文已接近上限，已保留工作状态并压缩后继续。",
+                "progress_source": "runtime",
+                "iteration": i + 1,
+            }
+            yield {
+                "type": "react_retry",
+                "kind": "context_compaction",
+                "iteration": i + 1,
+                "attempt": consecutive_llm_errors + 1,
+            }
+            return _LoopControl.NEXT_ITERATION
     _zero_quota_error = is_zero_quota_error(exc)
     if _zero_quota_error:
         note_model_zero_quota(str(effective_model or ""))
@@ -600,6 +615,7 @@ def _handle_model_stream_exception(
     if (
         not error_text_was_exposed
         and not auth_failure
+        and not over_limit
         and not _zero_quota_error
         and consecutive_llm_errors < 2
         and (bool(steps) or is_retryable_model_error(exc))

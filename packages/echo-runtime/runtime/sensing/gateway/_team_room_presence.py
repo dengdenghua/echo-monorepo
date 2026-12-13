@@ -7,7 +7,56 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from .team_rooms_models import TeamRoomWire
+from .team_rooms_models import TeamParticipantWire, TeamRoomWire
+from .team_speaker_policy import _normalize_participant_role
+
+
+def resolve_socket_participant(
+    team: TeamRoomWire,
+    requested_id: str,
+    display_name: str,
+    actor: str | None,
+    *,
+    require_auth: bool,
+    now: str,
+) -> TeamParticipantWire | str:
+    """Resolve the caller against this snapshot or return a rejection reason."""
+    existing = next((p for p in team.participants if p.id == requested_id), None)
+    if existing and existing.status == "removed":
+        return "participant removed"
+    if require_auth:
+        if actor is None or (existing is not None and existing.actor_id != actor):
+            return "participant actor mismatch"
+        if existing is None:
+            # A stale browser id can only resolve to an existing invited member.
+            existing = next(
+                (p for p in team.participants if p.actor_id == actor and p.status == "active"),
+                None,
+            )
+            if existing is None:
+                return "team invite required"
+    elif existing and existing.actor_id and actor is not None and existing.actor_id != actor:
+        return "participant actor mismatch"
+
+    if existing is not None:
+        # Reconnect is presence only. Retain the latest server-owned name,
+        # mute, delegation and role, including changes made during a retry.
+        return existing.model_copy(
+            update={
+                "role": _normalize_participant_role(existing.role),
+                "actor_id": existing.actor_id or actor,
+                "last_seen_at": now,
+                "status": "active",
+            }
+        )
+    return TeamParticipantWire(
+        id=requested_id,
+        display_name=display_name,
+        role="member",
+        actor_id=actor,
+        joined_at=now,
+        last_seen_at=now,
+    )
 
 
 def room_presence_scope(room: TeamRoomWire) -> str:

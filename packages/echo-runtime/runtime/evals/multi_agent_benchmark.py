@@ -535,7 +535,9 @@ def run_multi_agent_benchmark(*, workspace: Path | str | None = None) -> dict[st
     """Run the fixed suite and return a machine-readable release verdict."""
 
     if workspace is None:
-        with tempfile.TemporaryDirectory(prefix="echo-multi-agent-benchmark-") as temp:
+        with tempfile.TemporaryDirectory(
+            prefix="echo-multi-agent-benchmark-", ignore_cleanup_errors=True
+        ) as temp:
             return run_multi_agent_benchmark(workspace=Path(temp))
     root = Path(workspace)
     root.mkdir(parents=True, exist_ok=True)

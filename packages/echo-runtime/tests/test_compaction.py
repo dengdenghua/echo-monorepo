@@ -182,6 +182,34 @@ class TestTriggerTokensDerivation:
         assert compaction_trigger_tokens(None) == 230_400
         assert compaction_trigger_tokens("auto") == 230_400
 
+    def test_context_policy_shares_model_facts_and_preserves_budget_floors(self, monkeypatch):
+        from runtime.core.cerebrum import _react_context_helpers as helpers
+        from runtime.memory.threads import compaction
+        from runtime.platform.models import custom_model_flags, model_capabilities
+
+        assert (
+            helpers.context_budget_tokens_for_model
+            is custom_model_flags.context_budget_tokens_for_model
+        )
+        assert (
+            compaction.heuristic_model_context_window
+            is model_capabilities.heuristic_model_context_window
+        )
+        monkeypatch.setattr(custom_model_flags, "read_custom_models", lambda: {})
+        for model, window, budget in (
+            ("chatgpt/gpt-5.6", 64_000, 64_000),
+            ("gpt-5.6", 400_000, 100_000),
+            ("deepseek-v4-flash", 1_000_000, 230_400),
+        ):
+            assert resolve_model_context_window(model) == window
+            assert (
+                helpers.context_budget_tokens_for_model(model)
+                == compaction_trigger_tokens(model)
+                == budget
+            )
+        assert helpers.context_budget_tokens_for_model("unknown") == 25_000
+        assert compaction_trigger_tokens("unknown") == 230_400
+
     def test_known_model_families_use_name_heuristics(self, monkeypatch) -> None:
         monkeypatch.setattr(
             "runtime.platform.models.custom_model_flags.model_context_window", lambda _model: None

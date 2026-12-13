@@ -36,6 +36,7 @@ from ._computer_plan_routes import (
     _register_preview_and_plan_routes,
     _register_vision_routes,
 )
+from ._computer_v2_routes import _register_v2_routes
 from .computer_actions import (
     _execute,
     _execution_proof,
@@ -130,60 +131,7 @@ def _verify_preview_owner(
     return owner
 
 
-def create_computer_router(
-    *,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    escalation: Any = None,
-) -> APIRouter:
-    def _auth_dep(request: Request) -> str | None:
-        # Desktop automation can click/type on the host machine. Keep
-        # the current friction-free local-dev behavior, but in auth-on
-        # deploys reject anonymous access at the router boundary. Returns the
-        # resolved actor so lease-mutating routes can bind the exclusive lease
-        # to the authenticated principal instead of a spoofable body field.
-        from runtime.safety.auth.principal import require_operator, resolve_principal
-
-        principal = resolve_principal(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-        if require_auth:
-            require_operator(
-                request,
-                identity_store,
-                require_auth,
-                jwt_secret=jwt_secret,
-                jwt_issuer=jwt_issuer,
-                jwt_audience=jwt_audience,
-            )
-        from runtime.platform.plugins.automation import require_automation_plugin
-
-        require_automation_plugin(request, "computer_control")
-        return principal.actor_id if principal is not None else None
-
-    router = APIRouter(
-        prefix="/api/computer",
-        tags=["computer"],
-        dependencies=[Depends(_auth_dep)],
-    )
-    state = ComputerRouterState(escalation=escalation)
-
-    # Registration order is FastAPI's path-matching priority — keep it.
-    # ``execute_action`` stays inline: it is a single 210-line endpoint.
-    _register_status_routes(router, state)
-    screenshot = _register_screenshot_routes(router, state)
-    _register_preview_and_plan_routes(router, state, _auth_dep, screenshot)
-    _register_ground_routes(router, state, screenshot)
-    _register_vision_routes(router, state, screenshot)
-
+def _register_action_routes(router: APIRouter, _auth_dep: Any, state: ComputerRouterState) -> None:
     @router.post("/actions/execute")
     def execute_action(
         body: dict[str, Any], actor: str | None = Depends(_auth_dep)
@@ -340,6 +288,65 @@ def create_computer_router(
             owner=owner,
         )
         return payload
+
+
+def create_computer_router(
+    *,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    escalation: Any = None,
+) -> APIRouter:
+    def _auth_dep(request: Request) -> str | None:
+        # Desktop automation can click/type on the host machine. Keep
+        # the current friction-free local-dev behavior, but in auth-on
+        # deploys reject anonymous access at the router boundary. Returns the
+        # resolved actor so lease-mutating routes can bind the exclusive lease
+        # to the authenticated principal instead of a spoofable body field.
+        from runtime.safety.auth.principal import require_operator, resolve_principal
+
+        principal = resolve_principal(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+        if require_auth:
+            require_operator(
+                request,
+                identity_store,
+                require_auth,
+                jwt_secret=jwt_secret,
+                jwt_issuer=jwt_issuer,
+                jwt_audience=jwt_audience,
+            )
+        from runtime.platform.plugins.automation import require_automation_plugin
+
+        if not request.url.path.startswith("/api/computer/v2/"):
+            require_automation_plugin(request, "computer_control")
+        return principal.actor_id if principal is not None else None
+
+    router = APIRouter(
+        prefix="/api/computer",
+        tags=["computer"],
+        dependencies=[Depends(_auth_dep)],
+    )
+    state = ComputerRouterState(escalation=escalation)
+
+    # Registration order is FastAPI's path-matching priority — keep it.
+    # ``execute_action`` stays inline: it is a single 210-line endpoint.
+    _register_status_routes(router, state)
+    screenshot = _register_screenshot_routes(router, state)
+    _register_preview_and_plan_routes(router, state, _auth_dep, screenshot)
+    _register_ground_routes(router, state, screenshot)
+    _register_vision_routes(router, state, screenshot)
+    _register_v2_routes(router, state)
+
+    _register_action_routes(router, _auth_dep, state)
 
     _register_lease_routes(router, state, _auth_dep)
 

@@ -106,7 +106,7 @@ async def test_phone_actual_selected_route_media_and_recovery(tmp_path, monkeypa
         await host.grant("phone", "control")
         async with async_playwright() as p:
             browser = await p.chromium.launch(
-                headless=True,
+                headless=os.environ.get("ECHO_E2E_HEADED") != "1",
                 channel=os.environ.get("ECHO_REMOTE_BROWSER_CHANNEL"),
                 args=["--mute-audio", "--disable-features=WebRtcHideLocalIpsWithMdns"],
             )

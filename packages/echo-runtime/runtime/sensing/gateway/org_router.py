@@ -146,136 +146,12 @@ class _OrgAccess:
         return str(role)
 
 
-def create_org_router(
-    *,
-    org_store: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    audit_chain_path: str | None = None,
-    audit_chain_secret: str | None = None,
-) -> Any:
-    require_fastapi(__name__)
-
-    store: Any = org_store if org_store is not None else OrgStore()
-    router = APIRouter(tags=["orgs"])
-
-    def _audit(
-        event_type: str,
-        actor: str | None,
-        org_id: str,
-        target: str,
-        *,
-        channel_id: str = "",
-        detail: dict[str, Any] | None = None,
-    ) -> dict[str, Any] | None:
-        """Append a permission-change event to the HMAC audit chain. Audit
-        failures are logged but never block the underlying mutation."""
-        try:
-            return append_org_audit_event(
-                event_type=event_type,
-                actor=actor or "",
-                org_id=org_id,
-                target=target,
-                channel_id=channel_id,
-                detail=detail,
-                audit_chain_path=audit_chain_path,
-                audit_chain_secret=audit_chain_secret,
-            )
-        except Exception as exc:  # noqa: BLE001
-            _LOG.warning("org audit append failed for %s: %s", event_type, exc)
-            return None
-
-    access = _OrgAccess(
-        store,
-        identity_store,
-        require_auth,
-        jwt_secret=jwt_secret,
-        jwt_issuer=jwt_issuer,
-        jwt_audience=jwt_audience,
-    )
+def _register_members_and_departments(
+    router: APIRouter, store: Any, access: _OrgAccess, _audit: Any
+) -> None:
     _auth = access.auth
     _require_org_reader = access.require_org_reader
     _require_org_admin = access.require_org_admin
-    _require_channel_admin = access.require_channel_admin
-
-    # ── organizations ──────────────────────────────────────────────────────
-
-    @router.post("/api/orgs")
-    def create_org(body: dict[str, Any] | None, request: Request) -> dict[str, Any]:
-        actor = _auth(request)
-        payload = body or {}
-        name = str(payload.get("name") or "")
-        # In shared mode ownership is identity, not presentation data. A
-        # caller cannot reserve an organization in another actor's name.
-        owner_id = str(actor or "") if require_auth else str(payload.get("owner_id") or "")
-        if not name.strip():
-            raise HTTPException(400, "name is required")
-        if not owner_id:
-            raise HTTPException(400, "owner_id is required")
-        try:
-            org = store.create_organization(name=name, owner_id=owner_id)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        _audit(
-            "org_create",
-            actor or owner_id,
-            org.id,
-            org.id,
-            detail={"name": org.name, "owner_id": owner_id},
-        )
-        return org.to_dict()
-
-    @router.get("/api/orgs")
-    def list_orgs(request: Request) -> dict[str, Any]:
-        # Only global admin/operator (or the anonymous local single-user) see
-        # every org; everyone else gets the orgs they belong to.
-        principal = access.principal(request)
-        if principal is None or principal.roles & _GLOBAL_READ_ROLES:
-            orgs = store.list_organizations()
-        else:
-            orgs = store.list_organizations_for_user(principal.actor_id)
-        return {"count": len(orgs), "organizations": [o.to_dict() for o in orgs]}
-
-    # NOTE: /api/orgs/mine must be registered before /api/orgs/{org_id}.
-    @router.get("/api/orgs/mine")
-    def list_my_orgs(request: Request) -> dict[str, Any]:
-        actor = _auth(request)
-        if actor is None:
-            return {"count": 0, "organizations": []}
-        orgs = store.list_organizations_for_user(actor)
-        return {"count": len(orgs), "organizations": [o.to_dict() for o in orgs]}
-
-    register_org_extra_routes(
-        router,
-        store=store,
-        access=access,
-        audit_fn=_audit,
-        audit_chain_path=audit_chain_path,
-        audit_chain_secret=audit_chain_secret,
-    )
-
-    @router.get("/api/orgs/{org_id}")
-    def get_org(org_id: str, request: Request) -> dict[str, Any]:
-        _require_org_reader(request, org_id)
-        org = store.get_organization(org_id)
-        if org is None:
-            raise HTTPException(404, "organization not found")
-        return org.to_dict()
-
-    @router.delete("/api/orgs/{org_id}")
-    def delete_org(org_id: str, request: Request) -> dict[str, Any]:
-        actor = _auth(request, force=True)
-        if store.get_organization(org_id) is None:
-            raise HTTPException(404, "organization not found")
-        access.require_org_owner(org_id, actor)
-        store.delete_organization(org_id)
-        _audit("org_delete", actor, org_id, org_id)
-        return {"deleted": org_id}
-
-    # ── org members ├───────────────────────────────────────────────────────
 
     @router.post("/api/orgs/{org_id}/members")
     def add_org_member(
@@ -403,7 +279,12 @@ def create_org_router(
         _audit("org_department_delete", actor, org_id, dept_id)
         return {"deleted": dept_id}
 
-    # ── channels ───────────────────────────────────────────────────────────
+
+def _register_channels(router: APIRouter, store: Any, access: _OrgAccess, _audit: Any) -> None:
+    _auth = access.auth
+    _require_org_reader = access.require_org_reader
+    _require_org_admin = access.require_org_admin
+    _require_channel_admin = access.require_channel_admin
 
     @router.post("/api/orgs/{org_id}/channels")
     def create_channel(
@@ -570,6 +451,142 @@ def create_org_router(
             channel_id=channel_id,
         )
         return {"deleted": member_id}
+
+
+def create_org_router(
+    *,
+    org_store: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    audit_chain_path: str | None = None,
+    audit_chain_secret: str | None = None,
+) -> Any:
+    require_fastapi(__name__)
+
+    store: Any = org_store if org_store is not None else OrgStore()
+    router = APIRouter(tags=["orgs"])
+
+    def _audit(
+        event_type: str,
+        actor: str | None,
+        org_id: str,
+        target: str,
+        *,
+        channel_id: str = "",
+        detail: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Append a permission-change event to the HMAC audit chain. Audit
+        failures are logged but never block the underlying mutation."""
+        try:
+            return append_org_audit_event(
+                event_type=event_type,
+                actor=actor or "",
+                org_id=org_id,
+                target=target,
+                channel_id=channel_id,
+                detail=detail,
+                audit_chain_path=audit_chain_path,
+                audit_chain_secret=audit_chain_secret,
+            )
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("org audit append failed for %s: %s", event_type, exc)
+            return None
+
+    access = _OrgAccess(
+        store,
+        identity_store,
+        require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+    )
+    _auth = access.auth
+    _require_org_reader = access.require_org_reader
+
+    # ── organizations ──────────────────────────────────────────────────────
+
+    @router.post("/api/orgs")
+    def create_org(body: dict[str, Any] | None, request: Request) -> dict[str, Any]:
+        actor = _auth(request)
+        payload = body or {}
+        name = str(payload.get("name") or "")
+        # In shared mode ownership is identity, not presentation data. A
+        # caller cannot reserve an organization in another actor's name.
+        owner_id = str(actor or "") if require_auth else str(payload.get("owner_id") or "")
+        if not name.strip():
+            raise HTTPException(400, "name is required")
+        if not owner_id:
+            raise HTTPException(400, "owner_id is required")
+        try:
+            org = store.create_organization(name=name, owner_id=owner_id)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        _audit(
+            "org_create",
+            actor or owner_id,
+            org.id,
+            org.id,
+            detail={"name": org.name, "owner_id": owner_id},
+        )
+        return org.to_dict()
+
+    @router.get("/api/orgs")
+    def list_orgs(request: Request) -> dict[str, Any]:
+        # Only global admin/operator (or the anonymous local single-user) see
+        # every org; everyone else gets the orgs they belong to.
+        principal = access.principal(request)
+        if principal is None or principal.roles & _GLOBAL_READ_ROLES:
+            orgs = store.list_organizations()
+        else:
+            orgs = store.list_organizations_for_user(principal.actor_id)
+        return {"count": len(orgs), "organizations": [o.to_dict() for o in orgs]}
+
+    # NOTE: /api/orgs/mine must be registered before /api/orgs/{org_id}.
+    @router.get("/api/orgs/mine")
+    def list_my_orgs(request: Request) -> dict[str, Any]:
+        actor = _auth(request)
+        if actor is None:
+            return {"count": 0, "organizations": []}
+        orgs = store.list_organizations_for_user(actor)
+        return {"count": len(orgs), "organizations": [o.to_dict() for o in orgs]}
+
+    register_org_extra_routes(
+        router,
+        store=store,
+        access=access,
+        audit_fn=_audit,
+        audit_chain_path=audit_chain_path,
+        audit_chain_secret=audit_chain_secret,
+    )
+
+    @router.get("/api/orgs/{org_id}")
+    def get_org(org_id: str, request: Request) -> dict[str, Any]:
+        _require_org_reader(request, org_id)
+        org = store.get_organization(org_id)
+        if org is None:
+            raise HTTPException(404, "organization not found")
+        return org.to_dict()
+
+    @router.delete("/api/orgs/{org_id}")
+    def delete_org(org_id: str, request: Request) -> dict[str, Any]:
+        actor = _auth(request, force=True)
+        if store.get_organization(org_id) is None:
+            raise HTTPException(404, "organization not found")
+        access.require_org_owner(org_id, actor)
+        store.delete_organization(org_id)
+        _audit("org_delete", actor, org_id, org_id)
+        return {"deleted": org_id}
+
+    # ── org members ├───────────────────────────────────────────────────────
+
+    _register_members_and_departments(router, store, access, _audit)
+
+    # ── channels ───────────────────────────────────────────────────────────
+
+    _register_channels(router, store, access, _audit)
 
     return router
 

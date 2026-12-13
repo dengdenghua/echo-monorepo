@@ -10,11 +10,12 @@ Covers four correctness gaps:
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 from typing import Any
 
 import pytest
@@ -184,6 +185,159 @@ def test_recover_rejects_task_ids_from_another_project(tmp_path: Path) -> None:
         f"/api/projects/{project_a}/recover", json={"task_ids": [task_b]}
     )
     assert response.status_code == 400
+
+
+def _blocked_phases(store: ProjectStore, *, second_pending: bool = False) -> None:
+    store.save_project(
+        Project(
+            id="P",
+            name="two phases",
+            goal="goal",
+            milestone_ids=["M1", "M2"],
+            current_ms="M1",
+            status="blocked",
+        )
+    )
+    for phase, task_id in (("M1", "T1"), ("M2", "T2")):
+        pending = second_pending and phase == "M2"
+        store.save_milestone(
+            "P",
+            Milestone(
+                id=phase,
+                name=phase,
+                goal="goal",
+                status="pending" if pending else "blocked",
+                task_ids=[task_id],
+            ),
+        )
+        store.save_task(
+            Task(
+                id=task_id,
+                milestone_id=phase,
+                type="code",
+                goal="work",
+                status="pending" if pending else "failed",
+                output=None if pending else f"evidence-{task_id}",
+                attempts=0 if pending else 2,
+            )
+        )
+
+
+def _snapshot(store: ProjectStore) -> tuple[str, ...]:
+    with store._lock, store._conn() as conn:
+        return tuple(conn.iterdump())
+
+
+def test_recovery_rejects_mixed_statuses_across_phases_without_changes(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _blocked_phases(store, second_pending=True)
+    client = _client(store)
+    before = _snapshot(store)
+    notifications = []
+    store.bind_commit_listener(lambda: notifications.append(True))
+
+    response = client.post("/api/projects/P/recover", json={"task_ids": ["T1", "T2"]})
+
+    assert response.status_code == 400
+    assert "failed, rejected, or blocked" in response.text
+    assert _snapshot(store) == before
+    assert notifications == []
+
+
+def test_explicit_recovery_only_reopens_requested_phases(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _blocked_phases(store)
+    engine = _engine(store)
+    before = _snapshot(store)
+    with pytest.raises(ValueError, match="invalid task_id"):
+        engine.recover("P", task_ids=[" "])
+    assert _snapshot(store) == before
+
+    result = engine.recover("P", task_ids=["T2"], clear_outputs=False)
+
+    assert result["current_ms"] == "M2"
+    assert result["events"] == ["task_recovered:T2", "milestone_reopened:M2", "project_recovered"]
+    assert store.get_task("T2").output == "evidence-T2"
+    assert store.get_task("T2").attempts == 0
+    assert store.get_milestone("M1").status == "blocked"
+    assert store.get_task("T1").status == "failed"
+
+
+def test_recovery_rolls_back_earlier_phase_on_late_write_failure(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _blocked_phases(store)
+    with store._lock, store._conn() as conn:
+        conn.execute(
+            "CREATE TRIGGER fail_second BEFORE UPDATE ON milestones WHEN NEW.id='M2' "
+            "BEGIN SELECT RAISE(ABORT, 'second phase unavailable'); END"
+        )
+    before = _snapshot(store)
+    notifications = []
+    store.bind_commit_listener(lambda: notifications.append(True))
+
+    with pytest.raises(sqlite3.IntegrityError, match="second phase unavailable"):
+        _engine(store).recover("P")
+
+    assert _snapshot(store) == before
+    assert notifications == []
+
+
+def test_recovery_commits_all_phases_and_audit_together(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _blocked_phases(store)
+    reader = _store(tmp_path)
+    seen = []
+
+    def committed() -> None:
+        # Independent connection simulates a subscriber reading after a wake-up.
+        seen.append(
+            (
+                reader.get_project("P").status,
+                reader.get_milestone("M1").status,
+                reader.get_milestone("M2").status,
+                reader.get_task("T1").status,
+                reader.get_task("T2").status,
+                [event["kind"] for event in reader.events_for_project("P")],
+            )
+        )
+
+    store.bind_commit_listener(committed)
+    result = _engine(store).recover("P", task_ids=["T2", "T1", "T1"], reset_attempts=False)
+
+    assert seen == [
+        ("running", "in_progress", "in_progress", "pending", "pending", ["project.recover"])
+    ]
+    assert result["current_ms"] == "M1"
+    assert store.get_task("T1").attempts == 2
+    assert store.get_task("T1").output is None
+    assert reader.events_for_project("P")[0]["payload"] == {
+        "task_ids": ["T1", "T2"],
+        "reset_attempts": False,
+        "clear_outputs": True,
+        **result,
+    }
+
+
+def test_concurrent_recovery_commits_only_once_across_stores(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _blocked_phases(store)
+    ready = Barrier(2)
+
+    def recover_once(view: ProjectStore) -> str:
+        engine = _engine(view)
+        ready.wait(timeout=5)
+        try:
+            return engine.recover("P")["project_status"]
+        except ValueError as exc:
+            assert "无需恢复" in str(exc)
+            return "already running"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(recover_once, (store, _store(tmp_path))))
+
+    assert sorted(results) == ["already running", "running"]
+    assert [event["kind"] for event in store.events_for_project("P")] == ["project.recover"]
+    assert store.verify_event_chain("P")["ok"]
 
 
 # ── 2. cancel → terminal, claims voided, deletable ─────────────────────────

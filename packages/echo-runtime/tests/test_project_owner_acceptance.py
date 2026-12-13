@@ -66,8 +66,8 @@ def test_engine_waits_for_owner_before_advancing(tmp_path):
 @pytest.mark.parametrize("action", ["accept", "decline", "timeout"])
 def test_acceptance_records_only_approved_delivery(tmp_path, action):
     store, engine, project = setup(tmp_path)
+    store.bind_thread("thread", project.id)
     engine.run(project.id)
-    store.project_for_thread = lambda _: store.get_project(project.id)
     emitter = SimpleNamespace(
         request_approval=AsyncMock(return_value={"action": action}),
         is_turn_interrupted=lambda _: False,
@@ -120,11 +120,11 @@ def test_acceptance_is_invalidated_when_reviewed_requirements_change(tmp_path, c
 @pytest.mark.parametrize("output", [None, "", " \n ", {}, [], {"text": "", "files": []}])
 def test_done_task_without_deliverable_cannot_open_acceptance(tmp_path, output):
     store, engine, project = setup(tmp_path)
+    store.bind_thread("thread", project.id)
     engine.run(project.id)
     tasks = store.tasks_for_milestone("first")
     tasks[0].output = output
     store.save_task(tasks[0], allow_terminal_rewrite=True)
-    store.project_for_thread = lambda _: store.get_project(project.id)
     emitter = SimpleNamespace(request_approval=AsyncMock(), is_turn_interrupted=lambda _: False)
     runtime = SimpleNamespace(_emit_agent_message=AsyncMock())
     asyncio.run(

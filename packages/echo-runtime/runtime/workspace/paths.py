@@ -1,5 +1,7 @@
 """Canonical paths inside a mount, including compatibility with active old leases."""
 
+from itertools import chain
+
 from runtime.platform.io.lease import FileLease, LeaseStore
 
 
@@ -18,11 +20,23 @@ def workspace_relative_path(value: str) -> str:
 
 
 def conflicting_workspace_lease(
-    store: LeaseStore, workspace_id: str, path: str, holder_id: str | None
+    store: LeaseStore,
+    workspace_id: str,
+    path: str,
+    holder_id: str | None,
+    *,
+    legacy_store: LeaseStore | None = None,
 ) -> FileLease | None:
     # New HTTP acquisitions use canonical paths. Do not delete or bypass
     # still-active legacy aliases during an upgrade; let their TTLs expire.
-    for lease in store.list_active(workspace_id):
+    # Older HTTP writes created unscoped leases even in a tenant workspace.
+    # Honour them until expiry, without accepting another tenant's claims.
+    legacy = (
+        (item for item in legacy_store.list_active(workspace_id) if not item.tenant_id)
+        if legacy_store is not None and legacy_store is not store
+        else ()
+    )
+    for lease in chain(store.list_active(workspace_id), legacy):
         try:
             candidate = workspace_relative_path(lease.file_path)
         except ValueError:

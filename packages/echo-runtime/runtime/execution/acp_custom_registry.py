@@ -336,6 +336,18 @@ def custom_acp_presets() -> list[dict[str, Any]]:
             "description": "Nous Research 自主进化 Agent · 原生 ACP 模式",
         },
         {
+            "preset": "opencode-v2",
+            "id": "opencode-v2-acp",
+            "name": "OpenCode v2 (ACP)",
+            "command": "opencode",
+            "args": ["acp"],
+            "default_model": "auto",
+            "supports_vision": True,
+            "allow_fs": False,
+            "allow_terminal": False,
+            "description": "OpenCode v2 原生 ACP 模式 · 支持 Google AI Ultra 独立额度（Gemini 4）",
+        },
+        {
             "preset": "echo-acp",
             "id": "echo-acp-local",
             "name": "Echo AI (Self ACP)",

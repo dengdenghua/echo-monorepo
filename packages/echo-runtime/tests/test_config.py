@@ -17,6 +17,7 @@ from runtime.platform.config import (
     load_from_dict,
     load_from_yaml,
 )
+from tests._repo_paths import repo_path
 
 # ═══════════════════════════════════════════════════════════
 # Implementation note.
@@ -313,7 +314,7 @@ class TestBuildFromConfig:
 class TestExampleYamlFile:
     def test_example_config_loads(self):
         """Implementation note."""
-        example = Path(__file__).parent.parent / "config.example.yaml"
+        example = repo_path("config.example.yaml")
         if not example.exists():
             pytest.skip("config.example.yaml not shipped")
         cfg = load_from_yaml(example)
@@ -322,7 +323,7 @@ class TestExampleYamlFile:
 
     @pytest.mark.parametrize("filename", ["config.example.yaml", "config.local.yaml"])
     def test_shipped_configs_keep_internal_react_callers_self_whitelisted(self, filename: str):
-        config_path = Path(__file__).parent.parent / filename
+        config_path = repo_path(filename)
         if not config_path.exists():
             pytest.skip(f"{filename} not shipped")
 
@@ -333,7 +334,7 @@ class TestExampleYamlFile:
 
     def test_example_config_builds_with_mock(self, tmp_path: Path):
         """Implementation note."""
-        example = Path(__file__).parent.parent / "config.example.yaml"
+        example = repo_path("config.example.yaml")
         if not example.exists():
             pytest.skip("config.example.yaml not shipped")
         text = example.read_text(encoding="utf-8").replace("claude-haiku-4-5-20251001", "mock/test")

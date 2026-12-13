@@ -26,6 +26,7 @@ from runtime.execution.suckers.cron_skills import (
     register_cron_skills,
 )
 from runtime.execution.suckers.registry import SkillRegistry
+from runtime.platform.process.session import channel_target_scope, current_channel_target
 from runtime.sensing.gateway import cron_router
 
 
@@ -43,6 +44,34 @@ def test_missing_prompt_returns_invalid_argument(cron_path: Path) -> None:
     assert result["ok"] is False
     assert result["error_type"] == "invalid_argument"
     assert not cron_path.exists()
+
+
+def test_scheduled_delivery_inherits_nested_context_and_respects_overrides(cron_path: Path) -> None:
+    from runtime.adapters.channels.manager import current_channel_target as legacy_target
+
+    assert legacy_target is current_channel_target
+    assert current_channel_target() is None
+    with channel_target_scope("slack", "outer"):
+        with pytest.raises(RuntimeError, match="abort"), channel_target_scope("im", "inner"):
+            assert legacy_target() == ("im", "inner")
+            raise RuntimeError("abort")
+        assert current_channel_target() == ("slack", "outer")
+        assert _schedule_task(prompt="A", cron_expression="0 9 * * *", name="inherited")["ok"]
+        assert _schedule_task(
+            prompt="B",
+            cron_expression="0 9 * * *",
+            name="override",
+            channel_id="explicit",
+            thread_id="other",
+        )["ok"]
+    assert current_channel_target() is None
+    assert _schedule_task(prompt="C", cron_expression="0 9 * * *", name="outside")["ok"]
+    jobs = cron_router._read_cron_jobs(cron_path)
+    assert {j["name"]: (j["channel_id"], j["thread_id"]) for j in jobs} == {
+        "inherited": ("slack", "outer"),
+        "override": ("explicit", "other"),
+        "outside": ("", ""),
+    }
 
 
 def test_both_cron_and_fire_at_returns_invalid_argument(cron_path: Path) -> None:

@@ -7,6 +7,7 @@ verified-file adapter and explicitly injected test providers remain in force.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,7 @@ def _embed_batch(
         )
         if len(vectors) != len(images):
             raise ValueError("embedding count mismatch")
-        normalized: list[list[float]] = []
+        normalized: list[list[float] | None] = []
         for vector in vectors:
             valid = index._valid_vector(vector)
             if valid is None or (expected_dim is not None and len(valid) != expected_dim):
@@ -79,6 +80,299 @@ def _embed_batch(
                 valid = None
             normalized.append(valid)
         return normalized
+
+
+@dataclass
+class _IndexCounts:
+    indexed: int = 0
+    reused: int = 0
+    embedded: int = 0
+    face_rows: int = 0
+    embedding_failures: int = 0
+    face_failures: int = 0
+    read_failures: int = 0
+    resource_limited: bool = False
+
+
+def _index_images(
+    *,
+    should_cancel: Callable[[], bool] | None,
+    should_pause: Callable[[], bool] | None,
+    check_cancelled: Callable[[], None],
+    check_paused: Callable[[], None],
+    root_path: Path,
+    images: list[Path],
+    img_model: Any,
+    face_app: Any,
+    face_identity: str | None,
+    expected_dim: int | None,
+    conn: Any,
+    same_root: bool,
+    previous_paths: set[str],
+    previous_vectors: dict[str, tuple[Any, str]],
+) -> _IndexCounts:
+    counts = _IndexCounts()
+    embed_batch_size = index.image_embed_batch_size()
+    pending: list[tuple[Path, str, Any, str]] = []
+
+    def store_image(img_path: Path, rel: str, pil: Any, fingerprint: str, vec: list[float]) -> bool:
+        """Write one decoded image and its optional face-derived rows."""
+
+        check_cancelled()
+        check_paused()
+        conn.execute(
+            "INSERT OR REPLACE INTO image_clip VALUES (?, ?)",
+            (rel, index._vec_to_blob(vec)),
+        )
+        conn.execute("INSERT INTO image_fingerprints VALUES (?, ?)", (rel, fingerprint))
+        exif_time, location = index._read_exif(pil)
+        conn.execute(
+            "INSERT OR REPLACE INTO image_meta VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                rel,
+                pil.width,
+                pil.height,
+                index._mtime(img_path),
+                exif_time,
+                Path(img_path).suffix.lower(),
+                location,
+            ),
+        )
+        dhash = index._compute_dhash(pil)
+        if dhash:
+            conn.execute("INSERT OR REPLACE INTO image_hashes VALUES (?, ?)", (rel, dhash))
+        conn.execute(
+            "INSERT OR REPLACE INTO image_quality VALUES (?, ?)",
+            (rel, index._laplacian_sharpness(pil)),
+        )
+        counts.indexed += 1
+        if face_app is not None:
+            face_failed = False
+            cached_faces = _cached_index_faces(
+                conn,
+                rel,
+                fingerprint,
+                face_identity if same_root else None,
+            )
+            if cached_faces is not None:
+                conn.executemany("INSERT INTO image_faces VALUES (?, ?, ?)", cached_faces)
+                counts.face_rows += len(cached_faces)
+            else:
+                try:
+                    import numpy as np
+
+                    faces = index._detect_faces(
+                        face_app,
+                        np.asarray(pil),
+                        should_cancel=should_cancel,
+                        should_pause=should_pause,
+                    )
+                    for fi, face in enumerate(faces):
+                        face_vector = index._valid_vector(face.normed_embedding)
+                        if face_vector is None:
+                            raise ValueError("invalid face embedding")
+                        conn.execute(
+                            "INSERT INTO image_faces VALUES (?, ?, ?)",
+                            (rel, fi, index._vec_to_blob(face_vector)),
+                        )
+                        counts.face_rows += 1
+                except index.ImageInferenceCancelled:
+                    raise _IndexCancelled from None
+                except index.ImageInferencePaused:
+                    raise _IndexPaused from None
+                except index.ImageInferenceResourceBusy:
+                    counts.resource_limited = True
+                    return False
+                except Exception:  # noqa: BLE001
+                    counts.face_failures += 1
+                    face_failed = True
+            if face_identity and not face_failed:
+                conn.execute(
+                    "INSERT INTO image_face_sources VALUES (?, ?, ?)",
+                    (rel, fingerprint, face_identity),
+                )
+        check_cancelled()
+        check_paused()
+        return True
+
+    def flush_pending() -> bool:
+        """Embed a bounded batch, falling back per image for old wrappers."""
+
+        if not pending:
+            return True
+        batch = list(pending)
+        pending.clear()
+        try:
+            try:
+                vectors = _embed_batch(
+                    img_model,
+                    [item[2] for item in batch],
+                    expected_dim=expected_dim,
+                    should_cancel=should_cancel,
+                    should_pause=should_pause,
+                )
+            except index.ImageInferenceCancelled:
+                raise _IndexCancelled from None
+            except index.ImageInferencePaused:
+                raise _IndexPaused from None
+            except index.ImageInferenceResourceBusy:
+                counts.resource_limited = True
+                return False
+            for item, vec in zip(batch, vectors, strict=True):
+                img_path, rel, pil, fingerprint = item
+                if vec is None:
+                    counts.embedding_failures += 1
+                    continue
+                counts.embedded += 1
+                if not store_image(img_path, rel, pil, fingerprint, vec):
+                    return False
+            return True
+        finally:
+            for _img_path, _rel, pil, _fingerprint in batch:
+                pil.close()
+
+    try:
+        for img_path in images:
+            check_cancelled()
+            check_paused()
+            rel = index._rel(img_path, root_path)
+            pil = index._load_image(img_path)
+            if pil is None:
+                if same_root and rel in previous_paths:
+                    counts.read_failures += 1
+                continue
+            keep_open = False
+            try:
+                try:
+                    fingerprint = index._decoded_image_fingerprint(pil)
+                except Exception:  # noqa: BLE001 - cannot reuse unverified source content
+                    counts.read_failures += 1
+                    continue
+                check_cancelled()
+                check_paused()
+                old = previous_vectors.get(rel)
+                vec = (
+                    _cached_index_vector(old[0], expected_dim)
+                    if old and old[1] == fingerprint
+                    else None
+                )
+                if vec is not None:
+                    counts.reused += 1
+                    if not store_image(img_path, rel, pil, fingerprint, vec):
+                        break
+                else:
+                    pending.append((img_path, rel, pil, fingerprint))
+                    keep_open = True
+                    if len(pending) >= embed_batch_size and not flush_pending():
+                        break
+            finally:
+                if not keep_open:
+                    pil.close()
+        if not counts.resource_limited:
+            flush_pending()
+    finally:
+        for _img_path, _rel, pil, _fingerprint in pending:
+            pil.close()
+        pending.clear()
+    return counts
+
+
+def _refresh_derived_rows(
+    *,
+    counts: _IndexCounts,
+    root_path: Path,
+    images: list[Path],
+    face_app: Any,
+    vision_identity: str | None,
+    face_identity: str | None,
+    conn: Any,
+    same_root: bool,
+) -> None:
+    if face_app is None and same_root:
+        conn.execute(
+            "INSERT INTO image_faces SELECT f.path, f.face_index, f.face_embedding "
+            "FROM previous_image_faces f JOIN image_meta m ON m.path=f.path "
+            "JOIN previous_image_meta p ON p.path=m.path "
+            "JOIN image_fingerprints n ON n.path=m.path "
+            "JOIN previous_image_fingerprints o ON o.path=m.path "
+            "WHERE m.mtime=p.mtime AND m.width=p.width AND m.height=p.height "
+            "AND n.fingerprint=o.fingerprint"
+        )
+        counts.face_rows = conn.execute("SELECT COUNT(*) FROM image_faces").fetchone()[0]
+        conn.execute(
+            "INSERT INTO image_face_sources SELECT s.* FROM previous_image_face_sources s "
+            "JOIN image_fingerprints n ON n.path=s.path "
+            "JOIN image_meta m ON m.path=s.path JOIN previous_image_meta p ON p.path=s.path "
+            "WHERE s.fingerprint=n.fingerprint AND m.mtime=p.mtime "
+            "AND m.width=p.width AND m.height=p.height"
+        )
+    # Keep derived annotations only while their source is still indexed and
+    # has the same decoded content and metadata; mtimes alone are mutable.
+    # Legacy rows have no fingerprint and are conservatively invalidated.
+    for table in ("image_tags", "image_ocr"):
+        if not same_root:
+            conn.execute(f"DELETE FROM {table}")  # nosec B608 # static internal tuple
+            continue
+        conn.execute(
+            f"DELETE FROM {table} WHERE NOT EXISTS ("  # nosec B608 # static internal tuple
+            "SELECT 1 FROM image_meta m JOIN previous_image_meta p ON p.path=m.path "
+            "JOIN image_fingerprints n ON n.path=m.path "
+            "JOIN previous_image_fingerprints o ON o.path=m.path "
+            f"WHERE m.path={table}.path AND m.mtime=p.mtime "  # nosec B608
+            "AND m.width=p.width AND m.height=p.height AND n.fingerprint=o.fingerprint)"
+        )
+    conn.execute(
+        "INSERT OR REPLACE INTO image_index_settings VALUES ('root', ?)",
+        (str(root_path.resolve()),),
+    )
+    if images or not same_root:
+        conn.execute(
+            "INSERT OR REPLACE INTO image_index_settings VALUES ('vision_identity', ?)",
+            (vision_identity or "",),
+        )
+    if face_app is not None or not same_root:
+        conn.execute(
+            "INSERT OR REPLACE INTO image_index_settings VALUES ('faces_identity', ?)",
+            (face_identity or "",),
+        )
+
+
+def _prepare_previous_snapshot(
+    root_path: Path, vision_identity: str | None, conn: Any
+) -> tuple[bool, set[str], dict[str, tuple[bytes, str]]]:
+    previous_root = conn.execute(
+        "SELECT value FROM image_index_settings WHERE key='root'"
+    ).fetchone()
+    same_root = previous_root is not None and Path(previous_root[0]) == root_path.resolve()
+    previous_identity = conn.execute(
+        "SELECT value FROM image_index_settings WHERE key='vision_identity'"
+    ).fetchone()
+    reuse_vision = same_root and bool(vision_identity) and previous_identity == (vision_identity,)
+    tables = (
+        "image_meta",
+        "image_faces",
+        "image_fingerprints",
+        "image_clip",
+        "image_hashes",
+        "image_quality",
+        "image_face_sources",
+    )
+    for table in tables:
+        conn.execute(f"CREATE TEMP TABLE previous_{table} AS SELECT * FROM {table}")  # nosec B608 — static internal tuple
+        conn.execute(f"DELETE FROM {table}")  # nosec B608 — static internal tuple
+    previous_paths = {row[0] for row in conn.execute("SELECT path FROM previous_image_meta")}
+    previous_vectors = (
+        {
+            row[0]: (row[1], row[2])
+            for row in conn.execute(
+                "SELECT c.path,c.clip_embedding,f.fingerprint FROM previous_image_clip c "
+                "JOIN previous_image_fingerprints f ON f.path=c.path"
+            )
+        }
+        if reuse_vision
+        else {}
+    )
+    return same_root, previous_paths, previous_vectors
 
 
 def build_index(
@@ -159,217 +453,28 @@ def build_index(
         check_cancelled()
         check_paused()
         conn.execute("BEGIN IMMEDIATE")
-        previous_root = conn.execute(
-            "SELECT value FROM image_index_settings WHERE key='root'"
-        ).fetchone()
-        same_root = previous_root is not None and Path(previous_root[0]) == root_path.resolve()
-        previous_identity = conn.execute(
-            "SELECT value FROM image_index_settings WHERE key='vision_identity'"
-        ).fetchone()
-        reuse_vision = (
-            same_root and bool(vision_identity) and previous_identity == (vision_identity,)
+        same_root, previous_paths, previous_vectors = _prepare_previous_snapshot(
+            root_path, vision_identity, conn
         )
-        tables = (
-            "image_meta",
-            "image_faces",
-            "image_fingerprints",
-            "image_clip",
-            "image_hashes",
-            "image_quality",
-            "image_face_sources",
+        counts = _index_images(
+            should_cancel=should_cancel,
+            should_pause=should_pause,
+            check_cancelled=check_cancelled,
+            check_paused=check_paused,
+            root_path=root_path,
+            images=images,
+            img_model=img_model,
+            face_app=face_app,
+            face_identity=face_identity,
+            expected_dim=expected_dim,
+            conn=conn,
+            same_root=same_root,
+            previous_paths=previous_paths,
+            previous_vectors=previous_vectors,
         )
-        for table in tables:
-            conn.execute(f"CREATE TEMP TABLE previous_{table} AS SELECT * FROM {table}")  # nosec B608 — static internal tuple
-            conn.execute(f"DELETE FROM {table}")  # nosec B608 — static internal tuple
-        previous_paths = {row[0] for row in conn.execute("SELECT path FROM previous_image_meta")}
-        previous_vectors = (
-            {
-                row[0]: (row[1], row[2])
-                for row in conn.execute(
-                    "SELECT c.path,c.clip_embedding,f.fingerprint FROM previous_image_clip c "
-                    "JOIN previous_image_fingerprints f ON f.path=c.path"
-                )
-            }
-            if reuse_vision
-            else {}
-        )
-        indexed = 0
-        reused = 0
-        embedded = 0
-        face_rows = 0
-        embedding_failures = 0
-        face_failures = 0
-        read_failures = 0
-        resource_limited = False
-        embed_batch_size = index.image_embed_batch_size()
-        pending: list[tuple[Path, str, Any, str]] = []
-
-        def store_image(
-            img_path: Path, rel: str, pil: Any, fingerprint: str, vec: list[float]
-        ) -> bool:
-            """Write one decoded image and its optional face-derived rows."""
-
-            nonlocal face_failures, face_rows, indexed, resource_limited
-            check_cancelled()
-            check_paused()
-            conn.execute(
-                "INSERT OR REPLACE INTO image_clip VALUES (?, ?)",
-                (rel, index._vec_to_blob(vec)),
-            )
-            conn.execute("INSERT INTO image_fingerprints VALUES (?, ?)", (rel, fingerprint))
-            exif_time, location = index._read_exif(pil)
-            conn.execute(
-                "INSERT OR REPLACE INTO image_meta VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    rel,
-                    pil.width,
-                    pil.height,
-                    index._mtime(img_path),
-                    exif_time,
-                    Path(img_path).suffix.lower(),
-                    location,
-                ),
-            )
-            dhash = index._compute_dhash(pil)
-            if dhash:
-                conn.execute("INSERT OR REPLACE INTO image_hashes VALUES (?, ?)", (rel, dhash))
-            conn.execute(
-                "INSERT OR REPLACE INTO image_quality VALUES (?, ?)",
-                (rel, index._laplacian_sharpness(pil)),
-            )
-            indexed += 1
-            if face_app is not None:
-                face_failed = False
-                cached_faces = _cached_index_faces(
-                    conn,
-                    rel,
-                    fingerprint,
-                    face_identity if same_root else None,
-                )
-                if cached_faces is not None:
-                    conn.executemany("INSERT INTO image_faces VALUES (?, ?, ?)", cached_faces)
-                    face_rows += len(cached_faces)
-                else:
-                    try:
-                        import numpy as np
-
-                        faces = index._detect_faces(
-                            face_app,
-                            np.asarray(pil),
-                            should_cancel=should_cancel,
-                            should_pause=should_pause,
-                        )
-                        for fi, face in enumerate(faces):
-                            face_vector = index._valid_vector(face.normed_embedding)
-                            if face_vector is None:
-                                raise ValueError("invalid face embedding")
-                            conn.execute(
-                                "INSERT INTO image_faces VALUES (?, ?, ?)",
-                                (rel, fi, index._vec_to_blob(face_vector)),
-                            )
-                            face_rows += 1
-                    except index.ImageInferenceCancelled:
-                        raise _IndexCancelled from None
-                    except index.ImageInferencePaused:
-                        raise _IndexPaused from None
-                    except index.ImageInferenceResourceBusy:
-                        resource_limited = True
-                        return False
-                    except Exception:  # noqa: BLE001
-                        face_failures += 1
-                        face_failed = True
-                if face_identity and not face_failed:
-                    conn.execute(
-                        "INSERT INTO image_face_sources VALUES (?, ?, ?)",
-                        (rel, fingerprint, face_identity),
-                    )
-            check_cancelled()
-            check_paused()
-            return True
-
-        def flush_pending() -> bool:
-            """Embed a bounded batch, falling back per image for old wrappers."""
-
-            nonlocal embedded, embedding_failures, resource_limited
-            if not pending:
-                return True
-            batch = list(pending)
-            pending.clear()
-            try:
-                try:
-                    vectors = _embed_batch(
-                        img_model,
-                        [item[2] for item in batch],
-                        expected_dim=expected_dim,
-                        should_cancel=should_cancel,
-                        should_pause=should_pause,
-                    )
-                except index.ImageInferenceCancelled:
-                    raise _IndexCancelled from None
-                except index.ImageInferencePaused:
-                    raise _IndexPaused from None
-                except index.ImageInferenceResourceBusy:
-                    resource_limited = True
-                    return False
-                for item, vec in zip(batch, vectors, strict=True):
-                    img_path, rel, pil, fingerprint = item
-                    if vec is None:
-                        embedding_failures += 1
-                        continue
-                    embedded += 1
-                    if not store_image(img_path, rel, pil, fingerprint, vec):
-                        return False
-                return True
-            finally:
-                for _img_path, _rel, pil, _fingerprint in batch:
-                    pil.close()
-
-        try:
-            for img_path in images:
-                check_cancelled()
-                check_paused()
-                rel = index._rel(img_path, root_path)
-                pil = index._load_image(img_path)
-                if pil is None:
-                    if same_root and rel in previous_paths:
-                        read_failures += 1
-                    continue
-                keep_open = False
-                try:
-                    try:
-                        fingerprint = index._decoded_image_fingerprint(pil)
-                    except Exception:  # noqa: BLE001 - cannot reuse unverified source content
-                        read_failures += 1
-                        continue
-                    check_cancelled()
-                    check_paused()
-                    old = previous_vectors.get(rel)
-                    vec = (
-                        _cached_index_vector(old[0], expected_dim)
-                        if old and old[1] == fingerprint
-                        else None
-                    )
-                    if vec is not None:
-                        reused += 1
-                        if not store_image(img_path, rel, pil, fingerprint, vec):
-                            break
-                    else:
-                        pending.append((img_path, rel, pil, fingerprint))
-                        keep_open = True
-                        if len(pending) >= embed_batch_size and not flush_pending():
-                            break
-                finally:
-                    if not keep_open:
-                        pil.close()
-            if not resource_limited:
-                flush_pending()
-        finally:
-            for _img_path, _rel, pil, _fingerprint in pending:
-                pil.close()
-            pending.clear()
         check_cancelled()
         check_paused()
-        if resource_limited:
+        if counts.resource_limited:
             conn.rollback()
             return {
                 "ok": False,
@@ -377,76 +482,45 @@ def build_index(
                 "resource_limited": True,
                 "retained_previous": True,
             }
-        if embedding_failures or face_failures or read_failures or (images and not indexed):
+        if (
+            counts.embedding_failures
+            or counts.face_failures
+            or counts.read_failures
+            or (images and not counts.indexed)
+        ):
             conn.rollback()
             return {
                 "ok": False,
                 "error": (
                     "image_embedding_failed"
-                    if embedding_failures
+                    if counts.embedding_failures
                     else "face_embedding_failed"
-                    if face_failures
+                    if counts.face_failures
                     else "images_unreadable"
                 ),
-                "failed": embedding_failures + face_failures + read_failures or len(images),
+                "failed": counts.embedding_failures + counts.face_failures + counts.read_failures
+                or len(images),
                 "retained_previous": True,
             }
-        if face_app is None and same_root:
-            conn.execute(
-                "INSERT INTO image_faces SELECT f.path, f.face_index, f.face_embedding "
-                "FROM previous_image_faces f JOIN image_meta m ON m.path=f.path "
-                "JOIN previous_image_meta p ON p.path=m.path "
-                "JOIN image_fingerprints n ON n.path=m.path "
-                "JOIN previous_image_fingerprints o ON o.path=m.path "
-                "WHERE m.mtime=p.mtime AND m.width=p.width AND m.height=p.height "
-                "AND n.fingerprint=o.fingerprint"
-            )
-            face_rows = conn.execute("SELECT COUNT(*) FROM image_faces").fetchone()[0]
-            conn.execute(
-                "INSERT INTO image_face_sources SELECT s.* FROM previous_image_face_sources s "
-                "JOIN image_fingerprints n ON n.path=s.path "
-                "JOIN image_meta m ON m.path=s.path JOIN previous_image_meta p ON p.path=s.path "
-                "WHERE s.fingerprint=n.fingerprint AND m.mtime=p.mtime "
-                "AND m.width=p.width AND m.height=p.height"
-            )
-        # Keep derived annotations only while their source is still indexed and
-        # has the same decoded content and metadata; mtimes alone are mutable.
-        # Legacy rows have no fingerprint and are conservatively invalidated.
-        for table in ("image_tags", "image_ocr"):
-            if not same_root:
-                conn.execute(f"DELETE FROM {table}")  # nosec B608 # static internal tuple
-                continue
-            conn.execute(
-                f"DELETE FROM {table} WHERE NOT EXISTS ("  # nosec B608 # static internal tuple
-                "SELECT 1 FROM image_meta m JOIN previous_image_meta p ON p.path=m.path "
-                "JOIN image_fingerprints n ON n.path=m.path "
-                "JOIN previous_image_fingerprints o ON o.path=m.path "
-                f"WHERE m.path={table}.path AND m.mtime=p.mtime "  # nosec B608
-                "AND m.width=p.width AND m.height=p.height AND n.fingerprint=o.fingerprint)"
-            )
-        conn.execute(
-            "INSERT OR REPLACE INTO image_index_settings VALUES ('root', ?)",
-            (str(root_path.resolve()),),
+        _refresh_derived_rows(
+            counts=counts,
+            root_path=root_path,
+            images=images,
+            face_app=face_app,
+            vision_identity=vision_identity,
+            face_identity=face_identity,
+            conn=conn,
+            same_root=same_root,
         )
-        if images or not same_root:
-            conn.execute(
-                "INSERT OR REPLACE INTO image_index_settings VALUES ('vision_identity', ?)",
-                (vision_identity or "",),
-            )
-        if face_app is not None or not same_root:
-            conn.execute(
-                "INSERT OR REPLACE INTO image_index_settings VALUES ('faces_identity', ?)",
-                (face_identity or "",),
-            )
         current_paths = {row[0] for row in conn.execute("SELECT path FROM image_meta")}
         result = {
             "ok": True,
-            "indexed": indexed,
-            "reused": reused,
-            "embedded": embedded,
+            "indexed": counts.indexed,
+            "reused": counts.reused,
+            "embedded": counts.embedded,
             "removed": len(previous_paths - current_paths) if same_root else len(previous_paths),
-            "skipped": len(images) - indexed,
-            "faces": face_rows,
+            "skipped": len(images) - counts.indexed,
+            "faces": counts.face_rows,
             "semantic": True,
             "face_capable": face_app is not None,
         }

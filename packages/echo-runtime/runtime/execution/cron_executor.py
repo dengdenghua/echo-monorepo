@@ -46,13 +46,19 @@ from uuid import uuid4
 from runtime.adapters.scheduler.cron import CronExpression
 from runtime.execution.cron_context import cron_child_environment, cron_session_for_job
 from runtime.execution.cron_store import (
+    _cron_store_lock,
     _mutate_cron_jobs,
     cron_job_effective_scope,
     cron_job_has_incomplete_scope,
     cron_job_identity,
     cron_job_visible_to_scope,
 )
+from runtime.platform.assistant_duties import AssistantDutyStore, is_assistant_globally_paused
+from runtime.platform.assistant_patrol import is_patrol_job, latest_patrol_slot
+from runtime.platform.assistant_pulse import is_pulse_research_job, run_pulse_web_research
+from runtime.platform.capabilities.tenant_context import use_capability_scope
 from runtime.platform.io import atomic_write_json
+from runtime.platform.io.atomic import AtomicWriteError, _cross_process_lock
 from runtime.platform.process.paths import app_paths
 from runtime.safety.auth.scope import TenantScope
 
@@ -66,7 +72,6 @@ _OUTPUT_EXCERPT_CHARS = 500
 RunResult = tuple[str, str]
 ShellRunner = Callable[[str, dict[str, Any]], RunResult]
 PromptRunner = Callable[[str, dict[str, Any]], RunResult]
-_CRON_FALLBACK_LOCK = threading.Lock()
 
 
 # ─── Default runners (subprocess) ────────────────────────────
@@ -273,46 +278,15 @@ def _run_process(
 
 @contextmanager
 def _cron_execution_lock(path: Path):
-    """Acquire a non-blocking lock so multiple service replicas don't fire.
-
-    POSIX flock is released by the kernel on crash, which avoids stale lock
-    files.  On platforms without ``fcntl`` this remains a process-local
-    fallback; the subprocess cleanup contract still applies there.
-    """
-    # Keep this separate from atomic_write_json's ``<target>.lock``.  The
-    # executor holds its lock while persisting last_run; reusing the writer's
-    # sidecar would deadlock when the same process opens that second fd.
-    lock_path = path.with_name(path.name + ".execution.lock")
-    handle = None
-    acquired = False
-    fallback_acquired = False
-    try:
+    """Use the same nonblocking, process-owned lock for dispatch and recovery."""
+    target = path.with_name(path.name + ".execution")
+    with contextlib.ExitStack() as stack:
         try:
-            import fcntl
-
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            handle = lock_path.open("a+", encoding="utf-8")
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                acquired = True
-            except BlockingIOError:
-                acquired = False
-        except ImportError:
-            # Windows deployments currently run one scheduler per data dir;
-            # retain process-local protection when POSIX flock is absent.
-            fallback_acquired = _CRON_FALLBACK_LOCK.acquire(blocking=False)
-            acquired = fallback_acquired
-        yield acquired
-    finally:
-        if fallback_acquired:
-            _CRON_FALLBACK_LOCK.release()
-        if handle is not None:
-            with contextlib.suppress(Exception):
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            with contextlib.suppress(Exception):
-                handle.close()
+            stack.enter_context(_cross_process_lock(target, required=True, timeout_s=0))
+        except AtomicWriteError:
+            yield False
+            return
+        yield True
 
 
 # ─── Due calculation ─────────────────────────────────────────
@@ -353,6 +327,8 @@ def _is_due(job: dict[str, Any], now: datetime) -> bool:
     """
     if job.get("started_at"):
         return False
+    if is_patrol_job(job):
+        return latest_patrol_slot(job, now) is not None
     last_run_dt = _parse_dt(job.get("last_run"))
 
     fire_at_dt = _parse_dt(job.get("fire_at"))
@@ -414,9 +390,7 @@ def run_due_cron_jobs(
     exact server-resolved ``TenantScope``.
     """
     path = cron_path or app_paths().cron_jobs_path
-    from runtime.platform.assistant_duties import is_assistant_globally_paused
-
-    if is_assistant_globally_paused(scope):
+    if not allow_cross_tenant and is_assistant_globally_paused(scope):
         _log.info("cron_executor: skipping due jobs because assistant is globally paused")
         return {"ok": True, "fired": 0, "results": [], "skipped": "assistant_paused"}
     with _cron_execution_lock(path) as acquired:
@@ -459,6 +433,89 @@ def _make_cron_pid_persister(
             raise RuntimeError("cron job was replaced before pid persistence")
 
     return _persist_pid
+
+
+def _claim_due_job(
+    path: Path,
+    logical_key: tuple[str, str, str],
+    run_id: str,
+    tick_now: datetime,
+    scope: TenantScope | None,
+    allow_cross_tenant: bool,
+) -> dict[str, Any] | None:
+    # Atomically re-read and claim the current row.  This closes the old
+    # read/dispatch race where an API update could be overwritten by the
+    # executor's stale whole-file write, or a deleted job could reappear.
+    def _claim(
+        current_jobs: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        for candidate in current_jobs:
+            if cron_job_identity(candidate) != logical_key:
+                continue
+            if cron_job_has_incomplete_scope(candidate):
+                return None
+            if not allow_cross_tenant and not cron_job_visible_to_scope(candidate, scope):
+                return None
+            if not _is_due(candidate, tick_now):
+                return None
+            if not str(candidate.get("prompt") or candidate.get("command") or "").strip():
+                return None
+            candidate["started_at"] = tick_now.isoformat()
+            candidate["active_run_id"] = run_id
+            candidate["pid"] = None
+            return dict(candidate)
+        return None
+
+    return _mutate_cron_jobs(path, _claim, persist_if=lambda value: value is not None)
+
+
+def _settle_cron_run(
+    path: Path,
+    logical_key: tuple[str, str, str],
+    run_id: str,
+    tick_now: datetime,
+    status: str,
+    output: str,
+) -> None:
+    """Only the owner of this exact run may settle it after an edit or replacement."""
+
+    def settle(current_jobs: list[dict[str, Any]]) -> bool:
+        for candidate in current_jobs:
+            if (
+                cron_job_identity(candidate) != logical_key
+                or candidate.get("active_run_id") != run_id
+            ):
+                continue
+            candidate.pop("started_at", None)
+            candidate.pop("active_run_id", None)
+            candidate.pop("pid", None)
+            if not is_patrol_job(candidate) or status == "ok":
+                candidate["last_run"] = tick_now.isoformat()
+            candidate["last_status"] = status
+            candidate["last_output"] = (output or "")[-_OUTPUT_EXCERPT_CHARS:]
+            return True
+        return False
+
+    _mutate_cron_jobs(path, settle, persist_if=bool)
+
+
+@contextmanager
+def _cron_run_scope(job: dict[str, Any], fired_at: datetime, run_id: str):
+    """Reconstruct the same session and journal identity for execution and delivery."""
+    from runtime.memory.journal.journal_context import journal_context
+    from runtime.platform.process.session import session_scope
+
+    session = cron_session_for_job(job, fired_at=fired_at, run_id=run_id)
+    owner = cron_job_effective_scope(job)
+    with (
+        session_scope(session),
+        journal_context(
+            conversation_id=session.conversation_id,
+            tenant_id=owner.tenant_id if owner is not None else None,
+            owner_actor_id=owner.actor_id if owner is not None else None,
+        ),
+    ):
+        yield
 
 
 def _run_due_cron_jobs(
@@ -505,44 +562,17 @@ def _run_due_cron_jobs(
             continue
         if not due:
             continue
-
-        import time as _time
+        if allow_cross_tenant:
+            owner = cron_job_effective_scope(snapshot)
+            with use_capability_scope(owner):
+                if is_assistant_globally_paused(owner):
+                    continue
 
         run_id = uuid4().hex
         logical_key = cron_job_identity(snapshot)
 
-        # Atomically re-read and claim the current row.  This closes the old
-        # read/dispatch race where an API update could be overwritten by the
-        # executor's stale whole-file write, or a deleted job could reappear.
-        def _claim(
-            current_jobs: list[dict[str, Any]],
-            *,
-            _logical_key: tuple[str, str, str] = logical_key,
-            _run_id: str = run_id,
-        ) -> dict[str, Any] | None:
-            for candidate in current_jobs:
-                if cron_job_identity(candidate) != _logical_key:
-                    continue
-                if cron_job_has_incomplete_scope(candidate):
-                    return None
-                if not allow_cross_tenant and not cron_job_visible_to_scope(candidate, scope):
-                    return None
-                if not _is_due(candidate, tick_now):
-                    return None
-                if not str(candidate.get("prompt") or candidate.get("command") or "").strip():
-                    return None
-                candidate["started_at"] = tick_now.isoformat()
-                candidate["active_run_id"] = _run_id
-                candidate["pid"] = None
-                return dict(candidate)
-            return None
-
         try:
-            claimed = _mutate_cron_jobs(
-                path,
-                _claim,
-                persist_if=lambda value: value is not None,
-            )
+            claimed = _claim_due_job(path, logical_key, run_id, tick_now, scope, allow_cross_tenant)
         except Exception:  # noqa: BLE001 — never dispatch without a durable claim
             _log.exception("cron_executor: failed to claim job %r", name)
             persistence_failed = True
@@ -551,37 +581,50 @@ def _run_due_cron_jobs(
             continue
         job = claimed
 
-        is_agent_job = bool(job.get("prompt")) or job.get("creator_actor") == "agent_self"
+        is_patrol = is_patrol_job(job)
+        # Pulse research runs in-process: a full agent turn would spend model
+        # quota for up to 30 minutes and never write citation cards to Pulse.
+        is_pulse = is_pulse_research_job(job)
+        is_agent_job = not is_pulse and (
+            bool(job.get("prompt")) or job.get("creator_actor") == "agent_self"
+        )
         payload = str(job.get("prompt") or job.get("command") or "").strip()
         if not payload:
             results.append({"name": name, "status": "skipped_empty"})
             continue
 
-        execution_session = cron_session_for_job(
-            job,
-            fired_at=tick_now,
-            run_id=run_id,
-        )
-
+        effective_scope = cron_job_effective_scope(job)
         _persist_pid = _make_cron_pid_persister(path, job, logical_key, run_id)
 
-        started = _time.monotonic()
+        started = time.monotonic()
         try:
-            from runtime.memory.journal.journal_context import journal_context
-            from runtime.platform.process.session import session_scope
-
-            effective_scope = cron_job_effective_scope(job)
-            with (
-                session_scope(execution_session),
-                journal_context(
-                    conversation_id=execution_session.conversation_id,
-                    tenant_id=(effective_scope.tenant_id if effective_scope is not None else None),
-                    owner_actor_id=(
-                        effective_scope.actor_id if effective_scope is not None else None
-                    ),
-                ),
-            ):
-                if is_agent_job:
+            with _cron_run_scope(job, tick_now, run_id):
+                if is_patrol:
+                    due_slot = latest_patrol_slot(job, tick_now)
+                    if due_slot is None:
+                        raise ValueError("invalid patrol schedule")
+                    slot, catch_up = due_slot
+                    with use_capability_scope(effective_scope):
+                        patrol = AssistantDutyStore(scope=effective_scope).run_local_patrol(
+                            now=tick_now,
+                            scheduled_for=slot,
+                            catch_up=catch_up,
+                            revision=job["patrol_since"],
+                        )
+                    status, output = "ok", patrol["duty"]["last_summary"]
+                elif is_pulse:
+                    with use_capability_scope(effective_scope):
+                        research = run_pulse_web_research(
+                            scope=effective_scope,
+                            now=tick_now,
+                            notify=True,
+                        )
+                    status = "ok"
+                    output = (
+                        f"researched {int(research.get('researched_topics') or 0)} topics, "
+                        f"created {int(research.get('created_cards') or 0)} cited cards"
+                    )
+                elif is_agent_job:
                     if prompt_runner is None:
                         status, output = default_prompt_runner(
                             payload,
@@ -603,32 +646,10 @@ def _run_due_cron_jobs(
                         status, output = shell_runner(payload, job)
         except Exception as exc:  # noqa: BLE001 — a runner bug must not kill the tick
             status, output = "error", f"{type(exc).__name__}: {exc}"
-        duration_ms = int((_time.monotonic() - started) * 1000)
-
-        def _settle(
-            current_jobs: list[dict[str, Any]],
-            *,
-            _logical_key: tuple[str, str, str] = logical_key,
-            _run_id: str = run_id,
-            _status: str = status,
-            _output: str = output,
-        ) -> bool:
-            for candidate in current_jobs:
-                if (
-                    cron_job_identity(candidate) == _logical_key
-                    and candidate.get("active_run_id") == _run_id
-                ):
-                    candidate.pop("started_at", None)
-                    candidate.pop("active_run_id", None)
-                    candidate.pop("pid", None)
-                    candidate["last_run"] = tick_now.isoformat()
-                    candidate["last_status"] = _status
-                    candidate["last_output"] = (_output or "")[-_OUTPUT_EXCERPT_CHARS:]
-                    return True
-            return False
+        duration_ms = int((time.monotonic() - started) * 1000)
 
         try:
-            _mutate_cron_jobs(path, _settle, persist_if=bool)
+            _settle_cron_run(path, logical_key, run_id, tick_now, status, output)
         except OSError:
             _log.exception("cron_executor: failed to persist result for %r", name)
             persistence_failed = True
@@ -637,7 +658,13 @@ def _run_due_cron_jobs(
             # Opaque identifier: names and ownership never enter a URL/path.
             "run_id": run_id,
             "name": name,
-            "kind": "prompt" if is_agent_job else "shell",
+            "kind": "duty_patrol"
+            if is_patrol
+            else "pulse_research"
+            if is_pulse
+            else "prompt"
+            if is_agent_job
+            else "shell",
             "creator_actor": job.get("creator_actor"),
             "fired_at": tick_now.isoformat(),
             "duration_ms": duration_ms,
@@ -657,29 +684,11 @@ def _run_due_cron_jobs(
         _append_run_ledger(_runs_ledger_path(path), run_records)
         if deliver is not None:
             for record in run_records:
+                if record["kind"] in {"duty_patrol", "pulse_research"}:
+                    continue
                 try:
-                    from runtime.memory.journal.journal_context import journal_context
-                    from runtime.platform.process.session import session_scope
-
                     fired_at = _parse_dt(record.get("fired_at")) or tick_now
-                    delivery_session = cron_session_for_job(
-                        record,
-                        fired_at=fired_at,
-                        run_id=str(record["run_id"]),
-                    )
-                    delivery_scope = cron_job_effective_scope(record)
-                    with (
-                        session_scope(delivery_session),
-                        journal_context(
-                            conversation_id=delivery_session.conversation_id,
-                            tenant_id=(
-                                delivery_scope.tenant_id if delivery_scope is not None else None
-                            ),
-                            owner_actor_id=(
-                                delivery_scope.actor_id if delivery_scope is not None else None
-                            ),
-                        ),
-                    ):
+                    with _cron_run_scope(record, fired_at, str(record["run_id"])):
                         deliver(record)
                 except Exception:  # noqa: BLE001 — delivery must never break the tick
                     _log.exception("cron_executor: deliver hook failed for %r", record["name"])
@@ -784,12 +793,26 @@ def recover_interrupted_cron_jobs(
       * kills the surviving process group by pid (``start_new_session``
         makes pid == pgid),
       * clears the marker and records ``last_status=interrupted``,
-      * stamps ``last_run`` so the job does NOT re-fire on the next
-        catch-up tick — no double execution.
+      * stamps ``last_run`` for ordinary jobs. Read-only patrols can replay
+        safely using their separately committed calendar checkpoint.
 
     Never raises; returns ``{"ok", "interrupted", "jobs"}``.
     """
     path = cron_path or app_paths().cron_jobs_path
+    with _cron_execution_lock(path) as acquired:
+        if not acquired:
+            return {"ok": True, "interrupted": 0, "jobs": [], "skipped": "lock_held"}
+        try:
+            with _cron_store_lock(path):
+                return _recover_locked(path, scope, allow_cross_tenant)
+        except (OSError, RuntimeError):
+            _log.exception("cron recovery: cannot lock %s", path)
+            return {"ok": False, "interrupted": 0, "jobs": [], "error": "lock failed"}
+
+
+def _recover_locked(
+    path: Path, scope: TenantScope | None, allow_cross_tenant: bool
+) -> dict[str, Any]:
     try:
         jobs = _read_raw_jobs(path)
     except Exception:  # noqa: BLE001
@@ -825,7 +848,9 @@ def recover_interrupted_cron_jobs(
         job.pop("started_at", None)
         job.pop("active_run_id", None)
         job.pop("pid", None)
-        if job.get("recurring", True):
+        # A local patrol has its own atomic checkpoint; replay is safe and
+        # required if the worker stopped before the briefing was persisted.
+        if job.get("recurring", True) and not is_patrol_job(job):
             job["last_run"] = now
         job["last_status"] = "interrupted"
         job["last_output"] = "interrupted by process restart (audit T-02)"

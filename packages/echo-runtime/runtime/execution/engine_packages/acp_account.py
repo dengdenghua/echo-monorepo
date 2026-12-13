@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import uuid
@@ -18,15 +19,16 @@ from runtime.execution.dsh_account import _quote, login_launch_supported, mask_k
 from runtime.platform.process.paths import app_paths
 
 AuthMethod = Literal["oauth", "api_key", "env", "none"]
-AuthFileRule = Literal["nonempty", "json_nonempty", "json_oauthAccount"]
+AuthFileRule = Literal["nonempty", "json_nonempty", "json_oauthAccount", "sqlite_credential_table"]
 
 _ENGINE_ID_RE = re.compile(r"^[a-z0-9-]+$")
 _LOGIN_INSTRUCTIONS: dict[str, str] = {
     "claude-code": "正在打开 Claude Code 官方登录窗口，完成浏览器授权后关闭窗口并点刷新状态。",
     "kimi-code": "正在打开 Kimi Code 登录窗口，完成账号授权后点刷新状态。",
-    "pi": "已打开 Pi CLI，请在终端输入 /login 选择官方账号提供商完成登录，完成后点刷新状态。",
+    "pi": "已打开 Pi CLI，请在终端输入 /login，选择 Google AI Ultra 等官方账号完成授权后点刷新状态。",
     "zcode": "已打开 ZCode CLI，请按终端提示完成登录，完成后点刷新状态。",
-    "hermes": "正在打开 Hermes 登录窗口，请按提示完成 OAuth 授权，完成后点刷新状态。",
+    "hermes": "正在打开 Hermes 登录窗口，可选择 Google AI Ultra 等官方 OAuth 账号完成授权，完成后点刷新状态。",
+    "opencode-v2": "正在打开 OpenCode v2 登录窗口，请选择 Google AI Ultra plan（个人 Ultra 账号）完成浏览器授权，完成后点刷新状态。",
 }
 
 
@@ -82,7 +84,7 @@ MANAGED_ACP_AUTH_POLICIES: dict[str, ManagedAcpAuthPolicy] = {
             ("~/.pi/agent/auth.json", "json_nonempty"),
             ("~/.pi/agent/models.json", "json_nonempty"),
         ),
-        hint_zh="支持终端 /login 绑定多平台官方账号，或配置 ANTHROPIC_API_KEY。",
+        hint_zh="支持终端 /login 绑定 Google AI Ultra（独立月度额度）等多平台官方账号，或配置 ANTHROPIC_API_KEY。",
     ),
     "zcode": ManagedAcpAuthPolicy(
         engine_id="zcode",
@@ -107,7 +109,20 @@ MANAGED_ACP_AUTH_POLICIES: dict[str, ManagedAcpAuthPolicy] = {
             ("~/.hermes/.env", "nonempty"),
             ("~/.hermes/config.yaml", "nonempty"),
         ),
-        hint_zh="支持 hermes login OAuth 登录，或配置 OPENROUTER_API_KEY。",
+        hint_zh="支持 hermes login OAuth 绑定 Google AI Ultra（独立月度额度）等账号，或配置 OPENROUTER_API_KEY。",
+    ),
+    "opencode-v2": ManagedAcpAuthPolicy(
+        engine_id="opencode-v2",
+        oauth_supported=True,
+        api_key_env="GEMINI_API_KEY",
+        extra_envs=("GOOGLE_API_KEY",),
+        api_key_placeholder="AIza...",
+        auth_files=(
+            ("~/.local/share/opencode/opencode.db", "sqlite_credential_table"),
+            ("%LOCALAPPDATA%/opencode/opencode.db", "sqlite_credential_table"),
+            ("~/.local/share/opencode/auth.json", "json_nonempty"),
+        ),
+        hint_zh="支持官方 OAuth 登录 Google AI Ultra（独立月度额度，解锁 Gemini 4 系列）或配置 GEMINI_API_KEY。",
     ),
 }
 
@@ -224,13 +239,37 @@ def resolve_runtime_env(engine_id: str) -> dict[str, str]:
     return env
 
 
-def _expand_user_path(raw_path: str) -> Path:
+def _expand_user_path(raw_path: str) -> Path | None:
+    if raw_path.startswith("%LOCALAPPDATA%/"):
+        if os.name != "nt":
+            return None
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        if not local_app_data:
+            return None
+        return Path(local_app_data) / raw_path.removeprefix("%LOCALAPPDATA%/")
     if raw_path.startswith("~/"):
         return Path.home() / raw_path[2:]
     return Path(raw_path).expanduser()
 
 
 def _file_matches_rule(path: Path, rule: AuthFileRule) -> bool:
+    if rule == "sqlite_credential_table":
+        try:
+            if not path.is_file() or path.stat().st_size == 0:
+                return False
+        except OSError:
+            return False
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.5)
+            row = conn.execute("SELECT 1 FROM credential LIMIT 1").fetchone()
+            return row is not None
+        except (sqlite3.Error, OSError, ValueError):
+            return False
+        finally:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
     try:
         if not path.is_file():
             return False
@@ -260,7 +299,7 @@ def _file_matches_rule(path: Path, rule: AuthFileRule) -> bool:
 def _detect_oauth_file(policy: ManagedAcpAuthPolicy) -> str | None:
     for raw_path, rule in policy.auth_files:
         path = _expand_user_path(raw_path)
-        if _file_matches_rule(path, rule):
+        if path is not None and _file_matches_rule(path, rule):
             return raw_path
     return None
 
@@ -380,6 +419,12 @@ def _build_login_powershell_command(engine_id: str) -> str:
         if uv_bin:
             return _ps_call([uv_bin, "tool", "run", "hermes-agent", "login"])
         raise RuntimeError("请先安装 Hermes 或 uv，再发起 OAuth 登录。")
+
+    if engine_id == "opencode-v2":
+        if exe:
+            banner = "Write-Host '[Echo] 请选择 Google AI Ultra plan（个人 Ultra 账号）完成浏览器 OAuth 授权。'"
+            return f"{banner}; {_ps_call([exe, 'auth', 'login'])}"
+        raise RuntimeError("请先点击 安装 OpenCode v2，再发起 Google AI Ultra OAuth 登录。")
 
     raise RuntimeError(f"Engine {engine_id} does not support interactive login")
 

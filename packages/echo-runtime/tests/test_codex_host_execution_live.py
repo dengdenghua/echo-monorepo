@@ -12,6 +12,7 @@ import pytest
 
 from runtime.execution.codex_backend.backend import CodexExecutionRequest, CodexExecutionSession
 from runtime.execution.codex_backend.dynamic_tools import CodexDynamicToolBroker
+from runtime.execution.codex_backend.result_emission import DYNAMIC_RESULT_CONTRACT
 from runtime.execution.codex_backend.security import CodexSecurityPolicy, CodexSidecarSecurity
 from runtime.execution.suckers._write_skills_exec import _exec_shell
 from runtime.execution.suckers.registry import Skill, SkillRegistry
@@ -29,21 +30,16 @@ pytestmark = [
 ]
 
 
-@pytest.mark.asyncio
-async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
-    binary = Path(os.environ["ECHO_CODEX_LIVE_BINARY"])
-    source_home = Path(os.environ.get("ECHO_CODEX_LIVE_SOURCE_HOME", str(Path.home() / ".codex")))
-    assert binary.is_file() and (source_home / "auth.json").is_file()
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    await asyncio.to_thread(
-        subprocess.run, ["git", "init", str(workspace)], check=True, capture_output=True
-    )
-    (workspace / "echo-probe.txt").write_text("fixture\n", encoding="utf-8")
-    observed = []
+_STATUS = ["git", "status", "--short"]
+_FAILURE = [sys.executable, "-c", "import sys; sys.exit(7)"]
+_RECOVERY = [sys.executable, "-c", "print('ECHO_RECOVERED_7')"]
 
-    def execute(command: str | list[str], cwd: str | None = None):
-        result = _exec_shell(command=command, cwd=cwd or str(workspace), timeout_s=15)
+
+def _smoke_executor(workspace: Path, observed: list[dict]) -> ToolExecutor:
+    def execute(command: list[str]):
+        if command not in (_STATUS, _FAILURE, _RECOVERY):
+            raise ValueError("Expected one of the requested smoke-test argument arrays")
+        result = _exec_shell(command=command, cwd=str(workspace), timeout_s=15)
         observed.append(result)
         return result
 
@@ -51,18 +47,41 @@ async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
     registry.register(
         Skill(
             name="exec_shell",
-            description="Execute a command in the test workspace; prefer argv arrays.",
+            description="Execute one argv array in the test workspace. The cwd is already set.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "command": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+                },
+                "required": ["command"],
+                "additionalProperties": False,
+            },
             affinity=["shell", "execute"],
             trusted_source="skill://public/exec_shell",
             handler=execute,
         ),
         verify_tests=False,
     )
-    executor = ToolExecutor(
+    return ToolExecutor(
         registry=registry,
         immunity=TrustEngine(trusted_sources=["skill://public/*"]),
         journal=InMemoryJournal(),
     )
+
+
+@pytest.mark.asyncio
+async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
+    binary = Path(os.environ["ECHO_CODEX_LIVE_BINARY"])
+    source_home = Path(os.environ.get("ECHO_CODEX_LIVE_SOURCE_HOME", str(Path.home() / ".codex")))
+    assert binary.is_file() and (source_home / "auth.json").is_file()
+    workspace = tmp_path.resolve() / "workspace"
+    workspace.mkdir()
+    await asyncio.to_thread(
+        subprocess.run, ["git", "init", str(workspace)], check=True, capture_output=True
+    )
+    (workspace / "echo-probe.txt").write_text("fixture\n", encoding="utf-8")
+    observed: list[dict] = []
+    executor = _smoke_executor(workspace, observed)
     agent = SimpleNamespace(
         agent_id="coder",
         arms=[SimpleNamespace(arm_id="code", allowed_skills=["exec_shell"])],
@@ -75,13 +94,15 @@ async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
             deployment_mode="local",
         )
     )
-    python = json.dumps(sys.executable)
+    status_args, failure_args, recovery_args = (
+        json.dumps({"command": argv}) for argv in (_STATUS, _FAILURE, _RECOVERY)
+    )
     prompts = [
-        f"Use the advertised exec_shell tool for each step: run git status --short in {workspace}; "
-        f'then run argv [{python}, "-c", "import sys; sys.exit(7)"]; '
-        f'that failure is intentional, continue with argv [{python}, "-c", '
-        "\"print('ECHO_RECOVERED_7')\"]. Report the actual results.",
-        f"Continue: run git status --short again in {workspace} using exec_shell. "
+        "Call the advertised exec_shell tool with each JSON object below, in order. "
+        "The working directory is the test repository. Report the actual results.\n"
+        f"1. {status_args}\n2. {failure_args}\n"
+        f"3. The exit code 7 is intentional. Continue with {recovery_args}",
+        f"Continue: call exec_shell again with {status_args} in the same repository. "
         "The prior exit 7 was a program failure, not a permission denial.",
     ]
     inner_id = None
@@ -119,15 +140,19 @@ async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
             host_tools_only=True,
             dynamic_tools=broker.catalog.specs,
             dynamic_tool_handler=broker,
-            developer_instructions="Use only the advertised Echo dynamic tools. "
-            "Native exec_command and apply_patch are unavailable. A failed process does not "
-            "mean terminal permissions were denied. Continue the requested recovery steps.",
+            developer_instructions=(
+                "Use only the advertised Echo dynamic tools. Native exec_command and "
+                "apply_patch are unavailable. Continue the requested recovery steps "
+                "after the intentional program failure.\n\n" + DYNAMIC_RESULT_CONTRACT
+            ),
         )
         session = CodexExecutionSession(
             request,
             security=security,
             approval_provider=AutoDenyProvider(),
             is_interrupted=lambda: False,
+            # Exercise persisted thread resume, and close this fixture's own process.
+            keep_warm=False,
         )
         before = len(observed)
         try:
@@ -141,9 +166,13 @@ async def test_real_codex_host_command_failure_recovery_and_resume(tmp_path):
                         assert notification.params["turn"]["status"] == "completed"
                         break
             assert len(observed) > before, "Codex answered without invoking the host tool"
+            turn_results = observed[before:]
             assert any(
-                "echo-probe.txt" in str(result.get("stdout")) for result in observed[before:]
-            )
+                result.get("argv") == _STATUS
+                and result.get("exit_code") == 0
+                and "echo-probe.txt" in str(result.get("stdout"))
+                for result in turn_results
+            ), turn_results
         finally:
             await session.close()
             broker.close()

@@ -7,9 +7,11 @@ import json
 import re
 from datetime import date
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 
+from runtime.adapters.integrations.local_auth.owner import request_from_loopback_chain
 from runtime.execution.codebuddy_account import (
     ALLOWED_AUTH_METHOD_IDS,
     ALLOWED_AUTH_METHODS,
@@ -29,12 +31,58 @@ from runtime.execution.codebuddy_credits import CodeBuddyCreditsBusy
 from runtime.execution.codebuddy_events import CodeBuddyError
 from runtime.execution.codebuddy_rewards import TASK_CODE
 from runtime.execution.engine_observations import engine_observations
-from runtime.safety.auth.scope import scope_from_request
+from runtime.safety.auth.origin_policy import (
+    FIRST_PARTY_ORIGINS,
+    is_loopback_hostname,
+    normalize_origin,
+)
+from runtime.safety.auth.scope import TenantScope, scope_from_request
 
 if TYPE_CHECKING:
     from ._config_endpoints import _ConfigCtx
 
 _LOGIN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _local_credit_request(request: Request) -> bool:
+    if not request_from_loopback_chain(request):
+        return False
+    headers = request.headers
+    host = headers.get("host", "")
+    target = normalize_origin(f"{request.scope['scheme']}://{host}")
+    target_host = urlsplit(target).hostname or ""
+    if not is_loopback_hostname(target_host) and not (
+        request.client and request.client.host == "testclient" and target_host == "testserver"
+    ):
+        return False
+    origins = headers.getlist("origin")
+    sites = headers.getlist("sec-fetch-site")
+    if len(origins) > 1 or len(sites) > 1:
+        return False
+    if origins and origins[0] in FIRST_PARTY_ORIGINS:
+        return True
+    site = sites[0] if sites else None
+    if site not in {None, "same-origin", "none"}:
+        return False
+    if not origins:
+        referer = headers.get("referer")
+        if not referer:
+            return True
+        try:
+            ref = urlsplit(referer)
+        except ValueError:
+            return False
+        origin = normalize_origin(f"{ref.scheme}://{ref.netloc}")
+    else:
+        origin = normalize_origin(origins[0])
+    parsed = urlsplit(origin)
+    # The Vite proxy rewrites Host. Fetch Metadata preserves the browser's
+    # same-origin determination relative to the original localhost frontend.
+    return (
+        parsed.scheme in {"http", "https"}
+        and is_loopback_hostname(parsed.hostname or "")
+        and (origin == target or site == "same-origin")
+    )
 
 
 def _unavailable_account_snapshot() -> dict[str, Any]:
@@ -73,27 +121,31 @@ async def _parse_login_request(request: Request) -> tuple[str, str]:
 def _register_codebuddy(router: Any, ctx: _ConfigCtx) -> None:
     accounts = getattr(ctx, "codebuddy_accounts", None) or CodeBuddyAccountService()
 
-    def portal_status(
-        request: Request,
-        *,
-        connect: bool = False,
-        refresh: bool = False,
-        claim_id: str | None = None,
-    ) -> dict:
+    def portal_scope(request: Request) -> TenantScope | None:
         if not getattr(request.app.state, "echo_allow_local_workspace_access", False):
-            return {"status": "unsupported", "balance": None}
-        if not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
+            return None
+        if not _local_credit_request(request):
             raise HTTPException(403, "CodeBuddy portal connection requires the local desktop")
         scope = scope_from_request(request)
         if scope is None:
             raise HTTPException(401, "Sign in to Echo to connect a CodeBuddy account")
-        return ctx.codebuddy_credits.status(
-            scope, connect=connect, refresh=refresh, claim_id=claim_id
-        )
+        return scope
+
+    def portal_status(
+        request: Request, *, connect: bool = False, claim_id: str | None = None
+    ) -> dict:
+        scope = portal_scope(request)
+        if scope is None:
+            return {"status": "unsupported", "balance": None}
+        return ctx.codebuddy_credits.status(scope, connect=connect, claim_id=claim_id)
 
     @router.get("/api/config/codebuddy/credits", tags=["config"])
     async def codebuddy_credits(request: Request, refresh: bool = False) -> dict:
-        return portal_status(request, refresh=refresh)
+        scope = portal_scope(request)
+        if scope is None:
+            return {"status": "unsupported", "balance": None}
+        shell_owner = getattr(request.app.state, "echo_desktop_owner_scope", None) == scope
+        return await ctx.codebuddy_credits.read(scope, refresh=refresh, shell_owner=shell_owner)
 
     @router.post("/api/config/codebuddy/credits/connect", tags=["config"])
     async def connect_codebuddy_credits(request: Request) -> dict:

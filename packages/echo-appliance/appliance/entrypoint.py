@@ -131,6 +131,9 @@ def _prepare_state_ownership(data_root: Path, nas_root: Path, uid: int, gid: int
 def _drop_container_privileges(data_root: Path) -> None:
     """Prepare bind-mounted state and permanently become the configured Echo uid/gid."""
 
+    if os.name == "nt":
+        # A native Windows process already runs under its launching account.
+        return
     if os.geteuid() != 0:
         os.umask(0o077)
         return
@@ -313,7 +316,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # Launch the runtime from this exact Python distribution. This keeps the
     # appliance independent of PATH and proves the Agent is truly embedded.
-    os.execv(sys.executable, [sys.executable, "-m", "runtime", *args])
+    command = [sys.executable, "-m", "runtime", *args]
+    if os.name == "nt":
+        # Windows execv detaches the replacement from the launcher's lifetime.
+        return subprocess.call(command)
+    os.execv(sys.executable, command)
     return 127  # pragma: no cover - execv only returns by raising
 
 

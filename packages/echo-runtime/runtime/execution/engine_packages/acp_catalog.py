@@ -10,7 +10,7 @@ import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from runtime.execution.acp_custom_registry import CustomAcpEngine
@@ -32,6 +32,8 @@ class ManagedAcpSpec:
     omit_optional: bool = False
     extra_dependencies: dict[str, str] = field(default_factory=dict)
     prepend_node_bin_path: bool = False
+    delivery: Literal["npm", "github_release"] = "npm"
+    github_repo: str = ""
 
 
 MANAGED_ACP_SPECS: dict[str, ManagedAcpSpec] = {
@@ -81,14 +83,14 @@ MANAGED_ACP_SPECS: dict[str, ManagedAcpSpec] = {
         id="pi",
         name="Pi",
         package="pi-acp",
-        version="0.0.35",
+        version="0.0.36",
         license="MIT",
         homepage="https://github.com/svkozak/pi-acp",
         bin_names=("pi-acp",),
         entrypoints=("dist/index.js",),
         acp_args=(),
         env_var="ECHO_PI_ACP_BIN",
-        description="极简开源编程 Agent (Pi) · 内置 pi-acp 协议适配器",
+        description="极简开源编程 Agent (Pi) · 内置 pi-acp，支持 Google AI Ultra 独立额度与多平台登录",
         omit_optional=False,
         extra_dependencies={"@mariozechner/pi-coding-agent": "^0.73.1"},
         prepend_node_bin_path=True,
@@ -111,15 +113,31 @@ MANAGED_ACP_SPECS: dict[str, ManagedAcpSpec] = {
         id="hermes",
         name="Hermes Agent",
         package="hermes-agent",
-        version="0.23.4",
+        version="1.0.2",
         license="MIT",
         homepage="https://github.com/NousResearch/hermes-agent",
         bin_names=("hermes", "hermes-agent"),
         entrypoints=("bin/hermes.js",),
         acp_args=("acp",),
         env_var="ECHO_HERMES_BIN",
-        description="Nous Research 自主进化智能体 · 支持 ACP 协议接入",
+        description="Nous Research 自主进化智能体 · 支持 Google AI Ultra 独立额度与 ACP 协议接入",
         omit_optional=False,
+    ),
+    "opencode-v2": ManagedAcpSpec(
+        id="opencode-v2",
+        name="OpenCode v2",
+        package="",
+        version="2.5.1",
+        license="MIT",
+        homepage="https://opencode.ai",
+        bin_names=(),
+        entrypoints=("opencode.exe", "opencode"),
+        acp_args=("acp",),
+        env_var="ECHO_OPENCODE_V2_BIN",
+        description="OpenCode v2 原生 ACP 引擎 · 支持 Google AI Ultra 独立额度（Gemini 4）与多平台 OAuth",
+        omit_optional=False,
+        delivery="github_release",
+        github_repo="anomalyco/opencode",
     ),
 }
 

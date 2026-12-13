@@ -14,7 +14,8 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ._bridge_call import _SubagentCall
+from runtime.execution import member_engine
+
 from ._bridge_context import _compose_continuation_prompt as _compose_continuation_prompt
 from ._bridge_context import _inherit_parent_work_context, _open_subagent_session
 from ._bridge_identity import (
@@ -24,6 +25,7 @@ from ._bridge_identity import (
 )
 from ._bridge_identity import _avatar_for_role as _avatar_for_role
 from ._bridge_identity import _codename_for_role as _codename_for_role
+from ._bridge_run import _SubagentCall
 from ._bridge_trace import (
     _ensure_context_trace_fields,
     _subagent_trace_context,
@@ -146,6 +148,40 @@ def set_subagent_registry(registry: SubagentRegistry | None) -> None:
 
 def get_subagent_registry() -> SubagentRegistry | None:
     return _REGISTRY
+
+
+def _inherit_ambient_react_stack(context: dict[str, Any] | None) -> dict[str, Any] | None:
+    # Capture the parent turn's react stack (ambient ContextVar set around
+    # the main conversation's ``stream_react_loop``) so the runner can drive
+    # this sub-agent through the SAME react loop instead of the bespoke
+    # mini-loop. Ambient only — never persisted into session metadata.
+    if (context or {}).get("react_stack") is None:
+        try:
+            from runtime.execution.subagents._ambient import current_react_stack
+
+            _ambient_stack = current_react_stack()
+        except (ImportError, AttributeError):
+            _ambient_stack = None
+        if _ambient_stack is not None:
+            context = {**(context or {}), "react_stack": _ambient_stack}
+            # Real-time sub-agents dispatched inside the parent react loop are
+            # driven through the MAIN react loop by default (the react-drive
+            # path is now validated; sequential + parallel children reuse the
+            # same machinery and the runner falls back to the mini-loop if the
+            # react path yields no result). Explicit callers may opt out by
+            # passing ``react_loop_subagent=False``.
+            if (context or {}).get("react_loop_subagent") is None:
+                context = {**context, "react_loop_subagent": True}
+            # Real-time sub-agents also get their OWN thread identity by
+            # default (independent thread_id), so each child is a real,
+            # addressable thread — journal/trace attribute to the child and
+            # parallel children no longer collide on the parent's busy flag.
+            # Blackboard continuity is preserved via ``blackboard_root_turn_id``
+            # (the parent's turn), independent of the child thread id. Callers
+            # may opt out with ``flip_subagent_thread=False``.
+            if (context or {}).get("flip_subagent_thread") is None:
+                context = {**context, "flip_subagent_thread": True}
+    return context
 
 
 def call_subagent(
@@ -352,7 +388,6 @@ def call_subagent(
         }
 
     handoff: ArtifactHandoff | None = None
-    isolated_workspace: Any = None
     if isolate:
         schema_max_retries = 0
         if timeout_seconds is None:
@@ -374,36 +409,7 @@ def call_subagent(
         # Reconciliation and a new explicit dispatch are required instead.
         schema_max_retries = 0
 
-    # Capture the parent turn's react stack (ambient ContextVar set around
-    # the main conversation's ``stream_react_loop``) so the runner can drive
-    # this sub-agent through the SAME react loop instead of the bespoke
-    # mini-loop. Ambient only — never persisted into session metadata.
-    if (context or {}).get("react_stack") is None:
-        try:
-            from runtime.execution.subagents._ambient import current_react_stack
-
-            _ambient_stack = current_react_stack()
-        except (ImportError, AttributeError):
-            _ambient_stack = None
-        if _ambient_stack is not None:
-            context = {**(context or {}), "react_stack": _ambient_stack}
-            # Real-time sub-agents dispatched inside the parent react loop are
-            # driven through the MAIN react loop by default (the react-drive
-            # path is now validated; sequential + parallel children reuse the
-            # same machinery and the runner falls back to the mini-loop if the
-            # react path yields no result). Explicit callers may opt out by
-            # passing ``react_loop_subagent=False``.
-            if (context or {}).get("react_loop_subagent") is None:
-                context = {**context, "react_loop_subagent": True}
-            # Real-time sub-agents also get their OWN thread identity by
-            # default (independent thread_id), so each child is a real,
-            # addressable thread — journal/trace attribute to the child and
-            # parallel children no longer collide on the parent's busy flag.
-            # Blackboard continuity is preserved via ``blackboard_root_turn_id``
-            # (the parent's turn), independent of the child thread id. Callers
-            # may opt out with ``flip_subagent_thread=False``.
-            if (context or {}).get("flip_subagent_thread") is None:
-                context = {**context, "flip_subagent_thread": True}
+    context = _inherit_ambient_react_stack(context)
 
     # When a schema is requested, steer the model toward schema-valid JSON up
     # front. Enforcement still happens post-hoc (see ``_do_call_with_schema``)
@@ -522,7 +528,6 @@ def call_subagent(
         schema_max_retries=schema_max_retries,
         runner=runner,
         handoff=handoff,
-        isolated_workspace=isolated_workspace,
         _requested_agent_id=_requested_agent_id,
         _parent_tool_use_id=_parent_tool_use_id,
         _child_depth=_child_depth,
@@ -631,11 +636,9 @@ def _dispatch(
             react_stack = merged_eph.get("react_stack")
             if react_stack is not None:
                 try:
-                    from runtime.execution.parallel_agents.stack_runner import (
-                        member_execution_backend,
+                    use_native_cheap = (
+                        member_engine.resolve_member_backend(react_stack, None) == "native"
                     )
-
-                    use_native_cheap = member_execution_backend(react_stack, None) == "native"
                 except Exception:  # noqa: BLE001
                     use_native_cheap = (
                         getattr(get_ephemeral_role_runner(), "execution_backend", "native")

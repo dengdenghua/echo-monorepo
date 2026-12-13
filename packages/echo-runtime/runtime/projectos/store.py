@@ -10,10 +10,12 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from runtime.platform.io.sqlite import connect_closing
 from runtime.platform.io.sqlite_schema import configure, migrate
+from runtime.projectos._store_delivery_acceptance import check_acceptance, find_acceptance
 from runtime.projectos._store_event_write import insert_sealed_event
 from runtime.projectos._store_helpers import (
     _available_milestone_id,
@@ -48,7 +50,10 @@ from runtime.projectos._store_project_deletion import (
 )
 from runtime.projectos._store_queries import ProjectStoreQueryMixin
 from runtime.projectos._store_schema import _MIGRATIONS
-from runtime.projectos._store_task_claims import ProjectClaimStoreMixin
+from runtime.projectos._store_task_claims import (
+    ProjectClaimStoreMixin,
+    assert_no_claims_in_transaction,
+)
 from runtime.projectos._store_thread_bindings import (
     ProjectAlreadyBoundError as _ProjectAlreadyBoundError,
 )
@@ -72,9 +77,13 @@ from runtime.projectos._store_thread_bindings import (
 from runtime.projectos._store_thread_bindings import (
     delete_project as _delete_project,
 )
+from runtime.projectos.acceptance import DELIVERY_ACCEPTED
 from runtime.projectos.commit_notifications import ProjectCommitObserverMixin
 from runtime.projectos.model import Milestone, Project, Task
 from runtime.safety.auth.scope import TenantScope
+
+if TYPE_CHECKING:
+    from runtime.projectos._engine_recovery import RecoveryRequest
 
 _TERMINAL_PROJECT_STATUSES = frozenset({"blocked", "done", "failed"})
 _TERMINAL_MILESTONE_STATUSES = frozenset({"blocked", "done", "failed"})
@@ -366,7 +375,114 @@ class ProjectStore(
     ) -> bool:
         return _delete_project(self, project_id, require_unbound=True, scope=scope)
 
+    def recover_project(
+        self,
+        project_id: str,
+        request: RecoveryRequest,
+        *,
+        scope: TenantScope | None = None,
+    ) -> dict[str, Any]:
+        """Reopen work and append its sealed decision in one transaction.
+
+        Acquire the SQLite write reservation before reading any state. Other
+        store instances and backend processes do not share our Python lock.
+        """
+        project_id = _require_id(project_id, label="project_id")
+        with self._lock, self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            project = self._project_doc_for_scope(conn, project_id, scope)
+            if project is None:
+                return {"events": ["project_not_found"], "project_status": "failed"}
+            if project.id != project_id:
+                raise ValueError(f"corrupt existing project row: {project_id}")
+            assert_project_not_deleting(conn, project_id)
+            assert_no_claims_in_transaction(conn, project)
+            milestones, tasks_by_ms = self._recovery_snapshot(conn, project_id)
+            changes = request.prepare(project, milestones, tasks_by_ms)
+
+            events: list[str] = []
+            for ms, affected in changes:
+                for task in affected:
+                    conn.execute(
+                        "UPDATE tasks SET doc=? WHERE id=? AND milestone_id=?",
+                        (json.dumps(task.to_dict(), ensure_ascii=False), task.id, ms.id),
+                    )
+                    events.append(f"task_recovered:{task.id}")
+                conn.execute(
+                    "UPDATE milestones SET doc=? WHERE id=? AND project_id=?",
+                    (json.dumps(ms.to_dict(), ensure_ascii=False), ms.id, project_id),
+                )
+                events.append(f"milestone_reopened:{ms.id}")
+            if changes:
+                conn.execute(
+                    "UPDATE projects SET doc=? WHERE id=?",
+                    (json.dumps(project.to_dict(), ensure_ascii=False), project_id),
+                )
+                events.append("project_recovered")
+            else:
+                events.append("nothing_to_recover")
+
+            result = {
+                "events": events,
+                "project_status": project.status,
+                "current_ms": project.current_ms,
+            }
+            payload = _json_dict(
+                {
+                    "task_ids": sorted(request.task_ids),
+                    "reset_attempts": request.reset_attempts,
+                    "clear_outputs": request.clear_outputs,
+                    **result,
+                },
+                label="event payload",
+            )
+            insert_sealed_event(
+                conn,
+                {
+                    "id": f"EV-{uuid4().hex[:12]}",
+                    "project_id": project_id,
+                    "kind": "project.recover",
+                    "payload": payload,
+                    "created_at": time.time(),
+                },
+            )
+        return result
+
+    @staticmethod
+    def _recovery_snapshot(
+        conn: sqlite3.Connection, project_id: str
+    ) -> tuple[list[Milestone], dict[str, list[Task]]]:
+        """Read owned rows in insertion order, rejecting inconsistent documents."""
+        milestones: list[Milestone] = []
+        for ms_id, doc in conn.execute(
+            "SELECT id, doc FROM milestones WHERE project_id=? ORDER BY rowid", (project_id,)
+        ):
+            ms = _milestone_from_doc(doc)
+            if ms is None or ms.id != ms_id:
+                raise ValueError(f"corrupt existing milestone row: {ms_id}")
+            milestones.append(ms)
+        tasks_by_ms: dict[str, list[Task]] = {ms.id: [] for ms in milestones}
+        for task_id, ms_id, doc in conn.execute(
+            "SELECT t.id, t.milestone_id, t.doc FROM tasks t "
+            "JOIN milestones m ON m.id=t.milestone_id WHERE m.project_id=? ORDER BY t.rowid",
+            (project_id,),
+        ):
+            task = _task_from_doc(doc)
+            if task is None or task.id != task_id or task.milestone_id != ms_id:
+                raise ValueError(f"corrupt existing task row: {task_id}")
+            tasks_by_ms[ms_id].append(task)
+        return milestones, tasks_by_ms
+
     # ── audit events ────────────────────────────────────────────────────────
+    def has_delivery_acceptance(self, project_id: str, milestone_id: str, fingerprint: str) -> bool:
+        """Look up a scoped owner decision without the event timeline's page limit."""
+        project = _require_id(project_id, label="project_id")
+        with self._lock, self._conn() as conn:
+            conn.execute("BEGIN")
+            if self._project_doc_for_scope(conn, project, None) is None:
+                return False
+            return find_acceptance(conn, project, milestone_id, fingerprint) is not None
+
     def append_event(
         self,
         project_id: str,
@@ -413,8 +529,15 @@ class ProjectStore(
                     project_id=project,
                     generation=expected_binding_generation,
                 )
-            if self._project_doc_for_scope(conn, project, scope) is None:
+            current = self._project_doc_for_scope(conn, project, scope)
+            if current is None:
                 raise PermissionError("project belongs to another tenant or does not exist")
+            if event_kind == DELIVERY_ACCEPTED:
+                # BEGIN IMMEDIATE holds the writer reservation across validation,
+                # duplicate lookup and the append, even across backend processes.
+                existing = check_acceptance(conn, current, event)
+                if existing is not None:
+                    return {**existing, "already_accepted": True}
             insert_sealed_event(conn, event)
         return event
 

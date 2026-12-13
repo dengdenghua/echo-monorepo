@@ -255,7 +255,7 @@ class _SchedulerMixin:
         while True:
             with self._lock:
                 batch = self._batches.get(batch_id)
-                if batch is None or batch.completed_at is not None:
+                if self._closed or batch is None or batch.completed_at is not None:
                     return
                 self._expire_tasks_locked(batch, context)
                 if batch.completed_at is not None:
@@ -298,6 +298,15 @@ class _SchedulerMixin:
                     self._fail_stalled_pending_tasks_locked(batch)
                 if ready:
                     ready.sort(key=lambda e: (-e.priority, e.task_id))
+                    if batch.submission_limit is not None:
+                        # A future owns its slot as soon as it is submitted. Counting
+                        # only running tasks would let the next tick overbook the pool.
+                        occupied = sum(
+                            entry.status == "running"
+                            or (entry.status == "pending" and entry.future is not None)
+                            for entry in batch.tasks.values()
+                        )
+                        ready = ready[: max(0, batch.submission_limit - occupied)]
                     for entry in ready:
                         try:
                             entry.submitted_at = _now()

@@ -62,6 +62,11 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from runtime.execution.suckers._ephemeral_contracts import (
+    MAX_DELEGATION_DEPTH,
+    EphemeralConvergedIncomplete,
+    EphemeralRoundCapExceeded,
+)
 from runtime.execution.suckers._ephemeral_events import (
     _emit_sub_text_delta as _emit_sub_text_delta,
 )
@@ -107,9 +112,6 @@ from runtime.execution.suckers.ephemeral_runner_support import (
 )
 from runtime.execution.suckers.ephemeral_runner_support import (
     EPHEMERAL_WRITEOUT_GRACE_ROUNDS as EPHEMERAL_WRITEOUT_GRACE_ROUNDS,
-)
-from runtime.execution.suckers.ephemeral_runner_support import (
-    MAX_DELEGATION_DEPTH as MAX_DELEGATION_DEPTH,
 )
 from runtime.execution.suckers.ephemeral_runner_support import (
     POLLING_TOOL_NAMES as POLLING_TOOL_NAMES,
@@ -180,44 +182,6 @@ EPHEMERAL_TOKEN_BUDGET: int = 0
 # converged instead of burning the whole round cap and surfacing a hard
 # "exceeded round cap" error to the user.
 EPHEMERAL_STALL_ROUNDS: int = 3
-
-
-class EphemeralRoundCapExceeded(RuntimeError):
-    """Raised when the ephemeral sub-agent loop hits its round cap.
-
-    Carries any partial text the agent produced before the cap so callers
-    can decide whether to surface partial work or propagate the failure.
-    Previously the runner returned a placeholder string with success=True,
-    which caused parent agents to silently accept empty answers.
-    """
-
-    def __init__(self, partial_text: str, rounds: int, role_id: str) -> None:
-        super().__init__(
-            f"sub-agent {role_id!r} exceeded round cap ({rounds}) "
-            f"without converging · {len(partial_text)} chars of partial output"
-        )
-        self.partial_text = partial_text
-        self.rounds = rounds
-        self.role_id = role_id
-
-
-class EphemeralConvergedIncomplete(RuntimeError):
-    """Raised when the convergence guard stops a sub-agent early because it
-    only repeated identical tool calls (a loop, not progress).
-
-    Carries the partial text produced so far. Callers must surface this as an
-    explicit ``success=False`` partial result — NOT as a success — so the
-    parent never mistakes a stalled partial run for a completed one.
-    """
-
-    def __init__(self, partial_text: str, rounds: int, role_id: str) -> None:
-        super().__init__(
-            f"sub-agent {role_id!r} converged early after {rounds} rounds "
-            f"with no new progress · {len(partial_text)} chars of partial output"
-        )
-        self.partial_text = partial_text
-        self.rounds = rounds
-        self.role_id = role_id
 
 
 def _run_agentic_loop(

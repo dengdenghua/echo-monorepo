@@ -13,19 +13,21 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 from uuid import uuid4
 
 from runtime.platform.io import atomic_write_json
 from runtime.platform.process.paths import app_paths
 
-from .base import ToolResult
+from .base import Tentacle, ToolCall, ToolResult
 from .clipboard_store import StandaloneClipboardStore
 from .continuity_bus import ContinuityBus
 from .execution import ActionGrant, ApprovalEnvelope, DeviceActionExecutor
 from .procedure import (
     Procedure,
+    ProcedureActionExecutor,
     ProcedureCheckpointStore,
     ProcedureExecutor,
     ProcedureStatus,
@@ -268,6 +270,81 @@ class TaskWorkspace:
             p.error = str(exc)[:2000]
             self.store.save(p)
 
+    def _submit_task(
+        self,
+        args: dict[str, Any],
+        actor: str,
+        source: str | None,
+        task_id: str,
+        record: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        stages = self._parse_stages(args.get("stages"))
+        target, text = (
+            (stages[0]["device_id"] if stages else args.get("device_id")),
+            args.get("task"),
+        )
+        if (
+            not isinstance(target, str)
+            or not isinstance(text, str)
+            or not 1 <= len(text.strip()) <= 4096
+        ):
+            raise ValueError("请选择设备并填写任务（最多 4096 字）")
+        if not all(
+            self._allowed(source, stage["device_id"]) for stage in stages
+        ) or not self._allowed(source, target):
+            raise PermissionError("尚未授权此设备间的操作")
+        if record:
+            original_target = record.get("stages", [{}])[0].get("device_id", record["device_id"])
+            if (
+                original_target,
+                record["task"],
+                record["source_device"],
+                record.get("stages", []),
+            ) != (
+                target,
+                text.strip(),
+                source,
+                stages,
+            ):
+                raise ValueError("此任务 ID 已用于另一项任务")
+            return self.view(record)
+        if len(self.records) >= 100:
+            raise ValueError("任务记录已达 100 条，请先移除已结束的记录")
+        if sum(not t.done() for t in self.running.values()) >= 8:
+            raise ValueError("设备中心任务繁忙，请稍后再试")
+        record = {
+            "id": task_id,
+            "task": text.strip(),
+            "device_id": target,
+            "source_device": source,
+            "created_by": actor,
+            "created_at": time.time(),
+            "phase": "planning",
+            "error": None,
+        }
+        if task_id in self.procedures:
+            raise ValueError("任务 ID 已有执行检查点，请使用新 ID")
+        if stages:
+            record.update(
+                stages=stages,
+                stage_index=0,
+                stage_history=[],
+                procedure_id=f"workflow-{uuid4().hex}",
+            )
+        self.records[task_id] = record
+        self._save(record)
+        self.continuity.publish_progress(
+            task_id,
+            title=record["task"][:120],
+            phase="planning",
+            summary=f"target={target}",
+            status="running",
+            source_device=source or "desktop",
+            target_devices=[target],
+        )
+        self._schedule(task_id, self._plan(record))
+        return self.view(record)
+
     async def dispatch(
         self, command: str, args: dict[str, Any], *, actor: str, source: str | None = None
     ) -> dict[str, Any]:
@@ -355,74 +432,7 @@ class TaskWorkspace:
             raise ValueError("任务 ID 无效")
         record = self.records.get(task_id)
         if command == "submit":
-            stages = self._parse_stages(args.get("stages"))
-            target, text = (
-                (stages[0]["device_id"] if stages else args.get("device_id")),
-                args.get("task"),
-            )
-            if (
-                not isinstance(target, str)
-                or not isinstance(text, str)
-                or not 1 <= len(text.strip()) <= 4096
-            ):
-                raise ValueError("请选择设备并填写任务（最多 4096 字）")
-            if not all(
-                self._allowed(source, stage["device_id"]) for stage in stages
-            ) or not self._allowed(source, target):
-                raise PermissionError("尚未授权此设备间的操作")
-            if record:
-                original_target = record.get("stages", [{}])[0].get(
-                    "device_id", record["device_id"]
-                )
-                if (
-                    original_target,
-                    record["task"],
-                    record["source_device"],
-                    record.get("stages", []),
-                ) != (
-                    target,
-                    text.strip(),
-                    source,
-                    stages,
-                ):
-                    raise ValueError("此任务 ID 已用于另一项任务")
-                return self.view(record)
-            if len(self.records) >= 100:
-                raise ValueError("任务记录已达 100 条，请先移除已结束的记录")
-            if sum(not t.done() for t in self.running.values()) >= 8:
-                raise ValueError("设备中心任务繁忙，请稍后再试")
-            record = {
-                "id": task_id,
-                "task": text.strip(),
-                "device_id": target,
-                "source_device": source,
-                "created_by": actor,
-                "created_at": time.time(),
-                "phase": "planning",
-                "error": None,
-            }
-            if task_id in self.procedures:
-                raise ValueError("任务 ID 已有执行检查点，请使用新 ID")
-            if stages:
-                record.update(
-                    stages=stages,
-                    stage_index=0,
-                    stage_history=[],
-                    procedure_id=f"workflow-{uuid4().hex}",
-                )
-            self.records[task_id] = record
-            self._save(record)
-            self.continuity.publish_progress(
-                task_id,
-                title=record["task"][:120],
-                phase="planning",
-                summary=f"target={target}",
-                status="running",
-                source_device=source or "desktop",
-                target_devices=[target],
-            )
-            self._schedule(task_id, self._plan(record))
-            return self.view(record)
+            return self._submit_task(args, actor, source, task_id, record)
         if record is None:
             raise ValueError("找不到任务")
         if not self._visible(record, source):
@@ -701,13 +711,20 @@ class TaskWorkspace:
         await asyncio.gather(*active, return_exceptions=True)
 
 
+class _StepOptions(TypedDict, total=False):
+    envelope: ApprovalEnvelope | None
+    lease_owner: str | None
+
+
 class WorkspaceActionExecutor:
-    def __init__(self, delegate: Any, allowed: Any) -> None:
+    def __init__(self, delegate: ProcedureActionExecutor, allowed: Callable[[str], bool]) -> None:
         self.delegate = delegate
         self.pool = delegate.pool
         self.allowed = allowed
 
-    async def execute(self, device: Any, call: Any, **kwargs: Any) -> ToolResult:
+    async def execute(
+        self, device: Tentacle, call: ToolCall, **kwargs: Unpack[_StepOptions]
+    ) -> ToolResult:
         if not self.allowed(call.tool):
             return ToolResult.fail(call.call_id, -32004, "设备间操作授权已撤销，已停止后续步骤")
         return await self.delegate.execute(device, call, **kwargs)

@@ -592,7 +592,10 @@ class EngineInstaller:
                 capture(root, job.engine)
                 spec = ENGINES[job.engine]
                 data = None
-                npm_engine = job.engine in {"codebuddy", "dsh"} or job.engine in MANAGED_ACP_SPECS
+                npm_engine = job.engine in {"codebuddy", "dsh"} or (
+                    job.engine in MANAGED_ACP_SPECS
+                    and MANAGED_ACP_SPECS[job.engine].delivery == "npm"
+                )
                 antigravity_engine = job.engine == "antigravity"
                 if update or npm_engine or antigravity_engine:
                     from .updates import update_cache

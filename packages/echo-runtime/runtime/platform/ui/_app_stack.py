@@ -144,6 +144,108 @@ def _start_evolution_auto_trigger(app: Any, stack: Any, *, agent_registry: Any) 
         )
 
 
+def _wire_cowork_runtime(
+    stack: Any, _paths: Any, app: Any, thread_store: Any, thread_workspace_root: Path | None
+) -> Any:
+    cowork_runtime = None
+    try:
+        from runtime.memory.cowork.runtime import create_cowork_runtime
+
+        cowork_runtime = create_cowork_runtime(
+            thread_store=thread_store,
+            workspace_root=thread_workspace_root,
+            logs_root=_paths.data_dir / "threads",
+            enable_runner=stack is not None,
+        )
+        app.state.cowork_runtime = cowork_runtime
+        app.state.cowork_group_store = cowork_runtime.group_store
+        app.state.cowork_async_store = cowork_runtime.async_store
+        app.state.collaboration_store = cowork_runtime.collaboration_store
+        if stack is not None:
+            from runtime.execution.suckers.collaboration_skills import register_collaboration_skills
+
+            register_collaboration_skills(stack.executor.registry, cowork_runtime.coordination)
+            stack.executor.coordination = cowork_runtime.coordination
+
+        def _reconcile_collaboration_runs() -> None:
+            try:
+                result = cowork_runtime.collaboration_store.reconcile_expired_collaboration_runs()
+                if result.get("interrupted"):
+                    logging.getLogger(__name__).info(
+                        "cowork collaboration reconciled orphaned runs: %s",
+                        result,
+                    )
+            except Exception as exc:  # noqa: BLE001 — startup remains available for recovery UI
+                logging.getLogger(__name__).warning(
+                    "cowork collaboration run reconciliation failed: %s",
+                    exc,
+                )
+            try:
+                from runtime.sensing.gateway.collaboration_delivery_outbox import (
+                    drain_collaboration_delivery_outbox,
+                )
+
+                delivery_recovery = (
+                    cowork_runtime.collaboration_store.reconcile_collaboration_deliveries()
+                )
+                delivery_result = drain_collaboration_delivery_outbox(
+                    cowork_runtime.collaboration_store,
+                    logs_root=_paths.data_dir / "threads",
+                    limit=1000,
+                )
+                if (
+                    delivery_recovery.get("reclaimed")
+                    or delivery_recovery.get("failed")
+                    or delivery_result.get("delivered")
+                    or delivery_result.get("deferred")
+                ):
+                    logging.getLogger(__name__).info(
+                        "cowork collaboration delivery recovery: %s / %s",
+                        delivery_recovery,
+                        delivery_result,
+                    )
+            except Exception as exc:  # noqa: BLE001 — retain rows for a later retry
+                logging.getLogger(__name__).warning(
+                    "cowork collaboration delivery recovery failed: %s",
+                    exc,
+                )
+
+        app.router.add_event_handler("startup", _reconcile_collaboration_runs)
+        if (
+            stack is not None
+            and cowork_runtime.runner_enabled
+            and cowork_runtime.runner is not None
+        ):
+
+            def _start_cowork_runner() -> None:
+                try:
+                    recovered = cowork_runtime.async_store.recover_stale_working()
+                    if recovered.get("requeued") or recovered.get("failed"):
+                        logging.getLogger(__name__).info(
+                            "cowork async recovered stale tasks: %s",
+                            recovered,
+                        )
+                    cowork_runtime.start()
+                except Exception as exc:  # noqa: BLE001
+                    logging.getLogger(__name__).warning(
+                        "cowork async runner failed to start: %s",
+                        exc,
+                    )
+
+            def _stop_cowork_runner() -> None:
+                with contextlib.suppress(Exception):
+                    cowork_runtime.stop()
+
+            app.router.add_event_handler("startup", _start_cowork_runner)
+            app.router.add_event_handler("shutdown", _stop_cowork_runner)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "cowork runtime failed to initialize: %s",
+            exc,
+        )
+    return cowork_runtime
+
+
 def wire_stack(
     ctx: AppContext,
     *,
@@ -160,7 +262,6 @@ def wire_stack(
     thread_store = None
     thread_upload_root: Path | None = None
     thread_workspace_root: Path | None = None
-    cowork_runtime = None
     _stack_mcp_servers: Any = None
     if stack is not None:
         # Keep the execution stack on the same streaming journal the API layer
@@ -440,101 +541,7 @@ def wire_stack(
     except (ImportError, AttributeError, TypeError):  # best-effort · subagent dispatch is optional
         pass
 
-    try:
-        from runtime.memory.cowork.runtime import create_cowork_runtime
-
-        cowork_runtime = create_cowork_runtime(
-            thread_store=thread_store,
-            workspace_root=thread_workspace_root,
-            logs_root=_paths.data_dir / "threads",
-            enable_runner=stack is not None,
-        )
-        app.state.cowork_runtime = cowork_runtime
-        app.state.cowork_group_store = cowork_runtime.group_store
-        app.state.cowork_async_store = cowork_runtime.async_store
-        app.state.collaboration_store = cowork_runtime.collaboration_store
-        if stack is not None:
-            from runtime.execution.suckers.collaboration_skills import register_collaboration_skills
-
-            register_collaboration_skills(stack.executor.registry, cowork_runtime.coordination)
-            stack.executor.coordination = cowork_runtime.coordination
-
-        def _reconcile_collaboration_runs() -> None:
-            try:
-                result = cowork_runtime.collaboration_store.reconcile_expired_collaboration_runs()
-                if result.get("interrupted"):
-                    logging.getLogger(__name__).info(
-                        "cowork collaboration reconciled orphaned runs: %s",
-                        result,
-                    )
-            except Exception as exc:  # noqa: BLE001 — startup remains available for recovery UI
-                logging.getLogger(__name__).warning(
-                    "cowork collaboration run reconciliation failed: %s",
-                    exc,
-                )
-            try:
-                from runtime.sensing.gateway.collaboration_delivery_outbox import (
-                    drain_collaboration_delivery_outbox,
-                )
-
-                delivery_recovery = (
-                    cowork_runtime.collaboration_store.reconcile_collaboration_deliveries()
-                )
-                delivery_result = drain_collaboration_delivery_outbox(
-                    cowork_runtime.collaboration_store,
-                    logs_root=_paths.data_dir / "threads",
-                    limit=1000,
-                )
-                if (
-                    delivery_recovery.get("reclaimed")
-                    or delivery_recovery.get("failed")
-                    or delivery_result.get("delivered")
-                    or delivery_result.get("deferred")
-                ):
-                    logging.getLogger(__name__).info(
-                        "cowork collaboration delivery recovery: %s / %s",
-                        delivery_recovery,
-                        delivery_result,
-                    )
-            except Exception as exc:  # noqa: BLE001 — retain rows for a later retry
-                logging.getLogger(__name__).warning(
-                    "cowork collaboration delivery recovery failed: %s",
-                    exc,
-                )
-
-        app.router.add_event_handler("startup", _reconcile_collaboration_runs)
-        if (
-            stack is not None
-            and cowork_runtime.runner_enabled
-            and cowork_runtime.runner is not None
-        ):
-
-            def _start_cowork_runner() -> None:
-                try:
-                    recovered = cowork_runtime.async_store.recover_stale_working()
-                    if recovered.get("requeued") or recovered.get("failed"):
-                        logging.getLogger(__name__).info(
-                            "cowork async recovered stale tasks: %s",
-                            recovered,
-                        )
-                    cowork_runtime.start()
-                except Exception as exc:  # noqa: BLE001
-                    logging.getLogger(__name__).warning(
-                        "cowork async runner failed to start: %s",
-                        exc,
-                    )
-
-            def _stop_cowork_runner() -> None:
-                with contextlib.suppress(Exception):
-                    cowork_runtime.stop()
-
-            app.router.add_event_handler("startup", _start_cowork_runner)
-            app.router.add_event_handler("shutdown", _stop_cowork_runner)
-    except Exception as exc:  # noqa: BLE001
-        logging.getLogger(__name__).warning(
-            "cowork runtime failed to initialize: %s",
-            exc,
-        )
+    cowork_runtime = _wire_cowork_runtime(stack, _paths, app, thread_store, thread_workspace_root)
 
     ctx.thread_store = thread_store
     ctx.thread_upload_root = thread_upload_root

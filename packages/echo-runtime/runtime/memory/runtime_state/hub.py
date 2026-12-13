@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from runtime.memory.semantics import fact_semantics, memory_data_notice, memory_file_type
+from runtime.memory.users._memory_intelligence import (
+    estimate_tokens,
+    fact_is_current,
+    prefer_scoped_preferences,
+)
 from runtime.safety.auth.scope import TenantScope
 
 MemoryKind = Literal[
@@ -35,6 +40,7 @@ class MemoryRecord:
     score: float = 0.0
     memory_type: str = "unclassified"
     assurance: str = "unverified"
+    pinned: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,18 @@ class MemoryHub:
         return scored[:limit] if limit else []
 
     def collect(self, query: MemoryQuery) -> list[MemoryRecord]:
+        if query.tenant_scope is None:
+            from runtime.memory.journal.journal_context import (
+                current_owner_actor_id,
+                current_tenant_id,
+            )
+
+            tenant_id = current_tenant_id()
+            actor_id = current_owner_actor_id()
+            if tenant_id and not actor_id:
+                return []
+            if tenant_id and actor_id:
+                query = replace(query, tenant_scope=TenantScope(tenant_id, actor_id))
         records: list[MemoryRecord] = []
         records.extend(self._collect_user_store(query))
         records.extend(self._collect_memory_md(query))
@@ -105,40 +123,29 @@ class MemoryHub:
 
         try:
             scope = query.tenant_scope
-            if scope is None:
-                try:
-                    from runtime.memory.journal.journal_context import (
-                        current_owner_actor_id,
-                        current_tenant_id,
-                    )
-
-                    tenant_id = current_tenant_id()
-                    actor_id = current_owner_actor_id()
-                    if tenant_id and actor_id:
-                        scope = TenantScope(tenant_id, actor_id)
-                except (ImportError, RuntimeError):
-                    scope = None
             memory = user_store.read_memory(scope)
         except (OSError, TypeError, ValueError):
             return []
         try:
             config = user_store.read_config(scope)
         except (OSError, TypeError, ValueError, AttributeError):
-            config = {}
+            return []
         if not config.get("enabled", True) or not config.get(
             "injection_enabled",
             True,
         ):
             return []
 
+        budget = int(config.get("max_injection_tokens", user_store.DEFAULT_MAX_INJECTION_TOKENS))
+        if budget <= 0:
+            return []
         out: list[MemoryRecord] = []
-        for fact in memory.get("facts") or []:
-            if not isinstance(fact, dict):
-                continue
-            if not _fact_visible(fact, query):
-                continue
+        visible = [
+            f for f in memory.get("facts") or [] if isinstance(f, dict) and _fact_visible(f, query)
+        ]
+        for fact in prefer_scoped_preferences(visible):
             content = _clean_text(fact.get("content"))
-            if not content:
+            if not content or estimate_tokens(content) > budget:
                 continue
             category = str(fact.get("category") or "context")
             kind: MemoryKind = (
@@ -162,13 +169,27 @@ class MemoryHub:
                     evidence_refs=[str(fact.get("source") or "manual")],
                     memory_type=semantics.memory_type,
                     assurance=semantics.assurance,
+                    pinned=bool(fact.get("pinned")) and semantics.assurance == "user_asserted",
                 )
             )
-        return out
+        if sum(estimate_tokens(record.content) for record in out) <= budget:
+            return out
+        # Apply the total budget after ranking so low-value old facts cannot
+        # crowd out the most useful (or explicitly pinned) preferences.
+        selected: list[MemoryRecord] = []
+        for record in sorted(
+            out, key=lambda r: self._with_score(r, query.text).score, reverse=True
+        ):
+            tokens = estimate_tokens(record.content)
+            if tokens <= budget:
+                selected.append(record)
+                budget -= tokens
+        return selected
 
     def _collect_memory_md(self, query: MemoryQuery) -> list[MemoryRecord]:
         paths: list[tuple[str, str, Path]] = []
-        if query.include_global:
+        # The machine owner's personal file has no tenant ownership metadata.
+        if query.include_global and query.tenant_scope is None:
             paths.append(
                 (
                     "global",
@@ -255,6 +276,9 @@ class MemoryHub:
 
     def _with_score(self, record: MemoryRecord, query: str) -> MemoryRecord:
         score = _score(query, record.content, record.tags)
+        if record.pinned:
+            # Explicitly pinned preferences are standing context across topic changes.
+            score += 4.0
         return replace(record, score=score)
 
 
@@ -339,6 +363,8 @@ def _norm_project_key(raw: Any) -> str:
 
 
 def _fact_visible(fact: dict[str, Any], query: MemoryQuery) -> bool:
+    if not fact_is_current(fact):
+        return False
     scope = str(fact.get("scope") or "global")
     if scope == "global":
         return query.include_global

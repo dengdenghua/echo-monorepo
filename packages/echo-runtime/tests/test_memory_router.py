@@ -107,6 +107,25 @@ def test_memory_config_clamps_invalid_and_unbounded_values(
     assert config["max_injection_tokens"] == user_store.HARD_MAX_INJECTION_TOKENS
 
 
+def test_memory_config_resolves_patched_paths_and_limits_on_each_call(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    memory = tmp_path / "facts.json"
+    monkeypatch.setattr(user_store, "_config_path", lambda scope: path)
+    monkeypatch.setattr(user_store, "_memory_path", lambda scope: memory)
+    monkeypatch.setattr(user_store, "HARD_MAX_FACTS", 12)
+    path.write_text('{"storage_path": "other", "unknown": 1, "max_facts": 90}', encoding="utf-8")
+
+    config = user_store.read_config()
+    assert config["max_facts"] == 12
+    assert config["storage_path"] == str(memory)
+    assert "unknown" not in config
+    monkeypatch.setattr(user_store, "HARD_MAX_FACTS", 8)
+    saved = user_store.write_config({"max_facts": 40, "storage_path": "ignored"})
+    assert saved["max_facts"] == 8
+    assert saved["storage_path"] == str(memory)
+    assert saved == user_store.read_config()
+
+
 def test_memory_import_is_normalized_and_trimmed(
     client: TestClient,
 ) -> None:

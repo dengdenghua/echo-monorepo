@@ -105,6 +105,206 @@ def screenshot_fingerprint(screenshot_path: str) -> str:
         return "sha:" + hashlib.sha256(raw).hexdigest()[:32]
 
 
+def _clamp_box(
+    center_x: int,
+    center_y: int,
+    width: int,
+    height: int,
+    img_w: int,
+    img_h: int,
+) -> tuple[int, int, int, int]:
+    w = max(1, min(int(width), img_w))
+    h = max(1, min(int(height), img_h))
+    left = max(0, min(img_w - w, int(center_x) - w // 2))
+    top = max(0, min(img_h - h, int(center_y) - h // 2))
+    return left, top, left + w, top + h
+
+
+def crop_zoom_screenshot(
+    screenshot_path: str,
+    center_x: int,
+    center_y: int,
+    *,
+    box_size: int = 320,
+    scale: float = 2.0,
+    output_path: str | None = None,
+) -> dict[str, Any]:
+    """Crop a region around ``(center_x, center_y)`` and zoom it for precision VLM grounding.
+
+    Returns crop metadata so ``map_zoom_to_screen`` converts clicks inside the zoomed image
+    back into exact native screen coordinates.
+    """
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError as exc:
+        return {"ok": False, "error": f"PIL unavailable: {exc}"}
+
+    try:
+        raw_bytes = Path(screenshot_path).read_bytes()
+        with Image.open(io.BytesIO(raw_bytes)) as opened:
+            img = opened.convert("RGB")
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": f"screenshot unreadable for zoom: {exc}"}
+
+    orig_w, orig_h = img.size
+    if orig_w <= 0 or orig_h <= 0:
+        return {"ok": False, "error": "empty screenshot dimensions"}
+
+    zoom_scale = max(1.5, min(4.0, float(scale)))
+    left, top, right, bottom = _clamp_box(
+        int(center_x),
+        int(center_y),
+        max(64, int(box_size)),
+        max(64, int(box_size)),
+        orig_w,
+        orig_h,
+    )
+    patch = img.crop((left, top, right, bottom))
+    crop_w, crop_h = patch.size
+    zoom_w = max(1, int(round(crop_w * zoom_scale)))
+    zoom_h = max(1, int(round(crop_h * zoom_scale)))
+    zoomed = patch.resize((zoom_w, zoom_h), Image.Resampling.LANCZOS)
+
+    # Subtle reticle showing the initial guess center + native origin metadata.
+    draw = ImageDraw.Draw(zoomed)
+    cx_z = int(round((int(center_x) - left) * zoom_scale))
+    cy_z = int(round((int(center_y) - top) * zoom_scale))
+    draw.line([(cx_z - 10, cy_z), (cx_z + 10, cy_z)], fill=(56, 189, 248), width=1)
+    draw.line([(cx_z, cy_z - 10), (cx_z, cy_z + 10)], fill=(56, 189, 248), width=1)
+    draw.rectangle([2, 2, min(zoom_w - 2, 165), min(zoom_h - 2, 18)], fill=(15, 23, 42))
+    draw.text((6, 4), f"ZOOM {zoom_scale:.1f}x ({left},{top})", fill=(248, 250, 252))
+
+    buf = io.BytesIO()
+    zoomed.save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+    if output_path:
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(png_bytes)
+
+    return {
+        "ok": True,
+        "path": output_path or "",
+        "image_bytes": png_bytes,
+        "crop_box": [left, top, right, bottom],
+        "scale": zoom_scale,
+        "zoom_width": zoom_w,
+        "zoom_height": zoom_h,
+        "native_width": orig_w,
+        "native_height": orig_h,
+    }
+
+
+def map_zoom_to_screen(
+    zoom_x: float,
+    zoom_y: float,
+    crop_meta: dict[str, Any],
+) -> tuple[int, int]:
+    """Convert zoomed crop coordinates back to native screen pixel coordinates."""
+    crop_box = crop_meta.get("crop_box") or [0, 0, 1, 1]
+    left, top, right, bottom = (
+        int(crop_box[0]),
+        int(crop_box[1]),
+        int(crop_box[2]),
+        int(crop_box[3]),
+    )
+    scale = float(crop_meta.get("scale") or 1.0)
+    if scale <= 0:
+        scale = 1.0
+    screen_x = int(round(left + float(zoom_x) / scale))
+    screen_y = int(round(top + float(zoom_y) / scale))
+    clamped_x = max(left, min(max(left, right - 1), screen_x))
+    clamped_y = max(top, min(max(top, bottom - 1), screen_y))
+    return clamped_x, clamped_y
+
+
+def screenshot_diff_ratio(
+    before_path: str,
+    after_path: str,
+    *,
+    roi_center: tuple[int, int] | None = None,
+    roi_radius: int = 120,
+    pixel_threshold: int = 12,
+) -> dict[str, Any]:
+    """Compare before/after screenshots across both full frame and local ROI around cursor/click."""
+    try:
+        raw_before = Path(before_path).read_bytes()
+        raw_after = Path(after_path).read_bytes()
+    except OSError as exc:
+        return {
+            "full_diff_ratio": 1.0,
+            "roi_diff_ratio": None,
+            "changed": True,
+            "method": "io_error",
+            "error": str(exc),
+        }
+
+    try:
+        from PIL import Image
+
+        with (
+            Image.open(io.BytesIO(raw_before)) as img_a,
+            Image.open(io.BytesIO(raw_after)) as img_b,
+        ):
+            a_rgb = img_a.convert("L")
+            b_rgb = img_b.convert("L")
+            thumb_a = a_rgb.resize((160, 90), Image.Resampling.BILINEAR)
+            thumb_b = b_rgb.resize((160, 90), Image.Resampling.BILINEAR)
+            px_a = list(
+                thumb_a.get_flattened_data()
+                if hasattr(thumb_a, "get_flattened_data")
+                else thumb_a.getdata()
+            )
+            px_b = list(
+                thumb_b.get_flattened_data()
+                if hasattr(thumb_b, "get_flattened_data")
+                else thumb_b.getdata()
+            )
+            diff_count = sum(
+                1 for u, v in zip(px_a, px_b, strict=True) if abs(u - v) >= pixel_threshold
+            )
+            full_ratio = diff_count / float(max(1, len(px_a)))
+
+            roi_ratio: float | None = None
+            if roi_center is not None and a_rgb.size == b_rgb.size:
+                w, h = a_rgb.size
+                r = max(16, int(roi_radius))
+                box = _clamp_box(int(roi_center[0]), int(roi_center[1]), r * 2, r * 2, w, h)
+                crop_a = a_rgb.crop(box)
+                crop_b = b_rgb.crop(box)
+                c_a = list(
+                    crop_a.get_flattened_data()
+                    if hasattr(crop_a, "get_flattened_data")
+                    else crop_a.getdata()
+                )
+                c_b = list(
+                    crop_b.get_flattened_data()
+                    if hasattr(crop_b, "get_flattened_data")
+                    else crop_b.getdata()
+                )
+                roi_diff = sum(
+                    1 for u, v in zip(c_a, c_b, strict=True) if abs(u - v) >= pixel_threshold
+                )
+                roi_ratio = roi_diff / float(max(1, len(c_a)))
+
+        changed = (full_ratio >= 0.002) or (roi_ratio is not None and roi_ratio >= 0.005)
+        return {
+            "full_diff_ratio": round(full_ratio, 5),
+            "roi_diff_ratio": round(roi_ratio, 5) if roi_ratio is not None else None,
+            "changed": changed,
+            "method": "pil",
+        }
+    except (ImportError, OSError, ValueError):
+        changed = raw_before != raw_after
+        ratio = 1.0 if changed else 0.0
+        return {
+            "full_diff_ratio": ratio,
+            "roi_diff_ratio": ratio if roi_center is not None else None,
+            "changed": changed,
+            "method": "bytes",
+        }
+
+
 def prepare_vision_screenshot(
     screenshot_path: str,
     elements: list[dict[str, Any]] | None = None,
@@ -220,9 +420,23 @@ def normalize_grounder_action(
     scale_y: float = 1.0,
     elements: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Normalize Set-of-Mark, Qwen-VL ``box_2d``, ``normalized_1000``, or pixel actions."""
+    """Normalize Set-of-Mark, Qwen-VL ``box_2d``, ``normalized_1000``, ``batch``, or pixel actions."""
     if not isinstance(action, dict):
         return action
+    if action.get("action") == "batch" and isinstance(action.get("steps"), list):
+        normalized_steps = [
+            normalize_grounder_action(
+                step,
+                screen_width=screen_width,
+                screen_height=screen_height,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                elements=elements,
+            )
+            for step in action["steps"]
+            if isinstance(step, dict)
+        ]
+        return {"action": "batch", "steps": normalized_steps}
     resolved = resolve_element_id_action(action, elements)
     if resolved is not action and resolved.get("element_id") is not None:
         return resolved

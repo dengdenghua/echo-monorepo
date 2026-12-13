@@ -18,7 +18,7 @@ from typing import Any
 
 from runtime.platform.process.paths import app_paths
 
-from .team_runner import TeamRunResult
+from ._team_runner_results import TeamRunResult
 
 _logger = logging.getLogger("echo.organization.performance_log")
 

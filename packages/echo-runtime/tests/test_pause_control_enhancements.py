@@ -18,6 +18,24 @@ def ctrl(temp_store: Path) -> PauseController:
     return PauseController(store_path=temp_store, autoload=False)
 
 
+def test_recovery_uses_controller_event_adapters(ctrl: PauseController, monkeypatch):
+    from types import SimpleNamespace
+
+    from runtime.core.cerebrum import pause_control
+
+    now = time.time()
+    checkpoint = SimpleNamespace(task_id="a", conversation_id="thread-a", clock=now)
+    paused = SimpleNamespace(task_id="a", reason="approval_required", clock=now + 1)
+    events = [("react_checkpoint", checkpoint), ("task_paused", paused)]
+    monkeypatch.setattr(pause_control, "_recovery_events", lambda journal: iter(events))
+    monkeypatch.setattr(pause_control, "_event_time", lambda event, default: event.clock)
+
+    assert ctrl.recover_from_journal(object()) == 1
+    request = ctrl.list_paused()[0]
+    assert request.reason == "approval_required"
+    assert request.requested_at == paused.clock
+
+
 def test_reconcile_only_terminal_realtime_stop_requests(ctrl, tmp_path):
     from runtime.memory.threads.event_log import EventLog, thread_log_path
     from runtime.protocol.items import TurnStatus

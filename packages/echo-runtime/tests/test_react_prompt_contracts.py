@@ -284,3 +284,113 @@ def test_irreversible_turn_note_fires_only_for_turn_a() -> None:
     # Ordinary non-destructive work is untouched.
     assert irreversible_turn_note_for("帮我重命名这个函数") == ""
     assert IRREVERSIBLE_TURN_NOTE.startswith("<irreversible-action-status>")
+
+
+def test_direct_answer_omits_action_protocol_but_preserves_safety_and_user_input() -> None:
+    goal = 'Do not use tools. Read shipped from {"shipment":"200e5ac0","shipped":583}.'
+    system, rest = _run_texts(goal)
+    assert goal in rest
+    for contract in (
+        "<system-overview>",
+        "<content-trust>",
+        "<irreversible-action>",
+        "<citation-placement>",
+        "<direct-answer-contract>",
+        "历史中已有的真实执行结果仍然有效",
+    ):
+        assert contract in system
+    for example in ("Action: skill_name(", "call_agent_vote(", "Action 仅作思考标注"):
+        assert example not in system
+    normal, _ = _run_texts("列出当前目录")
+    assert "Action: skill_name(" in normal
+    assert len(normal) - len(system) > 2500
+
+
+def test_direct_project_reply_keeps_rules_preferences_and_attachment_without_probes(
+    monkeypatch, tmp_path
+) -> None:
+    from runtime.core.cerebrum import _react_prompt_assembly_guidance as guidance
+    from runtime.core.cerebrum import _react_prompt_assembly_state as assembly
+    from runtime.core.cerebrum._react_prompt_assembly_sections import _assemble_early_sections
+    from runtime.memory.users import user_preferences
+    from tests.test_react_tool_use_contract import _make_state
+
+    (tmp_path / "AGENTS.md").write_text("KEEP_PROJECT_RULE", encoding="utf-8")
+    probes = []
+
+    def profile(path, *, include_diagnostics):
+        probes.append(("profile", include_diagnostics))
+        return "PROFILE_DETAILS"
+
+    def prelude(path, goal):
+        probes.append(("prelude", goal))
+        return "README_DETAILS"
+
+    monkeypatch.setattr(guidance, "_build_project_profile_prompt", profile)
+    monkeypatch.setattr(assembly, "_build_code_context_prelude", prelude)
+    monkeypatch.setattr(
+        user_preferences, "_load_user_preferences", lambda _: {"style": "KEEP_PREF"}
+    )
+    image = "data:image/png;base64,aW1hZ2U="
+    goal = "不要使用工具，概述这份调研材料"
+    context = {
+        "mode": "code",
+        "workspace_path": str(tmp_path),
+        "attachments": [{"data_url": image}],
+        "goal_mode": True,
+        "browser_surface": "chrome",
+        "browser_regression_enabled": True,
+    }
+    state = _make_state(goal, user_context=context, no_tool_turn=True, tools_active=False)
+    state.planning_mode = True
+    state.approval_provider = object()
+    _assemble_early_sections(state)
+    guidance._assemble_core_guidance(state)
+    guidance._assemble_delegation_guidance(state)
+    guidance._assemble_tool_sections(state)
+    assembly._assemble_messages(state)
+    assert state.is_code_mode and state.is_research_mode
+    assert not probes
+    prompt = "\n".join(str(m.content) for m in state.messages)
+    for expected in (
+        goal,
+        image,
+        "KEEP_PROJECT_RULE",
+        "KEEP_PREF",
+        "<content-trust>",
+        "<irreversible-action>",
+    ):
+        assert expected in prompt
+    for excluded in (
+        "<code-mode>",
+        "<goal-mode-guidance>",
+        "<browser-operation-guidance>",
+        "<browser-regression-guidance>",
+        "<research-skill-chain-guidance>",
+        "<long-task>",
+        "PLAN-FIRST MODE",
+        "approval_denied",
+        "Thought:",
+    ):
+        assert excluded not in prompt
+
+    # Tool-enabled project work must still receive the original probes and guidance.
+    task = "调研项目"
+    normal = _make_state(task, user_context=context)
+    normal.strict_explicit_reads = True
+    monkeypatch.setattr(
+        "runtime.memory.hemolymph.repo_context.build_codebase_context", lambda *a, **kw: ("", [])
+    )
+    _assemble_early_sections(normal)
+    guidance._assemble_core_guidance(normal)
+    guidance._assemble_delegation_guidance(normal)
+    assembly._assemble_messages(normal)
+    assert probes == [("profile", True), ("prelude", task)]
+    prompt = "\n".join(str(m.content) for m in normal.messages)
+    for expected in (
+        "PROFILE_DETAILS",
+        "README_DETAILS",
+        "<code-mode>",
+        "<research-skill-chain-guidance>",
+    ):
+        assert expected in prompt

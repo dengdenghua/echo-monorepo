@@ -171,6 +171,12 @@ def _resolve_executable(exe: str) -> str | None:
         candidate = Path(directory) / exe
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
+        # Python entry points beside python.exe have a PATHEXT suffix even
+        # when the virtual environment has not been activated in this shell.
+        if os.name == "nt" and not candidate.suffix:
+            launcher = candidate.with_suffix(".exe")
+            if launcher.is_file() and os.access(launcher, os.X_OK):
+                return str(launcher)
     return shutil.which(exe)
 
 

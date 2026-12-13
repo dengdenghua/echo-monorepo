@@ -174,3 +174,51 @@ class _StreamingPublicTextFilter:
                 out.append(_run_filter(tail))
                 self._id_buf = ""
         return "".join(out)
+
+
+def _strip_inline_thinking_markup(text: str) -> str:
+    """Remove provider/model control markup from user-facing text.
+
+    Reasoning has its own event/metadata channel. Leaving an inline
+    ``<details><summary>思考过程`` block in ``content`` makes downstream
+    clients treat the reasoning trace as ordinary answer text.
+
+    Some models also echo the runtime's read-only contract as a standalone
+    ``<read_only>`` wrapper. It is execution metadata, not answer content.
+    """
+    stripped = re.sub(
+        r"<thinking>.*?</thinking>\s*",
+        "",
+        text or "",
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    stripped = re.sub(
+        r"<thinking>.*$",
+        "",
+        stripped,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    stripped = re.sub(
+        r"<details\b[^>]*>\s*<summary>[^<]*(?:思考过程|thinking|reasoning)[^<]*</summary>.*?</details>\s*",
+        "",
+        stripped,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    stripped = re.sub(
+        r"(?im)^[ \t]*(?:<read_only>[ \t]*</read_only>|</?read_only>)[ \t]*(?:\r?\n)?",
+        "",
+        stripped,
+    )
+    return stripped.lstrip()
+
+
+def _normalize_stream_markdown(text: str) -> str:
+    out = text.strip()
+    out = re.sub(r"(?<!^)(?<!\n)(#{1,4}\s+)", r"\n\n\1", out)
+    out = re.sub(r"(?<!\n)(\n?---\n?)", "\n\n---\n\n", out)
+    out = re.sub(r"(?<!\n)(\n?```)", r"\n\1", out)
+    out = re.sub(r"([^\n])(\s+\|[^|\n]+\|)", r"\1\n\n\2", out)
+    out = re.sub(r"([^\n])(\s+[-*]\s+)", r"\1\n\2", out)
+    out = re.sub(r"([^\n])(\s+\d+\.\s+)", r"\1\n\2", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()

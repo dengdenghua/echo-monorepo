@@ -410,3 +410,62 @@ def test_response_models_are_json_serializable_snapshot_shape() -> None:
         "created_at",
     }
     json.dumps(body)
+
+
+def test_swr_cache_serves_fresh_hits_and_stale_on_transient_errors() -> None:
+    now = [100.0]
+    calls = 0
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(200, json={"posts": [_post(id="cached-p1")], "has_more": False})
+        if calls == 2:
+            raise httpx.ReadTimeout("upstream cold start", request=request)
+        return httpx.Response(503, json={"detail": "busy"})
+
+    client = _client(answer, fresh_ttl_s=60.0, stale_ttl_s=300.0, clock=lambda: now[0])
+
+    first = client.get("/api/square/feed")
+    assert first.status_code == 200
+    assert [p["id"] for p in first.json()["posts"]] == ["cached-p1"]
+    assert calls == 1
+
+    # Within fresh_ttl_s: served directly from cache without hitting upstream.
+    now[0] += 30.0
+    second = client.get("/api/square/feed")
+    assert second.status_code == 200
+    assert calls == 1
+
+    # Past fresh_ttl_s, within stale_ttl_s: ReadTimeout & 503 fall back to cached payload.
+    now[0] += 90.0
+    third = client.get("/api/square/feed")
+    assert third.status_code == 200
+    assert [p["id"] for p in third.json()["posts"]] == ["cached-p1"]
+    assert calls == 2
+
+    fourth = client.get("/api/square/feed")
+    assert fourth.status_code == 200
+    assert [p["id"] for p in fourth.json()["posts"]] == ["cached-p1"]
+    assert calls == 3
+
+
+def test_swr_cache_expires_after_stale_ttl() -> None:
+    now = [100.0]
+    calls = 0
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(200, json={"posts": [_post()], "has_more": False})
+        raise httpx.ReadTimeout("still down", request=request)
+
+    client = _client(answer, fresh_ttl_s=10.0, stale_ttl_s=60.0, clock=lambda: now[0])
+    assert client.get("/api/square/feed").status_code == 200
+
+    now[0] += 120.0
+    expired = client.get("/api/square/feed")
+    assert expired.status_code == 504
+    assert expired.json()["detail"] == "square_timeout"

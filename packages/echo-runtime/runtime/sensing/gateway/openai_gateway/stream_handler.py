@@ -11,13 +11,18 @@ from typing import Any, cast
 from uuid import uuid4
 
 from runtime.platform.models import ArmId, Budget, BudgetLimits, ParsedIntent
+from runtime.platform.models.numeric_field import NumericField, prepare_numeric_lookup
 
 from ..openai_formatting import (
     summarize_step_for_stream as _summarize_step_for_stream,
 )
 from .context_manager import _build_messages_for_llm, _runtime_soul_for_agent
 from .request_parser import _model_runtime_options, _resolve_custom_model_router
-from .streaming_text_filter import _StreamingPublicTextFilter
+from .streaming_text_filter import (
+    _normalize_stream_markdown,
+    _StreamingPublicTextFilter,
+    _strip_inline_thinking_markup,
+)
 
 # Pseudo-stream pacing was REMOVED (TTFT work, 2026-07-28): the live path
 # used to split any >40-char delta into 18-char pieces with a 12ms sleep
@@ -27,44 +32,6 @@ from .streaming_text_filter import _StreamingPublicTextFilter
 # and joins per animation frame, so bursts render in one frame safely.
 # Deltas now go out as they arrive; a non-streaming model's response
 # (which only exists complete) is yielded in one piece.
-
-
-def _strip_inline_thinking_markup(text: str) -> str:
-    """Remove provider/model control markup from user-facing text.
-
-    Reasoning has its own event/metadata channel. Leaving an inline
-    ``<details><summary>思考过程`` block in ``content`` makes downstream
-    clients treat the reasoning trace as ordinary answer text.
-
-    Some models also echo the runtime's read-only contract as a standalone
-    ``<read_only>`` wrapper. It is execution metadata, not answer content.
-    """
-    import re
-
-    stripped = re.sub(
-        r"<thinking>.*?</thinking>\s*",
-        "",
-        text or "",
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    stripped = re.sub(
-        r"<thinking>.*$",
-        "",
-        stripped,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    stripped = re.sub(
-        r"<details\b[^>]*>\s*<summary>[^<]*(?:思考过程|thinking|reasoning)[^<]*</summary>.*?</details>\s*",
-        "",
-        stripped,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    stripped = re.sub(
-        r"(?im)^[ \t]*(?:<read_only>[ \t]*</read_only>|</?read_only>)[ \t]*(?:\r?\n)?",
-        "",
-        stripped,
-    )
-    return stripped.lstrip()
 
 
 def _commit_direct_llm_cost(
@@ -156,6 +123,22 @@ def _direct_llm_fallback(
     return reply
 
 
+def _prepare_direct_lookup(req: Any, intent: ParsedIntent) -> tuple[Any, NumericField | None]:
+    """Only a self-contained user question can supply an authoritative inline value."""
+    context = intent.user_context or {}
+    if any(
+        context.get(key)
+        for key in (
+            "attachments",
+            "session_reference_context",
+            "org_drive_reference_context",
+            "force_deep",
+        )
+    ):
+        return req, None
+    return prepare_numeric_lookup(req, intent.normalized_goal)
+
+
 def _direct_llm_fallback_impl(
     stack: Any,
     intent: ParsedIntent,
@@ -210,17 +193,10 @@ def _direct_llm_fallback_impl(
         reasoning_effort=normalized_effort,
         thinking_budget=thinking_budget_for_effort(normalized_effort, max_tokens),
     )
+    req, field = _prepare_direct_lookup(req, intent)
     try:
         resp = router.call(req)
-        from runtime.platform.process.session import current_session
-        from runtime.platform.runtime_policy.identity_filter import filter_text
-
-        filtered = filter_text(
-            _strip_inline_thinking_markup(resp.text),
-            session=current_session(),
-            user_message=intent.normalized_goal,
-            agent=agent,
-        )
+        filtered = _clean_stream_final_text(resp.text, intent, agent, field=field, response=resp)
         thinking = (getattr(resp, "thinking", "") or "").strip()
         import logging as _lg
 
@@ -252,33 +228,40 @@ def _direct_llm_fallback_impl(
         return None, {}
 
 
-def _normalize_stream_markdown(text: str) -> str:
-    import re as _re
-
-    out = text.strip()
-    out = _re.sub(r"(?<!^)(?<!\n)(#{1,4}\s+)", r"\n\n\1", out)
-    out = _re.sub(r"(?<!\n)(\n?---\n?)", "\n\n---\n\n", out)
-    out = _re.sub(r"(?<!\n)(\n?```)", r"\n\1", out)
-    out = _re.sub(r"([^\n])(\s+\|[^|\n]+\|)", r"\1\n\n\2", out)
-    out = _re.sub(r"([^\n])(\s+[-*]\s+)", r"\1\n\2", out)
-    out = _re.sub(r"([^\n])(\s+\d+\.\s+)", r"\1\n\2", out)
-    out = _re.sub(r"\n{3,}", "\n\n", out)
-    return out.strip()
-
-
-def _clean_stream_final_text(text: str, intent: ParsedIntent, agent: Any) -> str:
+def _clean_stream_final_text(
+    text: str,
+    intent: ParsedIntent,
+    agent: Any,
+    *,
+    field: NumericField | None = None,
+    response: Any = None,
+) -> str:
     from runtime.platform.process.session import current_session
     from runtime.platform.runtime_policy.identity_filter import filter_text
 
-    return (
-        filter_text(
-            _strip_inline_thinking_markup(text),
-            session=current_session(),
-            user_message=intent.normalized_goal,
-            agent=agent,
+    if field is None:
+        return (
+            filter_text(
+                _strip_inline_thinking_markup(text),
+                session=current_session(),
+                user_message=intent.normalized_goal,
+                agent=agent,
+            )
+            or ""
         )
-        or ""
+    checked = field.checked_text(text, response)
+    # The streaming filter also suppresses an unterminated reasoning block.
+    output_filter = _StreamingPublicTextFilter(
+        session=current_session(), user_message=intent.normalized_goal, agent=agent
     )
+    public = output_filter.feed(checked) + output_filter.flush()
+    # Never promote a refusal or wrapped response to a numeric answer. If
+    # stripping markup exposed a different, unverified number, withhold it.
+    if public != checked:
+        visible = public.strip()
+        if field.checked_text(visible, response) != visible:
+            return ""
+    return public
 
 
 def _prepare_direct_llm_stream_request(
@@ -287,7 +270,7 @@ def _prepare_direct_llm_stream_request(
     agent: Any,
     model: str | None,
     reasoning_effort: Any,
-) -> tuple[Any, Any, str, str] | None:
+) -> tuple[Any, Any, str, str, NumericField | None] | None:
     router = getattr(stack.planner, "router", None)
     if router is None:
         return None
@@ -343,6 +326,7 @@ def _prepare_direct_llm_stream_request(
         reasoning_effort=normalized_effort,
         thinking_budget=thinking_budget_for_effort(normalized_effort, max_tokens),
     )
+    req, field = _prepare_direct_lookup(req, intent)
     with contextlib.suppress(Exception):
         from runtime.memory.journal.journal_context import current_conversation_id
         from runtime.platform.models.context_snapshot import record_request_context
@@ -350,7 +334,7 @@ def _prepare_direct_llm_stream_request(
         _conv_id = current_conversation_id()
         if _conv_id:
             record_request_context(_conv_id, req.messages, [], model=requested_model or req.model)
-    return router, req, effective_model, resolved_model
+    return router, req, effective_model, resolved_model, field
 
 
 def _sync_direct_llm_as_stream(
@@ -361,10 +345,13 @@ def _sync_direct_llm_as_stream(
     intent: ParsedIntent,
     effective_model: str,
     reason: str,
+    field: NumericField | None = None,
 ):
     resp = router.call(req)
     raw_text = getattr(resp, "text", "") or ""
-    final_text = _normalize_stream_markdown(_clean_stream_final_text(raw_text, intent, agent))
+    final_text = _normalize_stream_markdown(
+        _clean_stream_final_text(raw_text, intent, agent, field=field, response=resp)
+    )
     if final_text:
         yield ("text", final_text, None)
     _usage_dict = {
@@ -394,22 +381,26 @@ def _stream_direct_llm_fallback(
     prepared = _prepare_direct_llm_stream_request(stack, intent, agent, model, reasoning_effort)
     if prepared is None:
         return
-    router, req, effective_model, resolved_model = prepared
+    router, req, effective_model, resolved_model, field = prepared
 
     from runtime.platform.process.session import current_session
 
     text_buf: list[str] = []
     thinking_buf: list[str] = []
-    stream_filter = _StreamingPublicTextFilter(
-        session=current_session(),
-        user_message=intent.normalized_goal,
-        agent=agent,
+    stream_filter = (
+        None
+        if field is not None
+        else _StreamingPublicTextFilter(
+            session=current_session(),
+            user_message=intent.normalized_goal,
+            agent=agent,
+        )
     )
     emitted_text = False
 
     def _sync(reason: str):
         return _sync_direct_llm_as_stream(
-            router, req, stack, agent, intent, effective_model, reason
+            router, req, stack, agent, intent, effective_model, reason, field
         )
 
     try:
@@ -422,6 +413,10 @@ def _stream_direct_llm_fallback(
             etype = event.type
             if etype == "text_delta":
                 text_buf.append(event.delta)
+                # The first public delta is persisted immediately by the realtime bridge.
+                # A number is only safe to publish after its response is complete.
+                if stream_filter is None:
+                    continue
                 public_delta = stream_filter.feed(event.delta)
                 if public_delta:
                     emitted_text = True
@@ -430,14 +425,23 @@ def _stream_direct_llm_fallback(
                 thinking_buf.append(event.delta)
                 yield ("reasoning", event.delta, None)
             elif etype == "done":
-                tail_delta = stream_filter.flush()
+                tail_delta = stream_filter.flush() if stream_filter is not None else ""
                 if tail_delta:
                     emitted_text = True
                     yield ("text", tail_delta, None)
                 final = event.final
                 raw_text = (final.text if final else "".join(text_buf)) or ""
-                final_text = _clean_stream_final_text(raw_text, intent, agent)
-                if not final_text.strip() and not emitted_text:
+                final_text = _clean_stream_final_text(
+                    raw_text, intent, agent, field=field, response=final
+                )
+                # Withheld partial digits are not a genuine empty model response.
+                retry_empty = field is None or (
+                    not raw_text.strip()
+                    and not any(part.strip() for part in text_buf)
+                    and getattr(final, "finish_reason", None) in ("stop", "end_turn")
+                    and not getattr(final, "tool_calls", None)
+                )
+                if not final_text.strip() and not emitted_text and retry_empty:
                     yield from _sync("empty_stream_direct_llm_fallback")
                     return
                 _usage_dict = {
@@ -454,6 +458,8 @@ def _stream_direct_llm_fallback(
                     model=getattr(final, "model", None) or effective_model,
                     cost_usd=_cost_usd,
                 )
+                if field is not None and final_text:
+                    yield ("text", final_text, None)
                 yield ("done", _usage_json, final_text)
     except (ConnectionError, TimeoutError) as _exc:
         import logging as _lg

@@ -26,6 +26,7 @@ from fastapi import File, Form, HTTPException, Query, Request, UploadFile
 
 from runtime.platform.io.file_coordination import (
     FileCoordinationConflict,
+    async_coordinate_file_mutations,
     coordinate_file_mutations,
 )
 
@@ -88,7 +89,14 @@ def _assert_expected_content(current: bytes, expected_sha256: object) -> None:
 
 
 async def _write_if_unchanged(
-    backend: Any, rel_path: str, payload: bytes, expected_sha256: object, lock_path: Path
+    backend: Any,
+    rel_path: str,
+    payload: bytes,
+    expected_sha256: object,
+    lock_path: Path,
+    reserve: Callable[[], None],
+    *,
+    create_only: bool,
 ) -> None:
     """Read, check and write the remote file as one step against other writers.
 
@@ -96,17 +104,30 @@ async def _write_if_unchanged(
     owned per task: a concurrent writer gets ``FileCoordinationConflict`` (409)
     instead of blocking the event loop, so awaiting under it is safe.
     """
-    with coordinate_file_mutations([lock_path]):
+    async with async_coordinate_file_mutations([lock_path]):
         try:
             current = await backend.read_file(rel_path)
         except FileNotFoundError:
+            if expected_sha256 is not None:
+                raise HTTPException(409, {"error": "file_changed", "reason": "deleted"}) from None
             current = b""
+        else:
+            if create_only:
+                raise HTTPException(409, {"error": "file_exists"})
         current_bytes = (
             bytes(current)
             if isinstance(current, (bytes, bytearray))
             else str(current).encode("utf-8")
         )
         _assert_expected_content(current_bytes, expected_sha256)
+        try:
+            if b"\0" in current_bytes or b"\0" in payload:
+                raise HTTPException(415, {"error": "workspace_text_required"})
+            current_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(415, {"error": "workspace_text_required"}) from None
+        # A rejected stale snapshot or invalid preview must not lock the file.
+        reserve()
         await backend.write_file(rel_path, payload)
 
 
@@ -406,6 +427,13 @@ def _register_fs_write_route(router: Any, ctx: _FsContext) -> None:
                 write=True,
                 body=body,
             )
+            if "expected_sha256" in body and expected_sha256 is None:
+                raise HTTPException(400, "a complete text snapshot is required")
+            create_only = body.get("create_only", False)
+            if not isinstance(create_only, bool):
+                raise HTTPException(400, "create_only must be a boolean")
+            if create_only and expected_sha256 is not None:
+                raise HTTPException(400, "create_only and expected_sha256 are mutually exclusive")
             holder_id = body.get("holder_id") if isinstance(body.get("holder_id"), str) else None
             principal = getattr(getattr(request, "state", None), "principal", None)
             principal_actor = getattr(principal, "actor_id", None)
@@ -414,8 +442,8 @@ def _register_fs_write_route(router: Any, ctx: _FsContext) -> None:
                     raise HTTPException(403, "holder_id must match the authenticated actor")
                 holder_id = principal_actor
             thread_id = body.get("thread_id") if isinstance(body.get("thread_id"), str) else None
-            # Task 6.3: lease gate + auto-acquire.
-            _check_lease_conflict_or_acquire(ctx, ws.id, rel_path, holder_id)
+            if not rel_path:
+                raise HTTPException(400, "file path required")
             backend = _remote_backend_for(ctx, ws)
             if backend is None:
                 raise HTTPException(
@@ -437,7 +465,15 @@ def _register_fs_write_route(router: Any, ctx: _FsContext) -> None:
                     if probe["ready"]
                     else app_paths().data_dir / "remote-files" / ws.id / rel_path.lstrip("/\\")
                 )
-                await _write_if_unchanged(backend, rel_path, payload, expected_sha256, lock_path)
+                await _write_if_unchanged(
+                    backend,
+                    rel_path,
+                    payload,
+                    expected_sha256,
+                    lock_path,
+                    lambda: _check_lease_conflict_or_acquire(ctx, ws, rel_path, holder_id),
+                    create_only=create_only,
+                )
             except FileCoordinationConflict as exc:
                 raise HTTPException(409, str(exc)) from exc
             except HTTPException:
@@ -458,6 +494,8 @@ def _register_fs_write_route(router: Any, ctx: _FsContext) -> None:
                 "bytes": len(payload),
             }
         # Local-path fallback (existing behaviour).
+        if "create_only" in body:
+            raise HTTPException(400, "create_only requires a registered workspace")
         _assert_local_request_scope(
             ctx,
             request,

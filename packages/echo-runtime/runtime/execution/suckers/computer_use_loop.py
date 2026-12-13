@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from runtime.execution.misc.desktop_intent import recommend_execution_tier
 from runtime.sensing.model_router import Message, ModelRequest, ModelRouter
 
 from .computer_skills import (
@@ -23,22 +24,42 @@ from .computer_skills import (
 )
 from .computer_som import (
     build_uia_grounding_prompt,
+    crop_zoom_screenshot,
+    map_zoom_to_screen,
     normalize_grounder_action,
     parse_uitars_action_text,
     prepare_vision_screenshot,
+    screenshot_diff_ratio,
     screenshot_dimensions,
     screenshot_fingerprint,
 )
 from .registry import Skill, SkillRegistry
 
+_MAX_BATCH_STEPS = 6
+_BATCH_ALLOWED_ACTIONS = frozenset(
+    {
+        "click",
+        "click_element",
+        "move",
+        "scroll",
+        "drag",
+        "type",
+        "key",
+        "wait",
+        "focus_window",
+    }
+)
+
 _VALID_ACTIONS = {
     "click",
     "click_element",
+    "zoom_click",
     "move",
     "scroll",
     "drag",
     "type",
     "key",
+    "batch",
     "wait",
     "focus_window",
     "ask_user",
@@ -99,18 +120,23 @@ and output EXACTLY one action as a JSON object on a single line. No prose.
 Allowed schemas:
   {"action":"click_element","element_id":INT,"button":"left|right","clicks":1}
   {"action":"click","x":INT,"y":INT,"button":"left|right|middle","clicks":1}
+  {"action":"zoom_click","x":INT,"y":INT,"box_size":320,"button":"left","clicks":1}
   {"action":"move","x":INT,"y":INT}
   {"action":"scroll","clicks":INT,"x":INT,"y":INT,"direction":"vertical|horizontal"}
   {"action":"drag","start_x":INT,"start_y":INT,"end_x":INT,"end_y":INT,"button":"left"}
   {"action":"focus_window","query":STRING}
   {"action":"type","text":STRING}
   {"action":"key","keys":["ctrl","c"]}
+  {"action":"batch","steps":[{"action":"click","x":100,"y":200},{"action":"key","keys":["ctrl","a"]},{"action":"type","text":"hello"},{"action":"key","keys":["enter"]}]}
   {"action":"wait","ms":INT}
   {"action":"ask_user","reason":STRING}
   {"action":"done","summary":STRING}
   {"action":"fail","reason":STRING}
 
 Prefer "click_element" using [#N] when matching Interactive UIA elements are listed. \
+Use "batch" (max 6 deterministic steps) to execute predictable form/shortcut sequences in one turn. \
+Use "zoom_click" for tiny/unlabeled targets or Canvas UI so the harness crops 2x and asks you to refine. \
+If history reports [NO_VISUAL_CHANGE], switch tactic (try "zoom_click", "click_element", "focus_window", or "scroll"). \
 Use "ask_user" for login, 2FA, CAPTCHA, or payment. Prefer "done" when satisfied. \
 Coordinates are 0-indexed pixels from top-left of the provided screenshot."""
 
@@ -166,9 +192,15 @@ class ModelRouterVisionPlanner:
         b64 = base64.standard_b64encode(image_bytes).decode("ascii")
 
         history_text = _compact_history(history)
+        route_hint = recommend_execution_tier(goal)
+        route_line = (
+            f"Recommended execution tier: {route_hint.get('tier')} "
+            f"({route_hint.get('rationale', '')})\n\n"
+        )
         grounding_block = f"{grounding_text}\n\n" if grounding_text else ""
         user_text = (
             f"Goal: {goal}\n\n"
+            f"{route_line}"
             f"{grounding_block}"
             f"Previous actions (most recent last):\n{history_text}\n\n"
             f"Output ONE JSON action."
@@ -288,6 +320,221 @@ def _handle_terminal_action(
     return None
 
 
+def _action_roi_center(action: dict[str, Any]) -> tuple[int, int] | None:
+    if not isinstance(action, dict):
+        return None
+    kind = action.get("action")
+    if kind == "zoom_click":
+        rx = action.get("resolved_x", action.get("x"))
+        ry = action.get("resolved_y", action.get("y"))
+        if rx is not None and ry is not None:
+            try:
+                return int(rx), int(ry)
+            except (TypeError, ValueError):
+                return None
+    if kind == "batch" and isinstance(action.get("steps"), list):
+        for sub in reversed(action["steps"]):
+            roi = _action_roi_center(sub)
+            if roi is not None:
+                return roi
+        return None
+    if action.get("x") is not None and action.get("y") is not None:
+        try:
+            return int(action["x"]), int(action["y"])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _execute_batch_action(
+    action: dict[str, Any],
+    *,
+    dispatch_fn: Callable[[dict[str, Any]], dict[str, Any]],
+    cancelled_fn: Callable[[], bool],
+    wait_fn: Callable[[float], bool],
+) -> tuple[dict[str, Any], bool]:
+    """Execute up to ``_MAX_BATCH_STEPS`` atomic actions in sequence.
+
+    Returns ``(result_dict, was_cancelled)``.
+    """
+    steps = action.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return {"error": "batch action requires a non-empty list 'steps'"}, False
+    if len(steps) > _MAX_BATCH_STEPS:
+        return {"error": f"batch exceeds max steps ({len(steps)} > {_MAX_BATCH_STEPS})"}, False
+
+    step_results: list[dict[str, Any]] = []
+    for idx, step in enumerate(steps):
+        if cancelled_fn():
+            return {
+                "batch_executed": len(step_results),
+                "batch_total": len(steps),
+                "step_results": step_results,
+            }, True
+        if not isinstance(step, dict):
+            return {
+                "error": f"batch step {idx} must be a dict",
+                "step_results": step_results,
+            }, False
+        sub_kind = step.get("action")
+        if sub_kind not in _BATCH_ALLOWED_ACTIONS:
+            return {
+                "error": f"batch step {idx} action {sub_kind!r} not allowed in batch",
+                "step_results": step_results,
+            }, False
+        if sub_kind == "wait":
+            ms = int(step.get("ms", 0))
+            if ms < 0 or ms > 60_000:
+                return {"error": f"wait ms out of range: {ms}", "step_results": step_results}, False
+            if not wait_fn(ms / 1000.0):
+                return {
+                    "batch_executed": len(step_results),
+                    "batch_total": len(steps),
+                    "step_results": step_results,
+                }, True
+            res = {"waited_ms": ms}
+        else:
+            res = dispatch_fn(step)
+        step_results.append(res)
+        if isinstance(res, dict) and "error" in res:
+            return {
+                "error": f"batch step {idx} failed: {res['error']}",
+                "batch_executed": len(step_results),
+                "batch_total": len(steps),
+                "step_results": step_results,
+            }, False
+    return {
+        "batch_executed": len(step_results),
+        "batch_total": len(steps),
+        "step_results": step_results,
+    }, False
+
+
+def _execute_zoom_click_action(
+    action: dict[str, Any],
+    *,
+    goal: str,
+    shot_path: str,
+    zoom_output_path: str,
+    planner: VisionPlanner,
+    history: list[dict[str, Any]],
+    dispatch_fn: Callable[[dict[str, Any]], dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Two-stage zoom-in grounding: crop 2x patch -> ask planner -> map back to native coords.
+
+    Returns ``(execution_result, optional_terminal_action)``.
+    """
+    cx = int(action.get("x", 0))
+    cy = int(action.get("y", 0))
+    box_size = int(action.get("box_size", 320))
+    scale = float(action.get("scale", 2.0))
+    button = str(action.get("button", "left"))
+    clicks = int(action.get("clicks", 1))
+
+    crop_meta = crop_zoom_screenshot(
+        shot_path,
+        cx,
+        cy,
+        box_size=box_size,
+        scale=scale,
+        output_path=zoom_output_path,
+    )
+    if not crop_meta.get("ok"):
+        action["resolved_x"] = cx
+        action["resolved_y"] = cy
+        res = dispatch_fn({"action": "click", "x": cx, "y": cy, "button": button, "clicks": clicks})
+        if isinstance(res, dict) and "error" not in res:
+            res = {**res, "zoom_fallback": True, "x": cx, "y": cy}
+        return res, None
+
+    refined = planner.next_action(
+        goal=f"[ZOOM {crop_meta['scale']:.1f}x refine target inside crop] {goal}",
+        screenshot_path=zoom_output_path,
+        history=list(history),
+    )
+    if not isinstance(refined, dict) or "action" not in refined:
+        return {"error": "zoom_click planner returned malformed action"}, None
+
+    ref_kind = refined.get("action")
+    if ref_kind in {"done", "fail", "ask_user"}:
+        return {}, refined
+
+    if (
+        ref_kind in {"click", "zoom_click"}
+        and refined.get("x") is not None
+        and refined.get("y") is not None
+    ):
+        rx, ry = map_zoom_to_screen(float(refined["x"]), float(refined["y"]), crop_meta)
+        ref_button = str(refined.get("button") or button)
+        ref_clicks = int(refined.get("clicks") or clicks)
+    else:
+        rx, ry = cx, cy
+        ref_button, ref_clicks = button, clicks
+
+    action["resolved_x"] = rx
+    action["resolved_y"] = ry
+    res = dispatch_fn(
+        {"action": "click", "x": rx, "y": ry, "button": ref_button, "clicks": ref_clicks}
+    )
+    if isinstance(res, dict) and "error" not in res:
+        res = {
+            **res,
+            "zoom_refined": True,
+            "crop_box": crop_meta.get("crop_box"),
+            "scale": crop_meta.get("scale"),
+            "x": rx,
+            "y": ry,
+        }
+    return res, None
+
+
+def _plan_next_action(
+    goal: str,
+    planner: VisionPlanner,
+    history: list[dict[str, Any]],
+    screenshots_saved: list[str],
+    cancelled: Callable[[], bool],
+    stopped: Callable[[], dict[str, Any]],
+    iteration: int,
+    shot_path: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    try:
+        action = planner.next_action(goal=goal, screenshot_path=shot_path, history=list(history))
+    except Exception as e:  # noqa: BLE001
+        return {}, _final(
+            "error",
+            goal,
+            history,
+            screenshots_saved,
+            reason=f"planner raised: {type(e).__name__}: {e}",
+            iterations=iteration,
+        )
+    if cancelled():
+        return {}, stopped()
+    if not isinstance(action, dict) or "action" not in action:
+        return {}, _final(
+            "error",
+            goal,
+            history,
+            screenshots_saved,
+            reason="planner returned malformed action",
+            iterations=iteration,
+        )
+
+    kind = action.get("action")
+    if kind not in _VALID_ACTIONS:
+        return {}, _final(
+            "error",
+            goal,
+            history,
+            screenshots_saved,
+            reason=f"unknown action: {kind!r}",
+            iterations=iteration,
+        )
+    terminal = _handle_terminal_action(action, goal, history, screenshots_saved, iteration)
+    return action, terminal
+
+
 def _run_computer_use_loop(
     goal: str,
     planner: VisionPlanner,
@@ -298,13 +545,17 @@ def _run_computer_use_loop(
     wait_between_ms: int,
     stop_on_error: bool,
     capture_screen: Callable[..., dict[str, Any]] | None = None,
+    dispatch_action: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     cancellation_check: Callable[[], bool] | None = None,
     max_stuck_repeats: int = 3,
 ) -> dict[str, Any]:
     history: list[dict[str, Any]] = []
     screenshots_saved: list[str] = []
     prev_fp: str | None = None
+    prev_shot_path: str | None = None
+    last_roi_center: tuple[int, int] | None = None
     unchanged_streak = 0
+    dispatch_fn = dispatch_action if dispatch_action is not None else _dispatch_action
 
     def cancelled() -> bool:
         try:
@@ -366,10 +617,28 @@ def _run_computer_use_loop(
 
         cur_fp = screenshot_fingerprint(shot_path)
         last_kind = history[-1].get("action", {}).get("action") if history else None
-        if prev_fp and cur_fp and cur_fp == prev_fp and last_kind != "wait":
+        if prev_shot_path and history and last_kind != "wait":
+            diff_info = screenshot_diff_ratio(
+                prev_shot_path,
+                shot_path,
+                roi_center=last_roi_center,
+            )
+            history[-1]["visual_diff"] = diff_info
+            screen_unchanged = (
+                not bool(diff_info.get("changed", True))
+                if diff_info.get("method") == "pil"
+                else bool(prev_fp and cur_fp and cur_fp == prev_fp)
+            )
+        elif prev_fp and cur_fp and cur_fp == prev_fp and last_kind != "wait":
+            screen_unchanged = True
+        else:
+            screen_unchanged = False
+
+        if screen_unchanged:
             unchanged_streak += 1
             history[-1]["result_summary"] = (
-                f"{history[-1].get('result_summary', '')} [screen unchanged]"
+                f"{history[-1].get('result_summary', '')} "
+                "[screen unchanged] [NO_VISUAL_CHANGE: try zoom_click, click_element, focus_window, or scroll]"
             )
             if max_stuck_repeats > 0 and unchanged_streak >= max_stuck_repeats:
                 return _final(
@@ -383,51 +652,46 @@ def _run_computer_use_loop(
         else:
             unchanged_streak = 0
         prev_fp = cur_fp
+        prev_shot_path = shot_path
 
         if cancelled():
             return stopped()
-        try:
-            action = planner.next_action(
-                goal=goal, screenshot_path=shot_path, history=list(history)
-            )
-        except Exception as e:  # noqa: BLE001
-            return _final(
-                "error",
-                goal,
-                history,
-                screenshots_saved,
-                reason=f"planner raised: {type(e).__name__}: {e}",
-                iterations=iteration,
-            )
-        if cancelled():
-            return stopped()
-        if not isinstance(action, dict) or "action" not in action:
-            return _final(
-                "error",
-                goal,
-                history,
-                screenshots_saved,
-                reason="planner returned malformed action",
-                iterations=iteration,
-            )
-
-        kind = action.get("action")
-        if kind not in _VALID_ACTIONS:
-            return _final(
-                "error",
-                goal,
-                history,
-                screenshots_saved,
-                reason=f"unknown action: {kind!r}",
-                iterations=iteration,
-            )
-        terminal = _handle_terminal_action(action, goal, history, screenshots_saved, iteration)
+        action, terminal = _plan_next_action(
+            goal, planner, history, screenshots_saved, cancelled, stopped, iteration, shot_path
+        )
         if terminal is not None:
             return terminal
+        kind = action.get("action")
 
         if cancelled():
             return stopped()
-        if kind == "wait" and cancellation_check is not None:
+        if kind == "batch":
+            result, was_cancelled = _execute_batch_action(
+                action,
+                dispatch_fn=dispatch_fn,
+                cancelled_fn=cancelled,
+                wait_fn=wait_interruptibly,
+            )
+            if was_cancelled:
+                return stopped()
+        elif kind == "zoom_click":
+            zoom_path = str(shot_dir / f"iter_{iteration:03d}_zoom.png")
+            result, terminal_refined = _execute_zoom_click_action(
+                action,
+                goal=goal,
+                shot_path=shot_path,
+                zoom_output_path=zoom_path,
+                planner=planner,
+                history=history,
+                dispatch_fn=dispatch_fn,
+            )
+            if terminal_refined is not None:
+                done_res = _handle_terminal_action(
+                    terminal_refined, goal, history, screenshots_saved, iteration
+                )
+                if done_res is not None:
+                    return done_res
+        elif kind == "wait" and cancellation_check is not None:
             ms = int(action.get("ms", 0))
             if ms < 0 or ms > 60_000:
                 result = {"error": f"wait ms out of range: {ms}"}
@@ -436,7 +700,8 @@ def _run_computer_use_loop(
                     return stopped()
                 result = {"waited_ms": ms}
         else:
-            result = _dispatch_action(action)
+            result = dispatch_fn(action)
+        last_roi_center = _action_roi_center(action)
         summary = _summarize_action_result(action, result)
         history.append({"action": action, "result": result, "result_summary": summary})
         if cancelled():
@@ -465,6 +730,15 @@ def _run_computer_use_loop(
 
 def _dispatch_action(action: dict[str, Any]) -> dict[str, Any]:
     kind = action["action"]
+    if kind == "click_element":
+        from .computer_som import resolve_element_id_action
+
+        _, elements = build_uia_grounding_prompt()
+        resolved = resolve_element_id_action(action, elements)
+        if resolved.get("action") == "fail":
+            return {"error": str(resolved.get("reason") or "click_element resolution failed")}
+        action = resolved
+        kind = "click"
     if kind == "click":
         return _mouse_click(
             x=int(action.get("x", -1)),
@@ -520,6 +794,14 @@ def _summarize_action_result(
     kind = action["action"]
     if kind == "click":
         return f"clicked ({action.get('x')},{action.get('y')})"
+    if kind == "zoom_click":
+        rx = action.get("resolved_x", action.get("x"))
+        ry = action.get("resolved_y", action.get("y"))
+        return f"zoom_clicked ({rx},{ry})"
+    if kind == "batch":
+        return (
+            f"batch executed {result.get('batch_executed', 0)}/{result.get('batch_total', 0)} steps"
+        )
     if kind == "type":
         return f"typed {len(action.get('text', ''))} chars"
     if kind == "key":

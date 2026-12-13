@@ -19,11 +19,14 @@ from typing import Any
 from runtime.sensing._fastapi_guard import require_fastapi
 
 from ._observability_auth import make_auth_dep, make_principal_dep
+from ._observability_evolution_reports import register_evolution_reports_endpoints
+from ._observability_harness_eval import register_harness_eval_endpoints
 from ._observability_helpers import APIRouter, Depends
 from ._observability_journal import register_journal_endpoints
 from ._observability_kg import register_kg_endpoints
 from ._observability_progress_stream import register_progress_stream_endpoints
 from ._observability_rollback_panels import register_rollback_panels_endpoints
+from ._observability_rsi import register_rsi_endpoints
 from ._observability_state import ObservabilityContext
 
 
@@ -79,6 +82,9 @@ def create_observability_router(
     register_journal_endpoints(operator, ctx)
     register_progress_stream_endpoints(operator, ctx)
     register_rollback_panels_endpoints(operator, ctx)
+    register_harness_eval_endpoints(operator, ctx)
+    register_evolution_reports_endpoints(operator, ctx)
+    register_rsi_endpoints(operator, ctx)
 
     # Knowledge views are per-caller (AI-29): any authenticated account reads
     # its own partition; the process-global graph keeps its admin-and-scope

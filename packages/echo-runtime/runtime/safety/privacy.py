@@ -13,6 +13,8 @@ import urllib.request
 from typing import Any
 from urllib.parse import urlsplit
 
+from runtime.platform.process.ai_mode_policy import current_ai_mode
+
 _LOG = logging.getLogger("echo.privacy")
 
 
@@ -21,8 +23,6 @@ class PrivacyViolation(PermissionError):
 
 
 def privacy_enabled() -> bool:
-    from runtime.core.cerebrum.ai_mode import current_ai_mode
-
     return current_ai_mode() == "privacy"
 
 

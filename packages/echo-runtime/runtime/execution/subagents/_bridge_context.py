@@ -7,7 +7,16 @@ module-level state is read here.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    from ._sessions_models import SubagentSession
+
+
+class _ActiveSession(TypedDict):
+    session: SubagentSession | None
+    session_id: str | None
+
 
 _INHERITED_WORK_CONTEXT_KEYS: tuple[str, ...] = (
     "mode",
@@ -122,14 +131,14 @@ def _open_subagent_session(
     continue_session_id: str | None,
     _memory_thread_id: str,
     _session_turn_prompt: str,
-) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
+) -> tuple[_ActiveSession, str, dict[str, Any] | None]:
     """Continue a durable subagent session or create a new one (best-effort).
 
     Returns the active-session record, the (possibly continuation-expanded)
     prompt and, for an unknown ``continue_session_id``, the error result the
     caller returns before any runner work.
     """
-    _active_session: dict[str, Any] = {"session": None, "session_id": None}
+    _active_session: _ActiveSession = {"session": None, "session_id": None}
     _session_store = None
     try:
         from runtime.execution.subagents.sessions import (

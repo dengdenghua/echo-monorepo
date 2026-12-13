@@ -1456,6 +1456,24 @@ def test_trace_resume_requests_are_readable_and_sanitized(tmp_path: Path) -> Non
     assert "secret message body" not in str(data)
 
 
+def test_resume_requests_filter_by_checkpoint_before_paginating(tmp_path: Path) -> None:
+    with AgentTraceStore(tmp_path / "agent_trace.sqlite") as store:
+        store.record_resume_request(thread_id="t", checkpoint_id=5)
+        first = store.record_resume_request(thread_id="t", checkpoint_id=7)
+        store.record_resume_request(thread_id="t", checkpoint_id=8)
+        second = store.record_resume_request(thread_id="t", checkpoint_id=7)
+        app = FastAPI()
+        app.include_router(create_agent_trace_router(store=store))
+        with TestClient(app) as client:
+            for offset, expected in enumerate(([first], [second], [])):
+                response = client.get(
+                    "/api/agent-trace/resume-requests",
+                    params={"thread_id": "t", "checkpoint_id": 7, "limit": 1, "offset": offset},
+                )
+                assert response.status_code == 200
+                assert [row["id"] for row in response.json()["requests"]] == expected
+
+
 def test_create_app_mounts_agent_trace_router(
     monkeypatch,
     tmp_path: Path,

@@ -174,6 +174,8 @@ class _UsageRow:
     tokens_input: int
     tokens_output: int
     created_at: datetime | None
+    tokens_cached: int = 0
+    tokens_thinking: int = 0
     model: str | None = None
     product: str | None = None
     source: str | None = None
@@ -208,6 +210,8 @@ def _usage_rows(
             continue
         input_tokens = int(getattr(ev, "input_tokens", 0) or 0)
         output_tokens = int(getattr(ev, "output_tokens", 0) or 0)
+        cached_tokens = int(getattr(ev, "cached_tokens", 0) or 0)
+        thinking_tokens = int(getattr(ev, "thinking_tokens", 0) or 0)
         rows.append(
             _UsageRow(
                 event_id=_event_id(ev),
@@ -215,6 +219,8 @@ def _usage_rows(
                 cost=float(getattr(ev, "cost_usd", 0.0) or 0.0),
                 tokens_input=max(0, input_tokens),
                 tokens_output=max(0, output_tokens),
+                tokens_cached=max(0, cached_tokens),
+                tokens_thinking=max(0, thinking_tokens),
                 model=str(getattr(ev, "model", "") or "") or None,
                 product="chat",
                 source="journal:token_usage",
@@ -300,6 +306,372 @@ def _summary(rows: list[_UsageRow], period: str, *, user_id: str = "local") -> d
     }
 
 
+def _analytics_window(
+    period: str | None, *, now_utc: datetime | None = None
+) -> tuple[str, datetime | None, datetime | None]:
+    normalized = (period or "7d").strip().lower()
+    now = (now_utc or datetime.now(UTC)).astimezone(UTC)
+    if normalized in {"5h", "five_hours"}:
+        return "5h", now - timedelta(hours=5), now
+    if normalized in {"today", "day"}:
+        local_start = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        return "today", local_start.astimezone(UTC), now
+    if normalized in {"30d", "month"}:
+        return "30d", now - timedelta(days=30), now
+    if normalized in {"all", "lifetime"}:
+        return "all", None, None
+    return "7d", now - timedelta(days=7), now
+
+
+def _build_trend_buckets(
+    rows: list[_UsageRow],
+    *,
+    period: str,
+    now_local: datetime,
+) -> list[dict[str, Any]]:
+    def empty_bucket(key: str, label: str) -> dict[str, Any]:
+        return {
+            "key": key,
+            "label": label,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "thinking_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+            "requests": 0,
+        }
+
+    buckets: dict[str, dict[str, Any]] = {}
+    now_utc = now_local.astimezone(UTC)
+    # Rolling totals start partway through a calendar hour/day. Anchor the
+    # chart to the same instant and use elapsed UTC time across DST changes.
+    rolling = period in {"5h", "7d", "30d"}
+    step = timedelta(hours=1) if period == "5h" else timedelta(days=1)
+    count = {"5h": 5, "7d": 7, "30d": 30}.get(period, 0)
+    start = now_utc - count * step
+    if rolling:
+        for index in range(count):
+            instant = start + index * step
+            key = instant.isoformat(timespec="minutes")
+            label = instant.astimezone().strftime("%H:%M" if period == "5h" else "%m-%d")
+            buckets[key] = empty_bucket(key, label)
+    elif period == "today":
+        start_hour = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        hour_count = max(6, now_local.hour + 1)
+        for hr in range(hour_count):
+            dt = start_hour + timedelta(hours=hr)
+            key = dt.strftime("%Y-%m-%dT%H")
+            buckets[key] = empty_bucket(key, dt.strftime("%H:00"))
+    else:
+        dates = sorted(
+            {
+                timestamp.astimezone().date()
+                for r in rows
+                if (timestamp := _aware_utc(r.created_at)) is not None
+            }
+        )[-14:]
+        if not dates:
+            dates = [now_local.date()]
+        for d in dates:
+            key = d.isoformat()
+            buckets[key] = empty_bucket(key, d.strftime("%m-%d"))
+
+    ordered = list(buckets.values())
+    for row in rows:
+        ts_utc = _aware_utc(row.created_at)
+        if rolling:
+            index = (ts_utc - start) // step if ts_utc is not None else count - 1
+            if not 0 <= index < count:
+                continue
+            b = ordered[index]
+        else:
+            local_dt = ts_utc.astimezone() if ts_utc is not None else now_local
+            key = (
+                local_dt.strftime("%Y-%m-%dT%H")
+                if period == "today"
+                else local_dt.date().isoformat()
+            )
+            if key not in buckets:
+                continue
+            b = buckets[key]
+        cached = min(row.tokens_cached, row.tokens_input)
+        thinking = min(row.tokens_thinking, row.tokens_output)
+        b["input_tokens"] += row.tokens_input
+        b["cached_tokens"] += cached
+        b["thinking_tokens"] += thinking
+        b["output_tokens"] += row.tokens_output
+        b["total_tokens"] += row.total_tokens
+        b["cost_usd"] = round(b["cost_usd"] + row.cost, 6)
+        b["requests"] += 1
+
+    return ordered
+
+
+def _rank_usage_groups(
+    by_engine_acc: dict[str, dict[str, Any]],
+    by_model_acc: dict[tuple[str, str], dict[str, Any]],
+    by_task_acc: dict[str, dict[str, Any]],
+    total_tokens: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    by_engine = sorted(
+        by_engine_acc.values(),
+        key=lambda item: (item["total_tokens"], item["cost_usd"]),
+        reverse=True,
+    )
+    for item in by_engine:
+        item["share_pct"] = (
+            round((item["total_tokens"] / total_tokens) * 100.0, 1) if total_tokens > 0 else 0.0
+        )
+
+    by_model = sorted(
+        by_model_acc.values(),
+        key=lambda item: (item["total_tokens"], item["cost_usd"]),
+        reverse=True,
+    )[:12]
+    for item in by_model:
+        item["avg_cost_usd"] = (
+            round(item["cost_usd"] / item["requests"], 6) if item["requests"] > 0 else 0.0
+        )
+        item["share_pct"] = (
+            round((item["total_tokens"] / total_tokens) * 100.0, 1) if total_tokens > 0 else 0.0
+        )
+
+    by_task = sorted(
+        by_task_acc.values(),
+        key=lambda item: (item["cost_usd"], item["total_tokens"], item["last_ts"] or ""),
+        reverse=True,
+    )[:30]
+    for item in by_task:
+        item["cache_hit_rate"] = (
+            round(item["cached_tokens"] / item["input_tokens"], 4)
+            if item["input_tokens"] > 0
+            else 0.0
+        )
+    return by_engine, by_model, by_task
+
+
+def _usage_insights(
+    total_in: int,
+    total_cost: float,
+    cache_hit_rate: float,
+    estimated_cache_savings_usd: float,
+    by_model: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    insights: list[dict[str, str]] = []
+    if total_in >= 10_000 and cache_hit_rate >= 0.4:
+        insights.append(
+            {
+                "kind": "good",
+                "code": "cache_efficient",
+                "title": "Prompt 缓存复用表现优秀",
+                "detail": f"缓存命中率达 {round(cache_hit_rate * 100, 1)}%，估算节省约 ${estimated_cache_savings_usd:.4f}。",
+            }
+        )
+    elif total_in >= 20_000 and cache_hit_rate < 0.2:
+        insights.append(
+            {
+                "kind": "tip",
+                "code": "low_cache_hit",
+                "title": "上下文缓存命中偏低",
+                "detail": "长对话频繁更换提示前缀或模型会降低缓存复用；建议保持系统指令稳定并适时开启自动压缩。",
+            }
+        )
+    if len(by_model) >= 2 and total_cost >= 0.05:
+        top_model = max(by_model, key=lambda m: m["cost_usd"])
+        top_share = top_model["cost_usd"] / total_cost
+        if top_share >= 0.8:
+            insights.append(
+                {
+                    "kind": "tip",
+                    "code": "top_model_share",
+                    "title": f"{top_model['model']} 占用了大部分花费",
+                    "detail": f"该模型占当前周期花费的 {round(top_share * 100, 1)}%；日常轻量任务可切换性价比更高的模型。",
+                }
+            )
+    return insights
+
+
+def _build_usage_analytics(
+    journal: Any,
+    *,
+    period: str,
+    scope: Any = None,
+    user_id: str = "local",
+) -> dict[str, Any]:
+    now_utc = datetime.now(UTC)
+    normalized_period, win_start, win_end = _analytics_window(period, now_utc=now_utc)
+    now_local = now_utc.astimezone()
+    all_rows = _usage_rows(journal, scope=scope)
+
+    def summarize_window(w_period: str) -> dict[str, Any]:
+        _, s, e = _analytics_window(w_period, now_utc=now_utc)
+        matched = [r for r in all_rows if _in_window(_aware_utc(r.created_at), s, e)]
+        return {
+            "total_tokens": sum(r.total_tokens for r in matched),
+            "cost_usd": round(sum(r.cost for r in matched), 6),
+            "requests": len(matched),
+        }
+
+    windows = {key: summarize_window(key) for key in ("5h", "today", "7d", "30d")}
+    filtered = [r for r in all_rows if _in_window(_aware_utc(r.created_at), win_start, win_end)]
+
+    total_in = 0
+    total_out = 0
+    total_cached = 0
+    total_thinking = 0
+    total_cost = 0.0
+    by_engine_acc: dict[str, dict[str, Any]] = {}
+    by_model_acc: dict[tuple[str, str], dict[str, Any]] = {}
+    by_task_acc: dict[str, dict[str, Any]] = {}
+
+    for row in filtered:
+        cached = min(row.tokens_cached, row.tokens_input)
+        thinking = min(row.tokens_thinking, row.tokens_output)
+        total_in += row.tokens_input
+        total_out += row.tokens_output
+        total_cached += cached
+        total_thinking += thinking
+        total_cost += row.cost
+
+        engine = _engine_for_model(row.model)
+        eng_entry = by_engine_acc.setdefault(
+            engine,
+            {
+                "engine": engine,
+                "requests": 0,
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "thinking_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+            },
+        )
+        eng_entry["requests"] += 1
+        eng_entry["input_tokens"] += row.tokens_input
+        eng_entry["cached_tokens"] += cached
+        eng_entry["thinking_tokens"] += thinking
+        eng_entry["output_tokens"] += row.tokens_output
+        eng_entry["total_tokens"] += row.total_tokens
+        eng_entry["cost_usd"] = round(eng_entry["cost_usd"] + row.cost, 6)
+
+        model_name = row.model or (engine if engine != "echo" else "unknown")
+        mod_key = (model_name, engine)
+        mod_entry = by_model_acc.setdefault(
+            mod_key,
+            {
+                "model": model_name,
+                "engine": engine,
+                "requests": 0,
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "thinking_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+            },
+        )
+        mod_entry["requests"] += 1
+        mod_entry["input_tokens"] += row.tokens_input
+        mod_entry["cached_tokens"] += cached
+        mod_entry["thinking_tokens"] += thinking
+        mod_entry["output_tokens"] += row.tokens_output
+        mod_entry["total_tokens"] += row.total_tokens
+        mod_entry["cost_usd"] = round(mod_entry["cost_usd"] + row.cost, 6)
+
+        meta = row.metadata or {}
+        tid = (
+            str(meta.get("task_id") or "").strip()
+            or str(meta.get("conversation_id") or "").strip()
+            or str(meta.get("session_id") or "").strip()
+            or "(unbound)"
+        )
+        thread_id = (
+            str(meta.get("conversation_id") or "").strip()
+            or str(meta.get("session_id") or "").strip()
+            or None
+        )
+        ts_iso = _iso(row.created_at) if row.created_at else None
+        t_entry = by_task_acc.setdefault(
+            tid,
+            {
+                "task_id": tid,
+                "thread_id": thread_id,
+                "engine": engine,
+                "model": model_name,
+                "requests": 0,
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "thinking_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+                "last_ts": ts_iso,
+            },
+        )
+        if not t_entry["thread_id"] and thread_id:
+            t_entry["thread_id"] = thread_id
+        t_entry["requests"] += 1
+        t_entry["input_tokens"] += row.tokens_input
+        t_entry["cached_tokens"] += cached
+        t_entry["thinking_tokens"] += thinking
+        t_entry["output_tokens"] += row.tokens_output
+        t_entry["total_tokens"] += row.total_tokens
+        t_entry["cost_usd"] = round(t_entry["cost_usd"] + row.cost, 6)
+        if ts_iso and (t_entry["last_ts"] is None or ts_iso > t_entry["last_ts"]):
+            t_entry["last_ts"] = ts_iso
+
+    total_tokens = total_in + total_out
+    req_count = len(filtered)
+    cache_hit_rate = round(total_cached / total_in, 4) if total_in > 0 else 0.0
+    estimated_cache_savings_usd = (
+        round(
+            total_cost
+            * (total_in / max(1, total_tokens))
+            * (total_cached / max(1, total_in))
+            * 0.75,
+            6,
+        )
+        if total_cached > 0 and total_cost > 0 and total_in > 0
+        else 0.0
+    )
+
+    by_engine, by_model, by_task = _rank_usage_groups(
+        by_engine_acc, by_model_acc, by_task_acc, total_tokens
+    )
+
+    insights = _usage_insights(
+        total_in, total_cost, cache_hit_rate, estimated_cache_savings_usd, by_model
+    )
+
+    return {
+        "user_id": user_id,
+        "period": normalized_period,
+        "totals": {
+            "input_tokens": total_in,
+            "uncached_input_tokens": max(0, total_in - total_cached),
+            "cached_tokens": total_cached,
+            "thinking_tokens": total_thinking,
+            "output_tokens": total_out,
+            "total_tokens": total_tokens,
+            "total_cost_usd": round(total_cost, 6),
+            "cache_hit_rate": cache_hit_rate,
+            "estimated_cache_savings_usd": estimated_cache_savings_usd,
+            "total_requests": req_count,
+            "task_count": len(by_task_acc),
+            "avg_tokens_per_request": round(total_tokens / req_count, 1) if req_count else 0.0,
+            "avg_cost_per_request": round(total_cost / req_count, 6) if req_count else 0.0,
+        },
+        "windows": windows,
+        "trend": _build_trend_buckets(filtered, period=normalized_period, now_local=now_local),
+        "by_engine": by_engine,
+        "by_model": by_model,
+        "by_task": by_task,
+        "insights": insights[:3],
+    }
+
+
 def create_account_usage_router(
     *,
     journal: Any,
@@ -370,6 +742,20 @@ def create_account_usage_router(
                     scope=getattr(request.state, "usage_scope", None),
                 ),
                 normalized,
+                user_id=getattr(request.state, "usage_actor", "local"),
+            )
+        )
+
+    @router.get("/api/account/usage/analytics")
+    def account_usage_analytics(
+        request: Request,
+        period: str = Query(default="7d"),
+    ) -> dict[str, Any]:
+        return _envelope(
+            _build_usage_analytics(
+                journal,
+                period=period,
+                scope=getattr(request.state, "usage_scope", None),
                 user_id=getattr(request.state, "usage_actor", "local"),
             )
         )

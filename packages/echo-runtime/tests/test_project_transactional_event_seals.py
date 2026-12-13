@@ -5,10 +5,11 @@ import time
 
 import pytest
 
+from runtime.projectos.engine import ProjectEngine
 from runtime.projectos.model import Milestone, Project, Task
 from runtime.projectos.store import ProjectStore
 
-CASES = ["plan", "task_orphan", "phase_orphan", "message", "unbind", "restore", "delete"]
+CASES = ["plan", "recover", "task_orphan", "phase_orphan", "message", "unbind", "restore", "delete"]
 
 
 def _operation(tmp_path, case):
@@ -25,6 +26,18 @@ def _operation(tmp_path, case):
                 [Milestone(id="N", name="new phase", goal="goal")],
             ),
         )
+    if case == "recover":
+        project = store.get_project("P")
+        project.status = "blocked"
+        store.save_project(project)
+        store.save_milestone("P", Milestone(id="M", name="phase", goal="goal", status="blocked"))
+        store.save_task(
+            Task(id="T", milestone_id="M", type="code", goal="work", status="failed", output="old")
+        )
+        engine = ProjectEngine(
+            store, generate_milestones=lambda _: [], decompose_tasks=lambda _: []
+        )
+        return store, "P", lambda: engine.recover("P")
     if case in {"task_orphan", "phase_orphan"}:
         project = store.get_project("P")
         project.status = "running"

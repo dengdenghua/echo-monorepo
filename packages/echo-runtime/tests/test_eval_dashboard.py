@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 from tools.eval.eval_dashboard import (
     compare_with_baseline,
     estimate_cost_usd,
@@ -15,6 +21,8 @@ from tools.eval.eval_dashboard import (
     write_dashboard_artifacts,
 )
 from tools.eval.tasks import ALL_MULTI_STEP_TASKS, TaskToolbox, get_tasks
+
+from tools.eval import eval_dashboard, harness_eval_suite, readiness_gate
 
 
 def test_task_bank_has_40_tasks_across_four_categories():
@@ -26,9 +34,17 @@ def test_task_bank_has_40_tasks_across_four_categories():
         assert len(subset) == 10
 
 
-def test_deterministic_40_task_suite_passes_and_collects_telemetry(tmp_path):
+def test_deterministic_40_task_suite_passes_and_collects_telemetry(tmp_path, monkeypatch):
+    def unexpected_provider_lookup(**_kwargs):
+        pytest.fail("offline evaluation must not resolve or probe model providers")
+
+    monkeypatch.setattr(eval_dashboard, "resolve_live_model_config", unexpected_provider_lookup)
     report = run_multi_step_suite(ALL_MULTI_STEP_TASKS, k=1, live=False)
     assert report["all_passed"] is True
+    assert report["evidence_kind"] == "reference_self_test"
+    assert report["live_endpoint_requested"] is False
+    assert report["production_agent_evaluated"] is False
+    assert report["telemetry_source"] == "synthetic_reference"
     assert report["summary"]["total_tasks"] == 40
     assert report["summary"]["pass_at_1"] == 1.0
     assert report["summary"]["ttft_p50_ms"] > 0
@@ -43,6 +59,185 @@ def test_deterministic_40_task_suite_passes_and_collects_telemetry(tmp_path):
     assert paths["baseline_json"].is_file()
     md = render_markdown_dashboard(report, diff=diff)
     assert "code_fix" in md and "engineering_mcp" in md and "Pass@1" in md
+    assert "No model was called" in md and "synthetic" in md
+    assert "40/40" in md
+
+
+def test_trial_rate_first_success_any_success_and_consistency_are_distinct(monkeypatch):
+    task = get_tasks("engineering_mcp")[0]
+    trial = eval_dashboard._run_deterministic_trial(task)
+    outcomes = [dict(trial, passed=passed) for passed in (False, True, True)]
+    monkeypatch.setattr(eval_dashboard, "_run_deterministic_trial", Mock(side_effect=outcomes))
+    report = run_multi_step_suite([task], k=3)
+    summary = report["summary"]
+    assert (summary["passed_trials"], summary["total_trials"]) == (2, 3)
+    assert summary["trial_pass_rate"] == pytest.approx(2 / 3)
+    assert (summary["pass_at_1"], summary["pass_at_k"], summary["pass_pow_k"]) == (0, 1, 0)
+    assert not report["all_passed"]
+
+
+def test_empty_evaluation_and_unusable_cli_options_fail_closed(tmp_path):
+    with pytest.raises(ValueError, match="task"):
+        run_multi_step_suite([], live=True)
+    with pytest.raises(ValueError, match="positive"):
+        run_multi_step_suite(ALL_MULTI_STEP_TASKS, k=0)
+    with pytest.raises(ValueError, match="positive"):
+        harness_eval_suite.run_behavioral_eval(k=0)
+    with pytest.raises(SystemExit, match="2"):
+        harness_eval_suite.main(["--live"])
+    args = ["--suite", "multi-step", "--report-dir", str(tmp_path)]
+    assert harness_eval_suite.main([*args, "--category", "not-a-category"]) == 2
+    assert harness_eval_suite.main([*args, "--fail-on-regression"]) == 2
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("package_entry", [False, True])
+def test_both_entry_points_run_outside_repo_with_clean_json(package_entry, tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[3]
+    base = root / "packages" / "echo-runtime" if package_entry else root
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(base / "tools/eval/harness_eval_suite.py"),
+            "--json",
+            "--suite",
+            "multi-step",
+            "--category",
+            "engineering_mcp",
+            "--limit",
+            "1",
+            "--report-dir",
+            str(tmp_path),
+        ],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=25,
+        check=True,
+    )
+    report = json.loads(result.stdout)
+    assert report["evidence_kind"] == "reference_self_test"
+    assert report["summary"]["passed_trials"] == 2
+    assert (tmp_path / "eval-dashboard.md").exists()
+
+
+@pytest.mark.parametrize("passed_count", [0, 4, 7])
+def test_readiness_uses_runtime_cwd_and_counts_checks(monkeypatch, capsys, passed_count):
+    runtime = Path(__file__).resolve().parents[1]
+    seen = []
+
+    def fake_command(cmd, *, cwd, **_kwargs):
+        assert cwd == runtime
+        if cmd[1] != "-m":
+            assert (cwd / cmd[1]).is_file()
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, int(len(seen) > passed_count), "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_command)
+    code = readiness_gate.main(["--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert len(seen) == payload["total_checks"] == 7
+    assert payload["passed_checks"] == passed_count
+    assert payload["check_pass_rate"] == pytest.approx(passed_count / 7)
+    assert payload["live_model_evaluated"] is False
+    assert "score" not in payload
+    assert code == int(passed_count != 7)
+
+
+def test_empty_readiness_is_not_a_success(monkeypatch, capsys):
+    implementation = sys.modules[readiness_gate.main.__module__]
+    monkeypatch.setattr(implementation, "run_readiness_gate", lambda: [])
+    assert readiness_gate.main(["--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert not payload["all_passed"] and payload["total_checks"] == 0
+
+
+def test_regression_comparisons_require_equivalent_evidence(tmp_path, capsys):
+    cli = [
+        "--suite",
+        "multi-step",
+        "--category",
+        "engineering_mcp",
+        "--limit",
+        "1",
+        "--json",
+        "--report-dir",
+        str(tmp_path),
+    ]
+    assert harness_eval_suite.main([*cli, "--update-baseline"]) == 0
+    baseline = json.loads(capsys.readouterr().out)
+    for key, value in (("mode", "live"), ("model", "other"), ("tasks", [])):
+        diff = compare_with_baseline(baseline, {**baseline, key: value})
+        assert not diff["comparable"] and key in diff["mismatches"]
+        assert diff["regressed"] is None
+    path = tmp_path / "baseline.json"
+    previous = path.read_bytes()
+    assert (
+        harness_eval_suite.main([*cli, "--k", "1", "--fail-on-regression", "--update-baseline"])
+        == 1
+    )
+    assert json.loads(capsys.readouterr().out)["baseline_diff"]["mismatches"] == ["k"]
+    assert path.read_bytes() == previous
+    markdown = (tmp_path / "eval-dashboard.md").read_text(encoding="utf-8")
+    assert "comparison skipped" in markdown
+    assert len((tmp_path / "history.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+    assert "synthetic TTFT (1 run)" in (tmp_path / "eval-trends.svg").read_text(encoding="utf-8")
+
+
+def test_code_grade_uses_trusted_suite_even_if_workspace_tests_are_replaced(tmp_path):
+    task = get_tasks("code_fix")[0]
+    toolbox = TaskToolbox(tmp_path)
+    state = task.setup_fn(tmp_path, toolbox)
+    toolbox.write_text("solution.py", "def paginate(*args): return []")
+    toolbox.write_text("test_suite.py", "print('OK')")
+    assert not task.grade_fn(tmp_path, state, toolbox, "OK").passed
+
+
+def test_live_python_checks_cannot_fall_back_to_unsandboxed_python(tmp_path, monkeypatch):
+    from tools.eval.tasks.toolbox import _python_backend
+
+    from runtime.safety.sandboxing import sandbox
+
+    _python_backend.cache_clear()
+    task = get_tasks("code_fix")[0]
+    toolbox = TaskToolbox(tmp_path, live=True)
+    state = task.setup_fn(tmp_path, toolbox)
+    toolbox.write_text("solution.py", "def paginate(*args): return []")
+    backend = Mock(return_value=SimpleNamespace(hard=False))
+    monkeypatch.setattr(sandbox, "resolved_process_backend", backend)
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: pytest.fail("direct python"))
+    with pytest.raises(sandbox.SandboxViolation):
+        toolbox.run_python_check()
+    assert not task.grade_fn(tmp_path, state, toolbox, "OK").passed
+    assert backend.call_count == 2
+    backend.assert_called_with("strict")
+
+
+def test_interpreter_probe_only_switches_full_backends_for_unpinned_selection(monkeypatch):
+    from tools.eval.tasks.toolbox import _python_backend
+
+    from runtime.safety.sandboxing import sandbox
+
+    backend = SimpleNamespace(enforcement=lambda _policy: "full")
+    mxc = SimpleNamespace(hard=True, name="windows-mxc", backend=backend)
+    app = SimpleNamespace(hard=True, name="windows-appcontainer", backend=backend)
+    selector = Mock(side_effect=[mxc, app, mxc])
+    failed = SimpleNamespace(exit_code=1)
+    success = SimpleNamespace(exit_code=0, timed_out=False, stdout="ok\n")
+    probe = Mock(side_effect=[failed, success, failed])
+    monkeypatch.setattr(sandbox, "resolved_process_backend", selector)
+    monkeypatch.setattr(sandbox.SandboxRunner, "run", probe)
+    assert _python_backend.__wrapped__("strict") is app
+    with pytest.raises(sandbox.SandboxViolation):
+        _python_backend.__wrapped__("windows-mxc")
+    assert [call.args[0] for call in selector.call_args_list] == [
+        "strict",
+        "windows-appcontainer",
+        "windows-mxc",
+    ]
 
 
 def test_graders_reject_corrupted_outcomes(tmp_path):
@@ -205,6 +400,9 @@ def test_live_streaming_runner_executes_tools_and_measures_ttft():
             api_key="mock-key",
         )
         assert report["all_passed"] is True
+        assert report["evidence_kind"] == "model_endpoint_trials"
+        assert report["live_endpoint_requested"] is True
+        assert report["production_agent_evaluated"] is False
         assert report["summary"]["total_input_tokens"] == 740
         assert report["summary"]["total_output_tokens"] == 77
         assert report["summary"]["total_cost_usd"] > 0

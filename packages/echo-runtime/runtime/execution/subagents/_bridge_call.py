@@ -1,24 +1,26 @@
-"""Per-call state of one ``call_subagent`` dispatch and the worker it runs.
-
-``call_subagent`` used to keep this state in closure cells shared by nested
-functions; ``_SubagentCall`` holds the same values as attributes with the
-same names, and the former closures are its methods.
-"""
+"""Per-call state and worker shared by the result and supervision layers."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ._bridge_context import _inherit_parent_work_context
-from ._bridge_result import _SubagentResultMixin
-from ._bridge_run import _SubagentRunMixin
+from ._bridge_context import _ActiveSession, _inherit_parent_work_context
 from ._bridge_trace import _attach_trace_fields, _safe_emit
-from .artifact_handoff import ArtifactHandoffError
+from .artifact_handoff import ArtifactHandoff, ArtifactHandoffError
 from .execution_context import child_execution_scope
 from .schema_output import coerce_schema_output, schema_correction
+
+if TYPE_CHECKING:
+    from runtime.platform.process.session import Session
+    from runtime.safety.approval.cancellation import CancellationSource, CancellationToken
+
+    from .bridge import SubAgentRunner
+    from .isolated_worktree import IsolatedWorktree
 
 _log = logging.getLogger("runtime.execution.subagents")
 
@@ -35,49 +37,51 @@ def _bridge_dispatch(**kwargs: Any) -> dict[str, Any]:
 
 
 @dataclass(eq=False, kw_only=True)
-class _SubagentCall(_SubagentRunMixin, _SubagentResultMixin):
-    """Everything one sub-agent dispatch shares between its phases.
+class _SubagentWorker:
+    """One state object shared by execution, result handling and supervision."""
 
-    ``run`` (``_SubagentRunMixin``) also sets ``_child_source``,
-    ``_retry_disabled`` and ``scoped_cancellation`` before the worker starts.
-    """
-
-    agent_id: Any
-    prompt: Any
-    role: Any
-    context: Any
-    timeout_s: Any
-    timeout_seconds: Any
-    event_emitter: Any
-    session: Any
-    use_cheap_model: Any
-    extra_denied_paths: Any
-    isolate: Any
-    output_schema: Any
-    input_files: Any
-    output_files: Any
-    schema_max_retries: Any
-    runner: Any
-    handoff: Any
-    isolated_workspace: Any
-    _requested_agent_id: Any
-    _parent_tool_use_id: Any
-    _child_depth: Any
-    _subagent_root_id: Any
-    _trace_context: Any
-    _locked_root: Any
-    _role_label: Any
-    _codename: Any
-    _avatar: Any
-    _role_display_name: Any
-    _role_description: Any
-    _market_avatar_url: Any
-    _identity_source: Any
-    _spawn_started_at: Any
-    _memory_thread_id: Any
-    _session_turn_prompt: Any
-    _active_session: Any
+    agent_id: str
+    prompt: str
+    role: str
+    context: dict[str, Any] | None
+    timeout_s: int
+    timeout_seconds: float | None
+    event_emitter: Callable[[dict], None] | None
+    session: Session | None
+    use_cheap_model: bool
+    extra_denied_paths: list[str] | None
+    isolate: bool
+    output_schema: dict[str, Any] | None
+    input_files: list[str] | None
+    output_files: list[str] | None
+    schema_max_retries: int
+    runner: SubAgentRunner | None
+    handoff: ArtifactHandoff | None
+    isolated_workspace: IsolatedWorktree | None = field(init=False, default=None)
+    _requested_agent_id: str
+    _parent_tool_use_id: str
+    _child_depth: int
+    _subagent_root_id: str
+    _trace_context: dict[str, str]
+    _locked_root: str
+    _role_label: str
+    _codename: str
+    _avatar: str
+    _role_display_name: str
+    _role_description: str
+    _market_avatar_url: str
+    _identity_source: str
+    _spawn_started_at: float
+    _memory_thread_id: str
+    _session_turn_prompt: str
+    _active_session: _ActiveSession
     _gov_tokens_before: int | None = None
+    # Installed by run() before starting a worker, never provided by callers.
+    _child_source: CancellationSource = field(init=False, repr=False)
+    _retry_disabled: bool = field(init=False, repr=False)
+    scoped_cancellation: Callable[
+        [CancellationToken], AbstractContextManager[CancellationToken]
+    ] = field(init=False, repr=False)
 
     # Track the highest round number seen via the emitter so we can
     # report rounds_completed on timeout.
@@ -321,7 +325,7 @@ class _SubagentCall(_SubagentRunMixin, _SubagentResultMixin):
 
                 with (
                     subagent_root_scope(self._subagent_root_id),
-                    subagent_session_scope(self._active_session["session_id"]),
+                    subagent_session_scope(self._active_session["session_id"] or ""),
                 ):
                     if self.handoff is not None and self._child_source.is_cancelled:
                         return {
@@ -475,6 +479,8 @@ class _SubagentCall(_SubagentRunMixin, _SubagentResultMixin):
         parent_session, parent_context, original_prompt = self.session, self.context, self.prompt
         original_root = self._locked_root
         try:
+            if parent_session is None:
+                raise ArtifactHandoffError("isolation requires a host-scoped task")
             with (
                 self.scoped_cancellation(self._child_source.token),
                 isolated_worktree_scope(

@@ -2,8 +2,9 @@
 
 from fastapi import HTTPException
 
+from runtime.platform.io.lease import LeaseStore
 from runtime.safety.auth.principal import CurrentPrincipal
-from runtime.safety.auth.scope import scope_from_principal
+from runtime.safety.auth.scope import TenantScope, scope_from_principal
 from runtime.workspace.model import Workspace
 from runtime.workspace.store import WorkspaceStore
 
@@ -37,7 +38,27 @@ def authorized_workspace(
     if role is None and not (operator and operator_without_membership):
         raise HTTPException(404, "workspace unavailable")
     if action == "write" and role not in {"owner", "editor"} and not operator:
-        raise HTTPException(403, "workspace write membership required")
+        raise HTTPException(
+            403,
+            {
+                "error": "write_requires_editor",
+                "workspace_id": workspace_id,
+                "user_id": principal.actor_id,
+                "role": role,
+                "required": ["owner", "editor"],
+            },
+        )
     if action == "admin" and role != "owner" and not operator:
         raise HTTPException(403, "workspace owner or operator role required")
     return workspace
+
+
+def workspace_leases(leases: LeaseStore, workspace: Workspace, actor_id: str) -> LeaseStore:
+    """After ACL checks, use the workspace tenant even when its owner is an operator.
+
+    An operator scope has cross-tenant access and would insert unscoped leases,
+    invisible to the other members. Keep legacy standalone mounts unscoped.
+    """
+    if not workspace.tenant_id:
+        return leases
+    return leases.with_scope(TenantScope(tenant_id=workspace.tenant_id, actor_id=actor_id))

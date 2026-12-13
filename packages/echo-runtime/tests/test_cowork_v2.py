@@ -24,7 +24,8 @@ def test_agent_can_invite_another_agent(tmp_path) -> None:
     assert ev.actor == "lead"
     state = s.state("t")
     assert {m.id for m in state.roster} == {"lead", "db-expert"}
-    assert state.member("db-expert").invited_by == "lead"  # agent-initiated
+    invited = state.member("db-expert")
+    assert invited is not None and invited.invited_by == "lead"  # agent-initiated
 
 
 # ── replay / time-travel (fold until_seq) ────────────────────────────────────
@@ -98,6 +99,48 @@ def test_async_task_result_lands_on_shared_board(tmp_path) -> None:
     assert any("db-expert" in w for w in audit.values())
 
 
+def test_async_results_with_shared_prefix_do_not_replace_existing_work(tmp_path) -> None:
+    groups = GroupStore(base_dir=tmp_path)
+    queue = async_work.AsyncWorkStore(tmp_path, groups)
+    tasks = queue.assign_batch(
+        "thread",
+        [("handoff-001", "member", "first"), ("handoff-002", "member", "second")],
+        actor="owner",
+    )
+    for task in tasks:
+        assert queue.claim(task.task_id)
+        assert queue.complete(task.task_id, task.prompt, expected_attempt=1)
+    # A later worker also has to respect a pre-existing, explicitly written key.
+    board = groups.blackboard("thread")
+    try:
+        board.write("task:member:reserved", "prior", writer="owner")
+    finally:
+        board.close()
+    reopened = async_work.AsyncWorkStore(tmp_path)
+    reserved = reopened.assign("thread", "member", "third", actor="owner", task_id="reserved")
+    assert reopened.claim(reserved.task_id)
+    assert reopened.complete(reserved.task_id, reserved.prompt)
+    board = groups.blackboard("thread")
+    try:
+        results = board.snapshot()
+        assert results["task:member:handoff-"] == "first"
+        assert results["task:member:reserved"] == "prior"
+        assert sorted(results.values()) == ["first", "prior", "second", "third"]
+        assert board.audit()["overwrite_count"] == 0
+    finally:
+        board.close()
+
+
+def test_async_explicit_key_allows_intentional_update(tmp_path) -> None:
+    groups = GroupStore(base_dir=tmp_path)
+    queue = async_work.AsyncWorkStore(tmp_path, groups)
+    for prompt in ("first", "second"):
+        task = queue.assign("thread", "member", prompt, actor="owner")
+        assert queue.claim(task.task_id)
+        assert queue.complete(task.task_id, prompt, blackboard_key="summary")
+    assert groups.blackboard_snapshot("thread") == {"summary": "second"}
+
+
 def test_async_queue_backpressure_reserves_and_activates_batches_atomically(tmp_path) -> None:
     gs = GroupStore(base_dir=tmp_path)
     aw = async_work.AsyncWorkStore(
@@ -167,7 +210,8 @@ def test_stale_staged_batch_releases_queue_capacity(tmp_path) -> None:
         "requeued": 0,
         "failed": 1,
     }
-    assert aw.get(staged.task_id).status == "failed"
+    recovered = aw.get(staged.task_id)
+    assert recovered is not None and recovered.status == "failed"
     assert aw.queue_health("t")["thread_available"] == 1
 
 
@@ -243,7 +287,8 @@ def test_async_task_terminal_transitions_require_working_state(tmp_path) -> None
 
     assert aw.complete(task.task_id, "too early") is False
     assert aw.fail(task.task_id, "too early") is False
-    assert aw.get(task.task_id).status == "pending"
+    pending = aw.get(task.task_id)
+    assert pending is not None and pending.status == "pending"
     assert gs.blackboard_snapshot("t") == {}
 
 
@@ -257,6 +302,7 @@ def test_async_task_late_complete_cannot_overwrite_failed_task(tmp_path) -> None
     assert aw.complete(task.task_id, "stale success") is False
 
     stored = aw.get(task.task_id)
+    assert stored is not None
     assert stored.status == "failed"
     assert stored.result == "RuntimeError: model down"
     assert gs.blackboard_snapshot("t") == {}
@@ -272,6 +318,7 @@ def test_async_task_late_fail_cannot_overwrite_done_task(tmp_path) -> None:
     assert aw.fail(task.task_id, "stale failure") is False
 
     stored = aw.get(task.task_id)
+    assert stored is not None
     assert stored.status == "done"
     assert stored.result == "good result"
     assert any(v == "good result" for v in gs.blackboard_snapshot("t").values())

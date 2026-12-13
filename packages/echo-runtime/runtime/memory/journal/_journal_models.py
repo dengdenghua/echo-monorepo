@@ -230,6 +230,8 @@ class TokenUsageEvent(JournalEvent):
     iteration: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_tokens: int = 0
+    thinking_tokens: int = 0
     cost_usd: float = 0.0
     model: str = ""
     charged_credits: float | None = Field(default=None, ge=0, allow_inf_nan=False)

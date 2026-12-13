@@ -17,6 +17,7 @@ from typing import Any
 
 from runtime.protocol.text_limits import MAX_SUBAGENT_MISSION_CHARS
 
+from ._bridge_result import _SubagentResult
 from ._bridge_trace import (
     _attach_trace_fields,
     _publish_bus_lifecycle,
@@ -28,8 +29,8 @@ from .execution_context import child_timeout_seconds
 _log = logging.getLogger("runtime.execution.subagents")
 
 
-class _SubagentRunMixin:
-    """Lifecycle of one dispatch around the worker (``_SubagentCall``)."""
+class _SubagentCall(_SubagentResult):
+    """Supervise a worker and deliver its result within one dispatch."""
 
     def _announce_spawn(self) -> None:
         """Emit the ``subagent_spawned`` lifecycle event and the start hook."""
@@ -75,6 +76,44 @@ class _SubagentRunMixin:
             )
         except Exception:  # noqa: BLE001 — hooks are best-effort, never break the call
             pass
+
+    def _cost_ceiling_rejection(self) -> dict[str, Any] | None:
+        # Cost ceiling gate: when ECHO_MAX_COST_USD is set, refuse to spawn once
+        # the process-level ledger (UsagePricing) reports the ceiling is breached.
+        # Import failure is non-fatal — missing budget module never blocks spawning.
+        try:
+            from runtime.platform.budget import UsagePricing
+
+            _pricing = UsagePricing.get()
+            if _pricing.is_over_budget():
+                _cost_reject: dict[str, Any] = {
+                    "status": "rejected",
+                    "error": (
+                        f"subagent spawn refused: cumulative cost ceiling reached "
+                        f"(${_pricing.total_cost_usd:.4f} ≥ "
+                        f"${_pricing.config.budget_usd:.2f}) — "
+                        "raise ECHO_MAX_COST_USD or unset to disable"
+                    ),
+                    "agent_id": self.agent_id,
+                    "role": self._role_label,
+                    "codename": self._codename,
+                    "avatar": self._avatar,
+                    "output": "",
+                    "success": False,
+                    "rounds_completed": 0,
+                    "iteration_count": 0,
+                    "files_touched": [],
+                }
+                _log.warning(
+                    "subagent spawn refused (cost ceiling $%.2f reached, spent $%.4f) · agent_id=%s",
+                    _pricing.config.budget_usd or 0,
+                    _pricing.total_cost_usd,
+                    self.agent_id,
+                )
+                return self._augment(_cost_reject)
+        except Exception:  # noqa: BLE001
+            pass  # budget check failure is non-fatal
+        return None
 
     def run(self) -> dict[str, Any]:
         """Announce the child, admit it under the caps, run it and finish it."""
@@ -122,41 +161,9 @@ class _SubagentRunMixin:
             or bool((self.context or {}).get("disable_auto_retry", False))
         )
 
-        # Cost ceiling gate: when ECHO_MAX_COST_USD is set, refuse to spawn once
-        # the process-level ledger (UsagePricing) reports the ceiling is breached.
-        # Import failure is non-fatal — missing budget module never blocks spawning.
-        try:
-            from runtime.platform.budget import UsagePricing
-
-            _pricing = UsagePricing.get()
-            if _pricing.is_over_budget():
-                _cost_reject: dict[str, Any] = {
-                    "status": "rejected",
-                    "error": (
-                        f"subagent spawn refused: cumulative cost ceiling reached "
-                        f"(${_pricing.total_cost_usd:.4f} ≥ "
-                        f"${_pricing.config.budget_usd:.2f}) — "
-                        "raise ECHO_MAX_COST_USD or unset to disable"
-                    ),
-                    "agent_id": self.agent_id,
-                    "role": self._role_label,
-                    "codename": self._codename,
-                    "avatar": self._avatar,
-                    "output": "",
-                    "success": False,
-                    "rounds_completed": 0,
-                    "iteration_count": 0,
-                    "files_touched": [],
-                }
-                _log.warning(
-                    "subagent spawn refused (cost ceiling $%.2f reached, spent $%.4f) · agent_id=%s",
-                    _pricing.config.budget_usd or 0,
-                    _pricing.total_cost_usd,
-                    self.agent_id,
-                )
-                return self._augment(_cost_reject)
-        except Exception:  # noqa: BLE001
-            pass  # budget check failure is non-fatal
+        cost_rejection = self._cost_ceiling_rejection()
+        if cost_rejection is not None:
+            return cost_rejection
 
         # Concurrency guard: hold both an in-process slot and a durable SQLite
         # lease. The durable gate applies the same root/global limits across app

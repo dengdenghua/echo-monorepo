@@ -39,7 +39,7 @@ def _post(request: Any, origin: str, action: str) -> dict | None:
         finally:
             response.dispose()
     except (Error, ValueError):
-        pass
+        return None
     return None
 
 
@@ -75,6 +75,7 @@ def claim_daily(request: Any, origin: str, selected_day: str) -> tuple[dict | No
     current = daily_status(request, origin)
     if (
         receipt is not None
+        and receipt.get("credit_delayed") is not True
         and type(receipt.get("credit")) is int
         and receipt["credit"] > 0
         and current

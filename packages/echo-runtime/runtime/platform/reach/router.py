@@ -109,7 +109,7 @@ def platform_search(
         if target == "rss":
             return {"error": "rss_search_not_supported", "results": [], "platform": target}
         if web_search is None:
-            from runtime.execution.suckers.web_skills import _web_search
+            from runtime.execution.suckers.web_skills_catalog import _web_search
 
             web_search = _web_search
         routed_query = query.strip()
@@ -222,7 +222,7 @@ def platform_read(
             if use_cache:
                 reach_cache.put(cache_key, result, 300)
             return result
-        from runtime.execution.suckers.web_skills import _fetch_url
+        from runtime.execution.suckers.web_skills_catalog import _fetch_url
 
         generic = _fetch_url(
             url=url,

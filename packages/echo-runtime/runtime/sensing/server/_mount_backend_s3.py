@@ -110,8 +110,14 @@ class S3MountBackend(MountBackend):
         key = self._resolve_key(path)
 
         def _read() -> bytes:
-            response = client.get_object(Bucket=self.bucket, Key=key)
-            return response["Body"].read()
+            try:
+                response = client.get_object(Bucket=self.bucket, Key=key)
+            except client.exceptions.NoSuchKey as exc:
+                # The shared editor probes before create. Missing keys are safe
+                # to create, while access failures must never look like a miss.
+                raise FileNotFoundError(path) from exc
+            with contextlib.closing(response["Body"]) as stream:
+                return stream.read()
 
         return await asyncio.to_thread(_read)
 

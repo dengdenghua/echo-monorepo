@@ -902,3 +902,61 @@ def test_antigravity_run_role_sync_mirrors_sub_tool_events_to_journal(tmp_path, 
     assert written[0].tool_name == "read_file"
     assert written[0].agent_id == "deps-auditor"
     assert str(written[0].task_id) == parent_task_id
+
+
+def test_antigravity_login_status_probe_and_browser_oauth_launch(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECHO_DEPLOYMENT_MODE", "local")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(backend.Path, "home", lambda: tmp_path)
+
+    fake_bin = tmp_path / "agy.exe"
+    fake_bin.write_text("binary", encoding="utf-8")
+    monkeypatch.setattr(backend, "executable", lambda: str(fake_bin))
+    monkeypatch.setattr(account, "executable", lambda: str(fake_bin))
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
+
+    # Signed in via `agy login --status` even when settings.json does not exist
+    backend.clear_login_status_cache()
+    monkeypatch.setattr(
+        backend.subprocess,
+        "run",
+        lambda cmd, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout="Signed in as user@example.com (Google OAuth).\n",
+            stderr="",
+        ),
+    )
+    ready_signed = backend.inspect_readiness()
+    assert ready_signed["available"] is True
+    assert ready_signed["authenticated"] is True
+    assert ready_signed["auth_hint"] == "oauth"
+    assert ready_signed["account"] == "user@example.com"
+
+    # Explicit logout / unauthenticated returns not_signed_in
+    backend.clear_login_status_cache()
+    monkeypatch.setattr(
+        backend.subprocess,
+        "run",
+        lambda cmd, **_kw: SimpleNamespace(returncode=1, stdout="", stderr="Not signed in"),
+    )
+    ready_out = backend.inspect_readiness()
+    assert ready_out["authenticated"] is False
+    assert ready_out["auth_hint"] == "not_signed_in"
+    assert ready_out["account"] is None
+
+    # launch_login invokes `agy login` directly rather than opening interactive PowerShell CLI
+    spawned: list[list[str]] = []
+
+    class _FakeProc:
+        pass
+
+    monkeypatch.setattr(
+        account.subprocess,
+        "Popen",
+        lambda argv, **_kw: spawned.append(list(argv)) or _FakeProc(),
+    )
+    res = account.launch_login()
+    assert res == {"launched": True, "flow": "official_browser_oauth"}
+    assert spawned == [[str(fake_bin), "login"]]
+
+    backend.clear_login_status_cache()

@@ -89,6 +89,9 @@ def _build_messages_for_llm(
     session_ref = str((intent.user_context or {}).get("session_reference_context") or "").strip()
     if session_ref:
         system_messages.append(Message(role="system", content=session_ref))
+    drive_ref = str((intent.user_context or {}).get("org_drive_reference_context") or "").strip()
+    if drive_ref:
+        system_messages.append(Message(role="system", content=drive_ref))
     system_messages.append(
         Message(role="system", content=f"当前日期: {datetime.now().strftime('%Y-%m-%d %A')}。")
     )

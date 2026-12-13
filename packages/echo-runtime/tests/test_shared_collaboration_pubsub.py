@@ -87,14 +87,15 @@ def real_redis(tmp_path_factory):
     executable = os.environ.get("ECHO_TEST_REDIS_EXECUTABLE") or shutil.which("redis-server")
     wrapper = os.environ.get("ECHO_TEST_REDIS_WSL_WRAPPER")
     if os.name == "nt" and wrapper:
-        logfile = f"/home/runner/echo-redis-pubsub122/test-{uuid4().hex}.log"
+        logdir = os.environ.get("ECHO_TEST_REDIS_WSL_LOGDIR", "/home/runner/echo-redis-pubsub122")
+        logfile = f"{logdir}/test-{uuid4().hex}.log"
         args = [
             "wsl",
             "-d",
-            "Ubuntu-24.04",
+            os.environ.get("ECHO_TEST_REDIS_WSL_DISTRO", "Ubuntu-24.04"),
             "-u",
-            "runner",
-            "--",
+            os.environ.get("ECHO_TEST_REDIS_WSL_USER", "runner"),
+            "--exec",
             "bash",
             wrapper,
             str(port),

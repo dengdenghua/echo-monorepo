@@ -42,6 +42,18 @@ def test_keeps_benign_vars():
     assert env["LANG"] == "en_US.UTF-8"
 
 
+def test_drops_inherited_git_config_as_a_unit(monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "status.showUntrackedFiles")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "no")
+    monkeypatch.setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_1", "private fixture")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    env = scrub_credential_env()
+    assert {name for name in env if name.startswith("GIT_CONFIG_")} == {"GIT_CONFIG_NOSYSTEM"}
+
+
 def test_ssh_auth_sock_is_kept(monkeypatch):
     # Contains "SOCK" but no hint substring; the KEEP allowlist protects
     # it because ssh-agent forwarding needs it and it carries no secret.

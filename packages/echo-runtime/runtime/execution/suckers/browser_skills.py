@@ -127,7 +127,7 @@ def _browser_get(
         and url
         and ("executable doesn't exist" in error or "playwright not installed" in error)
     ):
-        from runtime.execution.suckers.web_skills import _fetch_url
+        from runtime.execution.suckers.web_skills_catalog import _fetch_url
 
         fetched = _fetch_url(
             url,

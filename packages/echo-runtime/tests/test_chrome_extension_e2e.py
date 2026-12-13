@@ -33,9 +33,8 @@ pytestmark = pytest.mark.integration
 playwright = pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
 
-from tests._repo_paths import EXTENSIONS_ROOT, repo_path  # noqa: E402
+from tests._repo_paths import EXTENSIONS_ROOT, RUNTIME_ROOT  # noqa: E402
 
-ROOT = repo_path()
 SOURCE_EXTENSION = EXTENSIONS_ROOT / "echo-browser-relay"
 
 
@@ -69,7 +68,7 @@ def test_relay_visual_click_scales_pixels_and_rejects_stale_snapshots(live_exten
       document.body.style.cssText = 'margin:0;min-height:1400px';
       document.body.replaceChildren();
       const canvas = document.createElement('canvas');
-      canvas.width=800; canvas.height=600; document.body.append(canvas);
+      canvas.width=960; canvas.height=720; document.body.append(canvas);
       const ctx=canvas.getContext('2d'); ctx.fillStyle='orange'; ctx.fillRect(300,200,200,200);
       window.clicks=[];
       canvas.onclick=e=>window.clicks.push([e.offsetX,e.offsetY]);
@@ -91,6 +90,7 @@ def test_relay_visual_click_scales_pixels_and_rejects_stale_snapshots(live_exten
 
     snapshot = capture()
     assert click(snapshot)["ok"] is True
+    assert page.evaluate("[scrollX, scrollY]") == [0, 0]
     assert page.evaluate("window.clicks") == [[400, 300]]
     consumed = click(snapshot)
     assert consumed["ok"] is False, consumed  # one snapshot, one action
@@ -180,7 +180,7 @@ def automation_host(tmp_path, monkeypatch):
     registry = SkillRegistry()
     hub = PluginHub(
         plugin_dir=tmp_path / "plugins",
-        bundled_plugin_dir=ROOT / "runtime/platform/plugins/bundled",
+        bundled_plugin_dir=RUNTIME_ROOT / "runtime/platform/plugins/bundled",
         skill_registry=registry,
         activation_root=tmp_path / "activation",
         data_root=tmp_path / "plugin-data",

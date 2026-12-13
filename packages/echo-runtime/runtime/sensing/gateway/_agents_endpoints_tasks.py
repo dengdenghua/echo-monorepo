@@ -26,6 +26,87 @@ if TYPE_CHECKING:
     from ._agents_endpoints import _AgentsCtx
 
 
+def _register_task_mutations(router: Any, journal: Any, _require_task_owner: Any) -> None:
+    @router.post("/api/tasks/{task_id}/pause")
+    async def pause_task(
+        request: Request,
+        task_id: str,
+        body: PauseTaskBody | None = None,
+    ) -> dict[str, Any]:
+        if body is None:
+            body = PauseTaskBody()
+        _require_task_owner(request, task_id)
+        from runtime.core.cerebrum.pause_control import (
+            PauseReason,
+            get_pause_controller,
+        )
+
+        ctrl = get_pause_controller()
+        active = next((item for item in ctrl.list_active() if item.task_id == task_id), None)
+        req = ctrl.request_pause(
+            task_id=task_id,
+            reason=cast(PauseReason, body.reason),
+            requested_by="",
+            note=body.note,
+            thread_id=active.thread_id if active is not None else "",
+            agent_id=active.agent_id if active is not None else "",
+        )
+        return {"ok": True, "request": req.to_dict()}
+
+    @router.delete("/api/tasks/{task_id}")
+    def delete_task(request: Request, task_id: str) -> dict[str, Any]:
+        _require_task_owner(request, task_id)
+        from runtime.core.cerebrum.pause_control import get_pause_controller
+
+        ctrl = get_pause_controller()
+        ctrl.clear(task_id)
+        ctrl.unregister_active(task_id)
+        return {"ok": True, "task_id": task_id}
+
+    @router.post("/api/tasks/{task_id}/resume")
+    async def resume_task(
+        request: Request,
+        task_id: str,
+        body: ResumeTaskBody | None = None,
+    ) -> dict[str, Any]:
+        if body is None:
+            body = ResumeTaskBody()
+        _require_task_owner(request, task_id)
+        from runtime.core.cerebrum.pause_control import get_pause_controller
+
+        ctrl = get_pause_controller()
+
+        req = ctrl.get_request(task_id)
+        thread_id = req.thread_id if req else ""
+        if thread_id:
+            ctrl.set_pending_resume(thread_id, task_id)
+        if body.extra_iterations > 0 or body.extra_tokens > 0 or body.extra_usd > 0:
+            ctrl.set_grant(
+                task_id,
+                extra_iterations=body.extra_iterations,
+                extra_tokens=body.extra_tokens,
+                extra_usd=body.extra_usd,
+            )
+        if journal is not None:
+            with contextlib.suppress(Exception):
+                journal.write_task_resumed(
+                    task_id=task_id,
+                    extra_tokens=body.extra_tokens,
+                    extra_usd=body.extra_usd,
+                    extra_iterations=body.extra_iterations,
+                )
+        return {
+            "ok": True,
+            "task_id": task_id,
+            "thread_id": thread_id,
+            "extra_tokens": body.extra_tokens,
+            "extra_iterations": body.extra_iterations,
+            "message": (
+                f"登记 pending resume 到 thread {thread_id or '?'} · 下条消息 run_stream 会自动接续"
+            ),
+        }
+
+
 def _register_tasks(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
     require_auth = ctx.require_auth
     thread_store = ctx.thread_store
@@ -164,81 +245,4 @@ def _register_tasks(router: Any, ctx: _AgentsCtx, auth: _AuthActions) -> None:
                 pass
         return out
 
-    @router.post("/api/tasks/{task_id}/pause")
-    async def pause_task(
-        request: Request,
-        task_id: str,
-        body: PauseTaskBody | None = None,
-    ) -> dict[str, Any]:
-        if body is None:
-            body = PauseTaskBody()
-        _require_task_owner(request, task_id)
-        from runtime.core.cerebrum.pause_control import (
-            PauseReason,
-            get_pause_controller,
-        )
-
-        ctrl = get_pause_controller()
-        active = next((item for item in ctrl.list_active() if item.task_id == task_id), None)
-        req = ctrl.request_pause(
-            task_id=task_id,
-            reason=cast(PauseReason, body.reason),
-            requested_by="",
-            note=body.note,
-            thread_id=active.thread_id if active is not None else "",
-            agent_id=active.agent_id if active is not None else "",
-        )
-        return {"ok": True, "request": req.to_dict()}
-
-    @router.delete("/api/tasks/{task_id}")
-    def delete_task(request: Request, task_id: str) -> dict[str, Any]:
-        _require_task_owner(request, task_id)
-        from runtime.core.cerebrum.pause_control import get_pause_controller
-
-        ctrl = get_pause_controller()
-        ctrl.clear(task_id)
-        ctrl.unregister_active(task_id)
-        return {"ok": True, "task_id": task_id}
-
-    @router.post("/api/tasks/{task_id}/resume")
-    async def resume_task(
-        request: Request,
-        task_id: str,
-        body: ResumeTaskBody | None = None,
-    ) -> dict[str, Any]:
-        if body is None:
-            body = ResumeTaskBody()
-        _require_task_owner(request, task_id)
-        from runtime.core.cerebrum.pause_control import get_pause_controller
-
-        ctrl = get_pause_controller()
-
-        req = ctrl.get_request(task_id)
-        thread_id = req.thread_id if req else ""
-        if thread_id:
-            ctrl.set_pending_resume(thread_id, task_id)
-        if body.extra_iterations > 0 or body.extra_tokens > 0 or body.extra_usd > 0:
-            ctrl.set_grant(
-                task_id,
-                extra_iterations=body.extra_iterations,
-                extra_tokens=body.extra_tokens,
-                extra_usd=body.extra_usd,
-            )
-        if journal is not None:
-            with contextlib.suppress(Exception):
-                journal.write_task_resumed(
-                    task_id=task_id,
-                    extra_tokens=body.extra_tokens,
-                    extra_usd=body.extra_usd,
-                    extra_iterations=body.extra_iterations,
-                )
-        return {
-            "ok": True,
-            "task_id": task_id,
-            "thread_id": thread_id,
-            "extra_tokens": body.extra_tokens,
-            "extra_iterations": body.extra_iterations,
-            "message": (
-                f"登记 pending resume 到 thread {thread_id or '?'} · 下条消息 run_stream 会自动接续"
-            ),
-        }
+    _register_task_mutations(router, journal, _require_task_owner)

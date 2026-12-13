@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
+from runtime.projectos._engine_recovery import reset_task_for_rerun, with_downstream_tasks
 from runtime.projectos.model import TEAM_MODES_HUMAN, Milestone, Project, Task, ready_tasks
 from runtime.projectos.plan_execute import ReplanTrigger, evaluate_replan_redlines
 
@@ -262,17 +263,7 @@ class ProjectEngineReviewMixin:
         events.append(f"project_blocked:{reason}")
 
     def _with_downstream_tasks(self: Any, tasks: list[Task], task_ids: set[str]) -> set[str]:
-        out = set(task_ids)
-        changed = True
-        while changed:
-            changed = False
-            for task in tasks:
-                if task.id in out:
-                    continue
-                if any(dep in out for dep in task.depends_on):
-                    out.add(task.id)
-                    changed = True
-        return out
+        return with_downstream_tasks(tasks, task_ids)
 
     def _reset_task_for_rerun(
         self: Any,
@@ -281,16 +272,7 @@ class ProjectEngineReviewMixin:
         reset_attempts: bool,
         clear_outputs: bool,
     ) -> None:
-        task.status = "pending"
-        if reset_attempts:
-            task.attempts = 0
-        if clear_outputs:
-            task.output = None
-            task.qa_verdict = None
-            # A rerun invalidates any previous sign-off: the review chain must
-            # restart empty or a stale "reviewed by X" would outlive its proof.
-            task.review_mode = ""
-            task.reviewed_by = ""
+        reset_task_for_rerun(task, reset_attempts=reset_attempts, clear_outputs=clear_outputs)
         self.store.save_task(task, allow_terminal_rewrite=True)
 
     def _audit(self: Any, project_id: str, kind: str, payload: dict) -> None:

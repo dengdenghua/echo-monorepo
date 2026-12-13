@@ -328,6 +328,42 @@ def _should_enable_realtime_public_preface(
     return True
 
 
+def _merge_persisted_turn_context(
+    context_payload: dict[str, Any],
+    params: TurnParams,
+    thread_store: Any,
+    owner_actor_id: str,
+    tenant_id: str,
+    managed_layout: Any,
+) -> dict[str, Any]:
+    from runtime.sensing.gateway.turn_session import build_turn_metadata
+
+    # These are per-turn execution choices, not persisted persona/mode
+    # defaults. The merge intentionally omits them; retain them here for
+    # the operator-gated canonicalization below. Otherwise a stored thread
+    # silently turns complete access into the default sandbox.
+    execution_choices = {
+        key: context_payload[key]
+        for key in (
+            "permission_mode",
+            "execution_environment",
+            "network_access",
+            "work_location",
+        )
+        if key in context_payload
+    }
+    context_payload = build_turn_metadata(
+        thread_id=params.thread_id,
+        body={"context": context_payload},
+        store=thread_store,
+        authoritative_workspace=(managed_layout.root if managed_layout is not None else None),
+        owner_actor_id=owner_actor_id or None,
+        tenant_id=tenant_id or None,
+    )
+    context_payload.update(execution_choices)
+    return context_payload
+
+
 def _build_intent(
     text: str,
     params: TurnParams,
@@ -390,31 +426,9 @@ def _build_intent(
     if local_project_workspace is not None:
         cwd = local_project_workspace
     if thread_store is not None:
-        from runtime.sensing.gateway.turn_session import build_turn_metadata
-
-        # These are per-turn execution choices, not persisted persona/mode
-        # defaults. The merge intentionally omits them; retain them here for
-        # the operator-gated canonicalization below. Otherwise a stored thread
-        # silently turns complete access into the default sandbox.
-        execution_choices = {
-            key: context_payload[key]
-            for key in (
-                "permission_mode",
-                "execution_environment",
-                "network_access",
-                "work_location",
-            )
-            if key in context_payload
-        }
-        context_payload = build_turn_metadata(
-            thread_id=params.thread_id,
-            body={"context": context_payload},
-            store=thread_store,
-            authoritative_workspace=(managed_layout.root if managed_layout is not None else None),
-            owner_actor_id=owner_actor_id or None,
-            tenant_id=tenant_id or None,
+        context_payload = _merge_persisted_turn_context(
+            context_payload, params, thread_store, owner_actor_id, tenant_id, managed_layout
         )
-        context_payload.update(execution_choices)
         restored_workspace = _restore_persisted_workspace_cwd(
             context_payload,
             local_project_workspace=local_project_workspace,

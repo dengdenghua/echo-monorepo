@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -39,6 +40,73 @@ from .sources import (
     invalidate_emby_auth_cache,
     validate_remote_url,
 )
+
+
+_HW_ENCODER_PRIORITY = (
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_vaapi",
+    "h264_videotoolbox",
+)
+_PIPELINE_CACHE: dict[str, Any] | None = None
+
+
+def select_transcode_video_encoder(hw_encoders: list[str] | tuple[str, ...]) -> str:
+    """Choose highest-priority hardware encoder when present, else software libx264."""
+    available = {str(enc).strip() for enc in hw_encoders}
+    for candidate in _HW_ENCODER_PRIORITY:
+        if candidate in available:
+            return candidate
+    return "libx264"
+
+
+def probe_cinema_media_pipeline(*, refresh: bool = False) -> dict[str, Any]:
+    """Detect local MPV/FFmpeg tooling and available hardware H.264 encoders."""
+    global _PIPELINE_CACHE
+    if _PIPELINE_CACHE is not None and not refresh:
+        return dict(_PIPELINE_CACHE)
+
+    mpv_bin = shutil.which("mpv")
+    ffmpeg_bin = shutil.which("ffmpeg")
+    ffprobe_bin = shutil.which("ffprobe")
+    hw_encoders: list[str] = []
+    if ffmpeg_bin:
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            for enc in _HW_ENCODER_PRIORITY:
+                if enc in out:
+                    hw_encoders.append(enc)
+        except Exception:  # noqa: BLE001
+            hw_encoders = []
+
+    active_encoder = select_transcode_video_encoder(hw_encoders)
+    recommended_mode = (
+        "mpv_hardware"
+        if mpv_bin
+        else "ffmpeg_hw_transcode"
+        if hw_encoders
+        else "ffmpeg_sw_transcode"
+        if ffmpeg_bin
+        else "browser_native"
+    )
+    payload: dict[str, Any] = {
+        "mpv_available": bool(mpv_bin),
+        "ffmpeg_available": bool(ffmpeg_bin),
+        "ffprobe_available": bool(ffprobe_bin),
+        "hw_encoders": hw_encoders,
+        "recommended_mode": recommended_mode,
+        "active_encoder": active_encoder,
+        "webcodecs_supported_hint": True,
+    }
+    _PIPELINE_CACHE = dict(payload)
+    return payload
 
 
 async def spawn_ffmpeg_mp4_stream(
@@ -548,6 +616,14 @@ def register_media_routes(
             headers={"Cache-Control": "private, max-age=300, must-revalidate"},
         )
 
+    @router.get("/pipeline/capabilities")
+    async def get_media_pipeline_capabilities(
+        refresh: bool = Query(False),
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        return await run_in_threadpool(probe_cinema_media_pipeline, refresh=refresh)
+
     @router.get("/open-stream/{slug}")
     async def proxy_open_cinema_stream(
         slug: str,
@@ -621,3 +697,11 @@ def register_media_routes(
             media_type="image/svg+xml; charset=utf-8",
             headers={"Cache-Control": "private, max-age=300, must-revalidate"},
         )
+
+    @router.get("/pipeline/capabilities")
+    async def get_media_pipeline_capabilities(
+        refresh: bool = Query(False),
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        return await run_in_threadpool(probe_cinema_media_pipeline, refresh=refresh)

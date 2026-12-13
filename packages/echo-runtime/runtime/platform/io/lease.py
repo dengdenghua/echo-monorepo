@@ -43,7 +43,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from runtime.platform.io.sqlite import connect_closing
@@ -73,10 +73,12 @@ _MIGRATIONS = (
     Migration(
         2, lambda conn: add_column(conn, "file_leases", "tenant_id", "TEXT NOT NULL DEFAULT ''")
     ),
+    Migration(3, lambda conn: add_column(conn, "file_leases", "takeover_requested_by", "TEXT")),
 )
 
 _LEASE_COLUMNS = (
-    "lease_id, workspace_id, file_path, holder_id, acquired_at, expires_at, kind, tenant_id"
+    "lease_id, workspace_id, file_path, holder_id, acquired_at, expires_at, kind, tenant_id, "
+    "takeover_requested_by"
 )
 
 
@@ -92,6 +94,7 @@ class FileLease:
     expires_at: float
     kind: str = "exclusive"
     tenant_id: str = ""
+    takeover_requested_by: str | None = None
 
     @property
     def expired(self) -> bool:
@@ -129,6 +132,7 @@ def _row_to_lease(row: sqlite3.Row | tuple) -> FileLease:
         expires_at=float(expires_at),
         kind=str(kind),
         tenant_id=str(rest[0]) if rest else "",
+        takeover_requested_by=str(rest[1]) if len(rest) > 1 and rest[1] is not None else None,
     )
 
 
@@ -242,16 +246,7 @@ class LeaseStore:
                         "UPDATE file_leases SET expires_at = ? WHERE lease_id = ?",
                         (expires_at, existing.lease_id),
                     )
-                    return FileLease(
-                        lease_id=existing.lease_id,
-                        workspace_id=existing.workspace_id,
-                        file_path=existing.file_path,
-                        holder_id=existing.holder_id,
-                        acquired_at=existing.acquired_at,
-                        expires_at=expires_at,
-                        kind=existing.kind,
-                        tenant_id=existing.tenant_id,
-                    )
+                    return replace(existing, expires_at=expires_at)
             lease = FileLease(
                 lease_id=uuid.uuid4().hex,
                 workspace_id=workspace_id,
@@ -314,16 +309,32 @@ class LeaseStore:
                 "UPDATE file_leases SET expires_at = ? WHERE lease_id = ?",
                 (expires_at, lease_id),
             )
-            return FileLease(
-                lease_id=existing.lease_id,
-                workspace_id=existing.workspace_id,
-                file_path=existing.file_path,
-                holder_id=existing.holder_id,
-                acquired_at=existing.acquired_at,
-                expires_at=expires_at,
-                kind=existing.kind,
-                tenant_id=existing.tenant_id,
+            return replace(existing, expires_at=expires_at)
+
+    def request_takeover(self, workspace_id: str, lease_id: str, requester_id: str) -> FileLease:
+        """Record one pending request without transferring or extending the lease."""
+        if not requester_id.strip():
+            raise ValueError("requester required")
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                f"SELECT {_LEASE_COLUMNS} FROM file_leases "  # nosec B608 — constant columns
+                "WHERE lease_id = ? AND workspace_id = ? AND expires_at > ?",
+                (lease_id, workspace_id, time.time()),
+            ).fetchone()
+            if row is None or not self._tenant_allowed(lease := _row_to_lease(row), self._scope):
+                raise LeaseNotFoundError("lease not found")
+            if lease.kind != "exclusive" or lease.holder_id == requester_id:
+                raise ValueError("another member's exclusive lease required")
+            if lease.takeover_requested_by == requester_id:
+                return lease
+            if lease.takeover_requested_by is not None:
+                raise LeaseConflictError(lease)
+            conn.execute(
+                "UPDATE file_leases SET takeover_requested_by = ? WHERE lease_id = ?",
+                (requester_id, lease_id),
             )
+            return replace(lease, takeover_requested_by=requester_id)
 
     def release(self, lease_id: str, *, scope: TenantScope | None = None) -> bool:
         """Release a lease. Returns ``True`` if a row was deleted."""

@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from runtime.platform.config import AgentConfig, PlannerConfig, build_from_config  # noqa: E402
 from runtime.platform.models import ParsedIntent  # noqa: E402
+from runtime.platform.process.scope import ExecutionScope  # noqa: E402
+from runtime.platform.process.session import Session  # noqa: E402
 from runtime.sensing.gateway import create_openai_router  # noqa: E402
 from runtime.sensing.gateway.openai_gateway import (  # noqa: E402
     _direct_llm_fallback_with_usage,
@@ -183,7 +185,12 @@ class TestChatCompletionsNonStream:
         assert "[assistant] Noted." in planner_user_prompt
         assert "USER GOAL: Use that context now." in planner_user_prompt
 
-    def test_explicit_profile_memory_reaches_planner_context(self, client, stack):
+    def test_explicit_profile_memory_reaches_planner_context(
+        self, client, stack, tmp_path, monkeypatch
+    ):
+        # This endpoint persists explicit preferences. Isolate both the store
+        # and its feature flags from the developer's local account.
+        monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
         r = client.post(
             "/v1/chat/completions",
             json={
@@ -581,8 +588,8 @@ class TestCompatPathBindsSession:
         from runtime.platform.process.session import current_session
         from runtime.safety.evolution import runtime_outcomes
 
-        captured: list[object] = []
-        planner_sessions: list[object] = []
+        captured: list[Session | None] = []
+        planner_sessions: list[Session | None] = []
         settled: list[tuple[str, bool | None]] = []
         real_run = stack.runtime.run
         real_plan = stack.planner.plan
@@ -636,7 +643,7 @@ class TestCompatPathBindsSession:
         from runtime.sensing.gateway._openai_gateway_router_run import _run_chat
 
         monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
-        captured: list[object] = []
+        captured: list[Session | None] = []
         real_run = stack.runtime.run
 
         def _spy_run(*args, **kwargs):
@@ -695,7 +702,7 @@ class TestCompatPathBindsSession:
         from runtime.sensing.gateway._openai_gateway_router_run import _run_chat
 
         monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
-        captured: list[object] = []
+        captured: list[Session | None] = []
         real_run = stack.runtime.run
 
         def _spy_run(*args, **kwargs):
@@ -772,8 +779,8 @@ class TestCompatPathBindsSession:
         from runtime.platform.process.session import current_session
         from runtime.safety.evolution import runtime_outcomes
 
-        captured: list[object] = []
-        planner_sessions: list[object] = []
+        captured: list[Session | None] = []
+        planner_sessions: list[Session | None] = []
         settled: list[tuple[str, bool | None]] = []
         real_run = stack.runtime.run
         real_plan = stack.planner.plan
@@ -837,8 +844,8 @@ class TestCompatPathBindsSession:
         )
 
         monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
-        planner_sessions: list[object] = []
-        runtime_sessions: list[tuple[object, object]] = []
+        planner_sessions: list[Session | None] = []
+        runtime_sessions: list[tuple[Session | None, ExecutionScope]] = []
         real_plan = stack.planner.plan
         real_run = stack.runtime.run
 
@@ -882,6 +889,7 @@ class TestCompatPathBindsSession:
             zip(runtime_sessions, identities, strict=True)
         ):
             assert planner_sessions[index] is session
+            assert session is not None
             tenant_id, actor = identity
             assert session.actor == actor
             assert session.metadata["tenant_id"] == tenant_id

@@ -352,6 +352,19 @@ class TestBasicRoutes:
         assert data["frontend"]["proxy_targets_backend"] is False
         assert _check_by_id(data, "vite_proxy_target")["passed"] is False
 
+    def test_runtime_self_check_distinguishes_forwarded_host_from_listener(self):
+        app = create_app(
+            journal_path=None,
+            server_host="127.0.0.1",
+            server_port=18021,
+            frontend_proxy_target="http://127.0.0.1:18021",
+        )
+        client = TestClient(app, base_url="http://localhost:13021")
+        data = client.get("/api/runtime/self-check").json()
+        assert data["backend"]["canonical_base_url"] == "http://127.0.0.1:18021"
+        assert data["backend"]["request_origin_base_url"] == "http://localhost:13021"
+        assert data["frontend"]["proxy_targets_backend"] is True
+
     def test_runtime_self_check_uses_request_port_when_server_port_missing(self):
         app = create_app(journal_path=None)
         client = TestClient(app, base_url="http://127.0.0.1:8123")

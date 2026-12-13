@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import json
 import os
@@ -546,7 +547,7 @@ class ConnectorRegistry:
             and ((conn.cli.get("versionCheck") or {}).get("minVersion") or ""),
         }
 
-    def _install_skills(self, conn: ConnectorDefinition) -> list[str]:
+    def _install_skills(self, conn: ConnectorDefinition) -> builtins.list[str]:
         if not conn.skills_dir or not conn.skills_dir.exists():
             return []
         self._skills_root.mkdir(parents=True, exist_ok=True)

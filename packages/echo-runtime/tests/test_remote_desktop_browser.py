@@ -86,7 +86,7 @@ async def test_phone_page_frame_unicode_and_disconnect(tmp_path, monkeypatch, tr
         await host.grant("phone", "control")
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch(
-                headless=True,
+                headless=os.environ.get("ECHO_E2E_HEADED") != "1",
                 channel=os.environ.get("ECHO_REMOTE_BROWSER_CHANNEL"),
                 args=["--disable-features=WebRtcHideLocalIpsWithMdns"],
             )

@@ -233,6 +233,7 @@ def test_main_rewrites_explicit_config_to_secure_runtime_copy(tmp_path, monkeypa
         },
     )
     monkeypatch.setattr(os, "execv", _exec)
+    monkeypatch.setattr(entrypoint.subprocess, "call", lambda args: _exec(args[0], args))
 
     with pytest.raises(OSError, match="exec captured"):
         entrypoint.main(["serve", "--config", str(template), "--port", "9000"])
@@ -290,6 +291,7 @@ def test_generated_password_notice_does_not_claim_plaintext_is_stored(
         raise OSError("exec captured")
 
     monkeypatch.setattr(os, "execv", _exec)
+    monkeypatch.setattr(entrypoint.subprocess, "call", lambda args: _exec(args[0], args))
     with pytest.raises(OSError, match="exec captured"):
         entrypoint.main(["serve", "--config", str(tmp_path / "custom.yaml")])
 

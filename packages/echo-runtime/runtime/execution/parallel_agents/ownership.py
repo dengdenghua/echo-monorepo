@@ -19,7 +19,7 @@ Why a mixin instead of standalone functions:
 The mixin assumes the inheriting class has these attributes:
   - ``self._lock`` (threading.RLock)
   - ``self._batches`` (dict[str, _BatchEntry])
-  - ``self._task_index`` (dict[str, str])  task_id → batch_id
+  - ``self._task_index`` (dict[str, set[str]])  task_id → batch ids
   - ``self._publish_task_update_locked(batch, entry, *, phase, message)``
   - ``self._maybe_close_batch_locked(batch)``
 """
@@ -60,7 +60,7 @@ class OwnershipMixin:
     # enforce these but they document the contract for readers.
     _lock: object  # threading.RLock — the orchestrator's lock
     _batches: dict  # str -> _BatchEntry
-    _task_index: dict  # task_id -> batch_id
+    _task_index: dict[str, set[str]]
 
     def get_batch_owner(self, batch_id: str) -> str | None:
         """Return ``owner_id`` for a batch, or None if unowned/missing.
@@ -76,10 +76,23 @@ class OwnershipMixin:
                 return None
             return batch.owner_id
 
-    def get_task_owner(self, task_id: str) -> str | None:
-        """Return ``owner_id`` for the batch containing ``task_id``."""
+    def _resolve_task_batch_locked(self, task_id: str, batch_id: str | None) -> str | None:
+        ids = self._task_index.get(task_id)
+        if not ids:
+            return None
+        if batch_id is not None:
+            return batch_id if batch_id in ids else None
+        return next(iter(ids)) if len(ids) == 1 else None
+
+    def task_batch_owners(self, task_id: str) -> dict[str, str | None]:
+        """Snapshot retained matches for legacy cancellation, including terminal batches."""
         with self._lock:  # type: ignore[attr-defined]
-            bid = self._task_index.get(task_id)
+            return {bid: self._batches[bid].owner_id for bid in self._task_index.get(task_id, ())}
+
+    def get_task_owner(self, task_id: str, *, batch_id: str | None = None) -> str | None:
+        """Return the owner only if the task has a unique match."""
+        with self._lock:  # type: ignore[attr-defined]
+            bid = self._resolve_task_batch_locked(task_id, batch_id)
             if bid is None:
                 return None
             batch = self._batches.get(bid)
@@ -111,6 +124,7 @@ class OwnershipMixin:
                     if entry.status in ("completed", "failed", "cancelled", "timed_out"):
                         continue
                     entry.cancel_event.set()
+                    entry.cancel_requested_at = entry.cancel_requested_at or _now()
                     if entry.status == "pending":
                         entry.status = "cancelled"
                         entry.completed_at = _now()

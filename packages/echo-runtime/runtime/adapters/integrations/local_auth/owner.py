@@ -128,6 +128,26 @@ def request_from_loopback(request: Any) -> bool:
         return False
 
 
+def request_from_loopback_chain(request: Any) -> bool:
+    """Require a loopback peer and loopback addresses at every declared proxy hop."""
+    headers = {
+        name: ",".join(request.headers.getlist(name))
+        for name in ("forwarded", "x-forwarded-for", "x-real-ip")
+    }
+    hops = _forwarded_addresses(headers)
+    peer = getattr(request.client, "host", None)
+    if peer != "testclient":
+        hops.append(peer or "")
+    try:
+        for hop in hops:
+            address = ipaddress.ip_address(hop)
+            if not (getattr(address, "ipv4_mapped", None) or address).is_loopback:
+                return False
+    except ValueError:
+        return False
+    return True
+
+
 def _write_private(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")

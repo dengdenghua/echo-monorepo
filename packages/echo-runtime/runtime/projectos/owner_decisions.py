@@ -18,9 +18,11 @@ from collections.abc import Callable
 from typing import Any
 
 from runtime.projectos.acceptance import (
+    DeliveryChangedError,
     delivery_accepted,
     delivery_fingerprint,
     has_delivery_content,
+    record_delivery_acceptance,
 )
 from runtime.projectos.governance import (
     INITIATION_APPROVED_KIND,
@@ -60,12 +62,13 @@ def _load(store: Any, project_id: str) -> tuple[Project, list[Milestone]]:
     if project is None:
         raise OwnerDecisionError(404, "PROJECT_NOT_FOUND", "project not found")
     if project.status in _CLOSED:
-        raise OwnerDecisionError(
+        error = OwnerDecisionError(
             409,
             "PROJECT_TERMINAL",
             "project is finished or cancelled; no further decisions apply",
-            status=project.status,
         )
+        error.detail["status"] = project.status
+        raise error
     return project, ordered_milestones(project, store.milestones_for(project.id))
 
 
@@ -313,11 +316,16 @@ def accept_delivery(
             409, "DELIVERY_CHANGED", "the deliverables changed; review the latest version"
         )
     payload = {"milestone_id": milestone.id, "fingerprint": fingerprint}
-    if delivery_accepted(store, project.id, milestone, tasks):
+    decision = {**payload, "actor": actor, "source": source}
+    try:
+        recorded = record_delivery_acceptance(store, project.id, decision)
+    except DeliveryChangedError as exc:
+        raise OwnerDecisionError(
+            409, "DELIVERY_CHANGED", "the deliverables changed; review the latest version"
+        ) from exc
+    if not recorded:
         return {**payload, "already_accepted": True}
-    payload.update(actor=actor, source=source)
-    store.append_event(project.id, kind="project.delivery_accepted", payload=payload)
-    return payload
+    return decision
 
 
 def set_budget(

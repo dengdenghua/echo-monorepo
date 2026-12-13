@@ -9,6 +9,8 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
+from runtime.platform import media_config, media_oct
+
 
 def _env_gateway_set() -> bool:
     return bool(os.environ.get("ECHO_MEDIA_BASE_URL") or os.environ.get("ECHO_MEDIA_API_KEY"))
@@ -18,15 +20,8 @@ def _plugin_gateway_config() -> dict[str, Any]:
     if _env_gateway_set():
         return {}
     try:
-        from runtime.platform.plugins.bundled.echo_media import active_echo_media_config
-        from runtime.platform.plugins.bundled.echo_media.config_store import (
-            DEFAULT_PROVIDER_MODELS,
-            load_runtime_media_config,
-        )
-        from runtime.platform.plugins.bundled.echo_media.oct_bridge import oct_gateway_credentials
-
-        active_cfg = active_echo_media_config()
-        cfg = active_cfg if active_cfg is not None else load_runtime_media_config()
+        active_cfg = media_config.active_echo_media_config()
+        cfg = active_cfg if active_cfg is not None else media_config.load_runtime_media_config()
     except (ImportError, OSError, RuntimeError, ValueError):
         return {}
 
@@ -43,9 +38,9 @@ def _plugin_gateway_config() -> dict[str, Any]:
         "auto",
         "echo_account",
     }:
-        oct_creds = oct_gateway_credentials()
+        oct_creds = media_oct.oct_gateway_credentials()
         if oct_creds is not None:
-            defaults = DEFAULT_PROVIDER_MODELS["echo_account"]
+            defaults = media_config.DEFAULT_PROVIDER_MODELS["echo_account"]
             image_models = list(cfg.get("image_models") or defaults["image"])
             video_models = list(cfg.get("video_models") or defaults["video"])
             return {

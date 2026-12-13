@@ -15,8 +15,28 @@ from runtime.sensing.gateway._realtime_react_stream_apply import (
     _record_external_engine_usage,
 )
 from runtime.sensing.gateway.account_usage_router import (
+    _build_trend_buckets,
+    _UsageRow,
     create_account_usage_router,
 )
+
+
+def test_trend_includes_the_first_partial_hour_or_day_of_each_rolling_window() -> None:
+    now = datetime(2026, 12, 12, 14, 35).astimezone()
+    for period, count, step in (
+        ("5h", 5, timedelta(hours=1)),
+        ("7d", 7, timedelta(days=1)),
+        ("30d", 30, timedelta(days=1)),
+    ):
+        start = now.astimezone(UTC) - count * step
+        rows = [
+            _UsageRow(str(i), "token_usage", 0.01, 10, 2, ts)
+            for i, ts in enumerate((start, start + step, now - timedelta(seconds=1)))
+        ]
+        trend = _build_trend_buckets(rows, period=period, now_local=now)
+        assert len(trend) == count
+        assert [trend[i]["requests"] for i in (0, 1, -1)] == [1, 1, 1]
+        assert sum(bucket["total_tokens"] for bucket in trend) == 36
 
 
 def _client_with_usage_events() -> TestClient:
@@ -316,3 +336,115 @@ def test_record_external_engine_usage_persists_supported_cli_receipts() -> None:
         ("codebuddy/glm-5.3", 80, 20, 0.0, "thread-xyz"),
         ("opencode/zai/glm-5", 200, 50, 0.015, "thread-xyz"),
     ]
+
+
+def test_account_usage_analytics_breaks_down_cache_thinking_engines_and_trends() -> None:
+    journal = InMemoryJournal()
+    scope = TenantScope(tenant_id="tenant-a", actor_id="user-a")
+    now = datetime.now(UTC)
+    native_task_id = str(uuid4())
+    codex_task_id = str(uuid4())
+    journal.write(
+        TokenUsageEvent(
+            task_id=native_task_id,
+            session_id="thread-1",
+            conversation_id="thread-1",
+            iteration=1,
+            input_tokens=15_000,
+            output_tokens=2_000,
+            cached_tokens=9_000,
+            thinking_tokens=600,
+            cost_usd=0.06,
+            model="deepseek-chat",
+            ts=now - timedelta(hours=1),
+            tenant_id=scope.tenant_id,
+            owner_actor_id=scope.actor_id,
+        )
+    )
+    journal.write(
+        TokenUsageEvent(
+            task_id=codex_task_id,
+            session_id="thread-2",
+            conversation_id="thread-2",
+            iteration=1,
+            input_tokens=6_000,
+            output_tokens=1_000,
+            cached_tokens=3_000,
+            thinking_tokens=400,
+            cost_usd=0.01,
+            model="codex/gpt-5",
+            ts=now - timedelta(days=2),
+            tenant_id=scope.tenant_id,
+            owner_actor_id=scope.actor_id,
+        )
+    )
+
+    app = FastAPI()
+    app.include_router(create_account_usage_router(journal=journal))
+    client = TestClient(app)
+
+    res_7d = client.get(
+        "/api/account/usage/analytics?period=7d",
+        headers={"X-Echo-Tenant-Id": "tenant-a", "X-Echo-Actor-Id": "user-a"},
+    )
+    assert res_7d.status_code == 200
+    body_7d = res_7d.json()["data"]
+    assert body_7d["period"] == "7d"
+    assert body_7d["totals"]["input_tokens"] == 21_000
+    assert body_7d["totals"]["cached_tokens"] == 12_000
+    assert body_7d["totals"]["uncached_input_tokens"] == 9_000
+    assert body_7d["totals"]["thinking_tokens"] == 1_000
+    assert body_7d["totals"]["output_tokens"] == 3_000
+    assert body_7d["totals"]["total_tokens"] == 24_000
+    assert body_7d["totals"]["cache_hit_rate"] == round(12_000 / 21_000, 4)
+    assert body_7d["totals"]["estimated_cache_savings_usd"] > 0
+    assert len(body_7d["trend"]) == 7
+    assert [e["engine"] for e in body_7d["by_engine"]] == ["echo", "codex"]
+    assert [m["model"] for m in body_7d["by_model"]] == ["deepseek-chat", "codex/gpt-5"]
+    assert len(body_7d["by_task"]) == 2
+    assert any(item["code"] == "cache_efficient" for item in body_7d["insights"])
+
+    res_5h = client.get(
+        "/api/account/usage/analytics?period=5h",
+        headers={"X-Echo-Tenant-Id": "tenant-a", "X-Echo-Actor-Id": "user-a"},
+    )
+    assert res_5h.status_code == 200
+    body_5h = res_5h.json()["data"]
+    assert body_5h["period"] == "5h"
+    assert len(body_5h["trend"]) == 5
+    assert body_5h["totals"]["total_tokens"] == 17_000
+
+
+def test_record_external_engine_usage_preserves_codex_cached_and_thinking_tokens() -> None:
+    journal = InMemoryJournal()
+    runtime = SimpleNamespace(_stack=SimpleNamespace(journal=journal))
+    scope = TenantScope(tenant_id="tenant-c", actor_id="user-c")
+    turn = SimpleNamespace(
+        task_id="task-codex",
+        id="turn-codex",
+        thread_id="thread-codex",
+        params=SimpleNamespace(tenant_id=scope.tenant_id, owner_actor_id=scope.actor_id),
+    )
+
+    _record_external_engine_usage(
+        runtime,  # type: ignore[arg-type]
+        turn,  # type: ignore[arg-type]
+        {
+            "engine": "codex",
+            "model": "gpt-5.4",
+            "cost": 0.02,
+            "tokens": {
+                "input_tokens": 500,
+                "output_tokens": 120,
+                "cached_input_tokens": 300,
+                "reasoning_tokens": 50,
+            },
+        },
+    )
+
+    events = list(journal.read_by_type("token_usage", scope=scope))
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.model == "codex/gpt-5.4"
+    assert ev.cached_tokens == 300
+    assert ev.thinking_tokens == 50

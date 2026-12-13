@@ -24,6 +24,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 ROOT = REPO_ROOT / "frontend/src"
+MONOREPO_REL_ROOTS = ("packages/web-shared/src", "apps/echo-ai-web/src", "apps/echo-os-desktop/src")
 BASELINE = REPO_ROOT / "tools/lint/inline_locale_baseline.txt"
 EXCLUDE_PARTS = ("core/i18n/", "node_modules", "core/api/openapi-types.ts")
 TEST_RE = re.compile(r"\.(test|spec)\.[jt]sx?$")
@@ -33,21 +34,30 @@ BRANCH_RE = re.compile(
 )
 
 
-def scan() -> dict[str, int]:
+def scan_with_coverage() -> tuple[dict[str, int], int]:
     counts: dict[str, int] = {}
-    for path in sorted(ROOT.rglob("*")):
+    scanned = 0
+    base = REPO_ROOT if ROOT.is_dir() else REPO_ROOT.parent.parent
+    roots = [ROOT] if ROOT.is_dir() else [base / rel for rel in MONOREPO_REL_ROOTS]
+    for root in roots:
+        if not root.is_dir():
+            raise FileNotFoundError(f"Expected a frontend source tree at {root}")
+    paths = (path for root in roots for path in sorted(root.rglob("*")))
+    for path in paths:
         if path.suffix not in {".ts", ".tsx"} or not path.is_file():
             continue
-        rel = path.relative_to(REPO_ROOT).as_posix()
+        rel = path.relative_to(base).as_posix()
         if TEST_RE.search(rel) or any(part in rel for part in EXCLUDE_PARTS):
             continue
-        try:
-            found = len(BRANCH_RE.findall(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError):
-            continue
+        found = len(BRANCH_RE.findall(path.read_text(encoding="utf-8")))
+        scanned += 1
         if found:
             counts[rel] = found
-    return counts
+    return counts, scanned
+
+
+def scan() -> dict[str, int]:
+    return scan_with_coverage()[0]
 
 
 def read_baseline() -> dict[str, int]:
@@ -67,7 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-baseline", action="store_true")
     args = parser.parse_args(argv)
 
-    current = scan()
+    current, scanned = scan_with_coverage()
+    if scanned == 0:
+        print("No eligible frontend files found")
+        return 1
     if args.write_baseline:
         rows = [f"{rel}\t{n}" for rel, n in sorted(current.items(), key=lambda kv: -kv[1])]
         BASELINE.write_text(
@@ -89,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     for rel, (before, after) in sorted(lowered.items()):
         print(f"FEWER {before} -> {after} (lower its baseline): {rel}")
     print(
-        f"{sum(current.values())} inline locale branches in {len(current)} files · "
+        f"{scanned} files scanned · {sum(current.values())} inline locale branches "
+        f"in {len(current)} files · "
         f"{len(grew)} grew · {len(lowered)} lowered"
     )
     return 1 if args.strict and (grew or lowered) else 0

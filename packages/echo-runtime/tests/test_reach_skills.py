@@ -21,6 +21,45 @@ from runtime.platform.reach.quality import rank_and_dedupe
 from runtime.platform.reach.router import normalize_platform, platform_read, platform_search
 
 
+def test_reach_defaults_use_catalog_without_reentering_registration(monkeypatch):
+    from types import SimpleNamespace
+
+    from runtime.execution.suckers import web_skills, web_skills_catalog
+    from runtime.platform.reach import router
+
+    assert web_skills._fetch_url is web_skills_catalog._fetch_url
+    assert web_skills._web_search is web_skills_catalog._web_search
+    calls = []
+
+    def search(**kwargs):
+        calls.append(("search", kwargs["query"]))
+        return {"results": []}
+
+    def fetch(**kwargs):
+        calls.append(("read", kwargs["url"]))
+        return {"content": "fixture"}
+
+    def check(url):
+        calls.append(("check", url))
+        return SimpleNamespace(allow=url.endswith("/ok"), reason="denied")
+
+    monkeypatch.setattr(web_skills_catalog, "_web_search", search)
+    monkeypatch.setattr(web_skills_catalog, "_fetch_url", fetch)
+    monkeypatch.setattr(router, "check_url", check)
+    monkeypatch.setattr(web_skills, "_fetch_url", lambda **kw: pytest.fail("registry read"))
+    monkeypatch.setattr(web_skills, "_web_search", lambda **kw: pytest.fail("registry search"))
+    assert platform_search(query="fixture", client=object())["results"] == []
+    base = "https://example.invalid"
+    assert platform_read(base + "/denied", client=object())["blocked"]
+    assert platform_read(base + "/ok", client=object())["content"] == "fixture"
+    assert calls == [
+        ("search", "fixture"),
+        ("check", base + "/denied"),
+        ("check", base + "/ok"),
+        ("read", base + "/ok"),
+    ]
+
+
 class _Response:
     def __init__(
         self,

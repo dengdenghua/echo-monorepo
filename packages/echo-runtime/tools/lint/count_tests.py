@@ -13,6 +13,7 @@ returns the count. Use this to replace hardcoded "3802 tests" /
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,18 +27,14 @@ def count_live_tests() -> int:
         text=True,
         check=False,
     )
-    for line in result.stdout.splitlines():
-        if " selected" in line:
-            # "23 passed, 5968 deselected, 1 warning" → skip
-            continue
-        # Look for: "3802 tests collected in 2.34s"
-        if "collected" in line:
-            parts = line.split()
-            try:
-                return int(parts[0])
-            except (ValueError, IndexError):
-                continue
-    raise RuntimeError(f"Could not parse test count from pytest --collect-only:\n{result.stdout}")
+    if result.returncode:
+        details = "\n".join((result.stdout + result.stderr).splitlines()[-20:])
+        raise RuntimeError(f"pytest collection failed (exit {result.returncode}):\n{details}")
+    for line in reversed(result.stdout.splitlines()):
+        match = re.match(r"^(\d+) tests? collected\b", line.strip())
+        if match and int(match.group(1)) > 0:
+            return int(match.group(1))
+    raise RuntimeError("pytest did not report a positive test count")
 
 
 def check_docs_fresh(live_count: int) -> int:
@@ -48,8 +45,6 @@ def check_docs_fresh(live_count: int) -> int:
     - The "current state" line in docs/roadmap.md uses "NNNN+" form;
       we accept it iff live >= NNNN AND live < NNNN+200 (drift cap).
     """
-    import re
-
     root = Path(__file__).parent.parent.parent
     roadmap = root / "docs" / "roadmap.md"
 

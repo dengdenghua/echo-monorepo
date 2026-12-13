@@ -15,6 +15,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Generator
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from runtime.core.cerebrum.react_execution import (
@@ -319,49 +320,20 @@ def _action_arguments(pair: tuple[str, dict[str, Any]] | None) -> dict[str, Any]
     return pair[1]
 
 
-def _dispatch_parallel_actions(
-    actions: list[str],
-    *,
-    stack: Any,
-    executor: Any,
-    iteration: int,
-    react_task_id: Any,
-    agent: Any,
-    intent: ParsedIntent,
-    beak_step_sink: list[Any] | None = None,
-    parallel_batch_timeout_s: float = _DEFAULT_PARALLEL_BATCH_TIMEOUT_S,
-    review_action: Callable[..., Any] | None = None,
-) -> Generator[Any, None, tuple[str, list[dict[str, object]]]]:
-    """Concurrent multi-action dispatcher (口子 2).
+@dataclass(frozen=True)
+class _BatchRisk:
+    resolved_names: list[str | None]
+    untrusted_flags: list[bool]
+    disabled_infos: list[dict[str, str] | None]
+    has_unregistered: bool
+    has_write_tool: bool
+    has_risky_or_untrusted: bool
+    has_non_file_risky_or_untrusted: bool
 
-    Generator helper invoked via ``yield from`` from the main loop.
-    Yields the same ``tool_start`` / ``tool_end`` events the legacy
-    single-action path emits, one pair per action, with unique
-    ``call_id`` per call. Returns ``(merged_observation, results)``
-    via StopIteration.value.
 
-    Force-serial fallbacks (executes via the same path but sequenced
-    rather than threaded):
-      * Any action targets a known write tool.
-      * Any action's parsed name is unregistered (so we surface a
-        "tool not found" observation immediately rather than after
-        partial work has run).
-    """
-    import concurrent.futures as _cf
-
-    # ReAct multi-actions use a ThreadPoolExecutor for independent reads.
-    # ContextVars do not cross that boundary, so capture the concrete Session
-    # now and rebind it inside every worker. Without this, list_cwd may resolve
-    # against the selected workspace while adjacent read_file calls resolve
-    # against the server repository, producing the deceptive "listed but not
-    # found" failure seen in production behavioral runs.
-    from runtime.platform.process.session import current_session
-
-    parent_session = current_session()
-    if parent_session is not None:
-        parent_session.metadata.setdefault("_read_file_paths_this_turn", [])
-
-    parsed_pairs: list[tuple[str, dict[str, Any]] | None] = [_parse_action(a) for a in actions]
+def _classify_batch(
+    executor: Any, parsed_pairs: list[tuple[str, dict[str, Any]] | None]
+) -> _BatchRisk:
     from runtime.safety.approval.approval_gate import assess_approval_risk
 
     resolved_names: list[str | None] = []
@@ -426,6 +398,64 @@ def _dispatch_parallel_actions(
                 has_risky_or_untrusted = True
                 if _is_untrusted or name not in _PARALLEL_SAFE_FILE_WRITE_TOOLS:
                     has_non_file_risky_or_untrusted = True
+    return _BatchRisk(
+        resolved_names,
+        untrusted_flags,
+        disabled_infos,
+        has_unregistered,
+        has_write_tool,
+        has_risky_or_untrusted,
+        has_non_file_risky_or_untrusted,
+    )
+
+
+def _dispatch_parallel_actions(
+    actions: list[str],
+    *,
+    stack: Any,
+    executor: Any,
+    iteration: int,
+    react_task_id: Any,
+    agent: Any,
+    intent: ParsedIntent,
+    beak_step_sink: list[Any] | None = None,
+    parallel_batch_timeout_s: float = _DEFAULT_PARALLEL_BATCH_TIMEOUT_S,
+    review_action: Callable[..., Any] | None = None,
+) -> Generator[Any, None, tuple[str, list[dict[str, object]]]]:
+    """Concurrent multi-action dispatcher (口子 2).
+
+    Generator helper invoked via ``yield from`` from the main loop.
+    Yields the same ``tool_start`` / ``tool_end`` events the legacy
+    single-action path emits, one pair per action, with unique
+    ``call_id`` per call. Returns ``(merged_observation, results)``
+    via StopIteration.value.
+
+    Force-serial fallbacks (executes via the same path but sequenced
+    rather than threaded):
+      * Any action targets a known write tool.
+      * Any action's parsed name is unregistered (so we surface a
+        "tool not found" observation immediately rather than after
+        partial work has run).
+    """
+    import concurrent.futures as _cf
+
+    # ReAct multi-actions use a ThreadPoolExecutor for independent reads.
+    # ContextVars do not cross that boundary, so capture the concrete Session
+    # now and rebind it inside every worker. Without this, list_cwd may resolve
+    # against the selected workspace while adjacent read_file calls resolve
+    # against the server repository, producing the deceptive "listed but not
+    # found" failure seen in production behavioral runs.
+    from runtime.platform.process.session import current_session
+
+    parent_session = current_session()
+    if parent_session is not None:
+        parent_session.metadata.setdefault("_read_file_paths_this_turn", [])
+
+    parsed_pairs: list[tuple[str, dict[str, Any]] | None] = [_parse_action(a) for a in actions]
+    risk = _classify_batch(executor, parsed_pairs)
+    resolved_names = risk.resolved_names
+    untrusted_flags = risk.untrusted_flags
+    disabled_infos = risk.disabled_infos
 
     # Pre-allocate per-action call_ids so tool_start/tool_end can be
     # paired even if work runs out-of-order.
@@ -455,14 +485,14 @@ def _dispatch_parallel_actions(
     _disjoint_parallel_writes = _can_parallelize_disjoint_writes(
         resolved_names,
         parsed_pairs,
-        has_write_tool=has_write_tool,
-        has_unregistered=has_unregistered,
-        has_non_file_risky_or_untrusted=has_non_file_risky_or_untrusted,
+        has_write_tool=risk.has_write_tool,
+        has_unregistered=risk.has_unregistered,
+        has_non_file_risky_or_untrusted=risk.has_non_file_risky_or_untrusted,
     )
     serial = (
-        (has_write_tool and not _disjoint_parallel_writes)
-        or has_unregistered
-        or (has_risky_or_untrusted and not _disjoint_parallel_writes)
+        (risk.has_write_tool and not _disjoint_parallel_writes)
+        or risk.has_unregistered
+        or (risk.has_risky_or_untrusted and not _disjoint_parallel_writes)
     )
     reviews: list[Any] = [None] * len(actions)
 

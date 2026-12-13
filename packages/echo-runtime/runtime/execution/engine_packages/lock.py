@@ -96,6 +96,59 @@ def _codex(key: str, triple: str, integrity: str, size: int) -> EngineArtifact:
 _OPENCODE = "https://github.com/anomalyco/opencode/releases/download/v1.18.29"
 
 
+_OPENCODE_V2 = "https://github.com/anomalyco/opencode/releases/download/v2.5.1"
+
+
+def _opencode_v2(key: str, asset: str, sha256: str, size: int) -> EngineArtifact:
+    windows = key.startswith("win32")
+    executable = "opencode.exe" if windows else "opencode"
+    return EngineArtifact(
+        asset=asset,
+        upstream=f"{_OPENCODE_V2}/{asset}",
+        integrity=f"sha256:{sha256}",
+        size=size,
+        archive="zip" if asset.endswith(".zip") else "tar.gz",
+        root="",
+        entrypoint=executable,
+        magic="4d5a" if windows else ("cffaedfe" if key.startswith("darwin") else "7f454c46"),
+        members=(),
+    )
+
+
+_OPENCODE_V2_PLATFORMS: dict[str, EngineArtifact] = {
+    "win32-x64": _opencode_v2(
+        "win32-x64",
+        "opencode-windows-x64.zip",
+        "0072544b2a8bc9c8abbd866c7989bf41e70e8ff003b077acec8edbe63e7fe430",
+        135_743_746,
+    ),
+    "darwin-arm64": _opencode_v2(
+        "darwin-arm64",
+        "opencode-darwin-arm64.zip",
+        "f24bb17c7176a9064827b5098d953583aed4df89b01432ae99abfe3e6068e5ca",
+        118_286_994,
+    ),
+    "darwin-x64": _opencode_v2(
+        "darwin-x64",
+        "opencode-darwin-x64.zip",
+        "efc0f085c91830c1de26c9022b1e0f4e620695a66f0ff4dc6070afa0236d14a2",
+        118_561_340,
+    ),
+    "linux-x64": _opencode_v2(
+        "linux-x64",
+        "opencode-linux-x64.tar.gz",
+        "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+        134_247_627,
+    ),
+    "linux-arm64": _opencode_v2(
+        "linux-arm64",
+        "opencode-linux-arm64.tar.gz",
+        "6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372",
+        132_082_464,
+    ),
+}
+
+
 def _opencode(key: str, asset: str, sha256: str, size: int) -> EngineArtifact:
     windows = key.startswith("win32")
     executable = "opencode.exe" if windows else "opencode"
@@ -234,4 +287,5 @@ for _acp_spec in _MANAGED_ACP_SPECS.values():
         version=_acp_spec.version,
         license=_acp_spec.license,
         homepage=_acp_spec.homepage,
+        platforms=_OPENCODE_V2_PLATFORMS if _acp_spec.id == "opencode-v2" else {},
     )

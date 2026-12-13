@@ -1,7 +1,80 @@
 from __future__ import annotations
 
+import math
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
+
+
+def recovery_events(journal: object) -> Iterator[tuple[str, object]]:
+    """Use one append-ordered snapshot, including when two events share a timestamp."""
+    kinds = ("react_checkpoint", "task_paused", "task_resumed", "trajectory")
+    read_all = getattr(journal, "read_all", None)
+    if callable(read_all):
+        for event in read_all():
+            kind = getattr(event, "event_type", "")
+            if kind in kinds:
+                yield kind, event
+        return
+    # Some journal adapters only expose the older per-type reader.
+    read_by_type = getattr(journal, "read_by_type", None)
+    if callable(read_by_type):
+        for kind in kinds:
+            for event in read_by_type(kind):
+                yield kind, event
+
+
+def event_time_seconds(event: object, default: float) -> float:
+    """JournalEvent.ts is a datetime. Older adapters supply Unix seconds."""
+    for name in ("ts", "timestamp", "created_at"):
+        value = getattr(event, name, None)
+        if value is not None:
+            try:
+                seconds = value.timestamp() if isinstance(value, datetime) else float(value)
+            except (OSError, OverflowError, TypeError, ValueError):
+                return 0.0
+            return seconds if math.isfinite(seconds) else 0.0
+    return default
+
+
+@dataclass
+class PauseEvidence:
+    """Latest checkpoints, pause transitions and final receipts in journal order."""
+
+    terminal: set[str] = field(default_factory=set)
+    checkpoints: dict[str, object] = field(default_factory=dict)
+    transitions: dict[str, tuple[float, object | None]] = field(default_factory=dict)
+
+
+def collect_pause_evidence(
+    events: Iterator[tuple[str, object]],
+    *,
+    event_time: Callable[[object, float], float],
+) -> PauseEvidence:
+    """Fold a single journal snapshot before the controller takes its write lock."""
+    evidence = PauseEvidence()
+    for kind, event in events:
+        tid = str(getattr(event, "task_id", "") or "")
+        if not tid:
+            continue
+        if kind == "trajectory":
+            # A paused run may have successful tools without a final answer.
+            outcome = getattr(getattr(event, "trajectory", None), "outcome", event)
+            if getattr(outcome, "disposition", "") != "paused":
+                evidence.terminal.add(tid)
+        elif kind == "react_checkpoint":
+            evidence.checkpoints[tid] = event
+        elif kind in {"task_paused", "task_resumed"}:
+            ts = event_time(event, 0.0)
+            if ts >= evidence.transitions.get(tid, (0.0, None))[0]:
+                evidence.transitions[tid] = (ts, event if kind == "task_paused" else None)
+    evidence.terminal.update(
+        tid
+        for tid, ckpt in evidence.checkpoints.items()
+        if getattr(ckpt, "has_final_answer", False)
+    )
+    return evidence
 
 
 @dataclass(frozen=True)

@@ -252,15 +252,30 @@ class ThreadJournalMixin:
     ) -> Path | None:
         stub = thread or {"thread_id": thread_id, "metadata": {}}
         record: dict[str, Any] = {"op": "delete", "thread_id": thread_id}
+        retired = stub.get("created_at")
+        if retired:
+            record["retired_created_at"] = retired
         if revision is not None:
             record["revision"] = revision
             record["operation_at"] = _utc_now_iso()
         target = self._append_record(stub, record)
-        if self._index is not None:
+        if target is not None:
+            # A durable tombstone is authoritative even if a secondary store
+            # fails. Never expose a stale cached copy while awaiting retry.
+            self._threads.pop(thread_id, None)
+            self._history.pop(thread_id, None)
+        self._cleanup_deleted_thread_locked(thread_id)
+        if target is None and retired:
+            self._memory_retired_at[thread_id] = retired
+        return target
+
+    def _cleanup_deleted_thread_locked(self, thread_id: str, *, retry: bool = False) -> None:
+        """Replay secondary deletes under the same lock as the JSONL tombstone."""
+        self._comparisons.delete_thread(thread_id)
+        if self._index is not None and (not retry or self._index.get(thread_id) is not None):
             self._index.delete(thread_id)
         if self._search is not None:
             self._search.delete_thread(thread_id)
-        return target
 
     def _append_record(self, thread: dict[str, Any], record: dict[str, Any]) -> Path | None:
         target: Path | None

@@ -9,6 +9,11 @@ registration order.
 
 from __future__ import annotations
 
+import hashlib
+import os
+import threading
+import time
+from collections import deque
 from typing import Any
 
 try:
@@ -27,6 +32,23 @@ from runtime.sensing.gateway._meta_models import (
     AuthProvidersResponse,
 )
 from runtime.sensing.gateway._meta_router_deps import MetaRouterDeps
+
+_REFRESH_GUARD_LOCK = threading.Lock()
+_REFRESH_COALESCE_WINDOW_S = 10.0
+_REFRESH_WINDOW_SECONDS = 60.0
+_REFRESH_MAX_TRACKED_KEYS = 2048
+_REFRESH_TIMESTAMPS: dict[tuple[int, str], deque[float]] = {}
+_REFRESH_RECENT_TOKENS: dict[
+    tuple[int, str], tuple[float, int, str, str, str | None, str | None]
+] = {}
+
+
+def _refresh_max_per_minute() -> int:
+    raw = os.environ.get("ECHO_AUTH_REFRESH_MAX_PER_MIN", "").strip()
+    try:
+        return max(1, int(raw or "30"))
+    except ValueError:
+        return 30
 
 
 def _register_dev_auth_routes(
@@ -148,9 +170,51 @@ def _issue_refreshed_session(
         or getattr(d.local_auth_config, "jwt_expire_seconds", None)
         or 28_800
     )
+    now = int(time.time())
+    now_mono = time.monotonic()
+    secret_fp = hashlib.sha256(signing_secret.encode("utf-8")).hexdigest()[:16]
+    guard_key = (id(d.identity_store), actor)
+    max_per_min = _refresh_max_per_minute()
+    with _REFRESH_GUARD_LOCK:
+        cutoff = now_mono - _REFRESH_WINDOW_SECONDS
+        bucket = _REFRESH_TIMESTAMPS.get(guard_key)
+        if bucket is None:
+            bucket = deque()
+            _REFRESH_TIMESTAMPS[guard_key] = bucket
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= max_per_min:
+            raise HTTPException(
+                429,
+                "too many session refresh requests",
+                headers={"Retry-After": "30"},
+            )
+        bucket.append(now_mono)
+        if len(_REFRESH_TIMESTAMPS) > _REFRESH_MAX_TRACKED_KEYS:
+            oldest_key = next(iter(_REFRESH_TIMESTAMPS))
+            _REFRESH_TIMESTAMPS.pop(oldest_key, None)
+            _REFRESH_RECENT_TOKENS.pop(oldest_key, None)
+        cached = _REFRESH_RECENT_TOKENS.get(guard_key)
+        if cached is not None:
+            issued_mono, exp_epoch, cached_tok, cached_fp, cached_iss, cached_aud = cached
+            if (
+                (now_mono - issued_mono) <= _REFRESH_COALESCE_WINDOW_S
+                and exp_epoch > now + 30
+                and (cached_fp, cached_iss, cached_aud) == (secret_fp, d.jwt_issuer, d.jwt_audience)
+            ):
+                remaining_ttl = max(1, exp_epoch - now)
+                set_session_cookie(response, request, cached_tok, max_age=remaining_ttl)
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["X-Echo-Refresh-Coalesced"] = "1"
+                return {
+                    "ok": True,
+                    "access_token": cached_tok,
+                    "token_type": "Bearer",
+                    "expires_in": remaining_ttl,
+                }
+
     identity = d.identity_store.get(actor) if hasattr(d.identity_store, "get") else None
     metadata = dict(getattr(identity, "metadata", None) or {})
-    now = int(__import__("time").time())
     claims: dict[str, Any] = {"sub": actor, "iat": now, "exp": now + ttl}
     identity_roles = getattr(identity, "roles", None)
     if identity_roles:
@@ -164,6 +228,15 @@ def _issue_refreshed_session(
     if d.jwt_audience:
         claims["aud"] = d.jwt_audience
     token = encode_jwt_hs256(claims, secret=signing_secret)
+    with _REFRESH_GUARD_LOCK:
+        _REFRESH_RECENT_TOKENS[guard_key] = (
+            now_mono,
+            now + ttl,
+            token,
+            secret_fp,
+            d.jwt_issuer,
+            d.jwt_audience,
+        )
     set_session_cookie(response, request, token, max_age=ttl)
     response.headers["Cache-Control"] = "no-store"
     return {

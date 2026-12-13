@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from runtime.execution.codebuddy_rewards import HOST, portal_rewards
 from runtime.execution.suckers.browser_launch import launch_persistent_chromium
 from runtime.execution.workbuddy_checkin import claim_daily, daily_status, station_day
+from runtime.execution.workbuddy_desktop_credits import WorkBuddyDesktopCredits
 from runtime.platform.process.paths import app_paths
 from runtime.platform.ui._browser_helper_profile import secure_profile_dir
 from runtime.safety.auth.scope import TenantScope, tenant_scoped_path
@@ -60,7 +61,7 @@ def _read_balance(page: Any, url: str, interactive: bool, stop: threading.Event)
         if (
             target.scheme != "https"
             or target.netloc != host
-            or target.path != SUMMARY_PATH
+            or target.path not in (SUMMARY_PATH, f"/v2{SUMMARY_PATH}")
             or response.request.method != "POST"
         ):
             return
@@ -70,7 +71,7 @@ def _read_balance(page: Any, url: str, interactive: bool, stop: threading.Event)
             except (Error, ValueError):
                 amount = None
             if amount is not None:
-                result = {"status": "ready", "balance": amount}
+                result = {"status": "ready", "balance": amount, "observed_at": int(time.time())}
             elif not interactive:
                 result = {"status": "unavailable", "balance": None}
         elif not interactive:
@@ -165,6 +166,7 @@ def _read_portal(
 class _Session:
     status: str = "sign_in"
     balance: float | None = None
+    observed_at: int | None = None
     rewards: list[dict] | None = None
     daily: dict | None = None
     claim_result: str | None = None
@@ -182,6 +184,32 @@ class CodeBuddyCredits:
     def __init__(self) -> None:
         self._sessions: dict[Path, _Session] = {}
         self._stop = threading.Event()
+        self._desktop = WorkBuddyDesktopCredits()
+
+    async def read(
+        self, scope: TenantScope, *, refresh: bool = False, shell_owner: bool = False
+    ) -> dict:
+        folder = tenant_scoped_path(app_paths().data_dir / "codebuddy-portal", scope)
+        session = self._sessions.get(folder)
+        if (session and session.task) or (folder / "connected").is_file():
+            official = self.status(scope, refresh=refresh)
+            if official["status"] == "loading" and official["balance"] is None:
+                cached = self._desktop.cached(scope)
+                if cached is not None:
+                    # Keep polling the portal while showing the labelled desktop observation.
+                    return {**cached, "status": "loading"}
+            if official["balance"] is not None or official["status"] not in {
+                "unavailable",
+                "sign_in",
+            }:
+                return official
+        desktop = await self._desktop.read(scope, refresh=refresh, shell_owner=shell_owner)
+        if desktop is not None:
+            return desktop
+        official = self.status(scope, refresh=refresh)
+        if shell_owner and sys.platform == "win32":
+            official["desktop_available"] = True
+        return official
 
     def status(
         self,
@@ -212,6 +240,7 @@ class CodeBuddyCredits:
             elif (
                 claim_id
                 or connect
+                or (not session.checked and (folder / "profile").is_dir())
                 or (
                     linked.is_file()
                     and (
@@ -223,7 +252,9 @@ class CodeBuddyCredits:
                 )
             ):
                 session.status = "claiming" if claim_id else "connecting" if connect else "loading"
-                session.balance = None
+                if connect:
+                    session.balance = None
+                    session.observed_at = None
                 session.rewards = None
                 session.daily = None
                 session.claim_result = None
@@ -233,6 +264,7 @@ class CodeBuddyCredits:
         return {
             "status": session.status,
             "balance": session.balance,
+            **({"observed_at": session.observed_at} if session.observed_at is not None else {}),
             "rewards": session.rewards,
             "daily": session.daily
             if session.daily and session.daily["date"] == station_day()
@@ -252,9 +284,15 @@ class CodeBuddyCredits:
             linked = folder / "connected"
             if status == "ready":
                 linked.touch()
+                session.balance = result["balance"]
+                session.observed_at = result.get("observed_at") or int(time.time())
             elif status == "sign_in":
+                session.balance = None
+                session.observed_at = None
                 linked.unlink(missing_ok=True)
-            session.status, session.balance = status, result["balance"]
+            # A transient failure leaves the last verified reading in this account's
+            # session. Reconnecting or losing authentication clears it explicitly.
+            session.status = status
             session.rewards = result.get("rewards")
             session.daily = result.get("daily")
             session.claim_result = result.get("claim_result")
@@ -262,7 +300,7 @@ class CodeBuddyCredits:
         except Exception:
             # Closed login windows and optional browser installation failures
             # must not surface page contents or credentials in HTTP responses.
-            session.status, session.balance = "unavailable", None
+            session.status = "unavailable"
             if claim_id:
                 session.claim_result = "unconfirmed"
         finally:

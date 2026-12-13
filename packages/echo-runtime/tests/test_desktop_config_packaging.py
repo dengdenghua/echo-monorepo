@@ -376,7 +376,7 @@ def test_desktop_backend_routes_mutable_state_to_user_data() -> None:
         "../../extensions/echo-browser-relay",
         "extensions/echo-browser-relay",
     ) in resources
-    assert ("../../agents", "agents") in resources
+    assert ("../../packages/echo-runtime/agents", "agents") in resources
     assert ("../../packages/echo-runtime/prompts", "prompts") in resources
     assert ("../../packages/echo-runtime/protocols", "protocols") in resources
     assert ("../../skills.lock.json", "skills.lock.json") in resources

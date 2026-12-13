@@ -115,7 +115,7 @@ def _run_prompt_and_start_phases(
         if active_trace() is None:
             visibility_token = set_active_trace(new_trace())
     except ImportError:  # pragma: no cover — module is always present
-        pass
+        _logger.debug("Visibility trace setup unavailable")
 
     try:
         assembly = _assemble_prompt_and_messages(
@@ -176,7 +176,7 @@ def _run_prompt_and_start_phases(
 
             visibility_trace = active_trace()
         except ImportError:  # pragma: no cover — module is always present
-            pass
+            _logger.debug("Visibility trace unavailable at prompt assembly")
         if visibility_trace is not None and not visibility_trace.empty():
             yield {
                 "type": "visibility",

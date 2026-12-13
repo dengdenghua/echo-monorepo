@@ -47,6 +47,99 @@ def _save_plugin_config(hub: PluginHub, name: str, body: dict[str, Any]) -> dict
     raise HTTPException(404, f"Plugin not found: {name}")
 
 
+def _register_plugin_lifecycle(router: APIRouter, hub: PluginHub, _operator_dep: Any) -> None:
+    @router.post("/plugins/{name}/install", dependencies=[Depends(_operator_dep)])
+    def install_plugin(name: str, body: dict[str, Any] | None = None):
+        """Activate a factory workbench and optionally restore trashed works."""
+
+        payload = body or {}
+        recovery_value = payload.get("recovery_id")
+        if recovery_value is not None and not isinstance(recovery_value, str):
+            raise HTTPException(400, "recovery_id must be a string")
+        try:
+            return hub.install_plugin(
+                name,
+                enabled=_payload_bool(payload, "enabled", True),
+                restore_data=_payload_bool(payload, "restore_data", False),
+                recovery_id=recovery_value,
+            )
+        except (KeyError, ValueError, FileExistsError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/plugins/{name}/upgrade", dependencies=[Depends(_operator_dep)])
+    def upgrade_plugin(name: str):
+        try:
+            return hub.upgrade_plugin(name)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/plugins/{name}/enable", dependencies=[Depends(_operator_dep)])
+    def enable_plugin(name: str):
+        try:
+            return hub.enable_plugin(name)
+        except (KeyError, ValueError, FileExistsError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/plugins/{name}/disable", dependencies=[Depends(_operator_dep)])
+    def disable_plugin(name: str):
+        try:
+            return hub.disable_plugin(name)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.delete("/plugins/{name}/install", dependencies=[Depends(_operator_dep)])
+    def uninstall_persisted_plugin(
+        name: str,
+        data_policy: str = Query(default="keep", pattern="^(keep|trash)$"),
+        confirm_data_move: bool = Query(default=False),
+    ):
+        try:
+            return hub.uninstall_plugin(
+                name,
+                data_policy=data_policy,
+                confirm_data_move=confirm_data_move,
+            )
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/plugins/{name}/load", dependencies=[Depends(_operator_dep)])
+    def load_plugin(name: str):
+        """Load a discovered plugin by name."""
+        if hub.load(name):
+            return {"ok": True, "name": name}
+        raise HTTPException(400, f"Failed to load plugin: {name}")
+
+    @router.post("/plugins/{name}/activate", dependencies=[Depends(_operator_dep)])
+    def activate_plugin(name: str):
+        """Load and start a discovered plugin in one transactional step."""
+
+        try:
+            return hub.activate_plugin(name)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise _lifecycle_error(exc) from exc
+
+    @router.post("/plugins/{name}/start", dependencies=[Depends(_operator_dep)])
+    def start_plugin(name: str):
+        """Start a loaded plugin."""
+        if hub.start(name):
+            return {"ok": True, "name": name}
+        raise HTTPException(400, f"Failed to start plugin: {name}")
+
+    @router.post("/plugins/{name}/stop", dependencies=[Depends(_operator_dep)])
+    def stop_plugin(name: str):
+        """Stop a started plugin."""
+        if hub.stop(name):
+            return {"ok": True, "name": name}
+        raise HTTPException(400, f"Failed to stop plugin: {name}")
+
+    @router.post("/plugins/{name}/unload", dependencies=[Depends(_operator_dep)])
+    def unload_plugin(name: str):
+        """Unload a plugin."""
+        if hub.unload(name):
+            return {"ok": True, "name": name}
+        raise HTTPException(400, f"Failed to unload plugin: {name}")
+
+
 def create_plugin_hub_router(
     hub: PluginHub | None = None,
     *,
@@ -149,96 +242,7 @@ def create_plugin_hub_router(
 
     # ── Lifecycle control ──────────────────────────────────────
 
-    @router.post("/plugins/{name}/install", dependencies=[Depends(_operator_dep)])
-    def install_plugin(name: str, body: dict[str, Any] | None = None):
-        """Activate a factory workbench and optionally restore trashed works."""
-
-        payload = body or {}
-        recovery_value = payload.get("recovery_id")
-        if recovery_value is not None and not isinstance(recovery_value, str):
-            raise HTTPException(400, "recovery_id must be a string")
-        try:
-            return hub.install_plugin(
-                name,
-                enabled=_payload_bool(payload, "enabled", True),
-                restore_data=_payload_bool(payload, "restore_data", False),
-                recovery_id=recovery_value,
-            )
-        except (KeyError, ValueError, FileExistsError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.post("/plugins/{name}/upgrade", dependencies=[Depends(_operator_dep)])
-    def upgrade_plugin(name: str):
-        try:
-            return hub.upgrade_plugin(name)
-        except (KeyError, ValueError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.post("/plugins/{name}/enable", dependencies=[Depends(_operator_dep)])
-    def enable_plugin(name: str):
-        try:
-            return hub.enable_plugin(name)
-        except (KeyError, ValueError, FileExistsError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.post("/plugins/{name}/disable", dependencies=[Depends(_operator_dep)])
-    def disable_plugin(name: str):
-        try:
-            return hub.disable_plugin(name)
-        except (KeyError, ValueError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.delete("/plugins/{name}/install", dependencies=[Depends(_operator_dep)])
-    def uninstall_persisted_plugin(
-        name: str,
-        data_policy: str = Query(default="keep", pattern="^(keep|trash)$"),
-        confirm_data_move: bool = Query(default=False),
-    ):
-        try:
-            return hub.uninstall_plugin(
-                name,
-                data_policy=data_policy,
-                confirm_data_move=confirm_data_move,
-            )
-        except (KeyError, ValueError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.post("/plugins/{name}/load", dependencies=[Depends(_operator_dep)])
-    def load_plugin(name: str):
-        """Load a discovered plugin by name."""
-        if hub.load(name):
-            return {"ok": True, "name": name}
-        raise HTTPException(400, f"Failed to load plugin: {name}")
-
-    @router.post("/plugins/{name}/activate", dependencies=[Depends(_operator_dep)])
-    def activate_plugin(name: str):
-        """Load and start a discovered plugin in one transactional step."""
-
-        try:
-            return hub.activate_plugin(name)
-        except (KeyError, ValueError, RuntimeError) as exc:
-            raise _lifecycle_error(exc) from exc
-
-    @router.post("/plugins/{name}/start", dependencies=[Depends(_operator_dep)])
-    def start_plugin(name: str):
-        """Start a loaded plugin."""
-        if hub.start(name):
-            return {"ok": True, "name": name}
-        raise HTTPException(400, f"Failed to start plugin: {name}")
-
-    @router.post("/plugins/{name}/stop", dependencies=[Depends(_operator_dep)])
-    def stop_plugin(name: str):
-        """Stop a started plugin."""
-        if hub.stop(name):
-            return {"ok": True, "name": name}
-        raise HTTPException(400, f"Failed to stop plugin: {name}")
-
-    @router.post("/plugins/{name}/unload", dependencies=[Depends(_operator_dep)])
-    def unload_plugin(name: str):
-        """Unload a plugin."""
-        if hub.unload(name):
-            return {"ok": True, "name": name}
-        raise HTTPException(400, f"Failed to unload plugin: {name}")
+    _register_plugin_lifecycle(router, hub, _operator_dep)
 
     # ── Config management ──────────────────────────────────────
 

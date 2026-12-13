@@ -27,7 +27,42 @@ def window_grounding(max_windows: int = 12) -> str:
     """
     if sys.platform == "darwin":
         return _macos_window_grounding(max_windows)
+    if sys.platform == "win32":
+        return _windows_window_grounding(max_windows)
     return ""
+
+
+def _windows_window_grounding(max_windows: int) -> str:
+    """Return visible top-level Win32 desktop windows in screen coordinates."""
+    try:
+        from runtime.execution.suckers.computer_windows import list_desktop_windows
+
+        windows = list_desktop_windows(limit=max(1, min(int(max_windows), 60)))
+    except Exception:  # noqa: BLE001 — Win32 enumeration optional
+        return ""
+    lines: list[str] = []
+    for win in windows or []:
+        if not isinstance(win, dict) or win.get("minimized"):
+            continue
+        title = str(win.get("title") or "").strip()
+        app_name = str(win.get("app_name") or "").strip() or "Window"
+        rect = win.get("rect") or [0, 0, 0, 0]
+        try:
+            left, top, right, bottom = (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        w = max(0, right - left)
+        h = max(0, bottom - top)
+        if w < _MIN_WINDOW_PX or h < _MIN_WINDOW_PX:
+            continue
+        prefix = "[FRONTMOST] " if win.get("frontmost") else ""
+        label = f"{prefix}{app_name}: {title}" if title else f"{prefix}{app_name}"
+        lines.append(f"- {label} @ ({left},{top}) {w}x{h}")
+        if len(lines) >= max_windows:
+            break
+    if not lines:
+        return ""
+    return "On-screen windows (app: title @ x,y WxH):\n" + "\n".join(lines)
 
 
 def _macos_window_grounding(max_windows: int) -> str:
@@ -254,7 +289,17 @@ def uia_control_grounding(max_elements: int = 25, max_depth: int = 6) -> str:
 def combined_grounding() -> str:
     """Window list + frontmost-app actionable controls, for the vision loop.
     Each part is best-effort and contributes nothing (``""``) when unavailable.
-    macOS → Quartz windows + AX controls; Windows → UIA controls.
+    macOS → Quartz windows + AX controls; Windows → Win32 windows + UIA controls.
     """
     parts = [window_grounding(), ax_control_grounding(), uia_control_grounding()]
+    return "\n\n".join(p for p in parts if p)
+
+
+def combined_desktop_grounding(*, max_windows: int = 20, max_controls: int = 30) -> str:
+    """Combined cross-platform window + accessibility tree grounding with custom caps."""
+    parts = [
+        window_grounding(max_windows=max_windows),
+        ax_control_grounding(max_elements=max_controls),
+        uia_control_grounding(max_elements=max_controls),
+    ]
     return "\n\n".join(p for p in parts if p)

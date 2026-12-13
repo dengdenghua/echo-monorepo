@@ -18,6 +18,9 @@ from runtime.core.cerebrum._react_context_catalog import (
 from runtime.core.cerebrum._react_context_catalog import (
     _format_skill_catalog as _format_skill_catalog,
 )
+from runtime.platform.models.custom_model_flags import (
+    context_budget_tokens_for_model as context_budget_tokens_for_model,
+)
 
 _logger = logging.getLogger(__name__)
 _PATH_IN_CONTEXT_RE = re.compile(
@@ -74,39 +77,6 @@ def _estimate_tokens(text: Any) -> int:
 
 def _estimate_messages_tokens(messages: list) -> int:
     return sum(_estimate_tokens(getattr(m, "content", "") or "") for m in messages)
-
-
-def context_budget_tokens_for_model(model: str | None) -> int:
-    """Return the coarse context budget used by pressure + compression.
-
-    The hot path intentionally avoids tokenizer imports.  Budgets are in
-    the same approximate token units as ``_estimate_tokens`` so Chinese
-    text no longer gets treated as if one character were one English
-    character.
-    """
-    name = (model or "").lower()
-    try:
-        from runtime.platform.models.custom_model_flags import model_context_window
-
-        configured_window = model_context_window(model or "")
-    except ImportError:
-        configured_window = None
-    if configured_window is not None:
-        # Reserve 10% for the next response, tool schemas and provider-side
-        # accounting differences instead of filling the advertised window.
-        return max(25_000, int(configured_window * 0.9))
-    # ChatGPT-login Codex requests currently hit a 64k transport boundary even
-    # when the same model family advertises a larger direct-API context window.
-    # Keep this route-specific so direct gpt-5.x API models retain 100k here.
-    if name.startswith(("chatgpt/", "chatgpt:")):
-        return 64_000
-    if any(model_id in name for model_id in ("glm-5.2", "deepseek-v4-flash", "deepseek-v4-pro")):
-        return 230_400
-    if "claude-3-5" in name or "claude-4" in name or "claude-sonnet" in name:
-        return 150_000
-    if "gpt-4o" in name or "gpt-5" in name:
-        return 100_000
-    return 25_000
 
 
 def context_compaction_target_tokens(current_tokens: int, capacity_tokens: int) -> int:
@@ -249,7 +219,7 @@ def _compress_context(
     for m in mid_messages:
         content = getattr(m, "content", "") or ""
         role = getattr(m, "role", "")
-        if role == "user" and content.startswith("Observation:"):
+        if role == "user" and isinstance(content, str) and content.startswith("Observation:"):
             short = content[:200] + "... [已压缩]" if len(content) > 200 else content
             from runtime.platform.models.llm import Message
 

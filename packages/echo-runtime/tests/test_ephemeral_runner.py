@@ -1515,3 +1515,22 @@ class TestVerificationGate:
         assert "All green" in out
         # No verification nudge was injected anywhere.
         assert not any("验证" in req.messages[-1].content for req in router.call_log)
+
+
+def test_delegation_contracts_keep_the_original_runner_api():
+    from runtime.execution.suckers import (
+        _ephemeral_contracts,
+        ephemeral_runner,
+        ephemeral_runner_support,
+    )
+
+    assert (
+        ephemeral_runner.MAX_DELEGATION_DEPTH == ephemeral_runner_support.MAX_DELEGATION_DEPTH == 2
+    )
+    for name in ("EphemeralRoundCapExceeded", "EphemeralConvergedIncomplete"):
+        failure = getattr(_ephemeral_contracts, name)
+        assert getattr(ephemeral_runner, name) is failure
+        with pytest.raises(failure) as caught:
+            raise getattr(ephemeral_runner, name)("unfinished", 3, "reviewer")
+        assert caught.value.partial_text == "unfinished"
+        assert (caught.value.rounds, caught.value.role_id) == (3, "reviewer")

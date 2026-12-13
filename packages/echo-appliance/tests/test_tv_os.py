@@ -5,17 +5,19 @@ from __future__ import annotations
 import asyncio
 import base64
 from pathlib import Path
+from types import SimpleNamespace
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import httpx
 import pytest
-
 from appliance.capabilities import build_builtin_registry
 from appliance.cinema import CinemaLibraryService, CinemaStateStore, create_cinema_router
 from appliance.cinema.parser import parse_ass_styled_events
 from appliance.data_access import DataAccessScope
+from appliance.security import ApplianceAuthenticator
 from appliance.tv_os import TVOSService, create_tv_os_router
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from runtime.safety.auth.identity import encode_jwt_hs256
 
 
 class _StubAuth:
@@ -37,6 +39,166 @@ class _StubAuth:
             return actor
 
         return _dep
+
+
+_TV = "/api/appliance/tv-os"
+_HANDOFF = {"handoffId": "handoff-1", "title": "Review", "threadId": "thread-1"}
+_JWT_SECRET = "test-tv-handoff-" * 4
+
+
+def _tv_headers(actor: str) -> dict[str, str]:
+    token = encode_jwt_hs256({"sub": actor, "exp": 9_999_999_999, "iat": 0}, secret=_JWT_SECRET)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def handoff_app(tmp_path: Path) -> tuple[FastAPI, TVOSService]:
+    service = TVOSService(tmp_path)
+    app = FastAPI()
+    app.include_router(
+        create_tv_os_router(service=service, authenticator=ApplianceAuthenticator(_JWT_SECRET))
+    )
+    return app, service
+
+
+def test_handoff_delivered_between_clients_and_acknowledged_once(handoff_app):
+    app, _ = handoff_app
+    with (
+        TestClient(app, headers=_tv_headers("alice")) as desktop,
+        TestClient(app, headers=_tv_headers("alice")) as tv,
+        TestClient(app, headers=_tv_headers("bob")) as other,
+    ):
+        queued = desktop.post(f"{_TV}/handoffs", json={**_HANDOFF, "title": "  Review  "})
+        assert queued.status_code == 200, queued.text
+        command = queued.json()["command"]
+        assert command["type"] == "workspace.handoff"
+        assert command["payload"] == _HANDOFF
+        receipt = f"{_TV}/commands/{command['id']}/receipt"
+        pending = f"{_TV}/commands/pending"
+        assert other.get(pending).json()["commands"] == []
+        for response in (other.get(receipt), other.post(receipt)):
+            assert response.status_code == 404
+            assert response.json() == {"detail": "handoff not found"}
+        assert desktop.get(receipt).json() == {"ok": True, "received": False}
+        assert tv.get(pending).json() == {"commands": [command], "latest_seq": command["seq"]}
+        for response in (tv.post(receipt), tv.post(receipt), desktop.get(receipt)):
+            assert response.json() == {"ok": True, "received": True}
+            assert response.headers["cache-control"] == "no-store"
+        assert tv.get(pending).json() == {"commands": [], "latest_seq": command["seq"]}
+        assert other.get(receipt).status_code == 404
+
+
+def test_handoff_publishes_prompt_only_to_subscribers_of_same_actor(handoff_app):
+    app, service = handoff_app
+    payload = {**_HANDOFF, "threadId": None, "prompt": "  继续整理\n第二部分"}
+
+    async def observe() -> None:
+        loop = asyncio.get_running_loop()
+        alice = service.subscribe_events(actor="alice", loop=loop)
+        bob = service.subscribe_events(actor="bob", loop=loop)
+        try:
+            with TestClient(app, headers=_tv_headers("alice")) as desktop:
+                command = desktop.post(f"{_TV}/handoffs", json=payload).json()["command"]
+            assert command["payload"] == payload
+            assert await asyncio.wait_for(alice.get(), timeout=2) == {
+                "event": "command",
+                "data": {"command": command, "latest_seq": command["seq"]},
+            }
+            assert bob.empty()
+        finally:
+            service.unsubscribe_events(alice)
+            service.unsubscribe_events(bob)
+
+    asyncio.run(observe())
+
+
+def test_handoff_is_unavailable_to_generic_remote_and_unauthenticated_callers(handoff_app):
+    app, service = handoff_app
+    command = {"type": "workspace.handoff", "payload": _HANDOFF}
+    session = service.create_remote_session(actor="alice", port=13000)
+    with TestClient(app) as client:
+        client.headers["X-TV-Remote-Token"] = session["token"]
+        assert client.post(f"{_TV}/remote/dispatch", json=command).status_code == 400
+        assert client.post(f"{_TV}/handoffs", json=_HANDOFF).status_code == 401
+        assert client.get(f"{_TV}/commands/id/receipt").status_code == 401
+        assert client.post(f"{_TV}/commands/id/receipt").status_code == 401
+        client.headers.update(_tv_headers("alice"))
+        assert client.post(f"{_TV}/command", json=command).status_code == 400
+        with pytest.raises(ValueError):
+            service.dispatch_paired_device_cast(
+                device_id="phone", action_type="workspace.handoff", payload=_HANDOFF
+            )
+        client.headers.update(_tv_headers("*"))
+        assert client.post(f"{_TV}/handoffs", json=_HANDOFF).status_code == 400
+        assert service.poll_commands(actor="alice") == {"commands": [], "latest_seq": 0}
+
+
+def test_handoff_receipt_expires_with_original_command_without_affecting_other_commands(
+    handoff_app, monkeypatch
+):
+    app, _ = handoff_app
+    now = 1000.0
+    monkeypatch.setattr("appliance.tv_os.service.time", SimpleNamespace(time=lambda: now))
+    with TestClient(app, headers=_tv_headers("alice")) as client:
+        ordinary = client.post(f"{_TV}/command", json={"type": "player.pause"}).json()["command"]
+        old_path = f"{_TV}/commands/{ordinary['id']}/receipt"
+        assert client.get(old_path).status_code == 404
+        assert client.post(old_path).status_code == 404
+        handoff = client.post(f"{_TV}/handoffs", json=_HANDOFF).json()["command"]
+        receipt = f"{_TV}/commands/{handoff['id']}/receipt"
+        now += 59
+        assert client.post(receipt).status_code == 200
+        assert client.get(f"{_TV}/commands/pending").json()["commands"] == [ordinary]
+        now += 1
+        assert client.get(receipt).status_code == 404
+        assert client.post(receipt).status_code == 404
+        assert client.get(f"{_TV}/commands/pending").json()["commands"] == []
+
+
+def test_handoff_capacity_eviction_removes_receipt_and_payload(handoff_app):
+    app, service = handoff_app
+    with TestClient(app, headers=_tv_headers("alice")) as client:
+        payload = {
+            "handoffId": "h" * 128,
+            "threadId": "t" * 256,
+            "title": "题" * 160,
+            "prompt": "p" * 2000,
+        }
+        command = client.post(f"{_TV}/handoffs", json=payload).json()["command"]
+        assert command["payload"] == payload
+        receipt = f"{_TV}/commands/{command['id']}/receipt"
+        assert client.post(receipt).status_code == 200
+        for _ in range(50):
+            service.enqueue_command(actor="alice", action_type="player.pause")
+        assert client.get(receipt).status_code == 404
+        assert len(client.get(f"{_TV}/commands/pending").json()["commands"]) == 50
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"handoffId": ""},
+        {"handoffId": "h" * 129},
+        {"handoffId": 42},
+        {"title": "  "},
+        {"title": "t" * 161},
+        {"threadId": ""},
+        {"threadId": "  ", "prompt": "continue"},
+        {"threadId": "t" * 257},
+        {"threadId": None},
+        {"threadId": None, "prompt": " \n"},
+        {"prompt": "p" * 2001},
+        {"prompt": None},
+        {"prompt": ["unexpected"]},
+        {"actor": "bob"},
+    ],
+)
+def test_invalid_handoff_payload_never_enters_queue(handoff_app, patch):
+    app, service = handoff_app
+    with TestClient(app, headers=_tv_headers("alice")) as client:
+        response = client.post(f"{_TV}/handoffs", json={**_HANDOFF, **patch})
+        assert response.status_code == 422
+    assert service.poll_commands(actor="alice") == {"commands": [], "latest_seq": 0}
 
 
 def test_parse_ass_styled_events_extracts_styles_colors_and_positioning() -> None:
@@ -73,7 +235,7 @@ Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,{\\an8\\pos(640,120)\\c&H00000
     assert ev["fade_out_ms"] == 300
     assert ev["fontsize"] == 56
     assert "{" not in ev["text"]
-    assert "第一行\n斜体特写" == ev["text"]
+    assert ev["text"] == "第一行\n斜体特写"
 
 
 def test_cinema_subtitle_ass_json_endpoint_and_rejects_non_ass(tmp_path: Path) -> None:
@@ -90,7 +252,9 @@ Dialogue: 0,0:00:00.50,0:00:02.50,Default,,0,0,0,,你好世界
 """,
         encoding="utf-8",
     )
-    (media_root / "demo.en.srt").write_text("1\n00:00:00,500 --> 00:00:02,000\nHello\n", encoding="utf-8")
+    (media_root / "demo.en.srt").write_text(
+        "1\n00:00:00,500 --> 00:00:02,000\nHello\n", encoding="utf-8"
+    )
 
     store = CinemaStateStore(tmp_path / "cinema_state.json")
     service = CinemaLibraryService(store=store, nas_root=media_root)
@@ -118,13 +282,17 @@ Dialogue: 0,0:00:00.50,0:00:02.50,Default,,0,0,0,,你好世界
     )
     client = TestClient(app)
 
-    res = client.get("/api/appliance/cinema/subtitles", params={"path": "demo.zh.ass", "format": "ass-json"})
+    res = client.get(
+        "/api/appliance/cinema/subtitles", params={"path": "demo.zh.ass", "format": "ass-json"}
+    )
     assert res.status_code == 200
     body = res.json()
     assert body["format"] == "ass-json"
     assert body["events"][0]["text"] == "你好世界"
 
-    bad = client.get("/api/appliance/cinema/subtitles", params={"path": "demo.en.srt", "format": "ass-json"})
+    bad = client.get(
+        "/api/appliance/cinema/subtitles", params={"path": "demo.en.srt", "format": "ass-json"}
+    )
     assert bad.status_code == 400
 
 
@@ -243,7 +411,12 @@ def test_tv_os_profiles_scenes_ssrf_commands_and_frame_snapshots(tmp_path: Path)
     assert len(build_builtin_registry()) == 27
     with_tv = build_builtin_registry(include_tv=True)
     tv_ids = {cap.id for cap in with_tv.list() if cap.id.startswith("tv.")}
-    assert tv_ids == {"tv.state.read", "tv.command.dispatch", "tv.scene.trigger", "tv.profile.switch"}
+    assert tv_ids == {
+        "tv.state.read",
+        "tv.command.dispatch",
+        "tv.scene.trigger",
+        "tv.profile.switch",
+    }
 
 
 def test_tv_os_pin_automations_ha_remote_voice_and_sse(
@@ -293,7 +466,9 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
     session = sess_res.json()["session"]
     token = session["token"]
 
-    bad_html = client.get("/api/appliance/tv-os/remote/app", params={"token": "invalid-token-value-xx"})
+    bad_html = client.get(
+        "/api/appliance/tv-os/remote/app", params={"token": "invalid-token-value-xx"}
+    )
     assert bad_html.status_code == 401
 
     ok_html = client.get(session["remote_path"])
@@ -361,7 +536,9 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
     ha_client = httpx.AsyncClient(transport=httpx.MockTransport(_ha_handler))
     try:
         discovered = asyncio.run(
-            service.discover_home_assistant(candidates=["http://192.168.1.50:8123"], client=ha_client)
+            service.discover_home_assistant(
+                candidates=["http://192.168.1.50:8123"], client=ha_client
+            )
         )
         assert any(hub["url"] == "http://192.168.1.50:8123" for hub in discovered)
 
@@ -414,7 +591,10 @@ def test_tv_os_discover_extract_require_operator_and_ffmpeg_whitelist(
         create_tv_os_router(service=service, authenticator=_NonOperatorAuth())  # type: ignore[arg-type]
     )
     non_op_client = TestClient(non_op_app)
-    assert non_op_client.post("/api/appliance/tv-os/smart-home/ha/discover", json={}).status_code == 403
+    assert (
+        non_op_client.post("/api/appliance/tv-os/smart-home/ha/discover", json={}).status_code
+        == 403
+    )
     assert (
         non_op_client.post(
             "/api/appliance/tv-os/frame-snapshot/extract",

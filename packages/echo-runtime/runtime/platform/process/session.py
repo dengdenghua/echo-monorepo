@@ -76,6 +76,27 @@ _current_parent_tool_use_id: ContextVar[str | None] = ContextVar(
     default=None,
 )
 
+# An inbound conversation may schedule an IM delivery from a nested agent
+# turn. Keep the target local to the execution context, even on shared Sessions.
+_current_channel_target: ContextVar[tuple[str, str] | None] = ContextVar(
+    "ch_current_channel_target", default=None
+)
+
+
+def current_channel_target() -> tuple[str, str] | None:
+    """Return the active IM delivery target, if any."""
+    return _current_channel_target.get()
+
+
+@contextmanager
+def channel_target_scope(channel_id: str, thread_id: str) -> Iterator[None]:
+    """Bind an inbound target and restore the caller's target on every exit."""
+    token = _current_channel_target.set((channel_id, thread_id))
+    try:
+        yield
+    finally:
+        _current_channel_target.reset(token)
+
 
 # ═══════════════════════════════════════════════════════════
 # Session dataclass
@@ -234,6 +255,8 @@ __all__ = [
     "current_session",
     "current_actor",
     "current_agent_id",
+    "current_channel_target",
+    "channel_target_scope",
     "session_scope",
     "bind_thread_session",
     "unbind_thread_session",

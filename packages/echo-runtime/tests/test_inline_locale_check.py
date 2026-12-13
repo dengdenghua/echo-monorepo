@@ -37,6 +37,11 @@ def test_counts_branches_outside_locales_and_tests(src: Path) -> None:
     )
 
     assert check.scan() == {"frontend/src/panel.tsx": 3}
+    assert check.scan_with_coverage()[1] == 2
+
+
+def test_empty_source_tree_does_not_pass(src: Path) -> None:
+    assert check.main(["--strict"]) == 1
 
 
 def test_strict_blocks_new_branches_and_locks_in_cleanups(src: Path) -> None:
@@ -54,3 +59,18 @@ def test_strict_blocks_new_branches_and_locks_in_cleanups(src: Path) -> None:
     assert check.main(["--strict"]) == 1  # cleaned up but baseline not lowered
     check.main(["--write-baseline"])
     assert check.main(["--strict"]) == 0
+
+
+def test_monorepo_scans_shared_ai_and_os(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = tmp_path / "packages/echo-runtime"
+    monkeypatch.setattr(check, "REPO_ROOT", package)
+    monkeypatch.setattr(check, "ROOT", package / "frontend/src")
+    with pytest.raises(FileNotFoundError):
+        check.scan()
+    expected = {}
+    for name in ("packages/web-shared/src", "apps/echo-ai-web/src", "apps/echo-os-desktop/src"):
+        root = tmp_path / name
+        root.mkdir(parents=True)
+        (root / "view.ts").write_text("const text = zh ? '中' : 'en'", encoding="utf-8")
+        expected[f"{name}/view.ts"] = 1
+    assert check.scan() == expected

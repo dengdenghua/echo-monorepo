@@ -44,6 +44,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
 
+from runtime.platform.models import custom_model_flags
+from runtime.platform.models.model_capabilities import heuristic_model_context_window
 from runtime.platform.models.primitives import new_id
 from runtime.protocol.items import (
     AgentMessageItem,
@@ -107,37 +109,6 @@ class CompactionThresholds:
     keep_recent_token_budget: int
 
 
-_CHATGPT_ROUTE_RE = re.compile(r"^chatgpt[/:]")
-_O34_MODEL_RE = re.compile(r"\bo[34]\b")
-_O1_MODEL_RE = re.compile(r"\bo1\b")
-
-
-def heuristic_model_context_window(model: str | None) -> int | None:
-    """Infer context window purely from model identifier naming conventions."""
-    raw = (model or "").strip()
-    if not raw or raw.lower() == "auto":
-        return None
-    name = raw.lower()
-    if _CHATGPT_ROUTE_RE.match(name):
-        return 64_000
-    if any(
-        tok in name
-        for tok in ("gemini-1.5", "gemini-2", "gemini-3", "gpt-4.1", "gpt-6", "deepseek-v4")
-    ):
-        return 1_000_000
-    if "gpt-5" in name:
-        return 400_000
-    if any(tok in name for tok in ("glm-5", "glm-4.5", "glm-4.6")):
-        return 256_000
-    if "claude" in name or "anthropic" in name or _O34_MODEL_RE.search(name):
-        return 200_000
-    if any(
-        tok in name for tok in ("gpt-4o", "kimi", "moonshot", "deepseek", "qwen")
-    ) or _O1_MODEL_RE.search(name):
-        return 128_000
-    return None
-
-
 def resolve_model_context_window(model: str | None) -> int | None:
     """Resolve the advertised context window (in tokens) for ``model``.
 
@@ -150,9 +121,7 @@ def resolve_model_context_window(model: str | None) -> int | None:
     if not raw or raw.lower() == "auto":
         return None
     try:
-        from runtime.platform.models.custom_model_flags import model_context_window
-
-        configured = model_context_window(raw)
+        configured = custom_model_flags.model_context_window(raw)
         if configured is not None and configured > 0:
             return int(configured)
     except Exception:  # noqa: BLE001 — never block on capability lookup
@@ -400,7 +369,7 @@ _UNKNOWN_MODEL_TRIGGER_TOKENS = 230_400  # 256_000 * 0.9
 def compaction_trigger_tokens(model: str | None) -> int:
     """Derive ``trigger_tokens`` from ``model``'s advertised context window.
 
-    Reuses the ReAct loop's ``context_budget_tokens_for_model`` so the
+    Reuses the shared ``context_budget_tokens_for_model`` so the
     durable thread-log trigger and the hot-path message compression
     share one scale: operator-configured window → models.dev snapshot
     → name heuristics, each already reserving 10% for the next
@@ -410,11 +379,7 @@ def compaction_trigger_tokens(model: str | None) -> int:
     nearly every thread.
     """
     try:
-        from runtime.core.cerebrum._react_context_helpers import (
-            context_budget_tokens_for_model,
-        )
-
-        budget = context_budget_tokens_for_model(model)
+        budget = custom_model_flags.context_budget_tokens_for_model(model)
     except Exception:  # noqa: BLE001 — never block wiring on a probe
         return _UNKNOWN_MODEL_TRIGGER_TOKENS
     if budget <= 25_000:
