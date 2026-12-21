@@ -26,6 +26,7 @@ import {
   normalizeWorkspaceArtifactRef,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
+import { externalFetch } from "@/core/api/request";
 import { authHeaders } from "@/core/auth/api";
 import {
   HtmlPreview,
@@ -500,7 +501,7 @@ export function PreviewPane({
     }
     const headers = authHeaders();
     if (Object.keys(headers).length > 0) {
-      void fetch(downloadUrl, { headers, credentials: "include" })
+      void externalFetch(downloadUrl, { headers, credentials: "include" })
         .then((res) => (res.ok ? res.blob() : null))
         .then((blob) => {
           if (blob) saveBlobToBrowser(blob, filename);

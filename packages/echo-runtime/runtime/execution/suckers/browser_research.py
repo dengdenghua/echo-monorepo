@@ -258,7 +258,7 @@ def _canonical_entry(
                 )
             ):
                 return resolved
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError):  # noqa: BLE001 — invalid URL/encoding returns empty string
         pass
     return ""
 

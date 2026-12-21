@@ -286,7 +286,7 @@ def first_paragraph(
         saved["model_formats"] = (
             "match" if proposed == formats and saved["model_groups"] == "match" else "format"
         )
-    except ValueError:
+    except ValueError:  # noqa: BLE001 — unparseable paragraph score keeps default category
         pass
     if family:
         saved["model_source"] = "invalid"
@@ -299,7 +299,7 @@ def first_paragraph(
                 saved["model_source"] = (
                     "match" if parents[target] == [options[choice] + 1] else "links"
                 )
-            except ValueError:
+            except ValueError:  # noqa: BLE001 — unparseable paragraph score keeps default category
                 pass
             return saved
     try:
@@ -308,6 +308,6 @@ def first_paragraph(
         saved["model_links"] = (
             "match" if [[s + 1 for s in row] for row in observed] == parents else "links"
         )
-    except ValueError:
+    except ValueError:  # noqa: BLE001 — unparseable paragraph score keeps default category
         pass
     return saved

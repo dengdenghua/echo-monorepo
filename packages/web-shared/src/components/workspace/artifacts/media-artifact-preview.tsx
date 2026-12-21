@@ -16,6 +16,7 @@ import {
   originalFileContentUrl,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
+import { externalFetch } from "@/core/api/request";
 import { authHeaders } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { workbenchArtifactsCopy } from "@/core/i18n/locales/workbench-artifacts";
@@ -104,7 +105,7 @@ export function MediaArtifactPreview({
     const controller = new AbortController();
     let objectUrl: string | null = null;
     setResult(null);
-    void fetch(requestUrl, {
+    void externalFetch(requestUrl, {
       headers: authHeaders(),
       credentials: "include",
       cache: "no-store",

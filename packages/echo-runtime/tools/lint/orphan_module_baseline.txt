@@ -13,6 +13,10 @@
 runtime/cli_reflect.py
 runtime/cli_run.py
 
+# Standalone CLI evaluation entrypoints (`python -m runtime.evals.<name>`).
+runtime/evals/computer_use_live.py
+runtime/evals/form_challenge.py
+
 # Spawned as a subprocess by document_extraction.py (`python -I
 # document_worker.py`), never imported. Static analysis cannot see it.
 runtime/execution/misc/document_worker.py

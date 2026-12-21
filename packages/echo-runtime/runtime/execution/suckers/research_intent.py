@@ -246,7 +246,11 @@ def public_entry_hint(goal: str) -> str:
             return ""
         if scheme == "https" and port == 443 and check_url(link, resolve_dns=False).allow:
             return link
-    except (ResearchStop, ValueError, UnicodeError):
+    except (  # noqa: BLE001 — rejected or malformed candidate URL returns empty string
+        ResearchStop,
+        ValueError,
+        UnicodeError,
+    ):
         pass
     return ""
 

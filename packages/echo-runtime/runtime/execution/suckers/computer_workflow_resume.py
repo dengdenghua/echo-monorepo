@@ -230,7 +230,14 @@ def saved_desktop_count(registry: Any, job: DesktopRequest) -> int:
             return store.preview(
                 _owner_key(session, task), Path(root).resolve(strict=True), job, task.permissions
             )
-    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+    except (  # noqa: BLE001 — missing/invalid resume state falls back to 0
+        AttributeError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
         pass
     return 0
 

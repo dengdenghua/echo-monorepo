@@ -624,7 +624,7 @@ class FileWorkflow:
                 try:
                     sequence = _schedule(priority, inferred)
                     resolved = _schedule(sequence, combined)
-                except ValueError:
+                except ValueError:  # noqa: BLE001 — cyclic or unschedulable hint skips reorder
                     pass
                 else:
                     self.model_inputs = inferred

@@ -265,7 +265,7 @@ def grade_material(
             category = "match" if (trial.options[choice],) == trial.inputs else "links"
         except UnresolvedMaterial:
             category = "abstained"
-        except ValueError:
+        except ValueError:  # noqa: BLE001 — malformed material index falls back to ok=False
             pass
     ok = False
     outcome = row["outcome"]

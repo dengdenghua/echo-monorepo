@@ -50,7 +50,7 @@ def bundled_chromium() -> Path | None:
             and exe.resolve(strict=True) == exe
         ):
             return exe
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError):  # noqa: BLE001 — missing browser binary falls back to None
         pass
     return None
 

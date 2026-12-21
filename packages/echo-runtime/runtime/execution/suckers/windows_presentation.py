@@ -36,7 +36,7 @@ def require_presentation() -> None:
                 path = str(winreg.QueryValueEx(key, "")[0]).casefold()
                 if "\\wpp.exe" in path or ("\\wps.exe" in path and "/wpp" in path.split()):
                     return
-    except OSError:
+    except OSError:  # noqa: BLE001 — probe failure raises ResearchStop below
         pass
     raise ResearchStop("requested_office_not_installed", "needs_user_takeover")
 

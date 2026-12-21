@@ -101,7 +101,7 @@ def window_commands(
             controls = _visible_commands(root, expected, tables=tables)
         if foreground() == expected:
             return "", controls
-    except Exception:
+    except Exception:  # noqa: BLE001 — COM/UIA tree race returns empty snapshot instead of aborting
         # COM and tree changes are not evidence that this window has no
         # matching button. An empty snapshot stops the entire inspection.
         pass

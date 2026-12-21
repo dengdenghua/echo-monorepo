@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PanelLoading } from "@/components/ui/progress-line";
 import { ArtifactLoadError } from "@/core/artifacts/loader";
+import { externalFetch } from "@/core/api/request";
 import { authHeaders } from "@/core/auth/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { workbenchArtifactsCopy } from "@/core/i18n/locales/workbench-artifacts";
@@ -133,7 +134,7 @@ export function ZipArtifactPreview({
   useEffect(() => {
     const controller = new AbortController();
     setState(null);
-    void fetch(requestUrl, {
+    void externalFetch(requestUrl, {
       headers: authHeaders(),
       credentials: "include",
       cache: "no-store",
