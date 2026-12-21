@@ -42,9 +42,11 @@ interface VoiceSettingsCopy {
   title: string;
   description: string;
   neuralReady: string;
+  geminiReady: string;
   browserMode: string;
   sourceEnv: string;
   sourceCustomModels: string;
+  sourceCustomModelsGemini: string;
   upgradeHint: string;
   configureModels: string;
   defaultVoiceLabel: string;
@@ -60,11 +62,13 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
     description:
       "控制 Echo 小助理实时语音播报与 Whisper 录音转写，优先使用神经语音并在离线时自动回退至浏览器原生语音。",
     neuralReady: "神经语音 + Whisper 已就绪",
+    geminiReady: "Gemini 神经语音已就绪",
     browserMode: "浏览器原生语音",
     sourceEnv: "来自环境变量配置",
     sourceCustomModels: "已自动复用 OpenAI 模型凭证",
+    sourceCustomModelsGemini: "已自动复用 Google Gemini 模型凭证",
     upgradeHint:
-      "添加 OpenAI 官方模型配置或设置 ECHO_VOICE_API_KEY 后，将自动升级为自然神经语音与 Whisper 录音兜底。",
+      "添加 OpenAI / Google Gemini 模型配置或设置 ECHO_VOICE_API_KEY 后，将自动升级为自然神经语音与录音转写兜底。",
     configureModels: "前往模型设置",
     defaultVoiceLabel: "默认神经音色",
     previewButton: "试听一句",
@@ -77,11 +81,13 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
     description:
       "Controls Echo live speech playback and Whisper fallback transcription, gracefully falling back to browser speech when unconfigured.",
     neuralReady: "Neural TTS + Whisper Ready",
+    geminiReady: "Gemini Neural Voice Ready",
     browserMode: "Browser Native Speech",
     sourceEnv: "Configured via environment",
     sourceCustomModels: "Bridged from saved OpenAI model config",
+    sourceCustomModelsGemini: "Bridged from saved Google Gemini model config",
     upgradeHint:
-      "Save an OpenAI model credential or set ECHO_VOICE_API_KEY to enable natural neural voices and Whisper recording fallback.",
+      "Save an OpenAI or Google Gemini model credential or set ECHO_VOICE_API_KEY to enable natural neural voices and recording fallback.",
     configureModels: "Model Settings",
     defaultVoiceLabel: "Default neural voice",
     previewButton: "Preview voice",
@@ -95,11 +101,13 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
     description:
       "Echo の音声読み上げと Whisper 録音文字起こしを管理します。未設定時はブラウザ標準音声へ自動フォールバックします。",
     neuralReady: "ニューラル音声 + Whisper 利用可能",
+    geminiReady: "Gemini ニューラル音声利用可能",
     browserMode: "ブラウザ標準音声",
     sourceEnv: "環境変数から設定済み",
     sourceCustomModels: "保存済み OpenAI モデル設定を自動連携",
+    sourceCustomModelsGemini: "保存済み Google Gemini モデル設定を自動連携",
     upgradeHint:
-      "OpenAI モデルを登録するか ECHO_VOICE_API_KEY を設定すると、自然なニューラル音声と Whisper 録音が有効になります。",
+      "OpenAI / Google Gemini モデルを登録するか ECHO_VOICE_API_KEY を設定すると、自然なニューラル音声と録音文字起こしが有効になります。",
     configureModels: "モデル設定を開く",
     defaultVoiceLabel: "既定の音声",
     previewButton: "試聴する",
@@ -113,11 +121,13 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
     description:
       "Echo 실시간 음성 응답과 Whisper 녹음 변환을 관리하며, 미설정 시 브라우저 기본 음성으로 자동 전환됩니다.",
     neuralReady: "신경망 음성 + Whisper 준비됨",
+    geminiReady: "Gemini 신경망 음성 준비됨",
     browserMode: "브라우저 기본 음성",
     sourceEnv: "환경 변수로 구성됨",
     sourceCustomModels: "저장된 OpenAI 모델 자격 증명 자동 연동",
+    sourceCustomModelsGemini: "저장된 Google Gemini 모델 자격 증명 자동 연동",
     upgradeHint:
-      "OpenAI 모델을 등록하거나 ECHO_VOICE_API_KEY를 설정하면 자연스러운 신경망 음성과 Whisper 녹음 대체 기능이 활성화됩니다.",
+      "OpenAI / Google Gemini 모델을 등록하거나 ECHO_VOICE_API_KEY를 설정하면 자연스러운 신경망 음성과 녹음 대체 기능이 활성화됩니다.",
     configureModels: "모델 설정 열기",
     defaultVoiceLabel: "기본 신경망 음색",
     previewButton: "미리 듣기",
@@ -146,6 +156,7 @@ export function VoiceSettingsCard() {
   const status = qc ? statusQuery.data : undefined;
 
   const neuralReady = Boolean(status?.neural_tts_available);
+  const isGeminiProvider = status?.provider === "gemini";
   const voices = status?.voices?.length ? status.voices : DEFAULT_VOICES;
 
   const [selectedVoice, setSelectedVoice] = useState<string>(readSavedVoice);
@@ -273,13 +284,19 @@ export function VoiceSettingsCard() {
                   : "border-border bg-muted/60 text-muted-foreground",
               )}
             >
-              {neuralReady ? copy.neuralReady : copy.browserMode}
+              {neuralReady
+                ? isGeminiProvider
+                  ? copy.geminiReady
+                  : copy.neuralReady
+                : copy.browserMode}
             </span>
             {neuralReady && status?.config_source ? (
               <span className="text-micro text-muted-foreground">
                 ·{" "}
                 {status.config_source === "custom_models"
-                  ? copy.sourceCustomModels
+                  ? isGeminiProvider
+                    ? copy.sourceCustomModelsGemini
+                    : copy.sourceCustomModels
                   : copy.sourceEnv}
               </span>
             ) : null}

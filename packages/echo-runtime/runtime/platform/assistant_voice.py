@@ -347,6 +347,23 @@ def synthesize_speech(
         return bytes(resp.content)
 
 
+_GEMINI_AUDIO_MIME_ALIASES: dict[str, str] = {
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/opus": "audio/ogg",
+}
+
+
+def _normalize_gemini_audio_mime(content_type: str | None) -> str:
+    """Strip codec parameters and normalize browser audio MIME aliases for Gemini."""
+    base = (content_type or "").split(";", 1)[0].strip().lower()
+    if not base:
+        return "audio/webm"
+    return _GEMINI_AUDIO_MIME_ALIASES.get(base, base)
+
+
 def transcribe_audio(
     audio_bytes: bytes,
     *,
@@ -380,7 +397,7 @@ def transcribe_audio(
                         {"text": prompt},
                         {
                             "inlineData": {
-                                "mimeType": content_type or "audio/webm",
+                                "mimeType": _normalize_gemini_audio_mime(content_type),
                                 "data": base64.b64encode(audio_bytes).decode("ascii"),
                             }
                         },

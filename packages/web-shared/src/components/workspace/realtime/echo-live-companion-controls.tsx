@@ -140,6 +140,7 @@ export function useEchoLiveCompanion({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const sttAbortRef = useRef<AbortController | null>(null);
   const cancelNextTranscriptionRef = useRef(false);
+  const autoFallbackHandledRef = useRef(false);
 
   const voiceStatus = useOptionalVoiceStatus();
   const neuralAvailable = Boolean(voiceStatus?.neural_tts_available);
@@ -478,6 +479,7 @@ export function useEchoLiveCompanion({
     screen.clearError();
     liveWatch.clearError();
     setNeuralSttError(null);
+    autoFallbackHandledRef.current = false;
     if (neuralRecording) {
       stopNeuralRecording({ cancel: false });
       return;
@@ -516,6 +518,34 @@ export function useEchoLiveCompanion({
     startNeuralRecording,
     stopNeuralRecording,
     voice,
+  ]);
+
+  // Automatically hand off from browser Web Speech network failures into
+  // Neural STT recording when a neural STT provider is configured.
+  useEffect(() => {
+    if (voice.error !== copy.network) {
+      autoFallbackHandledRef.current = false;
+      return;
+    }
+    if (
+      voiceModeEngaged &&
+      neuralSttAvailable &&
+      supportsMediaRecorderCapture() &&
+      !neuralRecording &&
+      !neuralTranscribing &&
+      !autoFallbackHandledRef.current
+    ) {
+      autoFallbackHandledRef.current = true;
+      void startNeuralRecording();
+    }
+  }, [
+    copy.network,
+    neuralRecording,
+    neuralSttAvailable,
+    neuralTranscribing,
+    startNeuralRecording,
+    voice.error,
+    voiceModeEngaged,
   ]);
 
   useLayoutEffect(() => {

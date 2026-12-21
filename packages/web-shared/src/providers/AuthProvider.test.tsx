@@ -602,3 +602,38 @@ it("skips duplicate refresh calls when another tab refreshed within the 30s cool
     vi.useRealTimers();
   }
 });
+
+it("does not trigger a 30s refresh storm for long-lived 30-day JWTs (32-bit setTimeout overflow)", async () => {
+  vi.useFakeTimers();
+  try {
+    const token = makeJwt(Math.floor(Date.now() / 1000) + 30 * 24 * 3600);
+    mocks.getToken.mockReturnValue(token);
+    mocks.getMe.mockResolvedValue({
+      user_id: "local:owner",
+      actor_id: "local:owner",
+      username: "owner",
+      roles: ["user", "admin"],
+      permissions: [],
+      is_active: true,
+    });
+
+    const view = renderWithProviders(
+      <AuthProvider>
+        <AuthState />
+      </AuthProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByText("authenticated")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(90_000);
+    });
+    expect(mocks.refreshToken).not.toHaveBeenCalled();
+
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});

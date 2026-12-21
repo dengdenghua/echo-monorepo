@@ -395,4 +395,59 @@ describe("useEchoLiveCompanion hands-free send", () => {
     });
     expect(mocks.voiceToggle).toHaveBeenCalledTimes(2);
   });
+
+  it("auto-falls back to Neural STT recording when browser Web Speech reports a network error", async () => {
+    const trackStop = vi.fn();
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: trackStop }],
+        }),
+      },
+    });
+    class FakeMediaRecorder {
+      state: "inactive" | "recording" = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      static isTypeSupported() {
+        return true;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.onstop?.();
+      }
+    }
+    globalThis.MediaRecorder = FakeMediaRecorder as unknown as typeof MediaRecorder;
+
+    mocks.voiceSupported = true;
+    mocks.voiceListening = false;
+    mocks.voiceError = null;
+    mocks.voiceStatus = {
+      schema: "echo.assistant_voice.v1",
+      neural_tts_available: true,
+      neural_stt_available: true,
+      provider: "gemini",
+      default_voice: "nova",
+      voices: [{ id: "nova", label: "Nova（自然女声）", language: "multi" }],
+    };
+
+    const { result, rerender } = renderHook(
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn() }),
+      { wrapper: Wrapper },
+    );
+
+    act(() => {
+      result.current.toggleVoice();
+    });
+    mocks.voiceError = result.current.copy.network;
+    rerender();
+
+    await waitFor(() => expect(result.current.neuralRecording).toBe(true));
+  });
 });

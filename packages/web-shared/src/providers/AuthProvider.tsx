@@ -631,6 +631,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const leadMs = 5 * 60_000;
     const minDelayMs = 30_000;
     const fallbackMs = 20 * 60_000;
+    const maxTimerDelayMs = 24 * 60 * 60_000;
     let cancelled = false;
     let lastRefreshAt = 0;
     let consecutiveStaleToken = 0;
@@ -638,7 +639,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (consecutiveStaleToken > 0) return fallbackMs;
       const expMs = jwtExpiryMs(getToken());
       if (expMs === null) return fallbackMs;
-      return Math.max(minDelayMs, expMs - Date.now() - leadMs);
+      return Math.min(
+        maxTimerDelayMs,
+        Math.max(minDelayMs, expMs - Date.now() - leadMs),
+      );
     };
     let timer: ReturnType<typeof setTimeout> | null = null;
     const runRefresh = async () => {
@@ -668,6 +672,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        const expMs = jwtExpiryMs(getToken());
+        if (expMs !== null && expMs - Date.now() > leadMs + minDelayMs) {
+          schedule();
+          return;
+        }
         void runRefresh();
       }, computeDelay());
     };

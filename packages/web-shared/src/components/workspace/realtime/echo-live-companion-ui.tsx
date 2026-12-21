@@ -207,7 +207,10 @@ export function EchoLiveCompanionStatusStrip({
 
   if (!showLiveStrip) return null;
 
-  const activeError = neuralSttError || voice.error || screen.error || liveWatch.error;
+  const effectiveVoiceError =
+    neuralRecording || neuralTranscribing ? null : voice.error;
+  const activeError =
+    neuralSttError || effectiveVoiceError || screen.error || liveWatch.error;
   const canOfferWhisperFallback =
     neuralSttAvailable &&
     supportsMediaRecorderCapture() &&

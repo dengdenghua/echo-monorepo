@@ -352,3 +352,47 @@ def test_gemini_neural_voice_from_custom_models_and_wav_route(
     transcript = transcribe_audio(wav_payload, content_type="audio/wav", language="zh", client=fake_stt)
     assert transcript == {"text": "打开设置并开启深色模式"}
     assert fake_stt.calls[0][0].endswith("/models/gemini-3.5-transcribe:generateContent")
+
+
+def test_gemini_stt_normalizes_codec_mime_types(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+    for var in (
+        "ECHO_VOICE_API_KEY",
+        "OPENAI_MEDIA_API_KEY",
+        "OPENAI_API_KEY",
+        "ECHO_GEMINI_VOICE_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    (tmp_path / "custom_models.json").write_text(
+        json.dumps(
+            {
+                "gemini-google": {
+                    "id": "gemini-google",
+                    "provider": "gemini",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "api_key": "AQ.saved-gemini-secret",
+                    "enabled": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fake_stt = _FakeHttpxClient(
+        _FakeResponse(
+            json_data={"candidates": [{"content": {"parts": [{"text": "你好"}]}}]}
+        )
+    )
+    transcribe_audio(b"opus-bytes", content_type="audio/webm;codecs=opus", client=fake_stt)
+    sent_mime_1 = fake_stt.calls[0][1]["json"]["contents"][0]["parts"][1]["inlineData"]["mimeType"]
+    assert sent_mime_1 == "audio/webm"
+
+    transcribe_audio(b"wav-bytes", content_type="audio/x-wav; charset=binary", client=fake_stt)
+    sent_mime_2 = fake_stt.calls[1][1]["json"]["contents"][0]["parts"][1]["inlineData"]["mimeType"]
+    assert sent_mime_2 == "audio/wav"
+
+    transcribe_audio(b"m4a-bytes", content_type="audio/x-m4a", client=fake_stt)
+    sent_mime_3 = fake_stt.calls[2][1]["json"]["contents"][0]["parts"][1]["inlineData"]["mimeType"]
+    assert sent_mime_3 == "audio/mp4"
