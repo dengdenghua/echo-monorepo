@@ -96,7 +96,9 @@ async def _serve_fs_file_preview(
     )
     suffix = file_path.suffix.lower()
     size_limit = (
-        _MEDIA_PREVIEW_MAX_BYTES if (download or suffix in _STREAMED_MEDIA_SUFFIXES) else _DEFAULT_PREVIEW_MAX_BYTES
+        _MEDIA_PREVIEW_MAX_BYTES
+        if (download or suffix in _STREAMED_MEDIA_SUFFIXES)
+        else _DEFAULT_PREVIEW_MAX_BYTES
     )
     if file_path.stat().st_size > size_limit:
         limit_mb = size_limit // (1024 * 1024)

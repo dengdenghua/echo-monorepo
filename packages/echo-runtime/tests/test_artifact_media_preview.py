@@ -82,7 +82,9 @@ def test_fs_content_and_preview_serve_media_svg_sandbox_and_download(
     mp4_file = ws_dir / "video.mp4"
     mp4_file.write_bytes(b"ftypmp42" * 4)
     svg_file = ws_dir / "icon.svg"
-    svg_file.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', encoding="utf-8")
+    svg_file.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', encoding="utf-8"
+    )
 
     app = FastAPI()
     app.include_router(create_fs_router(workspace_root=tmp_path))

@@ -106,7 +106,9 @@ class CandidateRuntimeSelector(RolloutVisibility):
         if candidate is None:
             return None, ""
         patch = candidate.patch
-        if patch.get("op") in {"append_guardrail", "replace"} and isinstance(patch.get("value"), str):
+        if patch.get("op") in {"append_guardrail", "replace"} and isinstance(
+            patch.get("value"), str
+        ):
             return candidate.candidate_id, str(patch["value"]).strip()
         return None, ""
 
@@ -124,7 +126,9 @@ class CandidateRuntimeSelector(RolloutVisibility):
         if candidate is None:
             return None, ""
         patch = candidate.patch
-        if patch.get("op") in {"append_guidance", "replace"} and isinstance(patch.get("value"), str):
+        if patch.get("op") in {"append_guidance", "replace"} and isinstance(
+            patch.get("value"), str
+        ):
             return candidate.candidate_id, str(patch["value"]).strip()
         return None, ""
 
@@ -145,7 +149,10 @@ class CandidateRuntimeSelector(RolloutVisibility):
             if not self.is_active(row, routing_key=routing_key):
                 continue
             patch = row.patch
-            if patch.get("op") in {"inject_lesson", "replace"} and str(patch.get("value") or "").strip():
+            if (
+                patch.get("op") in {"inject_lesson", "replace"}
+                and str(patch.get("value") or "").strip()
+            ):
                 out.append((row.candidate_id, str(patch["value"]).strip()))
         return out
 
@@ -222,9 +229,13 @@ class CandidateRuntimeSelector(RolloutVisibility):
     ) -> dict[str, Any]:
         """Collect all active CANARY/PROMOTED Harness² component overlays for a turn."""
         prompt_id, prompt_text = self.prompt_addendum(f"prompt.{domain}", routing_key=routing_key)
-        guard_id, guard_text = self.guardrail_addendum(f"guardrails.{domain}", routing_key=routing_key)
+        guard_id, guard_text = self.guardrail_addendum(
+            f"guardrails.{domain}", routing_key=routing_key
+        )
         if not guard_text and domain != "general":
-            guard_id, guard_text = self.guardrail_addendum("guardrails.general", routing_key=routing_key)
+            guard_id, guard_text = self.guardrail_addendum(
+                "guardrails.general", routing_key=routing_key
+            )
         route_id, preferred_subagent = self.subagent_routing_hint(domain, routing_key=routing_key)
         lessons = self.memory_lessons(f"memory.{domain}", routing_key=routing_key)
         if domain != "general":
@@ -292,7 +303,10 @@ class CandidateRuntimeSelector(RolloutVisibility):
     def validate_materializable(candidate: EvolutionCandidate) -> None:
         patch = candidate.patch
         if candidate.gene_type == GeneType.PROMPT:
-            if patch.get("op") in {"replace", "append_section"} and str(patch.get("value") or "").strip():
+            if (
+                patch.get("op") in {"replace", "append_section"}
+                and str(patch.get("value") or "").strip()
+            ):
                 return
         elif candidate.gene_type == GeneType.ROLE:
             if (
@@ -310,13 +324,22 @@ class CandidateRuntimeSelector(RolloutVisibility):
             ):
                 return
         elif candidate.gene_type == GeneType.POLICY:
-            if patch.get("op") in {"append_guardrail", "replace"} and str(patch.get("value") or "").strip():
+            if (
+                patch.get("op") in {"append_guardrail", "replace"}
+                and str(patch.get("value") or "").strip()
+            ):
                 return
         elif candidate.gene_type == GeneType.TOOL_GUIDANCE:
-            if patch.get("op") in {"append_guidance", "replace"} and str(patch.get("value") or "").strip():
+            if (
+                patch.get("op") in {"append_guidance", "replace"}
+                and str(patch.get("value") or "").strip()
+            ):
                 return
         elif candidate.gene_type == GeneType.MEMORY:
-            if patch.get("op") in {"inject_lesson", "replace"} and str(patch.get("value") or "").strip():
+            if (
+                patch.get("op") in {"inject_lesson", "replace"}
+                and str(patch.get("value") or "").strip()
+            ):
                 return
         elif candidate.gene_type == GeneType.ROUTING:
             if patch.get("op") == "prefer_subagent" and str(patch.get("subagent_id") or "").strip():
@@ -335,9 +358,12 @@ class CandidateRuntimeSelector(RolloutVisibility):
                 and str(patch.get("value") or "").strip()
             ):
                 return
-        elif candidate.gene_type == GeneType.WORKFLOW:
-            if patch.get("op") == "append_workflow_step" and str(patch.get("value") or "").strip():
-                return
+        elif (
+            candidate.gene_type == GeneType.WORKFLOW
+            and patch.get("op") == "append_workflow_step"
+            and str(patch.get("value") or "").strip()
+        ):
+            return
         raise ValueError(
             f"candidate patch has no runtime consumer: {candidate.gene_type.value} {patch.get('op')}"
         )
@@ -436,12 +462,18 @@ def render_active_harness_overlays(overlays: dict[str, Any] | None) -> str:
     guard_add = str(overlays.get("guardrail_addendum") or "").strip()
     if guard_add:
         sections.append(f"### Guardrails\n{guard_add}")
-    lessons = [str(item).strip() for item in overlays.get("memory_lessons") or [] if str(item).strip()]
+    lessons = [
+        str(item).strip() for item in overlays.get("memory_lessons") or [] if str(item).strip()
+    ]
     if lessons:
         sections.append("### Procedural Lessons\n" + "\n".join(f"- {item}" for item in lessons))
     tool_guidance = overlays.get("tool_guidance")
     if isinstance(tool_guidance, dict) and tool_guidance:
-        rows = [f"- {name}: {str(text).strip()}" for name, text in tool_guidance.items() if str(text).strip()]
+        rows = [
+            f"- {name}: {str(text).strip()}"
+            for name, text in tool_guidance.items()
+            if str(text).strip()
+        ]
         if rows:
             sections.append("### Tool Guidance\n" + "\n".join(rows))
     subagent = str(overlays.get("preferred_subagent") or "").strip()
@@ -452,7 +484,9 @@ def render_active_harness_overlays(overlays: dict[str, Any] | None) -> str:
         rows = [
             f"- {item.get('name')}: {item.get('value')}"
             for item in scripts
-            if isinstance(item, dict) and str(item.get("name") or "").strip() and str(item.get("value") or "").strip()
+            if isinstance(item, dict)
+            and str(item.get("name") or "").strip()
+            and str(item.get("value") or "").strip()
         ]
         if rows:
             sections.append("### Helper Scripts\n" + "\n".join(rows))
@@ -461,7 +495,9 @@ def render_active_harness_overlays(overlays: dict[str, Any] | None) -> str:
         rows = [
             f"- {item.get('plugin_id')}: {item.get('value')}"
             for item in plugins
-            if isinstance(item, dict) and str(item.get("plugin_id") or "").strip() and str(item.get("value") or "").strip()
+            if isinstance(item, dict)
+            and str(item.get("plugin_id") or "").strip()
+            and str(item.get("value") or "").strip()
         ]
         if rows:
             sections.append("### Plugin Hints\n" + "\n".join(rows))

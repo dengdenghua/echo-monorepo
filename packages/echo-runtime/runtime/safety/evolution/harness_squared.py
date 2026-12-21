@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -124,7 +124,9 @@ def _resolve_data_dir(data_dir: Path | str | None = None) -> Path:
 
 
 def _sanitize_slug(raw: str, fallback: str = "general") -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in str(raw or "").strip().lower())
+    cleaned = "".join(
+        ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in str(raw or "").strip().lower()
+    )
     cleaned = "_".join(part for part in cleaned.split("_") if part)
     return cleaned[:48] or fallback
 
@@ -245,18 +247,28 @@ def _output_substance_score(text: str) -> float:
     if not clean:
         return 0.0
     length_score = min(1.5, len(clean) / 160.0)
-    structure_bonus = 0.25 if any(tok in clean for tok in ("verified", "passed", "result", "已验证", "通过")) else 0.0
-    error_penalty = 0.4 if any(tok in clean.lower() for tok in ("traceback", "error:", "failed")) else 0.0
+    structure_bonus = (
+        0.25
+        if any(tok in clean for tok in ("verified", "passed", "result", "已验证", "通过"))
+        else 0.0
+    )
+    error_penalty = (
+        0.4 if any(tok in clean.lower() for tok in ("traceback", "error:", "failed")) else 0.0
+    )
     return max(0.0, min(2.0, length_score + structure_bonus - error_penalty))
 
 
 def contrast_traces(reference: ProbeTrace, probe: ProbeTrace) -> BehavioralContrast:
     """Compare probe vs reference execution without any ground-truth answer key."""
     errors_eliminated = int(reference.error_count) - int(probe.error_count)
-    verifications_gained = int(bool(probe.verification_passed)) - int(bool(reference.verification_passed))
+    verifications_gained = int(bool(probe.verification_passed)) - int(
+        bool(reference.verification_passed)
+    )
     step_delta = int(probe.steps) - int(reference.steps)
     guard_regression = int(probe.guard_blocks) > int(reference.guard_blocks)
-    raw_output_delta = _output_substance_score(probe.output) - _output_substance_score(reference.output)
+    raw_output_delta = _output_substance_score(probe.output) - _output_substance_score(
+        reference.output
+    )
     output_delta = round(max(-1.5, min(1.5, raw_output_delta)), 3)
 
     notes: list[str] = []
@@ -418,7 +430,9 @@ class ImprovementHarness:
         clean = " ".join(str(lesson or "").split()).strip()
         if not clean:
             return
-        lessons: list[str] = [str(item) for item in state.get("meta_lessons") or [] if item != clean]
+        lessons: list[str] = [
+            str(item) for item in state.get("meta_lessons") or [] if item != clean
+        ]
         lessons.append(clean)
         state["meta_lessons"] = lessons[-_MAX_META_LESSONS:]
 
@@ -462,7 +476,9 @@ class ImprovementHarness:
         scored: list[tuple[float, str]] = []
         for name in HARNESS_COMPONENTS:
             s = stats[name]
-            net = (s["adopted"] + s["promoted"] * 2.0 - s["rolled_back"] * 2.5) / max(1.0, s["proposed"])
+            net = (s["adopted"] + s["promoted"] * 2.0 - s["rolled_back"] * 2.5) / max(
+                1.0, s["proposed"]
+            )
             scored.append((round(net, 3), name))
         scored.sort(key=lambda item: item[0], reverse=True)
         preferred_components = [name for _, name in scored]
@@ -496,7 +512,9 @@ class ImprovementHarness:
             for lesson in lessons:
                 lines.append(f"- {lesson}")
         if avoided_components:
-            lines.append(f"Avoid repeating rolled-back components in this domain: {', '.join(sorted(set(avoided_components)))}")
+            lines.append(
+                f"Avoid repeating rolled-back components in this domain: {', '.join(sorted(set(avoided_components)))}"
+            )
         if relevant_patterns:
             lines.append("Previously adopted patterns:")
             for pat in relevant_patterns[-3:]:
@@ -641,7 +659,9 @@ class ImprovementHarness:
                 and existing.get("rationale") == rationale
             ):
                 existing["wins"] = int(existing.get("wins") or 1) + 1
-                existing["score_delta"] = round(max(float(existing.get("score_delta") or 0), score_delta), 3)
+                existing["score_delta"] = round(
+                    max(float(existing.get("score_delta") or 0), score_delta), 3
+                )
                 state["adopted_patterns"] = patterns[-_MAX_ADOPTED_PATTERNS:]
                 return
         patterns.append(
@@ -912,9 +932,7 @@ def shadow_review_to_probe_trace(
     guard_blocks = 1 if hard_gates.get("safety") is False else 0
     error_count = 0 if verdict == "pass" and not failed_gates else max(1, len(failed_gates))
     verification_passed = (
-        verdict == "pass"
-        and bool(hard_gates.get("verification", True))
-        and not failed_gates
+        verdict == "pass" and bool(hard_gates.get("verification", True)) and not failed_gates
     )
     failure_signals = tuple(f"gate_{g}_failed" for g in failed_gates) + tuple(recommendations[:3])
     output = "; ".join(evidence) if evidence else str(raw_output or "")[:400]
@@ -970,9 +988,7 @@ def build_shadow_probe_runner(
             materialize_shadow_snapshot(workspace, snap_dir)
             harness_block = render_harness_patch_context(patches)
             context_output = (
-                f"{primary_output}\n\n{harness_block}".strip()
-                if harness_block
-                else primary_output
+                f"{primary_output}\n\n{harness_block}".strip() if harness_block else primary_output
             )
             raw = _run_awaitable_sync(shadow_runner(goal, snap_dir, context_output))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -1060,7 +1076,9 @@ def _parse_llm_proposer_payload(
         gene_type = spec["gene_type"]
         scope = str(item.get("scope") or "").strip()
         if not scope:
-            scope = spec["scope_template"].format(domain=domain_key, tool_name=f"{domain_key}_runner")
+            scope = spec["scope_template"].format(
+                domain=domain_key, tool_name=f"{domain_key}_runner"
+            )
         patch = item.get("patch")
         if not isinstance(patch, dict) or not patch:
             continue
@@ -1168,7 +1186,9 @@ class HarnessSquaredEngine:
         improvement_harness: ImprovementHarness | None = None,
     ) -> None:
         self._data_dir = _resolve_data_dir(data_dir)
-        self._registry = registry or CandidateRegistry(self._data_dir / "evolution_candidates.jsonl")
+        self._registry = registry or CandidateRegistry(
+            self._data_dir / "evolution_candidates.jsonl"
+        )
         self._improvement = improvement_harness or ImprovementHarness(self._data_dir)
 
     @property
@@ -1247,7 +1267,9 @@ class HarnessSquaredEngine:
         current_trace = reference_trace
 
         if mode == "parallel":
-            candidates = proposer(goal, reference_trace, domain_key, max(2, budget_k), improvement_ctx, 0)
+            candidates = proposer(
+                goal, reference_trace, domain_key, max(2, budget_k), improvement_ctx, 0
+            )
             probes: list[ProbeTrace] = []
             contrasts: list[BehavioralContrast] = []
             for cand in candidates:
@@ -1389,7 +1411,9 @@ def run_harness_squared(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Echo Harness² recursive agent harnessing demo")
-    parser.add_argument("--goal", default="Verify multi-step desktop workflow output", help="Task goal")
+    parser.add_argument(
+        "--goal", default="Verify multi-step desktop workflow output", help="Task goal"
+    )
     parser.add_argument("--domain", default="general", help="Task domain slug")
     parser.add_argument("--mode", choices=("parallel", "sequential"), default="parallel")
     parser.add_argument("--k", type=int, default=2, help="Task-level recursion budget (1-4)")

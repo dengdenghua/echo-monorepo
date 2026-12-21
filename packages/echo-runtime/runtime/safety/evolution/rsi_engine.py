@@ -287,7 +287,7 @@ def promote_rsi_proposal(
             outcome="promoted",
             reason=f"rsi_promoted:{target.kind}",
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — Harness² feedback is best-effort and must not block RSI promote
         pass
 
     return {
@@ -348,7 +348,7 @@ def rollback_rsi_proposal(
             outcome="rolled_back",
             reason=str(target.rejection_reason or f"rsi_rollback:{target.kind}"),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — Harness² feedback is best-effort and must not block RSI promote
         pass
 
     rolled = ledger.mark_rolled_back(proposal_id, scope=scope)

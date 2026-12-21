@@ -198,7 +198,7 @@ def _register_process_timeline(router: APIRouter, d: ProjectsDeps) -> None:
 
 def _register_project_execution(
     router: APIRouter, d: ProjectsDeps, dispatcher: ProjectHTTPDispatcher
-) -> None:
+) -> Any:
     """Tick, run, recover, and per-task interventions (execution boundary)."""
     _principal = d.principal
     _engine = d.engine

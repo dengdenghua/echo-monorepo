@@ -286,9 +286,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"patches={','.join(row['composed_components']) or '-'}"
             )
         print(
-            f"  => pass_rate: {report['baseline_pass_rate']*100:.0f}% -> "
-            f"{report['post_harness2_pass_rate']*100:.0f}% "
-            f"(+{report['pass_rate_gain']*100:.0f}pp), "
+            f"  => pass_rate: {report['baseline_pass_rate'] * 100:.0f}% -> "
+            f"{report['post_harness2_pass_rate'] * 100:.0f}% "
+            f"(+{report['pass_rate_gain'] * 100:.0f}pp), "
             f"errors_eliminated={report['errors_eliminated']}, "
             f"guard_regressions_blocked={report['guard_regressions_blocked']}, "
             f"data_plane_verified={report['data_plane_verified']}, "

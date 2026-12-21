@@ -16,11 +16,15 @@ from runtime.execution.suckers.research_delivery import DECK, DOCUMENT, PDF, SHE
 _CORE = b"""<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
  xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Verified report</dc:title>
  <dc:creator>PERSONAL_A</dc:creator><cp:lastModifiedBy>PERSONAL_B</cp:lastModifiedBy></cp:coreProperties>"""
-_BOOK = rb"""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_BOOK = (
+    rb"""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
  xmlns:x="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac" mc:Ignorable="x">
- <mc:AlternateContent><mc:Choice Requires="x"><x:absPath url="C:\Users\PERSONAL_DIR\work\"/></mc:Choice></mc:AlternateContent>
+ """
+    rb"""<mc:AlternateContent><mc:Choice Requires="x"><x:absPath url="C:\Users\PERSONAL_DIR\work\"/></mc:Choice></mc:AlternateContent>"""  # lint: allow-user-path
+    rb"""
  <sheets><sheet name="Summary" sheetId="1"/></sheets></workbook>"""
+)
 
 
 def _new(name=SHEET, *, book=_BOOK, core=_CORE, additional=None):

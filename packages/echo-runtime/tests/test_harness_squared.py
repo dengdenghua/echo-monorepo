@@ -20,7 +20,6 @@ from runtime.safety.evolution.candidate_registry import (
     GeneType,
 )
 from runtime.safety.evolution.dual_helix_shadow import DualHelixShadowService
-from runtime.safety.evolution.rollout_visibility import _candidate_canary_key
 from runtime.safety.evolution.harness_squared import (
     HARNESS_COMPONENTS,
     HarnessPatch,
@@ -33,6 +32,7 @@ from runtime.safety.evolution.harness_squared import (
     run_harness_squared,
     shadow_review_to_probe_trace,
 )
+from runtime.safety.evolution.rollout_visibility import _candidate_canary_key
 from runtime.safety.evolution.runtime_deployment import (
     CandidateRuntimeSelector,
     render_active_harness_overlays,
@@ -70,10 +70,34 @@ def test_all_eight_harness2_components_validate_and_overlay(tmp_path: Path) -> N
         (GeneType.MEMORY, "memory.coding", {"op": "inject_lesson", "value": "Check exit code."}),
         (GeneType.TOOL_GUIDANCE, "tool.shell", {"op": "append_guidance", "value": "Quote paths."}),
         (GeneType.ROUTING, "routing.coding", {"op": "prefer_subagent", "subagent_id": "debugger"}),
-        (GeneType.SKILL, "skill.coding", {"op": "register_forged_skill", "name": "verify_all", "underlying_sequence": ["read_file"]}),
-        (GeneType.SCRIPT, "scripts.coding", {"op": "register_helper_spec", "name": "lint_check", "value": "run ruff"}),
-        (GeneType.PLUGIN, "plugins.coding", {"op": "enable_plugin_hint", "plugin_id": "git", "value": "Use git diff before commit."}),
-        (GeneType.WORKFLOW, "workflow.coding", {"op": "append_workflow_step", "value": "Run smoke test."}),
+        (
+            GeneType.SKILL,
+            "skill.coding",
+            {
+                "op": "register_forged_skill",
+                "name": "verify_all",
+                "underlying_sequence": ["read_file"],
+            },
+        ),
+        (
+            GeneType.SCRIPT,
+            "scripts.coding",
+            {"op": "register_helper_spec", "name": "lint_check", "value": "run ruff"},
+        ),
+        (
+            GeneType.PLUGIN,
+            "plugins.coding",
+            {
+                "op": "enable_plugin_hint",
+                "plugin_id": "git",
+                "value": "Use git diff before commit.",
+            },
+        ),
+        (
+            GeneType.WORKFLOW,
+            "workflow.coding",
+            {"op": "append_workflow_step", "value": "Run smoke test."},
+        ),
     ]
     for gene_type, scope, patch in samples:
         cand = reg.propose(gene_type=gene_type, scope=scope, patch=patch, proposer="test")
@@ -105,7 +129,9 @@ def test_all_eight_harness2_components_validate_and_overlay(tmp_path: Path) -> N
     assert overlays["tool_guidance"] == {"shell": "Quote paths."}
     assert overlays["preferred_subagent"] == "debugger"
     assert overlays["script_specs"] == [{"name": "lint_check", "value": "run ruff"}]
-    assert overlays["plugin_hints"] == [{"plugin_id": "git", "value": "Use git diff before commit."}]
+    assert overlays["plugin_hints"] == [
+        {"plugin_id": "git", "value": "Use git diff before commit."}
+    ]
     assert len(overlays["applied_candidate_ids"]) == 7
 
     bad = EvolutionCandidate(
@@ -156,8 +182,20 @@ def test_parallel_propose_probe_compose_and_guard_regression_rejection(tmp_path:
 
     winners = compose_winning_patches(
         [
-            HarnessPatch("guardrails", "policy", "guardrails.d", {"op": "append_guardrail", "value": "a"}, variant_id="c_bad"),
-            HarnessPatch("tool_guidance", "tool_guidance", "tool.d", {"op": "append_guidance", "value": "b"}, variant_id="c_good"),
+            HarnessPatch(
+                "guardrails",
+                "policy",
+                "guardrails.d",
+                {"op": "append_guardrail", "value": "a"},
+                variant_id="c_bad",
+            ),
+            HarnessPatch(
+                "tool_guidance",
+                "tool_guidance",
+                "tool.d",
+                {"op": "append_guidance", "value": "b"},
+                variant_id="c_good",
+            ),
         ],
         [c_bad, c_good],
     )
@@ -202,13 +240,19 @@ def test_sequential_recursion_and_improvement_harness_persistence(tmp_path: Path
 
     # Reload from disk to verify persistence across restarts
     reloaded = ImprovementHarness(tmp_path)
-    reloaded.record_lifecycle_feedback(component="scripts", domain="coding", outcome="rolled_back", reason="flaky")
-    reloaded.record_lifecycle_feedback(component="scripts", domain="coding", outcome="rolled_back", reason="flaky")
+    reloaded.record_lifecycle_feedback(
+        component="scripts", domain="coding", outcome="rolled_back", reason="flaky"
+    )
+    reloaded.record_lifecycle_feedback(
+        component="scripts", domain="coding", outcome="rolled_back", reason="flaky"
+    )
     snap = reloaded.snapshot()
     assert snap["total_cycles"] == 1
     assert snap["component_stats"]["scripts"]["rolled_back"] == 2
 
-    ctx = reloaded.build_proposer_context(task_domain="coding", failure_signals=["verification_missing"])
+    ctx = reloaded.build_proposer_context(
+        task_domain="coding", failure_signals=["verification_missing"]
+    )
     assert "scripts" in ctx["avoided_components"]
     assert "Harness² meta-lessons" in ctx["prompt_block"]
 
@@ -249,11 +293,17 @@ def test_rsi_wiring_and_observability_harness2_endpoints(
     )
     promoted = rsi_engine.promote_rsi_proposal(pid)
     assert promoted["ok"] is True
-    assert rsi_engine.get_rsi_snapshot()["harness_squared"]["component_stats"]["memory"]["promoted"] == 1
+    assert (
+        rsi_engine.get_rsi_snapshot()["harness_squared"]["component_stats"]["memory"]["promoted"]
+        == 1
+    )
 
     rolled = rsi_engine.rollback_rsi_proposal(pid)
     assert rolled["ok"] is True
-    assert rsi_engine.get_rsi_snapshot()["harness_squared"]["component_stats"]["memory"]["rolled_back"] == 1
+    assert (
+        rsi_engine.get_rsi_snapshot()["harness_squared"]["component_stats"]["memory"]["rolled_back"]
+        == 1
+    )
 
     # HTTP endpoints via observability router
     app = FastAPI()
