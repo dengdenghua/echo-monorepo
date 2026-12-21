@@ -275,6 +275,8 @@ done
   exit 1
 }
 desktop-file-validate /usr/local/share/applications/echo-app-store.desktop
+desktop-file-validate /usr/local/share/applications/echo-deb-installer.desktop
+chmod 0755 /usr/bin/echo-deb-subsystem
 [[ -f "$MACHINE_ID_VERIFIER" ]] || {
   echo "Echo OS persistent machine-identity chain is incomplete" >&2
   exit 1

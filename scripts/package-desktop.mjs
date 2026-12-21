@@ -196,7 +196,10 @@ function buildInstaller(stage, bundle, compiler) {
     run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, zip]);
     run("unzip", ["-tqq", zip]);
   } else {
-    fs.copyFileSync(path.join(root, "packaging/desktop/icon.png"), path.join(bundle, "echo.png"));
+    const icon = app === "os"
+      ? path.join(pkg.dir, "public/images/echo-app-icon.png")
+      : path.join(root, "packaging/desktop/icon.png");
+    fs.copyFileSync(icon, path.join(bundle, "echo.png"));
     fs.writeFileSync(path.join(bundle, "echo.desktop"), `[Desktop Entry]
 Name=${display}
 Type=Application

@@ -2,6 +2,6 @@
   "name": "@echo/electron-shared",
   "version": "0.3.0",
   "private": true,
-  "description": "Shared Electron companion and automation-feedback main/renderer modules across Echo OS and Echo AI.",
+  "description": "Shared Echo Shell desktop host, native overlay bridge, and legacy Electron companion modules across Echo OS and Echo AI.",
   "main": "desktop-companion.cjs"
 }

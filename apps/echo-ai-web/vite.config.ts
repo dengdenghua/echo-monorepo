@@ -372,14 +372,18 @@ export default defineConfig({
       {
         test: {
           name: "electron",
+          maxWorkers: testMaxWorkers,
           environment: "node",
           include: [
             "electron/**/*.test.mjs",
             "../../packages/electron-shared/**/*.test.mjs",
           ],
           exclude: [
+            // node:test suites run in the root test:electron-shared command.
+            "../../packages/electron-shared/desktop-assets.test.mjs",
             "../../packages/electron-shared/echo-shell-host.test.mjs",
             "../../packages/electron-shared/echo-shell-launcher.test.mjs",
+            "../../packages/electron-shared/native-overlay.test.mjs",
             "../../packages/electron-shared/zero-config-bootstrap.test.mjs",
           ],
           testTimeout: 15_000,

@@ -20,6 +20,7 @@ const {
   terminateBackendChild, probeBackendHealth, startManagedBackend, shutdownManagedBackend,
   loginManagedDesktopOwner,
 } = require("./backend-process.cjs");
+const { createNativeOverlayHost } = require("./native-overlay.cjs");
 
 function _requireOptionalCjs(filePath) {
   try {
@@ -2887,6 +2888,9 @@ export async function launchEchoShellApp(options = {}) {
   let tray = null;
   let managedBackendChild = null;
   let assets = null;
+  const nativeOverlay = !smoke
+    ? createNativeOverlayHost({ directory: effectiveUserDataDir, searchRoots })
+    : null;
   const nativeModules = loadNativeSystemModules();
   const nativeShell = process.env.ECHO_NATIVE_SHELL === "1";
   const echoBrowser = createEchoBrowserController({
@@ -2941,6 +2945,7 @@ export async function launchEchoShellApp(options = {}) {
   let quitting;
   const quitShell = () => (quitting ??= (async () => {
     try {
+      nativeOverlay?.stop();
       // Let the SDK finish pending renderer replies (for instance a system
       // status probe) before it closes the native transport.
       if (pendingInvokes.size) await Promise.allSettled([...pendingInvokes]);
@@ -3459,6 +3464,7 @@ export async function launchEchoShellApp(options = {}) {
   })();
 
   try {
+    nativeOverlay?.start();
     if (autoStartBackend) {
       if (!backendCommand) throw new Error("Missing managed backend command");
       if (!devUrl && process.env.ECHO_DESKTOP === "1" && !process.env.ECHO_BACKEND_URL) {
@@ -3498,6 +3504,7 @@ export async function launchEchoShellApp(options = {}) {
       backgroundColor: "#090a0c",
     });
   } catch (error) {
+    nativeOverlay?.stop();
     await stopBackend();
     await quitShell().catch(() => {});
     throw error;
@@ -3835,6 +3842,7 @@ export async function launchEchoShellApp(options = {}) {
   try {
     await win.loadURL(entryURL());
   } catch (error) {
+    nativeOverlay?.stop();
     await stopBackend();
     await quitShell().catch(() => {});
     throw error;

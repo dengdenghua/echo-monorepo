@@ -139,3 +139,28 @@ test('Linux uses DIP cursor coordinates without calling the Windows-only convert
  write({phase:'done'});await wait(120);cursor={x:450,y:350};await wait(90);
  assert.deepEqual(w.bounds,{x:-5,y:149,width:320,height:112});
 });
+test('guide mode validates sanitized intent and target rect while stripping unsafe fields',async t=>{
+ const sanitized=validateFeedback(packet('mine',{
+  kind:'guide',phase:'active',mode:'guide',
+  intent:'  点击\n导出\t按钮  '+'x'.repeat(80),
+  rect:{x:100,y:80,width:240,height:60},
+  text:'secret',keys:['ctrl','v']
+ }),'mine');
+ assert.equal(sanitized.kind,'guide');
+ assert.equal(sanitized.mode,'guide');
+ assert.equal(sanitized.intent.length,48);
+ assert.equal(sanitized.intent.includes('\n'),false);
+ assert.deepEqual(sanitized.rect,{x:100,y:80,width:240,height:60});
+ assert.equal(sanitized.text,undefined);
+ assert.equal(sanitized.keys,undefined);
+
+ const {controller,windows,write}=setup(t);controller.start();
+ write({kind:'guide',phase:'active',mode:'guide',intent:'点击导出',rect:{x:200,y:100,width:200,height:80}});
+ await wait(180);
+ const w=windows[0];
+ assert.ok(w);
+ assert.equal(w.last.kind,'guide');
+ assert.equal(w.last.intent,'点击导出');
+ assert.ok(w.last.box&&w.last.box.width>0&&w.last.box.height>0);
+ controller.stop();
+});

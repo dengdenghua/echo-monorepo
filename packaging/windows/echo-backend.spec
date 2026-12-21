@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from importlib.util import find_spec
 from pathlib import Path
 import ssl
 import sys
@@ -22,7 +23,29 @@ for _p in reversed(_pkg_roots):
         sys.path.insert(0, str(_p))
 entry = repo_root / "packaging" / "windows" / "echo_backend_entry.py"
 
-hiddenimports = collect_submodules("runtime") + [
+# Optional imports are normally only warnings to PyInstaller. On Windows the
+# installed backend has no package installer, so validate these at build time.
+automation_modules = [
+    "playwright.sync_api",
+    "pythoncom",
+    "pywintypes",
+    "win32com.client.dynamic",
+    "win32api",
+    "win32event",
+    "win32gui",
+    "win32job",
+    "win32process",
+    "win32service",
+    "win32timezone",
+    "uiautomation",
+]
+missing = [name for name in automation_modules if find_spec(name.partition(".")[0]) is None]
+if missing:
+    raise RuntimeError(
+        f"Missing Windows automation modules {missing}. Sync with --extra browser --extra desktop."
+    )
+
+hiddenimports = collect_submodules("runtime") + automation_modules + [
     "runtime.execution.misc.document_extraction",
     "runtime.execution.misc.document_worker",
     "runtime.execution.misc.document_process_limits",
@@ -80,7 +103,7 @@ if reflex_rules.exists():
 a = Analysis(
     [str(entry)],
     pathex=[str(p) for p in _pkg_roots],
-    binaries=collect_dynamic_libs("pyaudiowpatch") + collect_dynamic_libs("av") + collect_dynamic_libs("pylibsrtp"),
+    binaries=collect_dynamic_libs("pyaudiowpatch") + collect_dynamic_libs("av") + collect_dynamic_libs("pylibsrtp") + collect_dynamic_libs("uiautomation"),
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

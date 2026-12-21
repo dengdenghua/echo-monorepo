@@ -37,8 +37,20 @@ PYTHON_EXE="$PWD/.venv/bin/python" pnpm --dir extras/desktop electron:build:mac
 PYTHON_EXE="$PWD/.venv/bin/python" pnpm --dir extras/desktop electron:build:linux
 ```
 
+For Windows, sync the browser driver and native automation dependencies with
+`uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build --extra browser --extra desktop`.
 Windows uses `PYTHON_EXE=%CD%\.venv\Scripts\python.exe` and
 `pnpm --dir extras/desktop electron:build:win`.
+
+Run `.\backend\echo-backend.exe --echo-computer-check` from the Windows installation
+directory to verify the native UI Automation components, bundled Chromium and
+selection of a table after it moves. With WPS installed, add `--wps` for a workbook,
+document and PDF, or `--wps --slides` to add a presentation. On machines with
+Microsoft-signed VS Code, `--wps --slides --review` also verifies the Markdown
+checklist in the editor and its rendered preview on a private Windows desktop.
+The optional checks interrupt publication and verify each file on resume.
+Expect `resumed_files` to be 3, 4 or 5 respectively. For five files, look for
+`editor_preview` set to `vscode-uia` and five 2s in `workflow_matches`.
 
 The canonical output directory is `frontend/release/`. macOS packages can be
 replayed locally with:

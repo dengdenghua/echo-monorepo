@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { copyEchoSdk } from "../../scripts/package-common.mjs";
 import {
   checkReceipt, cleanupTestRoot, createMemoryMonitor, isolatedEnvironment, memoryPolicy,
-  runTrials, verifyInstallers, verifyShutdown,
+  readWindowsMemory, runTrials, verifyInstallers, verifyShutdown,
 } from "../../scripts/verify-installed-desktop.mjs";
 
 function receipt(mode, port, extra = {}) {
@@ -329,6 +329,48 @@ test("launch evidence is captured before shutdown and a broken probe never masks
     ["before-launch", "launch-failed", "shutdown-failed"]);
   assert.equal(memory.report.failure, "launch-failed");
   assert.ok(!JSON.stringify(memory.report).includes("private"));
+});
+
+test("native memory pages round down independently and zero commit blocks launches", async () => {
+  const read = (raw) => readWindowsMemory(".", { SystemRoot: "system" }, (_file, _args, _cwd, _env, _stage, timeout) => {
+    assert.equal(timeout, 10_000);
+    return raw;
+  });
+  assert.deepEqual(read("4096 8192 1023 8192 7680\r\n"), {
+    freeRamMiB: 3, freeCommitMiB: 2,
+  });
+  const memory = createMemoryMonitor(noWait, () => read("4096 1048576 1048576 2097152 2097152"));
+  await assert.rejects(memory.checkpoint("before-launch", {}), /insufficient-memory/);
+  assert.equal(memory.report.samples[0].freeCommitMiB, 0);
+});
+
+test("the native probe rejects incomplete, inconsistent and overflowing page samples", async () => {
+  for (const raw of [
+    "", "private message", "4096 1 1 2", "4096 1 1 2 1 9", "4096 1 1 2 1\nprivate",
+    "0 1 1 2 1", "4097 1 1 2 1", "4096 0 0 2 1", "4096 1 2 2 1",
+    "4096 1 1 2 0", "4096 1 1 2 3", "4096 9007199254740991 1 2 1",
+    "4096 1 1 9007199254740991 1",
+  ]) {
+    const memory = createMemoryMonitor(noWait, () =>
+      readWindowsMemory(".", { SystemRoot: "system" }, () => raw));
+    await assert.rejects(memory.checkpoint("before-install", {}), /memory-probe-failed/);
+    assert.deepEqual(memory.report.samples.map((sample) => sample.status), ["unavailable"]);
+    assert.ok(!JSON.stringify(memory.report).includes("private"));
+  }
+});
+
+test("isolated Windows profiles can sample real memory without a warmed performance provider", {
+  skip: process.platform !== "win32" || process.arch !== "x64",
+}, (t) => {
+  const root = testRoot(t);
+  for (const name of ["first", "second"]) {
+    const env = isolatedEnvironment(root, path.join(root, name));
+    fs.mkdirSync(env.USERPROFILE);
+    const sample = readWindowsMemory(root, env);
+    assert.ok(Number.isSafeInteger(sample.freeRamMiB) && sample.freeRamMiB >= 0);
+    assert.ok(sample.freeRamMiB <= Math.floor(os.totalmem() / 1048576));
+    assert.ok(Number.isSafeInteger(sample.freeCommitMiB) && sample.freeCommitMiB >= 0);
+  }
 });
 
 test("memory CLI uses real Windows counters and rejects impossible headroom before launching a stub", {

@@ -93,21 +93,57 @@ export function memoryPolicy(values) {
   };
 }
 
-export function readWindowsMemory(root, env) {
+// Win32_PerfRawData_PerfOS_Memory must start the WMI performance provider
+// before answering. Cold startup can exceed the provider timeout even when
+// memory is plentiful. Sample the same system-wide values in a single native
+// call, as scripts/echo_soak/capacity.py does. Do not substitute process limits
+// or a RAM-only reading for system commit headroom.
+const windowsMemoryCommand = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EchoMemory {
+  [StructLayout(LayoutKind.Sequential)]
+  private struct Counters {
+    public uint Size;
+    public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable;
+    public UIntPtr SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+    public uint Handles, Processes, Threads;
+  }
+
+  [DllImport("kernel32.dll", ExactSpelling = true)]
+  private static extern bool K32GetPerformanceInfo(out Counters counters, uint size);
+
+  public static string Read() {
+    Counters c;
+    uint size = (uint)Marshal.SizeOf(typeof(Counters));
+    if (!K32GetPerformanceInfo(out c, size) || c.Size != size)
+      throw new InvalidOperationException();
+    return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+      "{0} {1} {2} {3} {4}", c.PageSize.ToUInt64(), c.PhysicalTotal.ToUInt64(),
+      c.PhysicalAvailable.ToUInt64(), c.CommitLimit.ToUInt64(), c.CommitTotal.ToUInt64());
+  }
+}
+'@
+[EchoMemory]::Read()
+`;
+
+export function readWindowsMemory(root, env, execute = run) {
   const ps = path.join(env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
-  // A single counter sample avoids mixing different instants or localized names.
-  const command = [
-    "$ErrorActionPreference = 'Stop'",
-    "$m = Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Memory " +
-      "-Property AvailableBytes,CommitLimit,CommittedBytes -OperationTimeoutSec 5",
-    "[string]$m.AvailableBytes + ' ' + [string]$m.CommitLimit + ' ' + [string]$m.CommittedBytes",
-  ].join("; ");
-  const raw = run(ps, ["-NoProfile", "-NonInteractive", "-Command", command],
+  const raw = execute(ps, ["-NoProfile", "-NonInteractive", "-Command", windowsMemoryCommand],
     root, env, "memory probe", 10_000).trim();
-  const [ram, limit, used] = raw.split(" ").map(Number);
-  if (!/^\d+ \d+ \d+$/.test(raw) || ![ram, limit, used].every(Number.isSafeInteger) ||
-      limit === 0 || used > limit) throw new Error("Invalid memory counters");
-  return { freeRamMiB: Math.floor(ram / 1048576), freeCommitMiB: Math.floor((limit - used) / 1048576) };
+  const [page, total, ram, limit, used] = raw.split(" ").map(Number);
+  if (!/^\d+(?: \d+){4}$/.test(raw) ||
+      ![page, total, ram, limit, used, total * page, limit * page].every(Number.isSafeInteger) ||
+      page < 4096 || page > 65536 || (page & (page - 1)) !== 0 ||
+      total === 0 || ram > total || used === 0 || used > limit) {
+    throw new Error("Invalid memory counters");
+  }
+  return {
+    freeRamMiB: Math.floor(ram * page / 1048576),
+    freeCommitMiB: Math.floor((limit - used) * page / 1048576),
+  };
 }
 
 export function createMemoryMonitor(policy, read, { now = () => performance.now(), wait = delay } = {}) {

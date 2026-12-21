@@ -2,7 +2,7 @@
 
 **`E:\AGENT\echo-monorepo` is the Single Source of Truth (SSOT)** for both **Echo AI** and **Echo OS**.
 
-- Develop all runtime, appliance, shared UI, Electron, and app features here — never in the frozen standalone sibling repos `E:\AGENT\echo-ai` or `E:\AGENT\echo-os`.
+- Develop all runtime, appliance, shared UI, Echo Shell / desktop host, and app features here — never in the frozen standalone sibling repos `E:\AGENT\echo-ai` or `E:\AGENT\echo-os`.
 - Standalone sibling repos (`../echo-ai`, `../echo-os`) are one-way export mirrors updated only via `scripts/sync_standalone_repos.py` (with `ECHO_ALLOW_STANDALONE_SYNC=1` on standalone commits).
 
 ## Workspace Layout
@@ -10,10 +10,16 @@
 - `packages/echo-runtime/` — Shared FastAPI/Python multi-agent runtime (`runtime/`, `agents/`, `tests/`)
 - `packages/echo-appliance/` — Echo OS appliance layer (`appliance/`, `tests/appliance/`)
 - `packages/web-shared/` — Shared React UI components & core client modules
-- `packages/electron-shared/` — Shared Electron utilities & companion modules
+- `packages/electron-shared/` — Shared desktop host & companion modules (historical package name; active desktop runtime is zero-Electron Echo Shell in `echo-shell-host.mjs`, plus native helpers like `native-overlay.cjs`)
 - `apps/echo-ai-web/` — Echo AI web/desktop application (`dev:ai:full`, `@echo/ai-web`)
 - `apps/echo-os-desktop/` — Echo OS desktop/TV application (`dev:os:full`, `@echo/os-desktop`)
 - `scripts/sync_standalone_repos.py` — One-way SSOT sync & parity checker
+
+## Desktop Runtime (Zero-Electron Echo Shell)
+
+- Active desktop entrypoint for both `apps/echo-ai-web` and `apps/echo-os-desktop` is `scripts/echo-shell-main.mjs` -> `packages/electron-shared/echo-shell-host.mjs` (zero Electron).
+- `apps/*/electron/main.cjs` and `packages/electron-shared/automation-feedback.cjs` are legacy Electron-only files; never assume Electron `BrowserWindow` is active and never wire new desktop capabilities exclusively into `apps/*/electron/main.cjs`.
+- For Windows click-through desktop overlays, use `packages/electron-shared/native-overlay.cjs` + `packages/echo-runtime/runtime/execution/suckers/computer_native_overlay.py`.
 
 ## Windows Toolchain & Verified Commands
 

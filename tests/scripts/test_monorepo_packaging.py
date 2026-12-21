@@ -56,6 +56,50 @@ def test_backend_specs_compile_and_include_monorepo_packages() -> None:
         assert "echo-appliance" in source
 
 
+def test_windows_release_includes_browser_and_com_automation() -> None:
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-desktop.yml").read_text(encoding="utf-8")
+    )
+    install = next(
+        step["run"] for step in workflow["jobs"]["build"]["steps"]
+        if step.get("name") == "Install locked dependencies"
+    )
+    assert 'if [[ "$TARGET" == "win" ]]' in install
+    assert "--extra browser --extra desktop" in install
+    assert '"${automation[@]}"' in install
+    spec = (REPO_ROOT / "packaging/windows/echo-backend.spec").read_text(encoding="utf-8")
+    assert "playwright.sync_api" in spec and "win32com.client.dynamic" in spec
+    assert 'collect_dynamic_libs("uiautomation")' in spec
+    assert '"win32job"' in spec and '"win32service"' in spec
+    for app in ("echo-os-desktop", "echo-ai-web"):
+        loader = (REPO_ROOT / "apps" / app / "electron/backend-runtime.cjs").read_text(
+            encoding="utf-8"
+        )
+        optional = loader.split("const OPTIONAL_GROUPS", 1)[1].split("};", 1)[0]
+        assert "playwright>=" in optional and "pywin32>=" in optional
+
+
+def test_frozen_check_rejects_arbitrary_locations(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    entry = runpy.run_path(str(REPO_ROOT / "packaging/windows/echo_backend_entry.py"))
+    dispatch = entry["main"]
+    for args in (
+        ["--wps", "--echo-document-worker"],
+        ["--wps", "elsewhere"],
+        ["not-a-path"],
+        ["--slides"],
+        ["--slides", "--wps"],
+        ["--wps", "--slides", "elsewhere"],
+        ["--wps", "--review"],
+        ["--wps", "--slides", "--review", "elsewhere"],
+        ["--wps", "--slides", "--echo-markdown-review"],
+    ):
+        fake = SimpleNamespace(platform="win32", argv=["echo-backend.exe", "--echo-computer-check", *args])
+        monkeypatch.setitem(dispatch.__globals__, "sys", fake)
+        assert dispatch() == 2
+
+
 def test_prepare_opencode_resolves_monorepo_lock() -> None:
     ns: dict[str, object] = {}
     script = REPO_ROOT / "extras" / "desktop" / "prepare-opencode.py"

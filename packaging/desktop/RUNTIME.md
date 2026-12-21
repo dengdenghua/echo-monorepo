@@ -14,7 +14,7 @@
 
 ## 本地构建
 
-1. 使用 Git 检出的源码、Node 22、pnpm 10.26.2 和 uv 0.11.25。在干净构建环境运行 `corepack pnpm install --frozen-lockfile`、`uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build`。Intel macOS 使用 `UV_PROJECT_ENVIRONMENT=.venv-x64`。
+1. 使用 Git 检出的源码、Node 22、pnpm 10.26.2 和 uv 0.11.25。在干净构建环境运行 `corepack pnpm install --frozen-lockfile`、`uv sync --locked --all-packages --python 3.11.9 --extra desktop-core --extra desktop-build`。Windows 在同一条 uv 命令末尾加 `--extra browser --extra desktop`，以便打包 Playwright、COM 和桌面自动化依赖。Intel macOS 使用 `UV_PROJECT_ENVIRONMENT=.venv-x64`。
 2. 准备匹配的原生运行时。默认查找相邻的 `echo-chromium/dist/echo-runtime`（Windows）、`echo-runtime-linux-<arch>` 或 `echo-runtime-darwin-<arch>`，以及该仓库的 `packages/echo-sdk/index.mjs`。Windows 还需要 `dist/lean-browser/Chrome-bin/chrome.exe`。可用 `ECHO_SHELL_EXE`、`ECHO_SDK_PATH` 和 `EGO_CHROME_EXE` 指向上述文件。打包会复制每个文件所在的完整目录，请使用专用发行目录。
 3. 运行表中命令。已有可信本机构建时，可用 `ECHO_APP_DIST` 指向包含 `index.html` 的独立前端输出目录，`ECHO_BACKEND_EXE` 指向单文件后端，`ECHO_CODEX_BUNDLE_DIR` 指向与 pnpm 锁文件匹配的 Codex 目录。该目录需要由 `extras/desktop/prepare-codex-*.cjs` 生成。
 
@@ -28,6 +28,12 @@
 `pnpm.cmd package:portable:win:ai` 和 `pnpm.cmd package:portable:win:os` 生成单独的 Windows 客户端目录，默认位于 `dist-portable/echo-<app>-win-x64`。客户端自带 Node，使用外部后端，地址由 `ECHO_BACKEND_URL` 指定。单独检查客户端输入可用 `node scripts/package-windows-portable.mjs --app ai --check`。完整安装包默认自启本地后端，设置 `ECHO_BACKEND_URL` 后改用外部服务。
 
 ## Windows 安装与升级
+
+在完整的安装目录中运行 `.\backend\echo-backend.exe --echo-computer-check`，加载 Windows UI 自动化接口并用独立浏览器离线读取两行固定数据。检查结果中的 `ok`、`uia`、`bundled_chromium` 和 `table_relocated` 均应为 `true`，`desktop_manifest_limit` 应为 12。调换相似数据表的位置后，程序必须重新找到指定的表。单独启动后端时可使用系统浏览器，不能据此验收内置浏览器。显式追加 `--wps` 可在已安装 WPS 的机器上用临时目录检查表格、文字与 PDF 导出，结束后删除测试文件。追加 `--wps --slides` 时还会启动独立的 WPS 演示进程并核验第四份 PPTX，四份文件的 `workflow_matches` 应均为 2。
+
+自检还会在内存中将同一份合并草稿按两种不同顺序拆成两个导出件，核对文件名和直接输入，再在离线页面中只改动目录卡片的行数。输出的 `separate_export_sources` 应为 `[2, 3]`，`directory_card_changed` 应为 `true`。前一项用固定模型答复测试草稿校验，不调用模型，不创建用户文件。后一项检查标题和网址相同但卡片说明改变时能否识别差异。
+
+在同时安装 WPS 和微软签名的 VS Code 的机器上，追加 `--wps --slides --review` 可检查五份文件。第五份是 Markdown 清单，使用独立的 Windows 桌面核对编辑器原文和预览。确认 `editor_preview` 为 `vscode-uia`，并且五个 `workflow_matches` 均为 2。三种 WPS 检查均在发布前暂停，恢复时逐件复核。`resumed_files` 依次应为 3、4、5。默认检查不会启动 WPS 或 VS Code。
 
 Echo AI 和 Echo OS 分别使用 `%LOCALAPPDATA%\Programs\EchoAI` 和 `%LOCALAPPDATA%\Programs\EchoOS`。安装前请退出正在运行的对应应用。普通安装和附带的 PowerShell 安装脚本在复制文件前执行同一份只读检查。Inno Setup 会从安装包中取出该检查脚本，使用 Windows PowerShell 运行。系统策略禁止脚本执行或无法检查目标时，安装将停止。
 
@@ -91,7 +97,7 @@ node scripts/verify-installed-desktop.mjs --app ai --installer "apps/echo-ai-web
 | `--min-free-commit-mib` | 正整数，最低系统提交余量，单位 MiB |
 | `--memory-wait-ms` | 0 到 300000 的整数，默认 60000，0 表示只测一次 |
 
-传入任一数值参数也会启用检查。未启用时沿用原有验收流程。脚本在每次隔离安装前、启动前和退出校验后读取 Windows 本机内存计数器，分别记录 `AvailableBytes` 和 `CommitLimit − CommittedBytes`，向下取整为 MiB。任一余量不足时，每隔最多 2 秒复测，直至两项均达标或等待预算用尽。单次采样另有 10 秒超时。读数无效或超时将中止验收。检查只覆盖这些时间点，无法捕捉运行期间所有瞬时峰值。
+传入任一数值参数也会启用检查。未启用时沿用原有验收流程。脚本在每次隔离安装前、启动前和退出校验后通过 Windows [GetPerformanceInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getperformanceinfo) 一次读取系统内存快照，避免等待 WMI 性能计数器初始化。根据[计数器定义](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information)，可用物理内存为 `PhysicalAvailable × PageSize`，系统提交余量为 `(CommitLimit − CommitTotal) × PageSize`，均向下取整为 MiB。任一余量不足时，每隔最多 2 秒复测，直至两项均达标或等待预算用尽。单次采样另有 10 秒超时。读数无效、系统策略禁止 PowerShell 加载本机接口或采样超时都会中止验收。检查只覆盖这些时间点，无法捕捉运行期间所有瞬时峰值。
 
 成功报告的 `memory.samples` 按顺序列出检查阶段、对应构建、轮次、读数和状态。验收失败时，脚本以非零状态退出，向标准错误输出 `ok: false` 的 JSON，不创建成功报告。子进程失败会附加即时内存快照、可用的退出码及已知分配失败信号，排除原始日志、账户和目录。启动失败仍执行原有退出检查，内存恢复也不会自动重试失败的应用。此选项仅适用于验收脚本。
 

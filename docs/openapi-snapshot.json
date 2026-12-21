@@ -10121,6 +10121,22 @@
         "title": "RejectTeamJoinRequest",
         "type": "object"
       },
+      "RemoteAccessConfigPayload": {
+        "properties": {
+          "provider": {
+            "default": "tailscale",
+            "title": "Provider",
+            "type": "string"
+          },
+          "remote_url": {
+            "default": "",
+            "title": "Remote Url",
+            "type": "string"
+          }
+        },
+        "title": "RemoteAccessConfigPayload",
+        "type": "object"
+      },
       "RemotePermission": {
         "properties": {
           "mode": {
@@ -13137,6 +13153,39 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VaultImportBody": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections"
+          },
+          "vault": {
+            "additionalProperties": true,
+            "title": "Vault",
+            "type": "object"
+          }
+        },
+        "required": [
+          "vault"
+        ],
+        "title": "VaultImportBody",
+        "type": "object"
+      },
       "VerificationCommand": {
         "properties": {
           "command": {
@@ -13474,6 +13523,42 @@
           "status"
         ],
         "title": "VisualReceipt",
+        "type": "object"
+      },
+      "VoiceRealtimeSessionBody": {
+        "properties": {
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 96,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "voice": {
+            "default": "nova",
+            "maxLength": 32,
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "title": "VoiceRealtimeSessionBody",
         "type": "object"
       },
       "VoiceSpeakBody": {
@@ -19368,7 +19453,6 @@
     },
     "/api/agent-trace/execution-trace": {
       "get": {
-        "description": "Return the provider-neutral execution read model for one turn.\n\nThe trace is assembled from the tenant-scoped append-only event store,\nso consumers never need to infer lifecycle state from provider/UI\npayloads.  A missing turn is a 404 rather than an empty ``running``\ntrace; this avoids presenting a nonexistent execution as active.",
         "operationId": "api_agent_trace_execution_trace_api_agent_trace_execution_trace_get",
         "parameters": [
           {
@@ -25302,6 +25386,56 @@
           }
         },
         "summary": "Replay Skill",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/assistant/voice/realtime-session": {
+      "post": {
+        "operationId": "assistant_voice_realtime_session_api_assistant_voice_realtime_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VoiceRealtimeSessionBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Assistant Voice Realtime Session Api Assistant Voice Realtime Session Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assistant Voice Realtime Session",
         "tags": [
           "assistant"
         ]
@@ -33497,6 +33631,24 @@
     "/api/computer/v2/benchmark/run": {
       "post": {
         "operationId": "run_computer_use_v2_benchmark_api_computer_v2_benchmark_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -33509,6 +33661,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Run Computer Use V2 Benchmark",
@@ -34067,7 +34229,6 @@
     },
     "/api/config/custom-models": {
       "get": {
-        "description": "List user-added models. ``api_key`` is NEVER echoed back —\npresence reported as ``has_api_key`` boolean only.",
         "operationId": "api_list_custom_models_api_config_custom_models_get",
         "responses": {
           "200": {
@@ -34089,7 +34250,6 @@
     },
     "/api/config/custom-models/compat-diagnostics": {
       "get": {
-        "description": "Dry-run OpenAI-compatible request shaping for custom models.\n\nThis endpoint does **not** call an upstream model and never\nreturns API keys. It shows the operator which compat profile\neach custom model resolves to, which request fields are\nremoved/changed before dispatch, and which fallback retries\nwould be attempted for a representative strict-provider 400.",
         "operationId": "api_custom_model_compat_diagnostics_api_config_custom_models_compat_diagnostics_get",
         "parameters": [
           {
@@ -34185,7 +34345,6 @@
     },
     "/api/config/custom-models/{model_id}": {
       "delete": {
-        "description": "Remove a custom model. Idempotent — deleting a missing id\nreturns ok:true with removed:false rather than 404, matching\nthe UI's double-click race semantics.",
         "operationId": "api_delete_custom_model_api_config_custom_models__model_id__delete",
         "parameters": [
           {
@@ -34226,7 +34385,6 @@
         ]
       },
       "put": {
-        "description": "Upsert a custom model. Missing fields in ``body`` are\npreserved from the prior entry (so a PUT without api_key keeps\nthe existing secret instead of wiping it).\n\n``body.models`` is the open-ended list of upstream model ids\n(index 0 = picker default, index -1 = performance slot for\nAuto mode). When the request omits ``models`` but includes\nthe legacy ``model`` + optional ``model_performance`` fields,\nthey're folded into a list in the same value→performance\norder so older clients keep working.",
         "operationId": "api_upsert_custom_model_api_config_custom_models__model_id__put",
         "parameters": [
           {
@@ -34474,7 +34632,6 @@
     },
     "/api/config/identity-lock": {
       "get": {
-        "description": "Report current identity-lock state.\n\nFields\n------\nlocked : bool\n    True if vendor/model names are being scrubbed from LLM\n    replies in the current process.\nsource : str\n    ``\"runtime\"`` (admin toggled via PUT), ``\"env\"``\n    (``ECHO_IDENTITY_LOCK`` set), or ``\"default\"``.\nunlock_paths : list[str]\n    Ways the filter can be bypassed even when locked.",
         "operationId": "api_identity_lock_get_api_config_identity_lock_get",
         "responses": {
           "200": {
@@ -34494,7 +34651,6 @@
         ]
       },
       "put": {
-        "description": "Admin · toggle identity lock at runtime.\n\n``null`` clears the runtime override and defers to the env var /\ndefault. Authentication, when enabled, is enforced once at the\nrouter level so every config endpoint stays aligned.",
         "operationId": "api_identity_lock_put_api_config_identity_lock_put",
         "requestBody": {
           "content": {
@@ -34538,7 +34694,7 @@
     },
     "/api/config/local-models/import": {
       "post": {
-        "description": "Take one row from ``/scan`` and write it into\n``custom_models_state``. Mirrors what\n``api_upsert_custom_model`` does for the public PUT path\nbut skips the HTTP round-trip — local imports are trusted.\n\nBody shape:\n  ``{ base_url, models, display_name?, id? }``\n\n``id`` defaults to the first non-empty model id (the\npicker default) so the dispatcher's lookup key matches\nthe user's mental model. ``api_key`` is left empty —\nlocal services don't need one, and the OpenAI-compat\nrouter ships a dummy key for unauthenticated calls.",
+        "description": "Take one row from ``/scan`` and write it into ``custom_models_state``.",
         "operationId": "api_import_local_model_api_config_local_models_import_post",
         "requestBody": {
           "content": {
@@ -34584,7 +34740,7 @@
     },
     "/api/config/local-models/scan": {
       "get": {
-        "description": "Probe common local LLM server ports in parallel. Each\nprobe tries the OpenAI-compat ``/v1/models`` endpoint; for\nOllama we also try ``/api/tags`` as a fallback because\nOllama only serves the OpenAI-compat surface when its\n``OLLAMA_ORIGINS`` setting is permissive.\n\n``targets`` is an optional comma-separated list of base\nURLs to probe instead of the production defaults. Tests\nuse it to point the scanner at a temporary ``http.server``\nwithout monkeypatching private state; operators can use\nit to probe a remote dev box (e.g.\n``?targets=http://10.0.0.5:11434,http://10.0.0.5:1234``).\n\nReturned shape:\n  ``{\"services\": [ { provider, base_url, models, status,\n  error? }, ... ]}``\n\n``status`` is one of:\n  * ``\"ok\"`` — service responded with at least one model id\n  * ``\"empty\"`` — service responded, no models listed (yet)\n  * ``\"error\"`` — service responded but with an unexpected\n    shape, or the connection failed (see ``error``)\n\nServices that didn't respond at all are simply omitted from\nthe list — no need to surface a \"port 8001 is dead\" row\nfor every silent port on the box.",
+        "description": "Probe common local LLM server ports in parallel.",
         "operationId": "api_scan_local_models_api_config_local_models_scan_get",
         "parameters": [
           {
@@ -34636,7 +34792,6 @@
     },
     "/api/config/openai-compat-profiles": {
       "get": {
-        "description": "List built-in OpenAI-compatible provider profiles.\n\nThis is a dry run over representative provider/model pairs: no\nupstream request is made and no API key is required. It gives\noperators a stable compatibility matrix before any custom model\nis configured.",
         "operationId": "api_openai_compat_profiles_api_config_openai_compat_profiles_get",
         "responses": {
           "200": {
@@ -34849,7 +35004,6 @@
     },
     "/api/connectors/{connector_id}/device-flow": {
       "delete": {
-        "description": "取消指定代际的设备流，迟到的旧弹窗不影响新授权。",
         "operationId": "connector_device_flow_cancel_api_connectors__connector_id__device_flow_delete",
         "parameters": [
           {
@@ -34901,7 +35055,6 @@
         ]
       },
       "get": {
-        "description": "查询进行中的设备流授权(verification_uri / user_code / 剩余时效)。\n\n前端弹窗被刷新/重开后靠这个接口恢复授权态,不必重新起一次 CLI 登录。",
         "operationId": "connector_device_flow_api_connectors__connector_id__device_flow_get",
         "parameters": [
           {
@@ -48155,6 +48308,106 @@
         ]
       }
     },
+    "/api/mobile/download": {
+      "get": {
+        "operationId": "mobile_download_api_mobile_download_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "abi",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Abi"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Mobile Download Api Mobile Download Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mobile Download",
+        "tags": [
+          "mobile"
+        ]
+      }
+    },
+    "/api/mobile/latest": {
+      "get": {
+        "operationId": "mobile_latest_api_mobile_latest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "abi",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Abi"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Mobile Latest Api Mobile Latest Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mobile Latest",
+        "tags": [
+          "mobile"
+        ]
+      }
+    },
     "/api/observability/flagship-benchmark": {
       "get": {
         "operationId": "get_flagship_benchmark_status_api_observability_flagship_benchmark_get",
@@ -51923,7 +52176,6 @@
     },
     "/api/path-denylist": {
       "delete": {
-        "description": "Remove a path from the user denylist.",
         "operationId": "api_path_denylist_remove_api_path_denylist_delete",
         "requestBody": {
           "content": {
@@ -51967,7 +52219,6 @@
         ]
       },
       "get": {
-        "description": "List user-defined denied paths (privacy & security panel).\n\nDefaults shipped with the product (``.vscode``, ``AppData``,\n``.cache``, etc.) are NOT returned — they're built-in policy.\nOnly the user-managed list is surfaced; UI shows them with a\n\"新增 / 删除\" affordance.",
         "operationId": "api_path_denylist_get_api_path_denylist_get",
         "responses": {
           "200": {
@@ -51989,7 +52240,6 @@
         ]
       },
       "post": {
-        "description": "Append a path to the user denylist.",
         "operationId": "api_path_denylist_add_api_path_denylist_post",
         "requestBody": {
           "content": {
@@ -53393,6 +53643,57 @@
           }
         },
         "summary": " Plugin Lifecycle History",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/plugins/lifecycle/import-archive": {
+      "post": {
+        "operationId": "_plugin_lifecycle_import_archive_api_plugins_lifecycle_import_archive_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response  Plugin Lifecycle Import Archive Api Plugins Lifecycle Import Archive Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": " Plugin Lifecycle Import Archive",
         "tags": [
           "plugins"
         ]
@@ -55791,7 +56092,6 @@
     },
     "/api/providers": {
       "get": {
-        "description": "List available LLM providers with their declared capabilities.\n\nPulled from the ``Provider`` mixin on each router subclass.\nUsed by the frontend ModelPicker to badge models with capability\nhints and to gate UI features (hide \"upload image\" for\nvision-less models).",
         "operationId": "api_list_providers_api_providers_get",
         "responses": {
           "200": {
@@ -56746,6 +57046,72 @@
         "summary": "Install Registry Skill",
         "tags": [
           "registry"
+        ]
+      }
+    },
+    "/api/remote-access/config": {
+      "post": {
+        "operationId": "remote_access_save_api_remote_access_config_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteAccessConfigPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remote Access Save Api Remote Access Config Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remote Access Save",
+        "tags": [
+          "remote-access"
+        ]
+      }
+    },
+    "/api/remote-access/status": {
+      "get": {
+        "operationId": "remote_access_status_api_remote_access_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remote Access Status Api Remote Access Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Remote Access Status",
+        "tags": [
+          "remote-access"
         ]
       }
     },
@@ -57775,6 +58141,57 @@
           }
         },
         "summary": "List Categories",
+        "tags": [
+          "skill-market"
+        ]
+      }
+    },
+    "/api/skills/market/import-archive": {
+      "post": {
+        "operationId": "import_skill_archive_api_skills_market_import_archive_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Skill Archive Api Skills Market Import Archive Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Skill Archive",
         "tags": [
           "skill-market"
         ]
@@ -67038,6 +67455,100 @@
         ]
       }
     },
+    "/api/vault/export": {
+      "get": {
+        "operationId": "export_vault_api_vault_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Secrets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Vault",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/api/vault/import": {
+      "post": {
+        "operationId": "import_vault_api_vault_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Vault Api Vault Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Vault",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
     "/api/visuals/{visual_id}/receipt": {
       "post": {
         "operationId": "receipt_api_visuals__visual_id__receipt_post",
@@ -68653,7 +69164,6 @@
     },
     "/media/video/classify": {
       "post": {
-        "description": "Zero-shot tag every indexed video in a directory.",
         "operationId": "video_classify_media_video_classify_post",
         "requestBody": {
           "content": {
@@ -68698,7 +69208,6 @@
     },
     "/media/video/cover": {
       "get": {
-        "description": "Return a JPEG frame of a video at a given time (as image/jpeg).",
         "operationId": "video_cover_media_video_cover_get",
         "parameters": [
           {
@@ -68761,7 +69270,6 @@
     },
     "/media/video/faces": {
       "get": {
-        "description": "Group indexed faces into person clusters across videos.",
         "operationId": "video_faces_media_video_faces_get",
         "parameters": [
           {
@@ -68818,7 +69326,6 @@
     },
     "/media/video/hardware": {
       "get": {
-        "description": "Report configured hardware-acceleration settings (ORT providers, whisper).",
         "operationId": "video_hardware_media_video_hardware_get",
         "responses": {
           "200": {
@@ -68843,7 +69350,6 @@
     },
     "/media/video/index": {
       "post": {
-        "description": "Build (or rebuild) the video keyframe index for a directory.\n\nWith ``incremental=true`` only new/changed files are processed; with\n``watch=true`` a background watcher keeps the directory up to date.",
         "operationId": "video_index_media_video_index_post",
         "requestBody": {
           "content": {
@@ -68888,7 +69394,6 @@
     },
     "/media/video/ocr": {
       "post": {
-        "description": "OCR video keyframes and match a text query against the text.",
         "operationId": "video_ocr_media_video_ocr_post",
         "requestBody": {
           "content": {
@@ -68933,7 +69438,6 @@
     },
     "/media/video/search": {
       "post": {
-        "description": "Find video keyframes semantically closest to a text query.",
         "operationId": "video_search_media_video_search_post",
         "requestBody": {
           "content": {
@@ -68978,7 +69482,6 @@
     },
     "/media/video/search/face": {
       "post": {
-        "description": "Find video keyframes containing the same face as an image.",
         "operationId": "video_search_face_media_video_search_face_post",
         "requestBody": {
           "content": {
@@ -69023,7 +69526,6 @@
     },
     "/media/video/search/image": {
       "post": {
-        "description": "Find video keyframes visually closest to an image file.",
         "operationId": "video_search_image_media_video_search_image_post",
         "requestBody": {
           "content": {
@@ -69068,7 +69570,6 @@
     },
     "/media/video/search/speech": {
       "post": {
-        "description": "Find video transcript segments containing a text query.",
         "operationId": "video_search_speech_media_video_search_speech_post",
         "requestBody": {
           "content": {
@@ -69113,7 +69614,6 @@
     },
     "/media/video/watch": {
       "delete": {
-        "description": "Stop the background watcher for a directory.",
         "operationId": "video_unwatch_media_video_watch_delete",
         "parameters": [
           {
@@ -69158,7 +69658,6 @@
         ]
       },
       "post": {
-        "description": "Start a background watcher for a directory (auto incremental index).",
         "operationId": "video_watch_media_video_watch_post",
         "requestBody": {
           "content": {

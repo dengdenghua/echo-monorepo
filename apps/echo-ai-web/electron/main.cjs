@@ -1,4 +1,10 @@
 /**
+ * LEGACY / DEPRECATED ELECTRON MAIN PROCESS — NOT THE ACTIVE DESKTOP ENTRYPOINT.
+ *
+ * `apps/echo-ai-web/package.json` `"main"` and `"desktop"` launch `scripts/echo-shell-main.mjs` ->
+ * `packages/electron-shared/echo-shell-host.mjs` (zero Electron).
+ * Do NOT wire new desktop features exclusively into this file.
+ *
  * Echo desktop shell — main process.
  *
  * Rebuilt 2026-06-13 against the contract in src/types/electron.d.ts

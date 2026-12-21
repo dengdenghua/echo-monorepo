@@ -1,8 +1,16 @@
+/**
+ * LEGACY ELECTRON (`BrowserWindow`) AUTOMATION FEEDBACK HELPER.
+ *
+ * Active zero-Electron Echo Shell desktop runs use
+ * `packages/electron-shared/native-overlay.cjs` +
+ * `packages/echo-runtime/runtime/execution/suckers/computer_native_overlay.py`.
+ */
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const os = require("node:os");
-const KINDS = new Set(["click", "move", "type", "key"]);
+const KINDS = new Set(["click", "move", "type", "key", "guide"]);
+const MODES = new Set(["act", "guide"]);
 function nativeFeedbackDirectory(home = os.homedir()) {
   const canonicalHome = fs.realpathSync(home);
   const directory = path.join(canonicalHome, ".cache", "echo-os", "automation-feedback");
@@ -63,13 +71,32 @@ function nativeScreenLocked(directory, display) {
     return false;
   } catch { return true; }
 }
+function sanitizeIntent(value) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\r\n\t\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 48);
+}
+function sanitizeRect(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { x, y, width, height } = value;
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(width) || !Number.isInteger(height)) return null;
+  if (width < 16 || width > 4096 || height < 16 || height > 4096) return null;
+  return { x, y, width, height };
+}
 function validateFeedback(value, session, now = Date.now()) {
   if (!value || value.session !== session || !KINDS.has(value.kind) ||
       !["active", "done", "error"].includes(value.phase) ||
       typeof value.id !== "string" || !/^[a-f0-9]{32}$/.test(value.id) ||
       !Number.isFinite(value.at) || now - value.at > 1800 || value.at - now > 1000) return null;
   const point = Number.isInteger(value.x) && Number.isInteger(value.y) ? { x: value.x, y: value.y } : {};
-  return { id: value.id, kind: value.kind, phase: value.phase, at: value.at, ...point };
+  const intent = sanitizeIntent(value.intent);
+  const rect = sanitizeRect(value.rect);
+  const mode = MODES.has(value.mode) ? value.mode : undefined;
+  return {
+    id: value.id, kind: value.kind, phase: value.phase, at: value.at, ...point,
+    ...(intent ? { intent } : {}),
+    ...(rect ? { rect } : {}),
+    ...(mode ? { mode } : {}),
+  };
 }
 function createAutomationFeedback({ app, BrowserWindow, screen, directory = app.getPath("userData"), nativeAgent = false, home = os.homedir(), platform = process.platform }) {
   const session = crypto.randomBytes(16).toString("hex");
@@ -147,20 +174,43 @@ function createAutomationFeedback({ app, BrowserWindow, screen, directory = app.
     }
     idleAt = 0;
     let point;
-    // screenToDipPoint is Windows-only. Linux/macOS use Electron's live
-    // cursor in DIP coordinates and retain the last point for the done pulse.
-    if (platform === "win32" && latest.kind !== "move" && Number.isInteger(latest.x) && Number.isInteger(latest.y)) {
-      point = screen.screenToDipPoint ? screen.screenToDipPoint({ x: latest.x, y: latest.y }) : { x: latest.x, y: latest.y };
+    const toDip = (pt) =>
+      platform === "win32" && screen.screenToDipPoint ? screen.screenToDipPoint(pt) : pt;
+    let dipRect = null;
+    if (latest.rect) {
+      const topLeft = toDip({ x: latest.rect.x, y: latest.rect.y });
+      const bottomRight = toDip({ x: latest.rect.x + latest.rect.width, y: latest.rect.y + latest.rect.height });
+      const width = Math.max(16, Math.round(bottomRight.x - topLeft.x));
+      const height = Math.max(16, Math.round(bottomRight.y - topLeft.y));
+      dipRect = { x: Math.round(topLeft.x), y: Math.round(topLeft.y), width, height };
+      point = { x: dipRect.x + Math.round(width / 2), y: dipRect.y + Math.round(height / 2) };
+    } else if (platform === "win32" && latest.kind !== "move" && Number.isInteger(latest.x) && Number.isInteger(latest.y)) {
+      // screenToDipPoint is Windows-only. Linux/macOS use Electron's live
+      // cursor in DIP coordinates and retain the last point for the done pulse.
+      point = toDip({ x: latest.x, y: latest.y });
     } else if (latest.phase === "active" || !lastPoint) {
       try { point = screen.getCursorScreenPoint(); } catch { return; }
     } else point = lastPoint;
     lastPoint = point;
     const display = screen.getDisplayNearestPoint(point);
     const side = display.bounds.x + display.bounds.width - point.x < 160 ? "left" : "right";
-    win.setBounds({ x: Math.round(point.x - 160), y: Math.round(point.y - 56), width: 320, height: 112 }, false);
-    const signature = latest.id + latest.phase + side;
+    let bounds;
+    let box = null;
+    if (dipRect) {
+      const pad = 28;
+      const winWidth = Math.max(320, Math.min(720, dipRect.width + pad * 2));
+      const winHeight = Math.max(112, Math.min(480, dipRect.height + pad * 2));
+      const bx = Math.round(dipRect.x - Math.max(pad, (winWidth - dipRect.width) / 2));
+      const by = Math.round(dipRect.y - Math.max(pad, (winHeight - dipRect.height) / 2));
+      bounds = { x: bx, y: by, width: winWidth, height: winHeight };
+      box = { x: dipRect.x - bx, y: dipRect.y - by, width: dipRect.width, height: dipRect.height };
+    } else {
+      bounds = { x: Math.round(point.x - 160), y: Math.round(point.y - 56), width: 320, height: 112 };
+    }
+    win.setBounds(bounds, false);
+    const signature = [latest.id, latest.phase, side, latest.intent || "", box ? `${box.x},${box.y},${box.width},${box.height}` : ""].join("|");
     if (drawn !== signature) {
-      win.webContents.send("automation:feedback", { ...latest, side });
+      win.webContents.send("automation:feedback", { ...latest, side, ...(box ? { box } : {}) });
       drawn = signature;
     }
     if (!win.isVisible()) win.showInactive();
@@ -171,7 +221,7 @@ function createAutomationFeedback({ app, BrowserWindow, screen, directory = app.
     reading = true;
     try {
       const stat = await fs.promises.stat(file);
-      if (stat.size > 1024) return;
+      if (stat.size > 2048) return;
       const event = validateFeedback(JSON.parse(await fs.promises.readFile(file, "utf8")), session);
       if (!event || !running || checkLock() || currentEpoch !== epoch || event.at <= acceptAfter) return;
       if (latest?.id !== event.id) lastPoint = null;
