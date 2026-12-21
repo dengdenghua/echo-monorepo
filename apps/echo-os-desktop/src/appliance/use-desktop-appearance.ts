@@ -479,14 +479,9 @@ export function useDesktopAppearance() {
   const cycleWallpaper = useCallback(() => {
     const order: WallpaperVariant[] = [
       ...DESKTOP_SCENES.map((x) => x.id),
-      "lakeshore",
-      "daylight",
       "aurora",
       "sunset",
       "midnight",
-      "ocean-glass",
-      "violet-ribbon",
-      "amber-dusk",
       ...(readCustomOsWallpaper()?.url ? (["custom"] as const) : []),
     ];
     const index = order.indexOf(appearance.wallpaper);

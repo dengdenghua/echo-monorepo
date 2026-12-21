@@ -17,7 +17,10 @@ import {
   DesktopWallpaperVariantContext,
   desktopWallpaperSources,
 } from "@/appliance/desktop-wallpaper";
-import { useDesktopAppearance } from "@/appliance/use-desktop-appearance";
+import {
+  DESKTOP_WALLPAPER_LABELS,
+  useDesktopAppearance,
+} from "@/appliance/use-desktop-appearance";
 import { useLiquidGlassPointer } from "@/appliance/use-liquid-glass-pointer";
 import { useSystemControls } from "@/appliance/use-system-controls";
 import { useSystemUpdates } from "@/appliance/use-system-updates";
@@ -458,7 +461,7 @@ function AuthenticatedDesktopShell({
         <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
           <MacDesktopWallpaperArtwork />
           {desktopMode === "pure" && <span className="echo-reading-light" />}
-          {frame === "living" && !isTvPreview && <span className="echo-forest-light" />}
+          {!isTvPreview && <span className="echo-forest-light" />}
         </div>
       )}
       <MacNativeLiquidGlass
@@ -499,6 +502,8 @@ function AuthenticatedDesktopShell({
           toggleFocusMode={toggleFocusMode}
           desktopTheme={desktopTheme}
           handleToggleDesktopTheme={handleToggleDesktopTheme}
+          onCycleWallpaper={cycleWallpaper}
+          wallpaperLabel={DESKTOP_WALLPAPER_LABELS[wallpaper] ?? "自然风景"}
           desktopAgents={desktopAgents}
           tasks={taskProjection?.tasks}
           overlays={overlays}

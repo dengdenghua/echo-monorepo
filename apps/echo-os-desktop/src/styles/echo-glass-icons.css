@@ -5,7 +5,10 @@
   --echo-icon-radius: 22%;
   --echo-glass-plate-fill: transparent;
   --echo-glass-plate-blur: none;
-  --echo-glass-plate-shadow: 0 1px 2px rgb(10 32 58 / 0.16);
+  --echo-glass-plate-shadow:
+    0 1px 1.5px rgb(10 24 44 / 0.16),
+    0 8px 20px -6px rgb(10 24 44 / 0.26),
+    inset 0 1px 0 rgb(255 255 255 / 0.42);
 }
 
 .macos-desktop-root .mac-app-icon.echo-app-tile[data-icon-source="glass"],
@@ -15,6 +18,16 @@
   border-radius: var(--echo-icon-radius) !important;
   corner-shape: round;
   box-shadow: var(--echo-glass-plate-shadow) !important;
+  transition: box-shadow 180ms var(--echo-glass-ease);
+}
+
+.macos-desktop-root
+  :is(.mac-desktop-icon, .mac-launchpad-app):hover
+  .mac-app-icon.echo-app-tile[data-icon-source="glass"] {
+  box-shadow:
+    0 2px 4px rgb(10 24 44 / 0.18),
+    0 12px 26px -6px rgb(10 24 44 / 0.34),
+    inset 0 1px 0 rgb(255 255 255 / 0.52) !important;
 }
 
 /* Preserve the authored palette in the dark Dock as well. */

@@ -285,18 +285,28 @@ export function EdgeSuperHubDrawer({
           setOpen(true);
           setDragOver(true);
         }}
-        className="echo-glass-specular echo-intent-chip-spring fixed right-0 top-1/2 z-[65] -translate-y-1/2 flex flex-col items-center gap-1.5 rounded-l-2xl border border-r-0 border-white/40 bg-background/72 px-1.5 py-3 text-foreground opacity-90 shadow-xl backdrop-blur-2xl hover:bg-background/92 hover:pl-2.5 hover:pr-2 hover:opacity-100 dark:border-white/15 dark:bg-zinc-900/78 cursor-pointer"
+        className="echo-glass-specular echo-intent-chip-spring fixed right-0 top-1/2 z-[65] -translate-y-1/2 flex flex-col items-center gap-1.5 rounded-l-2xl border border-r-0 border-white/50 bg-background/78 px-1.5 py-3 text-foreground opacity-90 shadow-xl backdrop-blur-2xl hover:bg-background/92 hover:pl-2.5 hover:pr-2 hover:opacity-100 dark:border-white/18 dark:bg-zinc-900/78 cursor-pointer"
       >
         <span
           aria-hidden
-          className="h-5 w-1 rounded-full bg-gradient-to-b from-amber-400 via-orange-500 to-rose-500"
+          className="h-5 w-1 rounded-full"
+          style={{
+            background:
+              "linear-gradient(180deg, color-mix(in srgb, var(--echo-wallpaper-accent, #d97706) 72%, white), var(--echo-wallpaper-accent, #d97706))",
+          }}
         />
-        <PackageIcon className="size-3.5 text-amber-500" />
-        <span className="text-[9px] font-semibold tracking-wider text-muted-foreground [writing-mode:vertical-rl]">
+        <PackageIcon
+          className="size-3.5"
+          style={{ color: "var(--echo-wallpaper-accent, #d97706)" }}
+        />
+        <span className="text-[9px] font-semibold tracking-wider text-foreground/80 [writing-mode:vertical-rl]">
           中转站
         </span>
         {items.length > 0 && (
-          <span className="grid min-w-[16px] h-4 place-items-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white shadow-sm">
+          <span
+            className="grid min-w-[16px] h-4 place-items-center rounded-full px-1 text-[9px] font-bold text-white shadow-sm"
+            style={{ backgroundColor: "var(--echo-wallpaper-accent, #d97706)" }}
+          >
             {items.length}
           </span>
         )}

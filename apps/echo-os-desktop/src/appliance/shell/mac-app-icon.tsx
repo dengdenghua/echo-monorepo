@@ -47,30 +47,50 @@ function echoSolidPalette(
  */
 const ECHO_GRAPHITE = echoSolidPalette(
   "#16191e",
-  "#eef1f4",
-  "rgba(111, 227, 240, .2)",
+  "#eef2f7",
+  "rgba(111, 227, 240, .24)",
+);
+const ECHO_OCEAN_SLATE = echoSolidPalette(
+  "#1b3148",
+  "#e8f4ff",
+  "rgba(56, 189, 248, .26)",
+);
+const ECHO_PLUM_SLATE = echoSolidPalette(
+  "#2f2242",
+  "#f4eeff",
+  "rgba(192, 132, 252, .26)",
+);
+const ECHO_EMERALD_SLATE = echoSolidPalette(
+  "#173332",
+  "#e8fbf6",
+  "rgba(52, 211, 153, .26)",
+);
+const ECHO_STEEL_SLATE = echoSolidPalette(
+  "#272f3d",
+  "#eef2f7",
+  "rgba(148, 163, 184, .24)",
 );
 
 const ECHO_APP_ICON_PALETTES: Record<string, EchoAppIconPalette> = {
-  "echo:/workspace/realtime/new": ECHO_GRAPHITE,
-  "echo:/browser": ECHO_GRAPHITE,
-  "echo:/workspace/storage": ECHO_GRAPHITE,
-  "echo:/photos": ECHO_GRAPHITE,
-  "echo:/storage-center": ECHO_GRAPHITE,
-  "echo:/device-link": ECHO_GRAPHITE,
-  "echo:/workspace/knowledge": ECHO_GRAPHITE,
-  "echo:/workspace/store": ECHO_GRAPHITE,
-  "echo:/hub": ECHO_GRAPHITE,
-  "echo:/workspace/observability": ECHO_GRAPHITE,
-  "echo:/workspace": ECHO_GRAPHITE,
-  "system:finder": ECHO_GRAPHITE,
-  "system:files": ECHO_GRAPHITE,
-  "system:launchpad": ECHO_GRAPHITE,
-  "system:app-store": ECHO_GRAPHITE,
-  "system:tasks": ECHO_GRAPHITE,
-  "system:activity-monitor": ECHO_GRAPHITE,
-  "system:settings": ECHO_GRAPHITE,
-  "system:trash": ECHO_GRAPHITE,
+  "echo:/workspace/realtime/new": ECHO_OCEAN_SLATE,
+  "echo:/browser": ECHO_OCEAN_SLATE,
+  "echo:/workspace/storage": ECHO_OCEAN_SLATE,
+  "echo:/photos": ECHO_PLUM_SLATE,
+  "echo:/storage-center": ECHO_OCEAN_SLATE,
+  "echo:/device-link": ECHO_EMERALD_SLATE,
+  "echo:/workspace/knowledge": ECHO_PLUM_SLATE,
+  "echo:/workspace/store": ECHO_EMERALD_SLATE,
+  "echo:/hub": ECHO_PLUM_SLATE,
+  "echo:/workspace/observability": ECHO_EMERALD_SLATE,
+  "echo:/workspace": ECHO_OCEAN_SLATE,
+  "system:finder": ECHO_OCEAN_SLATE,
+  "system:files": ECHO_OCEAN_SLATE,
+  "system:launchpad": ECHO_PLUM_SLATE,
+  "system:app-store": ECHO_EMERALD_SLATE,
+  "system:tasks": ECHO_EMERALD_SLATE,
+  "system:activity-monitor": ECHO_EMERALD_SLATE,
+  "system:settings": ECHO_STEEL_SLATE,
+  "system:trash": ECHO_STEEL_SLATE,
 };
 
 /** 浅色底座上的单色图形改用强调色，否则白色图形会和底座融在一起。 */

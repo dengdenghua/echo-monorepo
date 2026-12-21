@@ -69,6 +69,11 @@ export const EchoAppIcon = memo(function EchoAppIcon({
   const uid = "ico-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const tv = variant === "tv";
   const bare = icon === "trash" || icon === "trash-full";
+  const lightCanvas =
+    icon === "gear" ||
+    icon === "flower" ||
+    icon === "checklist" ||
+    icon === "drive";
   const width = tv ? 160 : 100;
   const height = tv ? 96 : 100;
   const stops = tone
@@ -95,26 +100,66 @@ export const EchoAppIcon = memo(function EchoAppIcon({
     >
       <defs>
         {!bare && (
-          <linearGradient id={uid + "-bg"} x1=".37" y1="0" x2=".6" y2="1">
-            {stops.map((color, index) => (
+          <>
+            <linearGradient id={uid + "-bg"} x1=".37" y1="0" x2=".6" y2="1">
+              {stops.map((color, index) => (
+                <stop
+                  key={index}
+                  offset={index / (stops.length - 1)}
+                  stopColor={color}
+                />
+              ))}
+            </linearGradient>
+            <linearGradient id={uid + "-sheen"} x1="0.2" y1="0" x2="0.65" y2="1">
               <stop
-                key={index}
-                offset={index / (stops.length - 1)}
-                stopColor={color}
+                offset="0%"
+                stopColor="#ffffff"
+                stopOpacity={lightCanvas ? 0.45 : 0.3}
               />
-            ))}
-          </linearGradient>
+              <stop
+                offset="42%"
+                stopColor="#ffffff"
+                stopOpacity={lightCanvas ? 0.14 : 0.08}
+              />
+              <stop offset="78%" stopColor="#ffffff" stopOpacity="0" />
+            </linearGradient>
+            {!tv && (
+              <linearGradient id={uid + "-rim"} x1="0.5" y1="0" x2="0.5" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor="#ffffff"
+                  stopOpacity={lightCanvas ? 0.85 : 0.56}
+                />
+                <stop offset="45%" stopColor="#ffffff" stopOpacity="0.1" />
+                <stop
+                  offset="100%"
+                  stopColor="#091326"
+                  stopOpacity={lightCanvas ? 0.14 : 0.22}
+                />
+              </linearGradient>
+            )}
+          </>
         )}
         {p.defs}
       </defs>
       <g className="tv-layer-back">
         {!bare && (
-          <rect
-            width={width}
-            height={height}
-            rx={tv ? 0 : 22}
-            fill={"url(#" + uid + "-bg)"}
-          />
+          <>
+            <rect
+              width={width}
+              height={height}
+              rx={tv ? 0 : 22}
+              fill={"url(#" + uid + "-bg)"}
+            />
+            <path
+              d={
+                tv
+                  ? "M0 0 H160 V36 Q80 50 0 38 Z"
+                  : "M22 0 H78 Q100 0 100 22 V36 Q54 52 0 40 V22 Q0 0 22 0 Z"
+              }
+              fill={"url(#" + uid + "-sheen)"}
+            />
+          </>
         )}
         {object.back && <g transform={center}>{object.back}</g>}
       </g>
@@ -123,6 +168,18 @@ export const EchoAppIcon = memo(function EchoAppIcon({
       </g>
       <g className="tv-layer-front">
         <g transform={center}>{object.front}</g>
+        {!bare && !tv && (
+          <rect
+            x="0.7"
+            y="0.7"
+            width={width - 1.4}
+            height={height - 1.4}
+            rx={21.3}
+            fill="none"
+            stroke={"url(#" + uid + "-rim)"}
+            strokeWidth="1.4"
+          />
+        )}
       </g>
     </svg>
   );

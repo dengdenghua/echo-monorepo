@@ -22,6 +22,35 @@ html:has(.macos-desktop-root) {
   }
 }
 @media (prefers-reduced-motion: no-preference) and (update: fast) {
+  .macos-desktop-root .echo-forest-light {
+    --echo-ambient-a: rgba(221, 255, 232, 0.3);
+    --echo-ambient-b: rgba(195, 250, 231, 0.11);
+  }
+  .macos-desktop-root:is(
+      [data-wallpaper-frame="serenity"],
+      [data-wallpaper-frame="nature"],
+      [data-wallpaper-frame="sunset"]
+    )
+    .echo-forest-light {
+    --echo-ambient-a: rgba(255, 224, 198, 0.28);
+    --echo-ambient-b: rgba(255, 196, 168, 0.1);
+  }
+  .macos-desktop-root:is(
+      [data-wallpaper-frame="universe"],
+      [data-wallpaper-frame="midnight"]
+    )
+    .echo-forest-light {
+    --echo-ambient-a: rgba(135, 212, 255, 0.22);
+    --echo-ambient-b: rgba(129, 140, 248, 0.08);
+  }
+  .macos-desktop-root:is(
+      [data-wallpaper-frame="glass"],
+      [data-wallpaper-frame="violet-ribbon"]
+    )
+    .echo-forest-light {
+    --echo-ambient-a: rgba(210, 183, 255, 0.24);
+    --echo-ambient-b: rgba(147, 197, 253, 0.09);
+  }
   .is-mode-pure .echo-forest-light,
   .is-mode-pure .echo-forest-light::before {
     position: absolute;
@@ -32,8 +61,8 @@ html:has(.macos-desktop-root) {
     height: 16%;
     background: radial-gradient(
       ellipse,
-      rgba(221, 255, 232, 0.34),
-      rgba(195, 250, 231, 0.13) 39%,
+      var(--echo-ambient-a, rgba(221, 255, 232, 0.3)),
+      var(--echo-ambient-b, rgba(195, 250, 231, 0.11)) 39%,
       transparent 70%
     );
     animation: echo-drifting-mist 28s ease-in-out infinite alternate;
@@ -72,22 +101,31 @@ html:has(.macos-desktop-root) {
   z-index: 4;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(
-    ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
-    #f1f9ffcf 0%,
-    #edf7ff8f 38%,
-    #f2fcff33 72%,
-    transparent 100%
-  );
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, transparent 11%),
+    radial-gradient(
+      ellipse min(660px, 74vw) min(410px, 56vh) at 50% 45%,
+      #f1f9ff78 0%,
+      #edf7ff38 40%,
+      transparent 76%
+    );
   transition: opacity 0.35s ease;
 }
 .macos-desktop-root[data-wallpaper-brightness="dark"] .echo-reading-light {
-  background: radial-gradient(
-    ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
-    #05142ba3 0%,
-    #06183370 41%,
-    transparent 100%
-  );
+  background:
+    linear-gradient(180deg, rgba(4, 12, 28, 0.3) 0%, transparent 12%),
+    radial-gradient(
+      ellipse min(660px, 74vw) min(410px, 56vh) at 50% 45%,
+      #05142b7a 0%,
+      #06183344 42%,
+      transparent 78%
+    );
+}
+.macos-desktop-root .mac-menu-bar {
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.22);
+}
+.macos-desktop-root[data-wallpaper-brightness="dark"] .mac-menu-bar {
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.08);
 }
 @media (prefers-reduced-motion: reduce) {
   .macos-desktop-root .echo-reading-light {
@@ -115,6 +153,12 @@ html:has(.macos-desktop-root) {
 
 /* Keep the sunlit dune ridge clear and match the reading area to the sand. */
 .macos-desktop-root[data-wallpaper-frame="serenity"] .echo-reading-light {
-  background: radial-gradient(ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
-    #fff3ebbd, #fff0de7d 38%, transparent 88%);
+  background:
+    linear-gradient(180deg, rgba(255, 246, 240, 0.22) 0%, transparent 11%),
+    radial-gradient(
+      ellipse min(660px, 74vw) min(410px, 56vh) at 50% 45%,
+      #fff4ec6a 0%,
+      #fff0de30 42%,
+      transparent 78%
+    );
 }

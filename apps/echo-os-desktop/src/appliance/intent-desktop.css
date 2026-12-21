@@ -21,11 +21,11 @@
   --intent-ink: #162947;
   --intent-label: #354f70;
   --intent-subtle: #546c89;
-  --intent-accent: #1667ca;
+  --intent-accent: var(--echo-wallpaper-accent, #1667ca);
   --intent-edge: rgb(255 255 255 / 90%);
   --intent-line: rgb(21 68 113 / 16%);
   --intent-panel: rgb(255 255 255 / 78%);
-  --intent-wash: rgb(45 117 205 / 9%);
+  --intent-wash: color-mix(in srgb, var(--echo-wallpaper-accent, #2d75cd) 12%, transparent);
   --intent-elevation:
     0 18px 46px -16px rgb(43 82 140 / 26%), 0 3px 9px rgb(41 89 140 / 5%);
   --intent-halo: rgb(255 255 255 / 78%);
@@ -36,11 +36,11 @@
   --intent-ink: #f5faff;
   --intent-label: #dfecff;
   --intent-subtle: #b8cde8;
-  --intent-accent: #88ceff;
+  --intent-accent: var(--echo-wallpaper-accent, #88ceff);
   --intent-edge: rgb(214 236 255 / 27%);
   --intent-line: rgb(203 226 255 / 23%);
   --intent-panel: rgb(20 36 60 / 79%);
-  --intent-wash: rgb(176 210 255 / 12%);
+  --intent-wash: color-mix(in srgb, var(--echo-wallpaper-accent, #b0d2ff) 16%, transparent);
   --intent-elevation: 0 18px 46px -12px rgb(0 10 28 / 36%);
   --intent-halo: rgb(7 18 45 / 80%);
 }
@@ -49,7 +49,7 @@
 [data-wallpaper-brightness="light"] .intent-stage {
   --intent-wall-title: #102443;
   --intent-wall-text: #122f50;
-  --intent-wall-icon: #0851ad;
+  --intent-wall-icon: color-mix(in srgb, var(--echo-wallpaper-accent, #0851ad) 88%, #102443);
   --intent-wall-shadow: rgb(255 255 255 / 92%);
   --intent-wall-hover: rgb(255 255 255 / 58%);
 }
@@ -57,7 +57,7 @@
 [data-wallpaper-brightness="dark"] .intent-stage {
   --intent-wall-title: #fafcff;
   --intent-wall-text: #f1f7ff;
-  --intent-wall-icon: #9fe5ff;
+  --intent-wall-icon: color-mix(in srgb, var(--echo-wallpaper-accent, #9fe5ff) 85%, white);
   --intent-wall-shadow: rgb(4 17 39 / 92%);
   --intent-wall-hover: rgb(13 33 64 / 56%);
 }
@@ -70,13 +70,17 @@
 .intent-stage .echo-os-brand {
   width: clamp(64px, 9.5vh, 88px);
   margin-bottom: clamp(14px, 2.3vh, 24px);
+  filter: drop-shadow(
+    0 12px 24px
+      color-mix(in srgb, var(--echo-wallpaper-accent, #1667ca) 24%, rgba(12, 24, 48, 0.2))
+  );
 }
 
 :where(.intent-greeting),
 [data-wallpaper-brightness="light"] .intent-greeting {
-  --echo-ice: #124ba4;
-  --echo-teal: #006371;
-  --echo-glint: #00778e;
+  --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #124ba4) 84%, #102443);
+  --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #006371) 62%, #006371);
+  --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #00778e) 75%, white);
 }
 
 .intent-greeting {
@@ -93,9 +97,9 @@
 /* The title sits directly over the wallpaper. Prefer its measured tone. */
 :where(.theme-glass, .theme-dark) .intent-greeting,
 [data-wallpaper-brightness="dark"] .intent-greeting {
-  --echo-ice: #a2d8ff;
-  --echo-teal: #67f5dd;
-  --echo-glint: #65e7ff;
+  --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #a2d8ff) 78%, white);
+  --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #67f5dd) 52%, #9df6ff);
+  --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #65e7ff) 70%, white);
 }
 
 .intent-greeting > span,
@@ -235,9 +239,15 @@
   margin-left: 5px;
   border-radius: 50%;
   color: white;
-  background: linear-gradient(150deg, #42b3ff, #2673f0 65%, #4462ee);
+  background: linear-gradient(
+    145deg,
+    color-mix(in oklab, var(--echo-wallpaper-accent, #2673f0) 76%, white),
+    var(--echo-wallpaper-accent, #2673f0) 62%,
+    color-mix(in oklab, var(--echo-wallpaper-accent, #2673f0) 80%, #101828)
+  );
   box-shadow:
-    0 4px 12px rgb(23 100 238 / 22%),
+    0 5px 14px
+      color-mix(in srgb, var(--echo-wallpaper-accent, #1764ee) 32%, transparent),
     inset 0 1px 1px rgb(255 255 255 / 48%);
 }
 

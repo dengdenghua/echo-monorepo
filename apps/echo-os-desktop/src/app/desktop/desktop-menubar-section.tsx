@@ -37,6 +37,8 @@ interface DesktopMenuBarSectionProps {
   toggleFocusMode: () => void;
   desktopTheme: DesktopTheme;
   handleToggleDesktopTheme: () => void;
+  onCycleWallpaper?: () => void;
+  wallpaperLabel?: string;
   desktopAgents: readonly DesktopAgentSummary[];
   tasks: readonly EchoTaskProjection[] | undefined;
   overlays: ReturnType<typeof useDesktopOverlays>;
@@ -60,6 +62,8 @@ export function DesktopMenuBarSection({
   toggleFocusMode,
   desktopTheme,
   handleToggleDesktopTheme,
+  onCycleWallpaper,
+  wallpaperLabel,
   desktopAgents,
   tasks,
   overlays,
@@ -188,6 +192,8 @@ export function DesktopMenuBarSection({
       onToggleNotifications={appLauncher.toggleNotifications}
       desktopTheme={desktopTheme}
       onToggleTheme={handleToggleDesktopTheme}
+      onCycleWallpaper={onCycleWallpaper}
+      wallpaperLabel={wallpaperLabel}
       onOpenAbout={() => overlays.setOverlay("about", true)}
       onOpenTV={() => navigate(chooseShellMode("tv"))}
       onOpenFiles={appLauncher.openFinder}

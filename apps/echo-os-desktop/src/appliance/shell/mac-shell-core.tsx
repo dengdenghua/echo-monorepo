@@ -15,6 +15,7 @@ import {
   ChevronRightIcon,
   LayersIcon,
   HardDriveIcon,
+  ImageIcon,
   InfoIcon,
   LayoutGridIcon,
   LockIcon,
@@ -152,6 +153,8 @@ export function MacMenuBar({
   centerContent,
   desktopTheme = "theme-white",
   onToggleTheme,
+  onCycleWallpaper,
+  wallpaperLabel,
   showBattery = false,
   showWifi = false,
   onToggleMissionControl,
@@ -192,6 +195,8 @@ export function MacMenuBar({
   centerContent?: ReactNode;
   desktopTheme?: "theme-white" | "theme-glass" | "theme-dark";
   onToggleTheme?: () => void;
+  onCycleWallpaper?: () => void;
+  wallpaperLabel?: string;
   showBattery?: boolean;
   showWifi?: boolean;
   desktopMode?: DesktopMode;
@@ -651,6 +656,22 @@ export function MacMenuBar({
             aria-pressed={liquidGlassOpen}
           >
             <LayersIcon className="size-[15px]" />
+          </button>
+        )}
+        {onCycleWallpaper && (
+          <button
+            type="button"
+            data-testid="menubar-cycle-wallpaper"
+            className="mac-status-icon"
+            onClick={onCycleWallpaper}
+            aria-label="快速切换桌面壁纸"
+            title={
+              wallpaperLabel
+                ? `壁纸：${wallpaperLabel} · 点击切换下一张`
+                : "快速切换桌面壁纸"
+            }
+          >
+            <ImageIcon className="size-[15px]" />
           </button>
         )}
         {onToggleTheme && (

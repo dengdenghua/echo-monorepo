@@ -415,13 +415,20 @@ body:has(.macos-desktop-root .mac-menu-bar)
   align-items: center;
   gap: 5px;
   padding: 4px 3px;
-  border-radius: 6px;
+  border-radius: 10px;
   outline: none;
+  transition:
+    background 140ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mac-desktop-icon:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .mac-desktop-icon:focus .mac-desktop-icon-label,
 .mac-desktop-icon:active .mac-desktop-icon-label {
-  background: rgba(24, 105, 214, 0.92);
+  background: color-mix(in srgb, var(--echo-wallpaper-accent, #1869d6) 90%, transparent);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 
@@ -436,15 +443,15 @@ body:has(.macos-desktop-root .mac-menu-bar)
 }
 .mac-desktop-icon-label {
   max-width: 82px;
-  padding: 1px 4px 2px;
+  padding: 1px 5px 2px;
   overflow: hidden;
   color: white;
-  border-radius: 3px;
+  border-radius: 4px;
   text-align: center;
   text-overflow: ellipsis;
   text-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.85),
-    0 0 1px rgba(0, 0, 0, 0.8);
+    0 1px 2px rgba(0, 0, 0, 0.55),
+    0 0 1px rgba(0, 0, 0, 0.4);
   white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
