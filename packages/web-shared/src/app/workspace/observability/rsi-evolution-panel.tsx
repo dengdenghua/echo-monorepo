@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2Icon,
@@ -43,6 +44,23 @@ export interface RsiProposal {
   memory_fact_id?: string;
 }
 
+export interface HarnessSquaredComponentStat {
+  proposed: number;
+  adopted: number;
+  promoted: number;
+  rolled_back: number;
+}
+
+export interface HarnessSquaredSummary {
+  schema: string;
+  version: number;
+  total_cycles: number;
+  adopted_count: number;
+  rejected_count: number;
+  component_stats: Record<string, HarnessSquaredComponentStat>;
+  meta_lessons?: string[];
+}
+
 export interface RsiSnapshot {
   schema: string;
   hard_gate: RsiHardGate;
@@ -60,7 +78,30 @@ export interface RsiSnapshot {
     samples: number;
   };
   proposals: RsiProposal[];
+  harness_squared?: HarnessSquaredSummary | null;
 }
+
+const HARNESS2_COMPONENTS = [
+  "system_prompt",
+  "guardrails",
+  "memory",
+  "tool_guidance",
+  "subagents",
+  "skills",
+  "scripts",
+  "plugins",
+] as const;
+
+const HARNESS2_COMPONENT_LABELS: Record<string, string> = {
+  system_prompt: "Prompt",
+  guardrails: "Guardrails",
+  memory: "Memory",
+  tool_guidance: "Tool",
+  subagents: "Subagents",
+  skills: "Skills",
+  scripts: "Scripts",
+  plugins: "Plugins",
+};
 
 const KIND_LABELS: Record<string, string> = {
   dual_helix_distill: "双螺旋蒸馏",
@@ -75,8 +116,24 @@ const STATUS_LABELS: Record<string, string> = {
   rejected: "已拒绝",
 };
 
+export interface HarnessSquaredRunSummary {
+  mode: string;
+  probe_mode?: string;
+  proposer_mode?: string;
+  reference_trace: { error_count: number; verification_passed: boolean };
+  final_trace: { error_count: number; verification_passed: boolean };
+  composed_patches: Array<{ component: string; kind: string; scope: string; rationale: string }>;
+  registered_candidate_ids: string[];
+  duration_ms: number;
+}
+
 export function RsiEvolutionPanel() {
   const qc = useQueryClient();
+  const [h2Goal, setH2Goal] = useState("Verify multi-step task workflow");
+  const [h2Domain, setH2Domain] = useState<"general" | "coding" | "desktop" | "office">("general");
+  const [h2UseShadow, setH2UseShadow] = useState(false);
+  const [h2UseLlmProposer, setH2UseLlmProposer] = useState(false);
+  const [lastH2Run, setLastH2Run] = useState<HarnessSquaredRunSummary | null>(null);
 
   const rsiQuery = useQuery({
     queryKey: ["observability", "rsi"],
@@ -168,10 +225,46 @@ export function RsiEvolutionPanel() {
     },
   });
 
+  const harness2Mutation = useMutation({
+    mutationFn: (mode: "parallel" | "sequential") =>
+      untypedApi.post<
+        HarnessSquaredRunSummary & {
+          ok: boolean;
+          improvement_harness: HarnessSquaredSummary;
+        }
+      >("/api/observability/rsi/harness2/run", {
+        body: {
+          goal: h2Goal.trim() || "Verify multi-step task workflow",
+          task_domain: h2Domain,
+          mode,
+          k: 2,
+          dry_run: false,
+          use_shadow: h2UseShadow,
+          use_llm_proposer: h2UseLlmProposer,
+        },
+        baseUrl: getBackendBaseURL(),
+        reason: `Run Harness² ${mode} recursive optimization`,
+      }),
+    onSuccess: (res, mode) => {
+      setLastH2Run(res);
+      void qc.invalidateQueries({ queryKey: ["observability", "rsi"] });
+      toast.success(
+        `Harness² ${mode === "parallel" ? "并行" : "串行"}递归完成：合成 ${
+          res.composed_patches?.length ?? 0
+        } 项补丁，入库 ${res.registered_candidate_ids?.length ?? 0} 条候选`,
+      );
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "执行 Harness² 递归失败");
+    },
+  });
+
   const snap = rsiQuery.data;
   const gate = snap?.hard_gate;
   const dual = snap?.dual_helix;
   const proposals = snap?.proposals ?? [];
+  const h2 = snap?.harness_squared ?? null;
+  const h2Lessons = h2?.meta_lessons?.slice(-2) ?? [];
 
   return (
     <section
@@ -246,6 +339,159 @@ export function RsiEvolutionPanel() {
           <span>已回滚：{snap.counts.rolled_back}</span>
         </div>
       ) : null}
+
+      <div
+        data-testid="harness2-control-card"
+        className="space-y-2 rounded-lg border border-border/70 bg-muted/15 p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-foreground">
+              Harness² 双层递归优化
+            </span>
+            <Badge variant="outline" className="font-mono text-micro">
+              v{h2?.version ?? 0}
+            </Badge>
+            <span className="text-micro text-muted-foreground">
+              周期 {h2?.total_cycles ?? 0} · 采纳 {h2?.adopted_count ?? 0} · 拒绝{" "}
+              {h2?.rejected_count ?? 0}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-micro"
+              data-testid="btn-harness2-parallel"
+              disabled={harness2Mutation.isPending}
+              onClick={() => harness2Mutation.mutate("parallel")}
+            >
+              {harness2Mutation.isPending ? (
+                <Loader2Icon className="mr-1 size-3 animate-spin" />
+              ) : (
+                <PlayIcon className="mr-1 size-3" />
+              )}
+              并行递归 (Parallel)
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-micro"
+              data-testid="btn-harness2-sequential"
+              disabled={harness2Mutation.isPending}
+              onClick={() => harness2Mutation.mutate("sequential")}
+            >
+              {harness2Mutation.isPending ? (
+                <Loader2Icon className="mr-1 size-3 animate-spin" />
+              ) : (
+                <SparklesIcon className="mr-1 size-3" />
+              )}
+              串行深化 (Sequential)
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-micro">
+          <input
+            type="text"
+            value={h2Goal}
+            onChange={(e) => setH2Goal(e.target.value)}
+            data-testid="input-harness2-goal"
+            placeholder="输入待优化的任务目标…"
+            aria-label="Harness² 优化目标"
+            className="h-7 min-w-52 flex-1 rounded-md border border-border/70 bg-background/90 px-2.5 text-xs text-foreground outline-none focus:border-primary/60"
+          />
+          <select
+            value={h2Domain}
+            onChange={(e) =>
+              setH2Domain(e.target.value as "general" | "coding" | "desktop" | "office")
+            }
+            data-testid="select-harness2-domain"
+            aria-label="Harness² 任务域"
+            className="h-7 rounded-md border border-border/70 bg-background/90 px-2 text-xs text-foreground outline-none focus:border-primary/60"
+          >
+            <option value="general">general</option>
+            <option value="coding">coding</option>
+            <option value="desktop">desktop</option>
+            <option value="office">office</option>
+          </select>
+          <label className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={h2UseShadow}
+              onChange={(e) => setH2UseShadow(e.target.checked)}
+              data-testid="toggle-harness2-shadow"
+              className="size-3.5 accent-primary"
+            />
+            <span>隔离影子快照 (Shadow)</span>
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={h2UseLlmProposer}
+              onChange={(e) => setH2UseLlmProposer(e.target.checked)}
+              data-testid="toggle-harness2-llm"
+              className="size-3.5 accent-primary"
+            />
+            <span>LLM 提案 (Proposer)</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {HARNESS2_COMPONENTS.map((comp) => {
+            const stat = h2?.component_stats?.[comp];
+            const adopted = stat?.adopted ?? 0;
+            const promoted = stat?.promoted ?? 0;
+            return (
+              <Badge
+                key={comp}
+                variant={promoted > 0 || adopted > 0 ? "secondary" : "outline"}
+                className="font-mono text-micro"
+              >
+                {HARNESS2_COMPONENT_LABELS[comp] ?? comp}: {adopted}/{promoted}
+              </Badge>
+            );
+          })}
+        </div>
+
+        {lastH2Run ? (
+          <div
+            data-testid="harness2-last-run"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1.5 text-micro"
+          >
+            <Badge variant="outline" className="font-mono text-micro">
+              {lastH2Run.mode} · {lastH2Run.probe_mode ?? "deterministic"} /{" "}
+              {lastH2Run.proposer_mode ?? "deterministic"}
+            </Badge>
+            <span>
+              错误：{lastH2Run.reference_trace.error_count} →{" "}
+              {lastH2Run.final_trace.error_count}
+            </span>
+            <Badge
+              variant={lastH2Run.final_trace.verification_passed ? "default" : "secondary"}
+              className="text-micro"
+            >
+              {lastH2Run.final_trace.verification_passed ? "已验证通过" : "待验证"}
+            </Badge>
+            <span className="text-muted-foreground">
+              合成：{lastH2Run.composed_patches.map((p) => p.component).join(", ") || "无"}（
+              {lastH2Run.duration_ms.toFixed(1)}ms）
+            </span>
+          </div>
+        ) : null}
+
+        {h2Lessons.length > 0 ? (
+          <div className="space-y-1 border-t border-border/50 pt-2 text-micro text-muted-foreground">
+            {h2Lessons.map((lesson, idx) => (
+              <p key={idx} className="line-clamp-1">
+                · {lesson}
+              </p>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {proposals.length === 0 ? (
         <div className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">

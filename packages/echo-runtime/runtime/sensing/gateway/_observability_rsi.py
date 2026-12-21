@@ -33,8 +33,20 @@ class _RsiPromoteBody(BaseModel):
     run_swe: bool = False
 
 
+class _Harness2RunBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    goal: str = "Verify multi-step task workflow"
+    task_domain: str = "general"
+    mode: str = "parallel"
+    k: int = 2
+    dry_run: bool = False
+    use_shadow: bool = False
+    use_llm_proposer: bool = False
+    workspace_path: str | None = None
+    primary_output: str = ""
+
+
 def register_rsi_endpoints(router: APIRouter, ctx: ObservabilityContext) -> None:
-    del ctx
 
     @router.get("/api/observability/rsi")
     async def api_get_rsi() -> dict[str, Any]:
@@ -87,6 +99,89 @@ def register_rsi_endpoints(router: APIRouter, ctx: ObservabilityContext) -> None
             raise HTTPException(400, str(res.get("error") or "rollback failed"))
         snapshot = await asyncio.to_thread(get_rsi_snapshot)
         return {**res, "snapshot": snapshot}
+
+    @router.get("/api/observability/rsi/harness2")
+    async def api_get_harness2() -> dict[str, Any]:
+        from runtime.safety.evolution.harness_squared import (
+            HARNESS_COMPONENTS,
+            ImprovementHarness,
+        )
+
+        snap = await asyncio.to_thread(lambda: ImprovementHarness().snapshot())
+        return {
+            "ok": True,
+            "components": list(HARNESS_COMPONENTS.keys()),
+            "improvement_harness": snap,
+        }
+
+    @router.post("/api/observability/rsi/harness2/run")
+    async def api_run_harness2(payload: _Harness2RunBody | None = None) -> dict[str, Any]:
+        from pathlib import Path
+
+        from runtime.safety.evolution.harness_squared import (
+            ImprovementHarness,
+            build_llm_proposer,
+            build_planner_shadow_runner,
+            build_shadow_probe_runner,
+            run_harness_squared,
+        )
+
+        body = payload or _Harness2RunBody()
+        if body.mode not in {"parallel", "sequential"}:
+            raise HTTPException(422, "mode must be 'parallel' or 'sequential'")
+        if not str(body.goal or "").strip():
+            raise HTTPException(422, "goal must not be empty")
+
+        proposer_fn = None
+        proposer_mode = "deterministic"
+        if body.use_llm_proposer:
+            proposer_fn = build_llm_proposer(ctx.get_planner())
+            if proposer_fn is None:
+                raise HTTPException(
+                    503,
+                    "LLM model router is unavailable for Harness² proposer",
+                )
+            proposer_mode = "llm"
+
+        probe_runner = None
+        probe_mode = "deterministic"
+        if body.use_shadow:
+            shadow_runner = build_planner_shadow_runner(ctx.get_planner())
+            if shadow_runner is None:
+                raise HTTPException(
+                    503,
+                    "shadow model router is unavailable for live Harness² probing",
+                )
+            allowed_root = Path.cwd().resolve()
+            ws = Path(body.workspace_path) if body.workspace_path else allowed_root
+            try:
+                probe_runner = build_shadow_probe_runner(
+                    workspace_path=ws,
+                    allowed_workspace_root=allowed_root,
+                    shadow_runner=shadow_runner,
+                    primary_output=body.primary_output,
+                )
+            except (ValueError, FileNotFoundError) as exc:
+                raise HTTPException(400, str(exc)) from None
+            probe_mode = "shadow_snapshot"
+
+        res = await asyncio.to_thread(
+            run_harness_squared,
+            body.goal,
+            task_domain=body.task_domain,
+            mode=body.mode,
+            k=max(1, min(4, int(body.k))),
+            dry_run=bool(body.dry_run),
+            probe_runner=probe_runner,
+            proposer_fn=proposer_fn,
+        )
+        snap = await asyncio.to_thread(lambda: ImprovementHarness().snapshot())
+        return {
+            **res.to_wire(),
+            "probe_mode": probe_mode,
+            "proposer_mode": proposer_mode,
+            "improvement_harness": snap,
+        }
 
 
 __all__ = ["register_rsi_endpoints"]

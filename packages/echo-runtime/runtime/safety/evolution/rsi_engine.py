@@ -272,6 +272,24 @@ def promote_rsi_proposal(
         ledger._rewrite_record(updated, scope=scope)
         target = updated
 
+    # Feed promotion outcome into Harness² Level-2 ImprovementHarness.
+    try:
+        from runtime.safety.evolution.harness_squared import ImprovementHarness
+
+        comp_map = {
+            "failure_guard_rule": "guardrails",
+            "dual_helix_distill": "memory",
+            "memory_consolidation": "memory",
+        }
+        ImprovementHarness(data_dir).record_lifecycle_feedback(
+            component=comp_map.get(target.kind, "memory"),
+            domain="rsi",
+            outcome="promoted",
+            reason=f"rsi_promoted:{target.kind}",
+        )
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "gate": gate,
@@ -313,6 +331,25 @@ def rollback_rsi_proposal(
         if changed:
             user_store.write_memory(mem, scope=scope)
             archived_memory = True
+
+    # Feed rollback outcome into Harness² Level-2 ImprovementHarness so future
+    # proposals avoid repeating this anti-pattern.
+    try:
+        from runtime.safety.evolution.harness_squared import ImprovementHarness
+
+        comp_map = {
+            "failure_guard_rule": "guardrails",
+            "dual_helix_distill": "memory",
+            "memory_consolidation": "memory",
+        }
+        ImprovementHarness(data_dir).record_lifecycle_feedback(
+            component=comp_map.get(target.kind, "memory"),
+            domain="rsi",
+            outcome="rolled_back",
+            reason=str(target.rejection_reason or f"rsi_rollback:{target.kind}"),
+        )
+    except Exception:
+        pass
 
     rolled = ledger.mark_rolled_back(proposal_id, scope=scope)
     return {
@@ -485,6 +522,14 @@ def get_rsi_snapshot(
         "rolled_back": sum(1 for r in rsi_records if r.status == ProposalStatus.ROLLED_BACK),
         "samples": sum(1 for r in records if r.kind in {"turn_success", "turn_failure"}),
     }
+    harness_squared_snap: dict[str, Any] | None = None
+    try:
+        from runtime.safety.evolution.harness_squared import ImprovementHarness
+
+        harness_squared_snap = ImprovementHarness(data_dir).snapshot()
+    except Exception:
+        harness_squared_snap = None
+
     return {
         "schema": "echo.rsi_snapshot.v1",
         "hard_gate": gate,
@@ -492,6 +537,7 @@ def get_rsi_snapshot(
         "counts": counts,
         "proposals": [_serialize_proposal(r) for r in rsi_records],
         "memory_status": user_store.get_memory_status(scope=scope),
+        "harness_squared": harness_squared_snap,
     }
 
 

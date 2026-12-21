@@ -316,29 +316,21 @@ class LLMPlanner:
             "avoid repeating patterns that previously failed."
         )
 
-    def plan(
+    def _compose_planner_system_prompt(
         self,
         intent: ParsedIntent,
         *,
-        allowed_skills: list[str] | None = None,
-        soul: str | None = None,
-        model: str | None = None,
-    ) -> TaskGraph:
-        base_prompt = _PLANNER_SYSTEM_PROMPT
+        soul: str | None,
+    ) -> str:
+        """Assemble base prompt, soul, roster, learned sections, and GEPA variants."""
         from datetime import datetime as _dt
 
-        base_prompt += (
+        base_prompt = _PLANNER_SYSTEM_PROMPT + (
             f"\n\n当前日期: {_dt.now().strftime('%Y-%m-%d %A')}。"
             " 搜索时请注意信息时效性,优先引用最新来源。"
         )
         if soul:
             base_prompt = f"# Agent Soul\n\n{soul}\n\n---\n\n" + base_prompt
-        # Team-mode awareness · when the turn runs inside a group-chat
-        # thread, tell the LLM which teammates exist so it stops
-        # Source · intent.user_context["agent_roster"] · populated by the
-        # turn-builder (``build_turn_session`` / realtime gateway) when
-        # the thread values / metadata supply a roster. Absent roster
-        # → no section, prompt length unchanged for solo turns.
         team_section = _render_team_roster_section(intent.user_context)
         if team_section:
             base_prompt = base_prompt + "\n\n" + team_section
@@ -346,126 +338,120 @@ class LLMPlanner:
             base_prompt = base_prompt + "\n\n" + self.learned_rules_section
         if self.learned_memories_section:
             base_prompt = base_prompt + "\n\n" + self.learned_memories_section
-        # GEPA-optimized addendum · written by
-        # ``/api/evolution/gepa/apply``. Re-read on every plan() call
-        # so a hot apply is picked up without restarting the planner
-        # instance · cheap since the file is small + OS-cached.
-        #
-        # Two sources, concatenated in this order so per-recipe
-        # instructions take precedence by recency:
-        #
-        #   1. Legacy global ``data/gepa_planner_addendum.md`` ·
-        #      affects all turns regardless of recipe. Kept for
-        #      backward compat with first-cut deployments.
-        #   2. Per-recipe ``data/gepa_addendums/<base_recipe_id>.md``
-        #      · only fires when this planner's BASE recipe_hash
-        #      matches. Computed BEFORE the addendum gets folded in
-        #      (recipe_hash() doesn't include the addendum), so
-        #      there's no chicken-and-egg cycle.
+
+        base_prompt = self._append_gepa_addendums(intent, base_prompt)
+        for section in (
+            self._render_kg_section(),
+            self._render_codebase_section(intent),
+            self._render_recipe_self_assessment(),
+        ):
+            if section:
+                base_prompt = base_prompt + "\n\n" + section
+        return base_prompt
+
+    def _append_gepa_addendums(self, intent: ParsedIntent, base_prompt: str) -> str:
+        """Append governed/legacy GEPA prompt addendums and track chosen variant."""
         try:
             from runtime.safety.recovery.gepa_addendum_store import (
                 load_for_recipe,
                 load_global,
             )
 
-            _base_recipe_id = self.recipe_hash()
-            _conv_id = (
+            base_recipe_id = self.recipe_hash()
+            conv_id = (
                 intent.user_context.get("conversation_id")
                 if isinstance(intent.user_context, dict)
                 else None
             )
-            # The governed candidate registry is authoritative. Legacy GEPA
-            # addenda remain a compatibility fallback until their records are
-            # migrated into the typed lifecycle.
-            _candidate_global_id = None
-            _candidate_global_content = ""
-            _candidate_recipe_id = None
-            _candidate_recipe_content = ""
+            candidate_global_content = ""
+            candidate_recipe_id = None
+            candidate_recipe_content = ""
             try:
                 from runtime.safety.evolution.runtime_deployment import (
                     default_runtime_selector,
+                    render_active_harness_overlays,
                 )
 
-                _candidate_selector = default_runtime_selector()
-                _candidate_global_id, _candidate_global_content = (
-                    _candidate_selector.prompt_addendum(
-                        "planner.prompt:__global__",
-                        routing_key=_conv_id,
-                    )
+                selector = default_runtime_selector()
+                _, candidate_global_content = selector.prompt_addendum(
+                    "planner.prompt:__global__",
+                    routing_key=conv_id,
                 )
-                _candidate_recipe_id, _candidate_recipe_content = (
-                    _candidate_selector.prompt_addendum(
-                        f"planner.prompt:{_base_recipe_id}",
-                        routing_key=_conv_id,
-                    )
+                candidate_recipe_id, candidate_recipe_content = selector.prompt_addendum(
+                    f"planner.prompt:{base_recipe_id}",
+                    routing_key=conv_id,
                 )
-            except (
-                OSError,
-                ImportError,
-                ValueError,
-            ):  # intentional: Use the base prompt when candidate recipe lookup fails.
-                pass
+                domain = (
+                    str(intent.user_context.get("task_domain") or "general").strip() or "general"
+                    if isinstance(intent.user_context, dict)
+                    else "general"
+                )
+                registry = getattr(self, "registry", None)
+                tool_names = (
+                    [str(name) for name in registry.list_names()]
+                    if registry is not None and callable(getattr(registry, "list_names", None))
+                    else None
+                )
+                overlays = selector.collect_active_harness_overlays(
+                    domain=domain,
+                    tool_names=tool_names,
+                    routing_key=conv_id,
+                )
+                harness2_section = render_active_harness_overlays(overlays)
+                if harness2_section:
+                    base_prompt = base_prompt + "\n\n" + harness2_section
+            except (OSError, ImportError, ValueError):
+                candidate_recipe_id = None
 
-            _global_section = _candidate_global_content or load_global()
-            if _global_section:
-                base_prompt = base_prompt + "\n\n" + _global_section
+            global_section = candidate_global_content or load_global()
+            if global_section:
+                base_prompt = base_prompt + "\n\n" + global_section
 
-            if _candidate_recipe_id is not None:
-                if _candidate_recipe_content:
-                    base_prompt = base_prompt + "\n\n" + _candidate_recipe_content
-                self._last_chosen_variant = f"candidate:{_candidate_recipe_id}"
+            if candidate_recipe_id is not None:
+                if candidate_recipe_content:
+                    base_prompt = base_prompt + "\n\n" + candidate_recipe_content
+                self._last_chosen_variant = f"candidate:{candidate_recipe_id}"
             else:
-                # Multi-variant lookup FIRST · when a manifest exists for
-                # this recipe, A/B-split traffic with a sticky conversation
-                # bucket. Otherwise fall back to the single-file addendum.
                 try:
-                    from runtime.safety.recovery.gepa_variants import (
-                        select_variant,
-                    )
+                    from runtime.safety.recovery.gepa_variants import select_variant
 
-                    _variant_id, _variant_content = select_variant(
-                        _base_recipe_id,
-                        _conv_id,
-                    )
+                    variant_id, variant_content = select_variant(base_recipe_id, conv_id)
                 except (OSError, ImportError, ValueError):
-                    _variant_id, _variant_content = None, ""
-                if _variant_id is not None:
-                    if _variant_content:
-                        base_prompt = base_prompt + "\n\n" + _variant_content
-                    self._last_chosen_variant = _variant_id
+                    variant_id, variant_content = None, ""
+                if variant_id is not None:
+                    if variant_content:
+                        base_prompt = base_prompt + "\n\n" + variant_content
+                    self._last_chosen_variant = variant_id
                 else:
-                    _recipe_section = load_for_recipe(_base_recipe_id)
-                    if _recipe_section:
-                        base_prompt = base_prompt + "\n\n" + _recipe_section
+                    recipe_section = load_for_recipe(base_recipe_id)
+                    if recipe_section:
+                        base_prompt = base_prompt + "\n\n" + recipe_section
                     self._last_chosen_variant = None
         except (OSError, ImportError, ValueError) as exc:
             _logger.debug("recipe/variant load skipped: %s", exc)
-        kg_section = self._render_kg_section()
-        if kg_section:
-            base_prompt = base_prompt + "\n\n" + kg_section
-        codebase_section = self._render_codebase_section(intent)
-        if codebase_section:
-            base_prompt = base_prompt + "\n\n" + codebase_section
-        recipe_warning = self._render_recipe_self_assessment()
-        if recipe_warning:
-            base_prompt = base_prompt + "\n\n" + recipe_warning
+        return base_prompt
 
+    def _build_plan_messages(
+        self,
+        intent: ParsedIntent,
+        base_prompt: str,
+        allowed_skills: list[str] | None,
+    ) -> list[Message]:
+        """Compose system/user messages for the planner model call."""
+        from runtime.memory.users.profile import render_profile_memories
         from runtime.safety.recovery.tenant_scope import trusted_scope_from_user_context
 
         memory_scope = trusted_scope_from_user_context(intent.user_context)
         packet = self.composer.compose(
             task_info=intent,
             system_prompt=base_prompt,
-            budget_tokens=8_000,  # Implementation note.
+            budget_tokens=8_000,
             relevant_skills=allowed_skills,
             scope=memory_scope,
         )
-
         system_parts = [s.content for s in packet.segments if s.bucket == "system"]
         sucker_parts = [s.content for s in packet.segments if s.bucket == "suckers"]
         user_parts = [f"USER GOAL: {intent.normalized_goal}"]
-        from runtime.memory.users.profile import render_profile_memories
-
         profile_section = render_profile_memories(
             intent.user_context.get("profile_memories", []),
         )
@@ -477,11 +463,21 @@ class LLMPlanner:
                 0,
                 f"CONVERSATION HISTORY (oldest to newest):\n{conversation_history}",
             )
-
-        messages = [
+        return [
             Message(role="system", content="\n\n".join(system_parts)),
             Message(role="user", content="\n\n".join(sucker_parts + user_parts)),
         ]
+
+    def plan(
+        self,
+        intent: ParsedIntent,
+        *,
+        allowed_skills: list[str] | None = None,
+        soul: str | None = None,
+        model: str | None = None,
+    ) -> TaskGraph:
+        base_prompt = self._compose_planner_system_prompt(intent, soul=soul)
+        messages = self._build_plan_messages(intent, base_prompt, allowed_skills)
 
         prefer = "default"
         if (
@@ -500,10 +496,6 @@ class LLMPlanner:
             )
         )
 
-        # Carry planner-call usage on the immutable TaskGraph so the
-        # accounting data follows the turn that produced it. The legacy
-        # instance attribute is kept as a best-effort compatibility mirror,
-        # but callers must not treat it as authoritative in concurrent runs.
         planner_usage = {
             "input_tokens": int(getattr(response, "input_tokens", 0) or 0),
             "output_tokens": int(getattr(response, "output_tokens", 0) or 0),
@@ -512,11 +504,6 @@ class LLMPlanner:
 
         plan_dict = self._extract_json(response.text)
         nodes = self._validate_nodes(plan_dict.get("nodes", []))
-
-        # (explicit depends_on > template refs > linear fallback).
-        # Pre-2026-04 edges were unconditionally linear, which made
-        # swarm split_strategy="topo_layers" degenerate to "single" —
-        # killing all parallelism the LLM could have expressed.
         edges = _extract_edges(nodes, len(nodes))
         return TaskGraph(
             nodes=[
@@ -533,15 +520,6 @@ class LLMPlanner:
             strategy="llm_planner",
             task_type=_derive_task_type(intent),
             planner_usage=planner_usage,
-            # When a GEPA variant was picked for this turn, stamp it
-            # onto the recipe_hash so RecipeEvaluator naturally groups
-            # success/failure by (recipe + variant). Format:
-            #   ``llm@bad42``        · base recipe, no variant
-            #   ``llm@bad42#vA``     · variant vA picked
-            #   ``llm@bad42#__default__`` · control branch (no addendum)
-            # The base hash is unchanged; the suffix is purely for
-            # downstream attribution. ``_last_chosen_variant`` is set
-            # in the variant-selection block above.
             recipe_hash=self._compose_trajectory_recipe_id(),
         )
 

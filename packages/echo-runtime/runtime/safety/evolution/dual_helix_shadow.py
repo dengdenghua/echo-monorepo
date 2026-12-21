@@ -240,6 +240,32 @@ class DualHelixShadowService:
         except Exception as exc:  # noqa: BLE001 - persisted bounded failure
             self._update(run.run_id, status="failed", error=str(exc)[:500])
 
+    def build_harness2_probe_runner(
+        self,
+        *,
+        workspace_path: str | None = None,
+        engine: str = "echo",
+        primary_output: str = "",
+        cleanup_snapshot: bool = True,
+    ) -> Callable[..., Any]:
+        """Expose bounded read-only shadow snapshot probing to Harness²."""
+        if engine not in {"echo", "codex"}:
+            raise ValueError("engine must be 'echo' or 'codex'")
+        workspace = self._resolve_workspace(workspace_path)
+        runner = self._codex_runner if engine == "codex" else self._native_runner
+        if runner is None:
+            raise RuntimeError(f"{engine} shadow runner is unavailable")
+        from runtime.safety.evolution.harness_squared import build_shadow_probe_runner
+
+        return build_shadow_probe_runner(
+            workspace_path=workspace,
+            shadow_runner=runner,
+            snapshot_root=self._snapshot_root,
+            allowed_workspace_root=self._allowed_root,
+            primary_output=primary_output,
+            cleanup_snapshot=cleanup_snapshot,
+        )
+
     def _resolve_workspace(self, raw: str | None) -> Path:
         candidate = Path(raw).expanduser() if raw else self._allowed_root
         resolved = candidate.resolve(strict=True)

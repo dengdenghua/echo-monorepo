@@ -18,6 +18,8 @@ from .federation import (
     FederationHub,
     SharedProposal,
 )
+from typing import Any
+
 from .fitness import (
     FitnessConfig,
     FitnessReport,
@@ -27,6 +29,31 @@ from .fitness import (
     compute_l1,
     compute_l2,
 )
+
+_HARNESS_SQUARED_EXPORTS = frozenset(
+    {
+        "HARNESS_COMPONENTS",
+        "BehavioralContrast",
+        "HarnessPatch",
+        "HarnessSquaredEngine",
+        "ImprovementHarness",
+        "ProbeTrace",
+        "build_llm_proposer",
+        "build_planner_shadow_runner",
+        "build_shadow_probe_runner",
+        "render_harness_patch_context",
+        "run_harness_squared",
+        "shadow_review_to_probe_trace",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _HARNESS_SQUARED_EXPORTS:
+        from . import harness_squared as _h2
+
+        return getattr(_h2, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 from .proposal_ledger import (
     ProposalLedger,
     ProposalRecord,
@@ -67,6 +94,18 @@ __all__ = [
     "compute_fitness",
     "compute_l1",
     "compute_l2",
+    "HARNESS_COMPONENTS",
+    "BehavioralContrast",
+    "HarnessPatch",
+    "HarnessSquaredEngine",
+    "ImprovementHarness",
+    "ProbeTrace",
+    "build_llm_proposer",
+    "build_planner_shadow_runner",
+    "build_shadow_probe_runner",
+    "render_harness_patch_context",
+    "run_harness_squared",
+    "shadow_review_to_probe_trace",
     "DriftConfig",
     "DriftMonitor",
     "DriftReport",

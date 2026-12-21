@@ -46,6 +46,12 @@ class GeneType(StrEnum):
     WORKFLOW = "workflow"
     ROLE = "role"
     POLICY = "policy"
+    # Harness² 8-component alignment (system prompt, guardrails, memory,
+    # tool guidance, subagents, skills, scripts, plugins)
+    TOOL_GUIDANCE = "tool_guidance"
+    MEMORY = "memory"
+    SCRIPT = "script"
+    PLUGIN = "plugin"
 
 
 class CandidateStatus(StrEnum):

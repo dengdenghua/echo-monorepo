@@ -375,6 +375,140 @@ Schema:
 Be conservative · "needs_more_data" is fine when uncertain."""
 
 
+def _judge_and_select_evolve_winner(
+    *,
+    agent_id: str,
+    score_rows: str,
+    candidates: list[dict[str, Any]],
+    model: str | None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, int, int]:
+    """Call judge LLM on each proposed candidate and pick highest-confidence ``apply``."""
+    judgments: list[dict[str, Any]] = []
+    in_tokens = 0
+    out_tokens = 0
+    for cand in candidates:
+        judge_user = (
+            f"AGENT: {agent_id}\n\n"
+            f"### Recent turns\n{score_rows}\n\n"
+            f"### Candidate\n"
+            f"{json.dumps(cand, ensure_ascii=False, indent=2)}\n\n"
+            f"Predict impact + verdict."
+        )
+        judgment, j_meta = _EVOLVE_CALLER.call_json(
+            system=_JUDGE_SYSTEM,
+            user=judge_user,
+            model=model,
+            max_tokens=400,
+            temperature=0.1,
+        )
+        in_tokens += int(j_meta.get("input_tokens", 0) or 0)
+        out_tokens += int(j_meta.get("output_tokens", 0) or 0)
+        judgments.append(
+            {
+                "candidate": cand,
+                "judgment": judgment or {"verdict": "judge_failed"},
+            }
+        )
+
+    winner = None
+    rank = {"high": 3, "medium": 2, "low": 1}
+    for entry in judgments:
+        v = (entry["judgment"] or {}).get("verdict")
+        if v != "apply":
+            continue
+        conf = (entry["judgment"] or {}).get("confidence", "low")
+        if winner is None:
+            winner = entry
+        else:
+            cur = (winner["judgment"] or {}).get("confidence", "low")
+            if rank.get(conf, 0) > rank.get(cur, 0):
+                winner = entry
+    return judgments, winner, in_tokens, out_tokens
+
+
+def _materialize_evolve_winner(
+    *,
+    agent_id: str,
+    winner: dict[str, Any],
+    soul_content: str,
+    scores: list[Any],
+    round_record: dict[str, Any],
+    materialized_candidates: list[dict[str, Any]],
+    candidate_registry_path: Any,
+    scope: TenantScope | None,
+    model: str | None,
+) -> None:
+    """Run holdout regression gate and register winning candidate in governed registry."""
+    cand = winner["candidate"]
+    kind = cand.get("kind")
+    holdout_passed = kind == "revert"
+    if kind == "add_lesson":
+        try:
+            from runtime.memory.learning.soul_holdout import (
+                GatePolicy,
+                evaluate_against_holdout,
+                load_holdout,
+            )
+            from runtime.memory.learning.soul_holdout import gate as _holdout_gate
+
+            entries = load_holdout(agent_id, scope=scope)
+            if entries:
+                lesson_line = str(cand.get("lesson") or "").strip()
+                proposed_soul = (
+                    (soul_content.rstrip() + "\n- " + lesson_line + "\n")
+                    if lesson_line
+                    else soul_content
+                )
+                runner = _build_holdout_runner(model=model)
+                old_result = evaluate_against_holdout(agent_id, soul_content, runner, entries)
+                new_result = evaluate_against_holdout(agent_id, proposed_soul, runner, entries)
+                allowed, reason = _holdout_gate(new_result, old_result, GatePolicy())
+                if not allowed:
+                    round_record["applied"] = {
+                        "ok": False,
+                        "applied": False,
+                        "error": "holdout_regression",
+                        "reason": reason,
+                        "old_pass_rate": old_result.pass_rate,
+                        "new_pass_rate": new_result.pass_rate,
+                        "regressions": [d for d in new_result.detail if d["score"] == 0],
+                    }
+                    return
+                holdout_passed = True
+        except (ImportError, OSError) as exc:
+            _LOG.debug("holdout gate skipped: %s", exc)
+    try:
+        judgment = dict(winner.get("judgment") or {})
+        evolution_candidate = _record_deep_evolve_candidate(
+            agent_id=agent_id,
+            candidate=dict(cand),
+            judgment=judgment,
+            holdout_passed=holdout_passed,
+            source_failures=list(dict.fromkeys(str(score.reason) for score in scores)),
+            registry_path=candidate_registry_path,
+            scope=scope,
+        )
+        candidate_wire = evolution_candidate.to_wire()
+        round_record["candidate"] = candidate_wire
+        materialized_candidates.append(candidate_wire)
+    except (CandidateRegistryError, OSError, TypeError, ValueError) as exc:
+        round_record["applied"] = {
+            "ok": False,
+            "applied": False,
+            "error": f"candidate registration failed: {type(exc).__name__}: {exc}",
+        }
+        return
+
+    round_record["applied"] = {
+        "ok": True,
+        "applied": False,
+        "routed_to_candidate": True,
+        "candidate_id": evolution_candidate.candidate_id,
+        "candidate_status": evolution_candidate.status.value,
+        "next_stage": evolution_candidate.metadata.get("next_stage"),
+    }
+
+
 def deep_evolve(
     *,
     agent_id: str,
@@ -387,28 +521,7 @@ def deep_evolve(
     candidate_registry_path: Any = None,
     scope: TenantScope | None = None,
 ) -> dict[str, Any]:
-    """MiniMax-style autonomous self-improvement loop. EXPENSIVE.
-
-    Each round:
-        1. Read recent scores + SOUL + heuristic context.
-        2. Propose K=``candidates_per_round`` candidate changes.
-        3. Judge each candidate against the same recent turns.
-        4. Pick the highest-confidence ``apply`` verdict.
-        5. If ``dry_run=False``, materialize a typed candidate for
-           structured shadow review and candidate-scoped canary.
-
-    Returns full audit trail · including all proposals, judgments,
-    and applied actions. On router-not-wired returns clean error.
-
-    Token cost (rough): ``window * 50 + candidates_per_round *
-    1500`` per round, so ``max_rounds=1`` ~ 5K tokens, ``max_rounds=5``
-    ~25K tokens. Default 1 round to keep cost bounded.
-
-    ``legacy_direct_apply`` remains in the signature only for source
-    compatibility with older embedders. Direct SOUL mutation bypasses sealed
-    validation, shadow review, canary receipts, and durable rollback lineage,
-    so it is permanently fail-closed.
-    """
+    """MiniMax-style autonomous self-improvement loop. EXPENSIVE."""
     if legacy_direct_apply:
         return {
             "ok": False,
@@ -427,34 +540,22 @@ def deep_evolve(
             "reason": "aggregate tenant evidence cannot authorize one candidate mutation",
         }
     if get_provider().get("evolve_router") is None:
-        return {
-            "ok": False,
-            "error": "deep_evolve router not configured",
-        }
-    from runtime.memory.learning.turn_scoring import (
-        analyze_soul_impact as _analyze,
-    )
-    from runtime.memory.learning.turn_scoring import (
-        read_recent_scores,
-    )
+        return {"ok": False, "error": "deep_evolve router not configured"}
+    from runtime.memory.learning.turn_scoring import analyze_soul_impact as _analyze
+    from runtime.memory.learning.turn_scoring import read_recent_scores
 
     soul_path = _agent_soul_path(agent_id)
     audit: list[dict[str, Any]] = []
     total_in = 0
     total_out = 0
-    cost_model: str | None = None  # 实际所用模型,供按模型估算成本(非硬编码 Haiku)
+    cost_model: str | None = None
     applied: list[dict[str, Any]] = []
     materialized_candidates: list[dict[str, Any]] = []
 
     for round_i in range(max(1, int(max_rounds))):
         scores = read_recent_scores(agent_id, limit=window, scope=scope)
         if not scores:
-            audit.append(
-                {
-                    "round": round_i + 1,
-                    "skipped": "no scored turns yet",
-                }
-            )
+            audit.append({"round": round_i + 1, "skipped": "no scored turns yet"})
             break
         soul_content = (
             soul_path.read_text(encoding="utf-8") if soul_path.exists() else "(no SOUL.md)"
@@ -466,6 +567,23 @@ def deep_evolve(
             f"rounds={s.rounds} · soul_hash={s.soul_hash}"
             for s in scores
         )
+        improvement_block = ""
+        try:
+            from runtime.safety.evolution.harness_squared import ImprovementHarness
+
+            signals = [str(s.reason) for s in scores if s.reason][:8]
+            h2_ctx = ImprovementHarness().build_proposer_context(
+                task_domain=agent_id,
+                failure_signals=signals,
+            )
+            improvement_block = str(h2_ctx.get("prompt_block") or "").strip()
+        except Exception:
+            improvement_block = ""
+        meta_section = (
+            f"\n\n### Persistent Improvement Harness (Harness² meta-lessons)\n{improvement_block}"
+            if improvement_block
+            else ""
+        )
         propose_user = (
             f"AGENT: {agent_id}\n"
             f"ROUND: {round_i + 1}/{max_rounds}\n"
@@ -473,7 +591,8 @@ def deep_evolve(
             f"### Recent scores\n{score_rows}\n\n"
             f"### Heuristic verdict\n"
             f"{json.dumps(heuristic, ensure_ascii=False)}\n\n"
-            f"### Current SOUL\n```markdown\n{soul_content[:2500]}\n```\n\n"
+            f"### Current SOUL\n```markdown\n{soul_content[:2500]}\n```"
+            f"{meta_section}\n\n"
             f"Propose {candidates_per_round} candidate changes."
         )
         proposal, p_meta = _EVOLVE_CALLER.call_json(
@@ -506,47 +625,14 @@ def deep_evolve(
             )
             break
 
-        # Judge each candidate.
-        judgments: list[dict[str, Any]] = []
-        for cand in candidates:
-            judge_user = (
-                f"AGENT: {agent_id}\n\n"
-                f"### Recent turns\n{score_rows}\n\n"
-                f"### Candidate\n"
-                f"{json.dumps(cand, ensure_ascii=False, indent=2)}\n\n"
-                f"Predict impact + verdict."
-            )
-            judgment, j_meta = _EVOLVE_CALLER.call_json(
-                system=_JUDGE_SYSTEM,
-                user=judge_user,
-                model=model,
-                max_tokens=400,
-                temperature=0.1,
-            )
-            total_in += int(j_meta.get("input_tokens", 0) or 0)
-            total_out += int(j_meta.get("output_tokens", 0) or 0)
-            judgments.append(
-                {
-                    "candidate": cand,
-                    "judgment": judgment or {"verdict": "judge_failed"},
-                }
-            )
-
-        # Pick the best apply-verdict, prefer high confidence.
-        winner = None
-        for entry in judgments:
-            v = (entry["judgment"] or {}).get("verdict")
-            if v == "apply":
-                conf = (entry["judgment"] or {}).get("confidence", "low")
-                # Prefer higher-confidence applies; first-found at
-                # 'high' wins, else any 'medium', else first 'apply'.
-                if winner is None:
-                    winner = entry
-                else:
-                    cur = (winner["judgment"] or {}).get("confidence", "low")
-                    rank = {"high": 3, "medium": 2, "low": 1}
-                    if rank.get(conf, 0) > rank.get(cur, 0):
-                        winner = entry
+        judgments, winner, j_in, j_out = _judge_and_select_evolve_winner(
+            agent_id=agent_id,
+            score_rows=score_rows,
+            candidates=candidates,
+            model=model,
+        )
+        total_in += j_in
+        total_out += j_out
 
         round_record: dict[str, Any] = {
             "round": round_i + 1,
@@ -555,102 +641,18 @@ def deep_evolve(
             "winner": winner,
             "dry_run": dry_run,
         }
-
         if winner and not dry_run:
-            cand = winner["candidate"]
-            kind = cand.get("kind")
-            holdout_passed = kind == "revert"
-            # ── Pre-flight holdout gate ─────────────────────────
-            # Only meaningful for ``add_lesson`` (which mutates the
-            # SOUL by appending a line). ``revert`` walks the journal
-            # back, so a holdout check on the proposed text would be
-            # meaningless — let the post-apply canary watch it.
-            if kind == "add_lesson":
-                try:
-                    from runtime.memory.learning.soul_holdout import (
-                        GatePolicy,
-                        evaluate_against_holdout,
-                        load_holdout,
-                    )
-                    from runtime.memory.learning.soul_holdout import (
-                        gate as _holdout_gate,
-                    )
-
-                    entries = load_holdout(agent_id, scope=scope)
-                    if entries:
-                        lesson_line = str(cand.get("lesson") or "").strip()
-                        proposed_soul = (
-                            (soul_content.rstrip() + "\n- " + lesson_line + "\n")
-                            if lesson_line
-                            else soul_content
-                        )
-                        runner = _build_holdout_runner(model=model)
-                        old_result = evaluate_against_holdout(
-                            agent_id,
-                            soul_content,
-                            runner,
-                            entries,
-                        )
-                        new_result = evaluate_against_holdout(
-                            agent_id,
-                            proposed_soul,
-                            runner,
-                            entries,
-                        )
-                        allowed, reason = _holdout_gate(
-                            new_result,
-                            old_result,
-                            GatePolicy(),
-                        )
-                        if not allowed:
-                            round_record["applied"] = {
-                                "ok": False,
-                                "applied": False,
-                                "error": "holdout_regression",
-                                "reason": reason,
-                                "old_pass_rate": old_result.pass_rate,
-                                "new_pass_rate": new_result.pass_rate,
-                                "regressions": [d for d in new_result.detail if d["score"] == 0],
-                            }
-                            audit.append(round_record)
-                            continue
-                        holdout_passed = True
-                except (ImportError, OSError) as _exc:
-                    _LOG.debug("holdout gate skipped: %s", _exc)
-            try:
-                judgment = dict(winner.get("judgment") or {})
-                evolution_candidate = _record_deep_evolve_candidate(
-                    agent_id=agent_id,
-                    candidate=dict(cand),
-                    judgment=judgment,
-                    holdout_passed=holdout_passed,
-                    source_failures=list(dict.fromkeys(str(score.reason) for score in scores)),
-                    registry_path=candidate_registry_path,
-                    scope=scope,
-                )
-                candidate_wire = evolution_candidate.to_wire()
-                round_record["candidate"] = candidate_wire
-                materialized_candidates.append(candidate_wire)
-            except (CandidateRegistryError, OSError, TypeError, ValueError) as exc:
-                round_record["applied"] = {
-                    "ok": False,
-                    "applied": False,
-                    "error": f"candidate registration failed: {type(exc).__name__}: {exc}",
-                }
-                audit.append(round_record)
-                continue
-
-            round_record["applied"] = {
-                "ok": True,
-                "applied": False,
-                "routed_to_candidate": True,
-                "candidate_id": evolution_candidate.candidate_id,
-                "candidate_status": evolution_candidate.status.value,
-                "next_stage": evolution_candidate.metadata.get("next_stage"),
-            }
-            audit.append(round_record)
-            continue
-
+            _materialize_evolve_winner(
+                agent_id=agent_id,
+                winner=winner,
+                soul_content=soul_content,
+                scores=scores,
+                round_record=round_record,
+                materialized_candidates=materialized_candidates,
+                candidate_registry_path=candidate_registry_path,
+                scope=scope,
+                model=model,
+            )
         audit.append(round_record)
 
     return {
@@ -663,8 +665,6 @@ def deep_evolve(
         "cost": {
             "input_tokens": total_in,
             "output_tokens": total_out,
-            # 按实际所用模型估算(单一定价真相源 usage_pricing.price);未知模型 → 0
-            # 并由 model 字段标明,胜过旧的"无论什么模型都按 Haiku 价"硬编码。
             "model": cost_model,
             "approx_usd": round(price(cost_model, total_in, total_out), 4),
         },
