@@ -16,6 +16,7 @@ import type {
   RoleCatalogEntry,
 } from "@/core/engines/catalog";
 import type { ExecutionEngine } from "@/core/realtime/execution-policy";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import type { TVCapturedFrame } from "@/core/tv/tv-os";
 import { timeLabel } from "./player";
 
@@ -47,7 +48,7 @@ export function TVAgentWelcomeHeader({
       </button>
       <div className="tv-echo-sheet-brand">
         <div className="tv-welcome-mark" aria-hidden="true">
-          <img src="/images/echo.svg" alt="" />
+          <EchoAppIcon icon="echo-brand" variant="square" />
         </div>
         <div className="tv-echo-sheet-titles">
           <h2>有什么想做的？</h2>

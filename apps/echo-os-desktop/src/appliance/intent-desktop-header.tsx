@@ -1,10 +1,8 @@
-import {
-  Columns2Icon,
-  DropletIcon,
-  MoonIcon,
-  SunIcon,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Columns2Icon, DropletIcon, MoonIcon, SunIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { resolveDesktopMoment } from "./intent-actions";
+import { DesktopBrand } from "./intent-desktop-brand";
 import { ConcurrentOrchestrationStrip } from "./intent/concurrent-orchestration-strip";
 import { IntentPureStatusBar } from "./intent/intent-pure-pulse-pill";
 import type {
@@ -41,7 +39,7 @@ export function IntentTopControlBar({
               ? "border-black/10 bg-card/70 text-foreground hover:bg-card"
               : "border-border bg-card/10 text-foreground hover:bg-card/20",
           )}
-          title="点击或按空格键在【意图纯净态】与【多窗口工作台】间无缝切换"
+          title="切换简洁桌面与多窗口工作台（空格键）"
         >
           <span
             className={cn(
@@ -49,7 +47,7 @@ export function IntentTopControlBar({
               mode === "pure" ? "bg-core" : "bg-primary",
             )}
           />
-          <span>{mode === "pure" ? "意图纯净态" : "多窗口工作台"}</span>
+          <span>{mode === "pure" ? "简洁桌面" : "多窗口工作台"}</span>
           <kbd className="rounded border border-black/10 bg-black/5 px-1 py-0.2 text-[9px] text-muted-foreground">
             Space
           </kbd>
@@ -123,7 +121,7 @@ export function IntentModeQuickBar({
   onQuickOfficeLayout,
 }: IntentModeQuickBarProps) {
   return (
-    <div className="order-last mt-2.5 flex flex-wrap items-center justify-center gap-2">
+    <div className="intent-mode-links order-last mt-2.5 flex flex-wrap items-center justify-center gap-2">
       <button
         type="button"
         onClick={onToggleMode}
@@ -148,7 +146,7 @@ export function IntentModeQuickBar({
               ? activeCount > 0
                 ? `打开任务视图 · ${activeCount} 个进行中`
                 : "打开任务视图"
-              : "收起到纯净态"}
+              : "返回简洁桌面"}
           </span>
         </span>
         <kbd className="font-mono text-micro opacity-70">
@@ -176,13 +174,58 @@ export function IntentModeQuickBar({
   );
 }
 
+function DesktopGreeting({ activeCount }: { activeCount: number }) {
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const now = new Date();
+      setHour(now.getHours());
+      const next = new Date(now);
+      next.setMinutes(60, 0, 0);
+      timer = window.setTimeout(refresh, next.valueOf() - now.valueOf());
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  const greeting =
+    hour >= 18 || hour < 5
+      ? "晚上好"
+      : hour < 11
+        ? "早安"
+        : hour < 14
+          ? "午安"
+          : "下午好";
+  return (
+    <h1
+      className="intent-greeting"
+      aria-label={`${greeting}，Echo 已就绪。`}
+      title={resolveDesktopMoment(hour, activeCount).hint}
+    >
+      <span data-testid="desktop-moment-eyebrow" className="intent-salutation">
+        {greeting}，
+      </span>
+      <span className="intent-greeting-message">
+        <span className="intent-greeting-brand">Echo</span>{" "}
+        <span className="intent-greeting-ready">已就绪。</span>
+      </span>
+    </h1>
+  );
+}
+
 interface IntentPureHeaderProps {
   theme: DesktopTheme;
   desktopTasks: readonly EchoTaskProjection[];
   purePulseTask: EchoTaskProjection | null;
   ephemeralReadyTask: EchoTaskProjection | null;
   stagedHubCount: number;
-  desktopMoment: { eyebrow: string; hint: string };
+  activeCount: number;
   agentLabel: (agentId: string | null | undefined) => string;
   onRequestApprovalDecision?: (
     task: EchoTaskProjection,
@@ -202,7 +245,7 @@ export function IntentPureHeader({
   purePulseTask,
   ephemeralReadyTask,
   stagedHubCount,
-  desktopMoment,
+  activeCount,
   agentLabel,
   onRequestApprovalDecision,
   onOpenTask,
@@ -214,7 +257,7 @@ export function IntentPureHeader({
 }: IntentPureHeaderProps) {
   return (
     <>
-      <div className="mb-2.5 w-full">
+      <div className="mb-2.5 w-full empty:hidden">
         <ConcurrentOrchestrationStrip
           tasks={desktopTasks}
           theme={theme}
@@ -238,29 +281,8 @@ export function IntentPureHeader({
         onOpenEphemeralResult={onOpenEphemeralResult}
         onDismissEphemeralResult={onDismissEphemeralResult}
       />
-      <p
-        data-testid="desktop-moment-eyebrow"
-        title={desktopMoment.hint}
-        className={cn(
-          "mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-micro font-medium tracking-wide backdrop-blur-md",
-          theme === "theme-white"
-            ? "border-white/82 bg-white/64 text-foreground/88 shadow-[0_2px_10px_rgba(12,28,52,0.08)]"
-            : "border-white/16 bg-white/[0.08] text-white/88 shadow-[0_2px_10px_rgba(0,0,0,0.35)]",
-        )}
-      >
-        <span aria-hidden className="size-1.5 rounded-full bg-core/90" />
-        <span>{desktopMoment.eyebrow}</span>
-      </p>
-      <h1
-        className={cn(
-          "text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[32px]",
-          theme === "theme-white"
-            ? "drop-shadow-[0_2px_14px_rgba(255,255,255,0.72)]"
-            : "drop-shadow-[0_4px_20px_rgba(0,0,0,0.55)]",
-        )}
-      >
-        今天想完成什么？
-      </h1>
+      <DesktopBrand />
+      <DesktopGreeting activeCount={activeCount} />
     </>
   );
 }

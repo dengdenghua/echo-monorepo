@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MENU_BAR_HEIGHT } from "../appliance/app-window-geometry";
 
 const stylesDir = join(process.cwd(), "src/styles");
 const rawEntryCss = readFileSync(join(stylesDir, "macos-desktop.css"), "utf8");
@@ -21,8 +22,9 @@ const sheet = readFileSync(
 describe("desktop chrome around portalled sheets", () => {
   it("fits side sheets between the menu bar and the Dock on the desktop", () => {
     expect(sheet).toContain("data-side={side}");
+    expect(css).toContain(`--mac-menu-height: ${MENU_BAR_HEIGHT}px;`);
     expect(css).toMatch(
-      /body:has\(\.macos-desktop-root \.mac-menu-bar\)\s*\[data-slot="sheet-content"\]:is\(\[data-side="left"\], \[data-side="right"\]\)\s*\{\s*top:\s*25px;\s*bottom:\s*80px;\s*height:\s*auto;/,
+      /body:has\(\.macos-desktop-root \.mac-menu-bar\)\s*\[data-slot="sheet-content"\]:is\(\[data-side="left"\], \[data-side="right"\]\)\s*\{\s*top:\s*var\(--mac-menu-height\);\s*bottom:\s*80px;\s*height:\s*auto;/,
     );
     // At phone width the Dock is 49px tall, 6px above the edge.
     expect(css).toMatch(

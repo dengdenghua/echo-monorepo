@@ -11,11 +11,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { chooseShellMode } from "@/core/router/shell-mode";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { useOSProfile, type OSComponentId } from "@/core/appliance/profile";
-import { readDesktopWallpaperUrl } from "@/appliance/use-desktop-appearance";
-import {
-  OS_APPEARANCE_CHANGE_EVENT,
-  readCustomOsWallpaper,
-} from "@/appliance/custom-wallpaper";
+import { OS_APPEARANCE_CHANGE_EVENT } from "@/appliance/custom-wallpaper";
 import { useAgentDesktopHealth } from "@/appliance/agent-health";
 import {
   dismissCrossScreenHandoff,
@@ -32,9 +28,7 @@ import {
   buildTVPictureTint,
   readTVPreferences,
   saveTVPreferences,
-  DEFAULT_TV_WALLPAPER,
   TV_PICTURE_PRESETS,
-  TV_WALLPAPERS,
 } from "@/core/tv/preferences";
 import {
   triggerTVScene,
@@ -50,12 +44,17 @@ import type { StoreTab } from "./plugin-store";
 import { bindRemoteInput } from "./remote-input";
 import { useTVFocus } from "./use-tv-focus";
 import { TVReportInbox } from "./report-inbox";
-import { useTVCompanion } from "./use-tv-companion";
+import {
+  showTVCompanion,
+  useTVCompanion,
+  type TVCompanionScene,
+} from "./use-tv-companion";
 import type { TVHomeAction, TVShortcutAction } from "./home";
 import type { TVSettingsSection } from "./settings";
 import type { RecentPhoto } from "./recent-photos";
 import { TVLiquidGlassFilter } from "./liquid-glass-filter";
 import { TVWallpaperBackdrop } from "./tv-wallpaper-backdrop";
+import { resolveTVWallpaper } from "./tv-wallpaper";
 import { useTVAdaptiveGlass } from "./use-tv-adaptive-glass";
 import { useTVGlassLight } from "./use-tv-glass-light";
 import { useTVVoiceAssistant } from "./use-tv-voice";
@@ -183,7 +182,7 @@ function TVWorkspace({ actor }: { actor: string }) {
     Boolean(pendingComponent);
   const homeCovered = otherOverlay || reportOpen;
 
-  useTVCompanion(root, section === "home" && !homeCovered);
+  const [companionScene, setCompanionScene] = useState<TVCompanionScene>("quiet");
 
   const [settingsSection, setSettingsSection] = useState<TVSettingsSection>("general");
   const [directSettings, setDirectSettings] = useState(false);
@@ -650,6 +649,21 @@ function TVWorkspace({ actor }: { actor: string }) {
     onFallbackAgent: (utterance) => openAgent(utterance),
   });
 
+  // The Web and native companions share this temporary TV visibility policy.
+  // Never toggle the owner's desktop preference when moving between tiles.
+  useTVCompanion(
+    root,
+    section === "home" &&
+      !homeCovered &&
+      !phoneCast &&
+      !castPrivacy?.active &&
+      showTVCompanion(
+        companionScene,
+        voiceAssistant.mode,
+        preferences.ambience === "cinema" || preferences.picture?.preset === "cinema",
+      ),
+  );
+
   useTVVoiceHotkey({
     agent,
     controls,
@@ -731,16 +745,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   }, []);
 
   void desktopAppearanceRev;
-  const activeWallpaperId = preferences.wallpaper ?? DEFAULT_TV_WALLPAPER;
-  const activeWallpaperUrl =
-    activeWallpaperId === "shared"
-      ? readDesktopWallpaperUrl()
-      : activeWallpaperId === "custom"
-        ? (preferences.customWallpaperUrl ??
-          readCustomOsWallpaper()?.url ??
-          readDesktopWallpaperUrl())
-        : (TV_WALLPAPERS.find((w) => w.id === activeWallpaperId)?.image ?? null);
-
+  const { id: activeWallpaperId, url: activeWallpaperUrl } = resolveTVWallpaper(preferences);
   const adaptiveGlass = useTVAdaptiveGlass({
     wallpaper: activeWallpaperId,
     wallpaperUrl: activeWallpaperUrl,
@@ -774,11 +779,7 @@ function TVWorkspace({ actor }: { actor: string }) {
       style={
         {
           ...adaptiveGlass.vars,
-          ...(activeWallpaperId === "shared" || activeWallpaperId === "custom"
-            ? {
-                "--tv-wallpaper": `url("${activeWallpaperUrl ?? ""}")`,
-              }
-            : {}),
+          "--tv-wallpaper": `url("${activeWallpaperUrl}")`,
           "--tv-picture-filter": buildTVPictureFilter(preferences.picture),
           "--tv-picture-tint": buildTVPictureTint(preferences.picture),
         } as CSSProperties
@@ -817,6 +818,8 @@ function TVWorkspace({ actor }: { actor: string }) {
         <TVWorkspaceMain
           section={section}
           homeGeneration={homeGeneration}
+          homeWallpaper={activeWallpaperUrl}
+          onCompanionScene={setCompanionScene}
           returnTile={returnTile.current}
           actor={actor}
           preferences={preferences}
@@ -854,6 +857,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           onRefreshCatalog={() => setRevision((value) => value + 1)}
           onAskEchoAgent={(prompt) => openAgent(prompt)}
           onOpenDesktopPlugins={openDesktopPlugins}
+          onOpenSmartHome={() => openSettings("smart-home", true)}
           onOpenLocalMedia={(nextMedia) => {
             maybeAutoCinemaScene();
             setReturnToDesktop(false);

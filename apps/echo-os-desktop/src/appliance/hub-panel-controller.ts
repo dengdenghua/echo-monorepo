@@ -30,6 +30,12 @@ import {
   type HubControlOperation,
   type HubOperation,
 } from "@/appliance/hub";
+import {
+  launchDebApp,
+  listInstalledDebApps,
+  uninstallDebApp,
+  type InstalledDebApp,
+} from "@/appliance/offline-package";
 import { isWorkbenchApplication } from "@/core/apps/app-presentation";
 import {
   WORKBENCH_BUILTIN_APPS,
@@ -73,6 +79,10 @@ export function useHubPanelController({
 }) {
   const [view, setView] = useState<"device" | "agent">("device");
   const [catalog, setCatalog] = useState<HubCatalogResponse | null>(null);
+  const [installedDebApps, setInstalledDebApps] = useState<InstalledDebApp[]>(
+    [],
+  );
+  const [debActionPkg, setDebActionPkg] = useState<string | null>(null);
   const [agentCatalog, setAgentCatalog] = useState<AgentHubCatalog | null>(
     null,
   );
@@ -150,6 +160,7 @@ export function useHubPanelController({
         );
       })
       .finally(() => setLoading(false));
+    void listInstalledDebApps().then(setInstalledDebApps);
   }, []);
 
   const refreshAgentCatalog = () => {
@@ -316,6 +327,7 @@ export function useHubPanelController({
         WORKBENCH_BUILTIN_APPS.filter((app) => app.delivery === "core").length +
         (catalog?.apps.filter((app) => app.installation.installed).length ??
           0) +
+        installedDebApps.length +
         (agentCatalog?.assets.filter(
           (asset) => isWorkbenchApplication(asset) && asset.installed,
         ).length ?? 0),
@@ -327,7 +339,7 @@ export function useHubPanelController({
             asset.lifecycleState === "update_available",
         ).length ?? 0),
     }),
-    [agentCatalog, catalog],
+    [agentCatalog, catalog, installedDebApps.length],
   );
 
   const agentCapabilityCounts = useMemo(() => {
@@ -748,6 +760,44 @@ export function useHubPanelController({
     else setAgentDetailTarget(asset);
   };
 
+  const visibleDebApps = useMemo(() => {
+    if (!["all", "installed", "standalone"].includes(category)) return [];
+    const needle = search.trim().toLocaleLowerCase();
+    return installedDebApps.filter((app) => {
+      if (!needle) return true;
+      const displayName = app.desktopEntries[0]?.name || "";
+      return `${displayName} ${app.package} ${app.summary}`
+        .toLocaleLowerCase()
+        .includes(needle);
+    });
+  }, [category, installedDebApps, search]);
+
+  const handleLaunchDebApp = async (pkg: string) => {
+    setDebActionPkg(pkg);
+    try {
+      await launchDebApp(pkg);
+      toast.success(`已启动容器应用「${pkg}」`);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : `启动 ${pkg} 失败`);
+    } finally {
+      setDebActionPkg(null);
+    }
+  };
+
+  const handleUninstallDebApp = async (pkg: string) => {
+    setDebActionPkg(pkg);
+    try {
+      await uninstallDebApp(pkg);
+      toast.success(`已卸载 Debian 容器应用「${pkg}」`);
+      refresh();
+      onAppsChangedRef.current?.();
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : `卸载 ${pkg} 失败`);
+    } finally {
+      setDebActionPkg(null);
+    }
+  };
+
   return {
     view,
     setView,
@@ -788,7 +838,11 @@ export function useHubPanelController({
     visibleCoreApps,
     visibleApps,
     visibleWorkbenchApps,
+    visibleDebApps,
+    debActionPkg,
     visibleAgentAssets,
+    handleLaunchDebApp,
+    handleUninstallDebApp,
     closeDetails,
     openDetails,
     refresh,

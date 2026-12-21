@@ -18,7 +18,6 @@ import {
   makeTask,
   render,
   renderSurface,
-  RUNNING,
 } from "./intent-desktop-surface.test-helpers";
 vi.mock("sonner", () => ({
   toast: {
@@ -56,7 +55,9 @@ describe("IntentDesktopSurface · HITL & Proactive Ambient OS", () => {
       const input = screen.getByTestId(
         "desktop-intent-input",
       ) as HTMLInputElement;
-      fireEvent.change(input, { target: { value: "打开 https://example.com 比价" } });
+      fireEvent.change(input, {
+        target: { value: "打开 https://example.com 比价" },
+      });
 
       const planPreview = screen.getByTestId("intent-plan-preview");
       const sandboxStep = within(planPreview).getByRole("button", {
@@ -160,7 +161,17 @@ describe("IntentDesktopSurface · HITL & Proactive Ambient OS", () => {
         onDismissEphemeralResult,
       });
 
-      expect(screen.getByTestId("proactive-ambient-whisper")).toBeTruthy();
+      const summary = screen.getByRole("button", { name: whisper.title });
+      const proposal = screen.getByTestId("proactive-ambient-whisper");
+      expect(proposal).not.toBeVisible();
+      fireEvent.click(summary);
+      expect(proposal).toBeVisible();
+      fireEvent.keyDown(screen.getByTestId("proactive-whisper-edit"), {
+        key: "Escape",
+      });
+      expect(proposal).not.toBeVisible();
+      expect(summary).toHaveFocus();
+      fireEvent.click(summary);
       expect(screen.getByTestId("pure-ephemeral-ready-pill")).toHaveTextContent(
         "对比酒店方案",
       );
@@ -179,6 +190,34 @@ describe("IntentDesktopSurface · HITL & Proactive Ambient OS", () => {
 
       fireEvent.click(screen.getByTestId("pure-ephemeral-dismiss-btn"));
       expect(onDismissEphemeralResult).toHaveBeenCalledWith(completedTask.id);
+    });
+
+    it("keeps service alerts and their actions visible without opening the routine insights", () => {
+      const onExecuteProactiveWhisper = vi.fn();
+      const alert = {
+        id: "health:1",
+        category: "health" as const,
+        priority: 90,
+        eyebrow: "服务诊断",
+        title: "检测到一项系统服务健康告警",
+        detail: "请检查服务状态",
+        preparedPrompt: "核查服务状态",
+        actionLabel: "检查状态",
+      };
+      renderSurface({
+        initialMode: "pure",
+        tasks: [],
+        proactiveWhisper: alert,
+        onExecuteProactiveWhisper,
+      });
+      const proposal = screen.getByTestId("proactive-ambient-whisper");
+      expect(proposal).toBeVisible();
+      const execute = within(proposal).getByRole("button", {
+        name: "检查状态",
+      });
+      expect(execute).toBeVisible();
+      fireEvent.click(execute);
+      expect(onExecuteProactiveWhisper).toHaveBeenCalledWith(alert);
     });
 
     it("renders 微界面 button on completed workspace task cards", () => {
@@ -281,16 +320,12 @@ describe("IntentDesktopSurface · HITL & Proactive Ambient OS", () => {
         </I18nProvider>,
       );
 
-      expect(
-        screen.getByTestId("foreground-window-child"),
-      ).toBeInTheDocument();
+      expect(screen.getByTestId("foreground-window-child")).toBeInTheDocument();
       const floatingComposerWrap = document
         .querySelector("[data-intent-composer]")
         ?.closest('[aria-hidden="true"]');
       expect(floatingComposerWrap).not.toBeNull();
-      expect(
-        screen.queryByRole("menu", { name: "Agent 选择菜单" }),
-      ).toBeNull();
+      expect(screen.queryByRole("menu", { name: "Agent 选择菜单" })).toBeNull();
     });
 
     it("deduplicates Pure mode whisper/suggestions during failed-task pulse and executes slash office commands", () => {
@@ -336,7 +371,7 @@ describe("IntentDesktopSurface · HITL & Proactive Ambient OS", () => {
       expect(screen.queryByText("排查 2 个失败任务")).toBeNull();
       expect(screen.getByText("整理下载文件夹")).toBeInTheDocument();
 
-      // Quick coding pill in pure footer works
+      fireEvent.click(screen.getByRole("button", { name: "更多工具与设置" }));
       fireEvent.click(screen.getByTestId("pure-quick-coding-btn"));
       expect(onQuickOfficeLayout).toHaveBeenCalledWith("coding");
 

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from datetime import datetime, timezone
-from pathlib import Path
 import shutil
 import threading
 import time
-from typing import Any, Iterable
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -54,6 +55,7 @@ from .sources import (
     validate_remote_url,
     webdav_crawl_items,
 )
+from .state_store import source_matches_plugin
 
 _CATALOG_CACHE_TTL_SECONDS = 30.0
 
@@ -235,7 +237,10 @@ class CinemaLibraryService:
             if enabled_sources:
                 client = self._create_client()
                 try:
-                    async def _fetch_source(src: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]], str | None, str | None]:
+
+                    async def _fetch_source(
+                        src: dict[str, Any],
+                    ) -> tuple[str, str, list[dict[str, Any]], str | None, str | None]:
                         kind = src["kind"]
                         sid = src["id"]
                         try:
@@ -243,10 +248,14 @@ class CinemaLibraryService:
                                 fetched, uid = await emby_fetch_catalog_items(src, client)
                                 return sid, kind, fetched, uid, None
                             if kind == "webdav":
-                                fetched_wd = await webdav_crawl_items(src, client, ffmpeg_available=ffmpeg_ok)
+                                fetched_wd = await webdav_crawl_items(
+                                    src, client, ffmpeg_available=ffmpeg_ok
+                                )
                                 return sid, kind, fetched_wd, None, None
                             if kind == "iptv":
-                                fetched_iptv = await iptv_fetch_catalog_items(src, client, ffmpeg_available=ffmpeg_ok)
+                                fetched_iptv = await iptv_fetch_catalog_items(
+                                    src, client, ffmpeg_available=ffmpeg_ok
+                                )
                                 allowed_targets: list[str] = []
                                 for row in fetched_iptv:
                                     surl = str(row.get("stream_url") or "")
@@ -265,7 +274,7 @@ class CinemaLibraryService:
                         *(_fetch_source(src) for src in enabled_sources),
                         return_exceptions=True,
                     )
-                    sync_now = datetime.now(timezone.utc).isoformat()
+                    sync_now = datetime.now(UTC).isoformat()
                     with self.store.batch_writes():
                         for entry in fetched_batches:
                             if isinstance(entry, Exception):
@@ -277,16 +286,24 @@ class CinemaLibraryService:
                             sources_connected += 1
                             if kind in {"emby", "jellyfin"}:
                                 emby_items.extend(items_batch)
-                                self.store.update_source_status(sid, user_id=uid, last_sync_at=sync_now, last_error=None)
+                                self.store.update_source_status(
+                                    sid, user_id=uid, last_sync_at=sync_now, last_error=None
+                                )
                             elif kind == "webdav":
                                 webdav_raw.extend(items_batch)
-                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                                self.store.update_source_status(
+                                    sid, last_sync_at=sync_now, last_error=None
+                                )
                             elif kind == "iptv":
                                 iptv_items.extend(items_batch)
-                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                                self.store.update_source_status(
+                                    sid, last_sync_at=sync_now, last_error=None
+                                )
                             elif kind == "stremio":
                                 stremio_items.extend(items_batch)
-                                self.store.update_source_status(sid, last_sync_at=sync_now, last_error=None)
+                                self.store.update_source_status(
+                                    sid, last_sync_at=sync_now, last_error=None
+                                )
                 finally:
                     if self.owns_client:
                         await client.aclose()
@@ -357,26 +374,7 @@ class CinemaLibraryService:
             kind = entry["source_kind"]
             is_custom = bool(entry.get("is_custom", False))
             matched_sources = [
-                s
-                for s in sources
-                if (
-                    is_custom
-                    and s["kind"] == kind
-                    and (
-                        (entry.get("preset_url") and s.get("url", "").rstrip("/") == str(entry["preset_url"]).rstrip("/"))
-                        or s.get("name") == entry.get("name")
-                    )
-                )
-                or (not is_custom and kind in {"emby", "jellyfin", "iptv", "stremio"} and s["kind"] == kind)
-                or (
-                    kind == "webdav"
-                    and s["kind"] == "webdav"
-                    and (
-                        entry.get("preset_base_path", "/") == "/"
-                        or s.get("base_path") == entry.get("preset_base_path")
-                        or pid in s.get("name", "").lower()
-                    )
-                )
+                s for s in sources if s.get("enabled", True) and source_matches_plugin(s, entry)
             ]
             if kind == "channel":
                 enabled = bool(plugin_states.get(pid, entry.get("default_enabled", True)))
@@ -391,7 +389,8 @@ class CinemaLibraryService:
             result.append(
                 {
                     **entry,
-                    "art_url": entry.get("art_url") or f"/api/appliance/cinema/channel-art/{pid}?v=2",
+                    "art_url": entry.get("art_url")
+                    or f"/api/appliance/cinema/channel-art/{pid}?v=2",
                     "share_code": encode_cinema_plugin_share_code(entry),
                     "starred": pid in starred_ids,
                     "star_count": star_counts.get(pid, 0),
@@ -418,7 +417,9 @@ class CinemaLibraryService:
     def schedule_auto_scrape(self, items: list[dict[str, Any]]) -> bool:
         """Queue non-blocking background scraping for uncached library items lacking posters."""
         scraper_cfg = self.store.get_scraper(redacted=False)
-        if not bool(scraper_cfg.get("enabled", True)) or not bool(scraper_cfg.get("auto_scrape", True)):
+        if not bool(scraper_cfg.get("enabled", True)) or not bool(
+            scraper_cfg.get("auto_scrape", True)
+        ):
             return False
         plugin_states = self.store.list_plugin_states()
         if not str(scraper_cfg.get("tmdb_api_key") or "").strip() and not bool(

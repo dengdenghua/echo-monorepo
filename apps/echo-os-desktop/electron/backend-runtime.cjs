@@ -558,6 +558,8 @@ const OPTIONAL_GROUPS = {
     "pyautogui>=0.9.54",
     "pillow>=10.0",
     "uiautomation>=2.0; platform_system == 'Windows'",
+    "pywin32>=308; platform_system == 'Windows'",
+    "windows-capture>=2.0.1,<3; platform_system == 'Windows'",
   ],
   "code-intel": [
     "tree-sitter>=0.23",

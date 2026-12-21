@@ -1,4 +1,18 @@
-import { TvIcon, XIcon, ZapIcon } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  ChevronDownIcon,
+  FolderOpenIcon,
+  HardDriveIcon,
+  ImagesIcon,
+  ListChecksIcon,
+  type LucideIcon,
+  PenLineIcon,
+  PinIcon,
+  SparklesIcon,
+  TvIcon,
+  XIcon,
+  ZapIcon,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CrossScreenHandoff } from "@/core/ambient";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
@@ -10,6 +24,66 @@ import type {
 } from "./intent/intent-surface-helpers";
 import type { ProactiveWhisper } from "./proactive-ambient-engine";
 import { ProactiveAmbientWhisper } from "./proactive-ambient-whisper";
+
+const starterIcons: Partial<
+  Record<IntentSuggestion["icon"]["icon"], LucideIcon>
+> = {
+  folder: FolderOpenIcon,
+  flower: ImagesIcon,
+  drive: HardDriveIcon,
+  quill: PenLineIcon,
+  checklist: ListChecksIcon,
+};
+
+function SuggestionIcon({ example }: { example: IntentSuggestion }) {
+  const Icon =
+    example.source === "pinned"
+      ? PinIcon
+      : (starterIcons[example.icon.icon] ?? SparklesIcon);
+  return <Icon className="size-4" aria-hidden />;
+}
+
+function AmbientDisclosure({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div
+      className="intent-insights"
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className="intent-insights-toggle"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((current) => !current)}
+        title={title}
+      >
+        <span aria-hidden />
+        <span className="truncate">{open ? "收起动态" : title}</span>
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+      </button>
+      <div id={id} hidden={!open}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 interface IntentDesktopSuggestionsProps {
   mode: DesktopMode;
@@ -58,17 +132,52 @@ export function IntentDesktopSuggestions({
   onAcceptHandoff,
   onDismissHandoff,
 }: IntentDesktopSuggestionsProps) {
+  const whisper = showProactiveWhisper ? proactiveWhisper : null;
+  const cards = mode === "pure" && hasPurePulseTask ? [] : ambientContextCards;
+  const insights = (
+    <>
+      {whisper && (
+        <ProactiveAmbientWhisper
+          whisper={whisper}
+          theme={theme}
+          refreshing={proactiveInsightsRefreshing}
+          onExecute={onExecuteWhisper}
+          onEdit={onEditWhisper}
+          onDismiss={onDismissWhisper}
+          onRefreshInsights={onRefreshProactiveInsights}
+        />
+      )}
+      {cards.length > 0 && (
+        <AmbientContextRack
+          cards={cards}
+          theme={theme}
+          onExecute={onExecuteWhisper}
+          onEdit={onEditWhisper}
+          onInspectTask={onInspectTask}
+          onDismiss={onDismissWhisper}
+        />
+      )}
+    </>
+  );
+  const lead = whisper ?? cards[0];
+  const urgent = [whisper, ...cards].some(
+    (item) =>
+      item &&
+      (item.priority >= 80 ||
+        ["handoff", "health", "recovery"].includes(item.category)),
+  );
   return (
     <>
       <div
-        className="mt-3 flex flex-wrap items-center justify-center gap-2"
+        className="intent-starters mt-3 flex flex-wrap items-center justify-center gap-2"
+        role="group"
         aria-label="起步示例"
       >
         {dedupedSuggestions.slice(0, visibleSuggestionLimit).map((example) => (
           <div
             key={example.pinnedId ?? example.ambientId ?? example.label}
             className={cn(
-              "inline-flex items-center overflow-hidden rounded-full border backdrop-blur-xl transition-all",
+              "intent-starter inline-flex items-center overflow-hidden rounded-full border backdrop-blur-xl transition-all",
               example.source === "pinned"
                 ? theme === "theme-white"
                   ? "border-violet-400/50 bg-white/66 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_14px_rgba(109,40,217,0.12)]"
@@ -89,13 +198,17 @@ export function IntentDesktopSuggestions({
               className="inline-flex items-center gap-1.5 py-1 pl-2.5 pr-2 text-xs font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/10"
             >
               <span aria-hidden="true" className="flex shrink-0 items-center">
-                <EchoAppIcon
-                  icon={example.icon.icon}
-                  variant="square"
-                  className="size-4"
-                />
+                {mode === "pure" ? (
+                  <SuggestionIcon example={example} />
+                ) : (
+                  <EchoAppIcon
+                    icon={example.icon.icon}
+                    variant="square"
+                    className="size-4"
+                  />
+                )}
               </span>
-              <span>{example.label}</span>
+              <span className="intent-label">{example.label}</span>
               {example.badge && (
                 <span
                   aria-hidden="true"
@@ -114,8 +227,8 @@ export function IntentDesktopSuggestions({
               type="button"
               onClick={() => onDispatchExample(example)}
               aria-label={`立即执行 ${example.label}`}
-              title={`直接交给 Agent 执行：${example.label}`}
-              className="inline-flex items-center border-l border-black/10 px-2 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/15 dark:border-white/14"
+              title={`立即执行：${example.label}`}
+              className="intent-run inline-flex items-center border-l border-black/10 px-2 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/15 dark:border-white/14"
             >
               <ZapIcon className="size-3" aria-hidden />
             </button>
@@ -145,29 +258,11 @@ export function IntentDesktopSuggestions({
         ))}
       </div>
 
-      {showProactiveWhisper && proactiveWhisper && (
-        <ProactiveAmbientWhisper
-          whisper={proactiveWhisper}
-          theme={theme}
-          refreshing={proactiveInsightsRefreshing}
-          onExecute={onExecuteWhisper}
-          onEdit={onEditWhisper}
-          onDismiss={onDismissWhisper}
-          onRefreshInsights={onRefreshProactiveInsights}
-        />
+      {mode === "pure" && lead && !urgent ? (
+        <AmbientDisclosure title={lead.title}>{insights}</AmbientDisclosure>
+      ) : (
+        insights
       )}
-
-      {!(mode === "pure" && hasPurePulseTask) &&
-        ambientContextCards.length > 0 && (
-          <AmbientContextRack
-            cards={ambientContextCards}
-            theme={theme}
-            onExecute={onExecuteWhisper}
-            onEdit={onEditWhisper}
-            onInspectTask={onInspectTask}
-            onDismiss={onDismissWhisper}
-          />
-        )}
 
       {incomingHandoffs && incomingHandoffs.length > 0 && (
         <div

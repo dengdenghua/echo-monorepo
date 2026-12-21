@@ -48,6 +48,11 @@ EXPECTED_DEFAULTS = {
     "audio/flac": "org.kde.haruna.desktop;",
     "audio/x-wav": "org.kde.haruna.desktop;",
     "audio/vnd.wave": "org.kde.haruna.desktop;",
+    "application/vnd.flatpak": "echo-app-store.desktop;",
+    "application/vnd.flatpak.ref": "echo-app-store.desktop;",
+    "application/vnd.flatpak.repo": "echo-app-store.desktop;",
+    "application/vnd.debian.binary-package": "echo-deb-installer.desktop;",
+    "application/x-deb": "echo-deb-installer.desktop;",
 }
 
 

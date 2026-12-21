@@ -10,14 +10,12 @@ import {
 import { CheckCircle2Icon } from "lucide-react";
 
 import {
+  DesktopWallpaperToneContext,
   DesktopWallpaperVariantContext,
   type DesktopWallpaperSources,
-  isWallpaperDecoded,
   preloadDesktopWallpapers,
-  preloadWallpaperImage,
   useDesktopWallpaperSources,
 } from "@/appliance/desktop-wallpaper";
-import { getEchoAppArtwork } from "@/appliance/echo-app-artworks";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { echoGlassIconForApp } from "@/core/icons/echo-glass-icons";
 import "@/styles/echo-glass-icons.css";
@@ -86,70 +84,45 @@ function isLightSurface(hex: string): boolean {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.72;
 }
 
-const ECHO_TECH_FIELD_APP_IDS = new Set([
-  "echo:/storage-center",
-  "echo:/workspace/observability",
-  "system:activity-monitor",
-]);
+/** Never expose the previous owner's custom image before sign-in. */
+export function EchoLockArtwork() {
+  return (
+    <DesktopWallpaperToneContext.Provider value="graphite">
+      <DesktopWallpaperVariantContext.Provider value="living">
+        <MacDesktopWallpaperArtwork />
+      </DesktopWallpaperVariantContext.Provider>
+    </DesktopWallpaperToneContext.Provider>
+  );
+}
 
 /** Echo 默认壁纸，桌面与锁屏共用（支持 450ms 双层交叉溶解切换与轻微景深视差）。 */
 export function MacDesktopWallpaperArtwork() {
   const wallpaper = useDesktopWallpaperSources();
   const variant = useContext(DesktopWallpaperVariantContext);
-  const [displayedSources, setDisplayedSources] =
-    useState<DesktopWallpaperSources>(wallpaper);
-  const displayedRef = useRef<DesktopWallpaperSources>(displayedSources);
-  const [prevSources, setPrevSources] =
-    useState<DesktopWallpaperSources | null>(null);
+  // Load the actual responsive candidate in place. Keep the last good frame
+  // underneath until the new <img> has loaded and its fade has finished.
+  const [back, setBack] = useState<DesktopWallpaperSources>(wallpaper);
+  const [loaded, setLoaded] = useState<DesktopWallpaperSources | null>(null);
+  const changing = back.url !== wallpaper.url;
+  const ready = loaded?.url === wallpaper.url;
 
   useEffect(() => {
-    if (
-      wallpaper.url === displayedRef.current.url &&
-      wallpaper.srcSet === displayedRef.current.srcSet &&
-      wallpaper.sizes === displayedRef.current.sizes
-    ) {
+    if (!changing || !ready) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setBack(loaded);
       return;
     }
-
-    const nextSources: DesktopWallpaperSources = {
-      url: wallpaper.url,
-      srcSet: wallpaper.srcSet,
-      sizes: wallpaper.sizes,
-    };
-    let cancelled = false;
-    let clearTimer: number | undefined;
-    const commitTransition = () => {
-      if (cancelled) return;
-      setPrevSources(displayedRef.current);
-      displayedRef.current = nextSources;
-      setDisplayedSources(nextSources);
-      clearTimer = window.setTimeout(() => {
-        setPrevSources(null);
-      }, 480);
-    };
-
-    if (
-      import.meta.env.MODE === "test" ||
-      isWallpaperDecoded(nextSources.url)
-    ) {
-      commitTransition();
-    } else {
-      void preloadWallpaperImage(nextSources.url).then(commitTransition);
-    }
-
-    return () => {
-      cancelled = true;
-      if (clearTimer !== undefined) {
-        window.clearTimeout(clearTimer);
-      }
-    };
-  }, [wallpaper.url, wallpaper.srcSet, wallpaper.sizes]);
+    const timer = window.setTimeout(() => setBack(loaded), 480);
+    return () => window.clearTimeout(timer);
+  }, [changing, ready, loaded]);
 
   useEffect(() => {
     const win = typeof window !== "undefined" ? window : undefined;
     if (!win) return;
     if (typeof win.requestIdleCallback === "function") {
-      const id = win.requestIdleCallback(() => preloadDesktopWallpapers(variant));
+      const id = win.requestIdleCallback(() =>
+        preloadDesktopWallpapers(variant),
+      );
       return () => win.cancelIdleCallback(id);
     }
     const timer = win.setTimeout(() => preloadDesktopWallpapers(variant), 350);
@@ -158,33 +131,42 @@ export function MacDesktopWallpaperArtwork() {
 
   return (
     <>
-      {prevSources && (
-        <span aria-hidden="true" className="desktop-wallpaper-art-layer-prev">
+      {changing && (
+        <span
+          key={back.url}
+          aria-hidden="true"
+          className="desktop-wallpaper-art-layer-prev"
+        >
           <img
-            aria-hidden="true"
             className="desktop-wallpaper-art desktop-wallpaper-art-depth"
-            src={prevSources.url}
-            srcSet={prevSources.srcSet}
-            sizes={prevSources.sizes}
+            src={back.url}
+            srcSet={back.srcSet}
+            sizes={back.sizes}
             alt=""
           />
         </span>
       )}
       <span
-        key={displayedSources.url}
+        key={wallpaper.url}
         aria-hidden="true"
         className={
-          prevSources
+          changing && ready
             ? "desktop-wallpaper-art-crossfade-in"
             : "desktop-wallpaper-art-layer-active"
         }
+        style={changing && !ready ? { opacity: 0 } : undefined}
       >
         <img
-          aria-hidden="true"
           className="desktop-wallpaper-art desktop-wallpaper-art-depth"
-          src={displayedSources.url}
-          srcSet={displayedSources.srcSet}
-          sizes={displayedSources.sizes}
+          src={wallpaper.url}
+          srcSet={wallpaper.srcSet}
+          sizes={wallpaper.sizes}
+          fetchPriority="high"
+          onLoad={() => setLoaded(wallpaper)}
+          onError={(event) => {
+            const image = event.currentTarget;
+            if (image.srcset) image.removeAttribute("srcset");
+          }}
           alt=""
         />
       </span>
@@ -260,13 +242,14 @@ export function MacAppIcon({
 }) {
   const glassIcon = iconUrl || artwork ? undefined : echoGlassIconForApp(appId);
   const showGlass = Boolean(glassIcon);
-  const appArtwork =
-    iconUrl || showGlass ? null : (artwork ?? getEchoAppArtwork(appId));
+  const appArtwork = iconUrl || showGlass ? null : artwork;
   const echoPalette =
     iconUrl || showGlass
       ? undefined
       : ((appId ? ECHO_APP_ICON_PALETTES[appId] : undefined) ?? ECHO_GRAPHITE);
-  const showTechField = appId ? ECHO_TECH_FIELD_APP_IDS.has(appId) : false;
+  // Shared illustrations already contain their material, including highlights.
+  // Only the generic fallback glyph needs an optional wallpaper tint.
+  const tintGlyph = liquidBackdrop && !iconUrl && !showGlass && !appArtwork;
 
   return (
     <span
@@ -284,35 +267,24 @@ export function MacAppIcon({
         iconUrl ? "image" : showGlass ? "glass" : appArtwork ? "art" : "glyph"
       }
       data-echo-tone={showGlass ? glassIcon?.tone : undefined}
+      data-echo-art={glassIcon?.icon}
       data-echo-family={echoPalette ? "true" : undefined}
       data-echo-surface={
         echoPalette && isLightSurface(echoPalette.surface) ? "light" : undefined
       }
-      data-liquid-backdrop={liquidBackdrop ? "true" : undefined}
+      data-liquid-backdrop={tintGlyph ? "true" : undefined}
       data-icon-state={state}
       aria-hidden
     >
-      {liquidBackdrop && <MacIconLiquidBackdrop />}
-      {liquidBackdrop && (
-        <span
-          className="mac-app-icon-tint"
-          style={{ background: gradient }}
-          aria-hidden
-        />
-      )}
-      {echoPalette && showTechField && (
-        <span className="mac-app-icon-tech-field" />
-      )}
-      {echoPalette && (
-        <span className="mac-app-icon-echo-signal">
-          <span />
-        </span>
-      )}
-      <span className="mac-app-icon-gloss" />
-      <span className="mac-app-icon-specular" />
-      {echoPalette && <span className="mac-app-icon-optical-rim" />}
-      {(echoPalette || showGlass) && state === "thinking" && (
-        <span className="mac-app-icon-thinking-ring" />
+      {tintGlyph && (
+        <>
+          <MacIconLiquidBackdrop />
+          <span
+            className="mac-app-icon-tint"
+            style={{ background: gradient }}
+            aria-hidden
+          />
+        </>
       )}
       {iconUrl ? (
         <img src={iconUrl} alt="" className="mac-app-icon-image" />
@@ -323,7 +295,9 @@ export function MacAppIcon({
       ) : (
         <Icon className="mac-app-icon-glyph" strokeWidth={1.8} />
       )}
-      {(echoPalette || showGlass) && state === "complete" && (
+      {state === "active" && <span className="mac-app-icon-active" />}
+      {state === "thinking" && <span className="mac-app-icon-progress" />}
+      {state === "complete" && (
         <span className="mac-app-icon-complete-badge">
           <CheckCircle2Icon />
         </span>

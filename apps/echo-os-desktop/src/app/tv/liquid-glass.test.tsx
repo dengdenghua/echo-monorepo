@@ -8,9 +8,11 @@ import {
 } from "./liquid-glass-filter";
 import {
   computeAdaptiveGlassTokens,
+  measureTVSceneLight,
   estimateWallpaperLuminance,
 } from "./use-tv-adaptive-glass";
 import TVPage from "./page";
+import { TVWallpaperBackdrop } from "./tv-wallpaper-backdrop";
 import { TVSettings } from "./settings";
 
 const storageList = vi.hoisted(() => vi.fn());
@@ -126,6 +128,23 @@ describe("TV Liquid Glass 2D SDF refraction & chromatic dispersion", () => {
 });
 
 describe("TV Adaptive Luminance Liquid Glass tokens", () => {
+  it("responds to the title, upper controls and launcher separately", () => {
+    const sample = (bright: (x: number, y: number) => boolean) => {
+      const data = new Uint8ClampedArray(16 * 9 * 4);
+      for (let i = 0; i < 16 * 9; i++)
+        if (bright(i % 16, Math.floor(i / 16))) data.fill(255, 4 * i, 4 * i + 4);
+      const scene = measureTVSceneLight(data);
+      return computeAdaptiveGlassTokens(scene.overall, "#ffddbb", scene).vars;
+    };
+    const left = sample((x, y) => x < 8 && y < 4);
+    const right = sample((x, y) => x >= 10 && y < 2);
+    const rail = sample((_, y) => y >= 6);
+    expect(Number(left["--tv-base-title"])).toBeGreaterThan(Number(right["--tv-base-title"]));
+    expect(Number(right["--tv-base-status"])).toBeGreaterThan(Number(left["--tv-base-status"]));
+    expect(Number(rail["--tv-base-rail"])).toBeGreaterThan(Number(right["--tv-base-rail"]));
+    expect(right["--tv-base-rail"]).toBe(left["--tv-base-rail"]);
+  });
+
   it("keeps brightness calm (< 1.0) across dark, medium, and bright scenes", () => {
     const orbit = computeAdaptiveGlassTokens(estimateWallpaperLuminance("orbit"));
     const ocean = computeAdaptiveGlassTokens(estimateWallpaperLuminance("ocean"));
@@ -154,7 +173,8 @@ describe("TV Adaptive Luminance Liquid Glass tokens", () => {
   it("updates TV shell adaptive luminance attribute on wallpaper change and animates preset thumb", async () => {
     const { container } = renderWithProviders(<TVPage />);
     const shell = screen.getByTestId("tv-shell");
-    expect(shell).toHaveAttribute("data-glass-luminance", "medium");
+    expect(shell).toHaveAttribute("data-wallpaper", "universe");
+    expect(shell).toHaveAttribute("data-glass-luminance", "dark");
 
     fireEvent.click(screen.getByRole("button", { name: "控制中心" }));
     fireEvent.click(screen.getByRole("button", { name: "画面与操作", exact: true }));
@@ -182,4 +202,13 @@ describe("TV Adaptive Luminance Liquid Glass tokens", () => {
     expect(group).toHaveAttribute("data-active-index", "1");
     expect(group.style.getPropertyValue("--preset-index")).toBe("1");
   });
+});
+
+it("retires the TV wallpaper buffer if motion is disabled during a fade", () => {
+  const {container,rerender}=renderWithProviders(<TVWallpaperBackdrop url="/one.webp"/>);
+  rerender(<TVWallpaperBackdrop url="/two.webp"/>);
+  expect(container.querySelectorAll(".tv-wallpaper-layer")).toHaveLength(2);
+  rerender(<TVWallpaperBackdrop url="/two.webp" reduceMotion/>);
+  expect(container.querySelectorAll(".tv-wallpaper-layer")).toHaveLength(1);
+  expect(container.querySelector<HTMLElement>(".tv-wallpaper-layer")?.style.backgroundImage).toContain("two.webp");
 });

@@ -138,3 +138,32 @@ async function bootstrap() {
 }
 
 void bootstrap();
+
+function registerPwaServiceWorker() {
+  if (!import.meta.env.PROD) return;
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+  const win = window as Window & {
+    electronAPI?: unknown;
+    __ECHO_SHELL__?: unknown;
+  };
+  if (win.electronAPI || win.__ECHO_SHELL__) return;
+  const { protocol, hostname, pathname } = window.location;
+  const isSecureContext =
+    protocol === "https:" ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1";
+  if (!isSecureContext) return;
+
+  const swUrl = pathname.startsWith("/ui") ? "/ui/sw.js" : "/sw.js";
+  window.addEventListener(
+    "load",
+    () => {
+      void navigator.serviceWorker.register(swUrl).catch(() => {
+        // Non-fatal progressive PWA shell enhancement.
+      });
+    },
+    { once: true },
+  );
+}
+
+registerPwaServiceWorker();

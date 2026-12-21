@@ -126,7 +126,8 @@ it("triggers CommandPalette inside windowed workspace and promotes active route 
     </QueryClientProvider>,
   );
 
-  const palette = screen.getByTestId("mock-command-palette");
+  // The shell lazy-loads the palette and onboarding under one Suspense boundary.
+  const palette = await screen.findByTestId("mock-command-palette");
   expect(palette).toHaveAttribute("data-embedded", "true");
   expect(palette).toHaveAttribute("data-open-signal", "0");
 

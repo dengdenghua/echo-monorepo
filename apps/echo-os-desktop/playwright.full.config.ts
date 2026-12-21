@@ -51,6 +51,7 @@ const defaultTestMatch = [
   "regression.spec.ts",
   "desktop-layout.spec.ts",
   "tv-navigation.spec.ts",
+  "echo-scenes.spec.ts",
 ];
 const testMatch =
   process.env.ECHO_E2E_TEST_MATCH?.split(",")

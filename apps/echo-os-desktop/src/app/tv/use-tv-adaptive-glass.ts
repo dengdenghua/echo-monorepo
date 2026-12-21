@@ -16,6 +16,7 @@ export type TVAdaptiveGlassResult = {
 };
 
 export const WALLPAPER_BASE_LUMINANCE: Record<string, number> = {
+  universe: 0.114,
   orbit: 0.14,
   coast: 0.24,
   ocean: 0.36,
@@ -27,6 +28,7 @@ export const WALLPAPER_BASE_LUMINANCE: Record<string, number> = {
 };
 
 export const WALLPAPER_BASE_ACCENT: Record<string, string> = {
+  universe: "#26689c",
   orbit: "#818cf8",
   coast: "#fb923c",
   ocean: "#22d3ee",
@@ -37,8 +39,13 @@ export const WALLPAPER_BASE_ACCENT: Record<string, string> = {
   custom: "#38bdf8",
 };
 
-const imageLuminanceCache = new Map<string, number>();
-const imageAccentCache = new Map<string, string>();
+type SceneLight = {
+  overall: number;
+  title: number;
+  status: number;
+  rail: number;
+};
+const imageCache = new Map<string, { light: SceneLight; accent: string }>();
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -78,6 +85,7 @@ export function estimateWallpaperLuminance(
 export function computeAdaptiveGlassTokens(
   luminance: number,
   accentHex = "#38bdf8",
+  scene?: SceneLight,
 ): TVAdaptiveGlassResult {
   const clampedLum = clamp(luminance, 0.06, 0.96);
   const t = clamp((clampedLum - 0.15) / 0.7, 0, 1);
@@ -95,6 +103,9 @@ export function computeAdaptiveGlassTokens(
     tone,
     luminance: clampedLum,
     vars: {
+      ...contrastVars(scene ?? {
+        title: clampedLum, status: clampedLum, rail: clampedLum,
+      }, "base"),
       "--tv-lg-bright": lerp(0.85, 0.64, t).toFixed(3),
       "--tv-lg-sat": `${Math.round(lerp(136, 122, t))}%`,
       "--tv-lg-tint-alpha": lerp(0.3, 0.56, t).toFixed(3),
@@ -111,16 +122,24 @@ export function computeAdaptiveGlassTokens(
   };
 }
 
-function measureCanvasRegionLuminance(
-  ctx: CanvasRenderingContext2D,
-  source: CanvasImageSource,
-): number {
-  ctx.drawImage(source, 0, 0, 16, 9);
-  const data = ctx.getImageData(0, 0, 16, 9).data;
+function contrastVars(
+  light: Omit<SceneLight, "overall">,
+  scope: "base" | "shelf",
+) {
+  return {
+    [`--tv-${scope}-title`]: lerp(0.23, 0.82, light.title).toFixed(3),
+    [`--tv-${scope}-status`]: lerp(0.26, 0.70, light.status).toFixed(3),
+    [`--tv-${scope}-rail`]: lerp(0.25, 0.76, light.rail).toFixed(3),
+  };
+}
+
+/** Reuse the 16×9 frame read for three independent foreground regions. */
+export function measureTVSceneLight(data: Uint8ClampedArray): SceneLight {
   let totalSum = 0;
   let totalCount = 0;
   let overlaySum = 0;
   let overlayCount = 0;
+  let title = 0, status = 0, rail = 0;
 
   for (let y = 0; y < 9; y++) {
     for (let x = 0; x < 16; x++) {
@@ -131,6 +150,9 @@ function measureCanvasRegionLuminance(
       const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       totalSum += lum;
       totalCount++;
+      if (x < 8 && y < 4) title += lum;
+      if (x >= 10 && y < 2) status += lum;
+      if (y >= 6) rail += lum;
       // Weight the right drawer (x >= 10) and bottom sheet (y >= 5) regions heavily.
       if (x >= 10 || y >= 5) {
         overlaySum += lum;
@@ -141,7 +163,97 @@ function measureCanvasRegionLuminance(
 
   const fullAvg = totalCount > 0 ? totalSum / totalCount : 0.3;
   const overlayAvg = overlayCount > 0 ? overlaySum / overlayCount : fullAvg;
-  return clamp(overlayAvg * 0.65 + fullAvg * 0.35, 0.06, 0.96);
+  return {
+    overall: clamp(overlayAvg * 0.65 + fullAvg * 0.35, 0.06, 0.96),
+    title: title / 32,
+    status: status / 12,
+    rail: rail / 48,
+  };
+}
+
+function measureCanvasRegionLuminance(
+  ctx: CanvasRenderingContext2D,
+  source: HTMLImageElement | HTMLVideoElement,
+): SceneLight {
+  // Match the visible cover crop for portraits and ultrawide media.
+  const width = "videoWidth" in source ? source.videoWidth : source.naturalWidth;
+  const height = "videoHeight" in source ? source.videoHeight : source.naturalHeight;
+  const scale = Math.max(16 / width, 9 / height);
+  const w = width * scale, h = height * scale;
+  ctx.drawImage(source, (16 - w) / 2, (9 - h) / 2, w, h);
+  return measureTVSceneLight(ctx.getImageData(0, 0, 16, 9).data);
+}
+
+function sampleImage(img: HTMLImageElement, url?: string) {
+  if (!img.naturalWidth || !img.naturalHeight) return;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 16;
+    canvas.height = 9;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    const result = {
+      light: measureCanvasRegionLuminance(ctx, img),
+      accent: extractDominantAccentFromCanvas(ctx, 16, 9).hex,
+    };
+    // Do not retain personal media, data URIs, or signed URLs in the cache.
+    if (url && (url.startsWith("/tv/") || url.startsWith("/echo/wallpaper-")) && !url.includes("?")) {
+      if (imageCache.size >= 24) imageCache.delete(imageCache.keys().next().value!);
+      imageCache.set(url, result);
+    }
+    return result;
+  } catch {
+    // Protected photos and cross-origin artwork keep the wallpaper fallback.
+    return;
+  }
+}
+
+/** Shelf art sits over the selected wallpaper. Sample only the active still
+ * and apply local contrast to the header and shelf without a React rerender. */
+export function useShelfContrast(
+  home: RefObject<HTMLElement | null>,
+  sceneUrl?: string,
+  mediaUrl?: string,
+) {
+  useEffect(() => {
+    const node = home.current;
+    const shell = node?.closest<HTMLElement>(".echo-tv");
+    if (!node || !shell || isJsdomEnvironment()) return;
+    const apply = (light?: SceneLight) => {
+      if (!light) return;
+      for (const [key, value] of Object.entries(contrastVars(light, "shelf")))
+        shell.style.setProperty(key, value);
+    };
+    const onLoad = (event: Event) => {
+      const img = event.target;
+      if (img instanceof HTMLImageElement && img.matches(".tv-shelf-media"))
+        apply(sampleImage(img)?.light);
+    };
+    let img: HTMLImageElement | undefined;
+    let timer: number | undefined;
+    if (mediaUrl) {
+      // Use the actual image element. Never re-request a personal photo.
+      node.addEventListener("load", onLoad, true);
+      const media = node.querySelector<HTMLImageElement>("img.tv-shelf-media");
+      if (media?.complete) apply(sampleImage(media)?.light);
+    } else if (sceneUrl) {
+      const cached = imageCache.get(sceneUrl);
+      if (cached) apply(cached.light);
+      else timer = window.setTimeout(() => {
+        img = new Image();
+        img.decoding = "async";
+        img.onload = () => apply(img && sampleImage(img, sceneUrl)?.light);
+        img.src = sceneUrl;
+      }, 120);
+    }
+    return () => {
+      window.clearTimeout(timer);
+      if (img) img.onload = null;
+      node.removeEventListener("load", onLoad, true);
+      for (const area of ["title", "status", "rail"])
+        shell.style.removeProperty("--tv-shelf-" + area);
+    };
+  }, [home, sceneUrl, mediaUrl]);
 }
 
 /**
@@ -168,7 +280,7 @@ export function useTVAdaptiveGlass({
     ambience,
     pictureBrightness,
   );
-  const [measuredBase, setMeasuredBase] = useState<number | null>(null);
+  const [measuredBase, setMeasuredBase] = useState<SceneLight | null>(null);
   const [measuredAccent, setMeasuredAccent] = useState<string | null>(null);
   const [videoLuminance, setVideoLuminance] = useState<number | null>(null);
 
@@ -179,11 +291,10 @@ export function useTVAdaptiveGlass({
       return;
     }
 
-    const cached = imageLuminanceCache.get(wallpaperUrl);
-    const cachedAccent = imageAccentCache.get(wallpaperUrl);
-    if (cached !== undefined) {
-      setMeasuredBase(cached);
-      if (cachedAccent) setMeasuredAccent(cachedAccent);
+    const cached = imageCache.get(wallpaperUrl);
+    if (cached) {
+      setMeasuredBase(cached.light);
+      setMeasuredAccent(cached.accent);
       return;
     }
 
@@ -193,21 +304,10 @@ export function useTVAdaptiveGlass({
       img.crossOrigin = "anonymous";
       img.onload = () => {
         if (cancelled) return;
-        try {
-          const canvas = document.createElement("canvas");
-          canvas.width = 16;
-          canvas.height = 9;
-          const ctx = canvas.getContext("2d", { willReadFrequently: true });
-          if (!ctx) return;
-          const rawLum = measureCanvasRegionLuminance(ctx, img);
-          const dominant = extractDominantAccentFromCanvas(ctx, 16, 9);
-          imageLuminanceCache.set(wallpaperUrl, rawLum);
-          imageAccentCache.set(wallpaperUrl, dominant.hex);
-          setMeasuredBase(rawLum);
-          setMeasuredAccent(dominant.hex);
-        } catch {
-          // Cross-origin canvas read blocked; keep analytical estimate.
-        }
+        const sample = sampleImage(img, wallpaperUrl);
+        if (!sample) return;
+        setMeasuredBase(sample.light);
+        setMeasuredAccent(sample.accent);
       };
       img.src = wallpaperUrl;
     } catch {
@@ -233,7 +333,7 @@ export function useTVAdaptiveGlass({
       const video = shellRef.current?.querySelector<HTMLVideoElement>(
         ".tv-player video",
       );
-      if (!video || video.readyState < 2 || video.videoWidth <= 0) return;
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
       try {
         if (!canvas) {
           canvas = document.createElement("canvas");
@@ -243,7 +343,7 @@ export function useTVAdaptiveGlass({
         }
         if (!ctx) return;
         const lum = measureCanvasRegionLuminance(ctx, video);
-        setVideoLuminance(lum);
+        setVideoLuminance(lum.overall);
       } catch {
         // Ignore CORS-tainted video sampling.
       }
@@ -260,7 +360,7 @@ export function useTVAdaptiveGlass({
     videoLuminance ??
     (measuredBase !== null
       ? clamp(
-          measuredBase *
+          measuredBase.overall *
             (ambience === "cinema" ? 0.72 : ambience === "night" ? 0.85 : 1) *
             clamp(pictureBrightness / 100, 0.5, 1.4),
           0.06,
@@ -279,5 +379,5 @@ export function useTVAdaptiveGlass({
     measuredAccent ??
     (customAccent && parseHexRgb(customAccent) ? customAccent : baseAccent);
 
-  return computeAdaptiveGlassTokens(rawLuminance, resolvedAccent);
+  return computeAdaptiveGlassTokens(rawLuminance, resolvedAccent, measuredBase ?? undefined);
 }

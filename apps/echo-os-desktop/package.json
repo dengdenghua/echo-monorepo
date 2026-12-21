@@ -187,6 +187,10 @@
   "build": {
     "appId": "com.echo.os.desktop",
     "productName": "Echo OS Desktop",
+    "icon": "public/images/echo-app-icon.png",
+    "win": {
+      "icon": "public/favicon.ico"
+    },
     "asar": true,
     "directories": {
       "output": "release"
@@ -233,7 +237,6 @@
       "category": "System",
       "executableName": "echo-os-desktop",
       "syncDesktopName": true,
-      "icon": "../../packaging/desktop/icon.png",
       "artifactName": "Echo-OS-Desktop-${version}-${arch}.${ext}"
     }
   },

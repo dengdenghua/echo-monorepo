@@ -23,10 +23,12 @@ export function TVWallpaperBackdrop({
     if (url === displayedRef.current) return;
 
     let cancelled = false;
-    let clearTimer: number | undefined;
     const commitTransition = () => {
       if (cancelled) return;
-      if (reduceMotion) {
+      if (
+        reduceMotion ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
         displayedRef.current = url;
         setDisplayedUrl(url);
         setPrevUrl(null);
@@ -35,9 +37,6 @@ export function TVWallpaperBackdrop({
       setPrevUrl(displayedRef.current);
       displayedRef.current = url;
       setDisplayedUrl(url);
-      clearTimer = window.setTimeout(() => {
-        setPrevUrl(null);
-      }, 620);
     };
 
     if (!url || import.meta.env.MODE === "test" || isWallpaperDecoded(url)) {
@@ -48,11 +47,19 @@ export function TVWallpaperBackdrop({
 
     return () => {
       cancelled = true;
-      if (clearTimer !== undefined) {
-        window.clearTimeout(clearTimer);
-      }
     };
   }, [reduceMotion, url]);
+
+  // An interrupted preload must not cancel retirement of the previous frame.
+  useEffect(() => {
+    if (!prevUrl) return;
+    if (reduceMotion) {
+      setPrevUrl(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setPrevUrl(null), 620);
+    return () => window.clearTimeout(timer);
+  }, [prevUrl, reduceMotion]);
 
   if (!displayedUrl && !prevUrl) return null;
 

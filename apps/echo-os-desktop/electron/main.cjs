@@ -1,3 +1,10 @@
+/**
+ * LEGACY / DEPRECATED ELECTRON MAIN PROCESS — NOT THE ACTIVE DESKTOP ENTRYPOINT.
+ *
+ * `apps/echo-os-desktop/package.json` `"main"` and `"desktop"` launch `scripts/echo-shell-main.mjs` ->
+ * `packages/electron-shared/echo-shell-host.mjs` (zero Electron).
+ * Do NOT wire new desktop features exclusively into this file.
+ */
 if (process.env.ECHO_WORK_COMPUTER === "1") {
   require("./work-computer.cjs");
 } else {

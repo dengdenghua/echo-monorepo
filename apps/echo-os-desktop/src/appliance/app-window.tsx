@@ -40,6 +40,7 @@ import {
   initialRect,
   isStaleLandscapeStrip,
   maximizedRect,
+  MENU_BAR_HEIGHT,
   MIN_H,
   MIN_W,
   NON_DRAGGABLE_TARGET,
@@ -296,7 +297,7 @@ export function AppWindow({
       if (d.mode === "move") {
         const minX = workArea.x;
         const maxX = Math.max(minX, workArea.x + workArea.width - 80);
-        const minY = workArea.y + 25;
+        const minY = workArea.y + MENU_BAR_HEIGHT;
         const maxY = Math.max(minY, workArea.y + workArea.height - 110);
         queueRect({
           ...d.orig,
@@ -395,7 +396,7 @@ export function AppWindow({
         0.9,
       );
       const newX = Math.round(event.clientX - restore.w * ratio);
-      const newY = Math.max(workArea.y + 25, event.clientY - 16);
+      const newY = Math.max(workArea.y + MENU_BAR_HEIGHT, event.clientY - 16);
       orig = {
         x: Math.max(
           workArea.x,
@@ -584,7 +585,7 @@ export function AppWindow({
           ...current.orig,
           x: Math.max(0, Math.min(window.innerWidth - 80, current.orig.x + dx)),
           y: Math.max(
-            25,
+            MENU_BAR_HEIGHT,
             Math.min(window.innerHeight - 110, current.orig.y + dy),
           ),
         });

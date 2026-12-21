@@ -14,7 +14,7 @@ import { resolveExecutionTrack, useVoiceDictation } from "@/core/ambient";
 import { currentActorId } from "@/core/auth/api";
 import { useLocalSettings } from "@/core/settings/hooks";
 import "@/styles/echo-glass-icons.css";
-import { resolveDesktopMoment } from "./intent-actions";
+import "./intent-desktop.css";
 import type { PipTask } from "./agent-pip-monitor";
 import {
   ACTIVE_TASK_STATUSES,
@@ -151,7 +151,40 @@ export function IntentDesktopSurface({
 
   const theme = controlledTheme ?? internalTheme;
   const mode = controlledMode ?? internalMode;
-  const backgroundSuppressed = mode === "workspace" && suppressBackgroundSurface;
+  // Let the first desktop paint and startup work finish before starting the
+  // short reveal. Never delay input or replay it on a return from workspace.
+  const [welcome, setWelcome] = useState<"pending" | "playing" | "done">(
+    mode === "pure" ? "pending" : "done",
+  );
+  useEffect(() => {
+    if (
+      mode === "workspace" ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setWelcome("done");
+      return;
+    }
+    if (welcome !== "pending") return;
+    // One idle callback can still land between two long startup tasks.
+    // Wait for two responsive frames, with a bound for low refresh rates.
+    const start = performance.now();
+    let previous = start;
+    let readyFrames = 0;
+    let frame: number;
+    const reveal = (now: number) => {
+      readyFrames = now - previous < 50 ? readyFrames + 1 : 0;
+      if (readyFrames >= 2 || now - start >= 850) {
+        setWelcome("playing");
+        return;
+      }
+      previous = now;
+      frame = window.requestAnimationFrame(reveal);
+    };
+    frame = window.requestAnimationFrame(reveal);
+    return () => window.cancelAnimationFrame(frame);
+  }, [mode, welcome]);
+  const backgroundSuppressed =
+    mode === "workspace" && suppressBackgroundSurface;
   const setMode = useCallback(
     (nextOrFn: DesktopMode | ((prev: DesktopMode) => DesktopMode)) => {
       const next = typeof nextOrFn === "function" ? nextOrFn(mode) : nextOrFn;
@@ -172,6 +205,12 @@ export function IntentDesktopSurface({
   const inputRef = useRef<HTMLInputElement>(null);
   const [isAgentMenuOpen, setIsAgentMenuOpen] = useState(false);
   const agentMenuRef = useRef<HTMLDivElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setToolsOpen(false);
+    setIsAgentMenuOpen(false);
+  }, [actor, mode]);
 
   const {
     attachedItems,
@@ -357,11 +396,6 @@ export function IntentDesktopSurface({
     [desktopTasks],
   );
 
-  const desktopMoment = useMemo(
-    () => resolveDesktopMoment(new Date().getHours(), activeCount),
-    [activeCount],
-  );
-
   const openTask = (task: EchoTaskProjection, artifact?: string) => {
     if (task.threadId && onOpenTask) onOpenTask(task, artifact);
     else onOpenTaskSpace?.(task.id);
@@ -386,13 +420,13 @@ export function IntentDesktopSurface({
     setMode(next);
     toast.info(
       next === "pure"
-        ? "已进入意图纯净态，工作区窗口已收起"
+        ? "已收起窗口，进入简洁桌面"
         : "已恢复多窗口工作台",
       {
         description:
           next === "pure"
             ? "点击空白壁纸或按空格键可随时恢复窗口"
-            : "点击空白壁纸或按空格键可返回意图纯净态",
+            : "点击空白壁纸或按空格键可返回简洁桌面",
       },
     );
   }, [mode, setMode]);
@@ -520,7 +554,7 @@ export function IntentDesktopSurface({
           "relative flex flex-1 flex-col items-center px-6",
           mode === "workspace"
             ? "justify-start overflow-y-auto pt-5 pb-28 md:pr-28 lg:pr-6"
-            : "justify-center pb-20",
+            : "intent-canvas min-h-0 overflow-y-auto",
         )}
       >
         {/* 中央意图核心 */}
@@ -531,20 +565,30 @@ export function IntentDesktopSurface({
               ? backgroundSuppressed
                 ? "pointer-events-none invisible absolute inset-x-4 top-6 mx-auto max-w-[680px] scale-[0.985] opacity-0"
                 : "relative max-w-[680px] shrink-0"
-              : "relative max-w-2xl translate-y-0 scale-100 opacity-100",
+              : "intent-stage relative my-auto shrink-0",
           )}
+          data-welcome={welcome === "done" ? undefined : welcome}
           aria-hidden={backgroundSuppressed || undefined}
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Escape" ||
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              !toolsOpen ||
+              regionPointerOpen ||
+              event.currentTarget.querySelector(
+                '[role="menu"], [role="dialog"]',
+              ) ||
+              !event.currentTarget.contains(event.target as Node)
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            setToolsOpen(false);
+            toolsTrigger.current?.focus();
+          }}
         >
-          <IntentModeQuickBar
-            mode={mode}
-            theme={theme}
-            activeCount={activeCount}
-            modeShortcutLabel={modeShortcutLabel}
-            onToggleMode={toggleMode}
-            onQuickOfficeLayout={onQuickOfficeLayout}
-          />
-
           {mode === "pure" && (
             <IntentPureHeader
               theme={theme}
@@ -552,7 +596,7 @@ export function IntentDesktopSurface({
               purePulseTask={purePulseTask}
               ephemeralReadyTask={ephemeralReadyTask}
               stagedHubCount={stagedHubCount}
-              desktopMoment={desktopMoment}
+              activeCount={activeCount}
               agentLabel={agentLabel}
               onRequestApprovalDecision={onRequestApprovalDecision}
               onOpenTask={openTask}
@@ -567,6 +611,9 @@ export function IntentDesktopSurface({
           <IntentDesktopComposer
             mode={mode}
             theme={theme}
+            toolsOpen={toolsOpen}
+            toolsTrigger={toolsTrigger}
+            onToggleTools={() => setToolsOpen((open) => !open)}
             isDragOver={isDragOver}
             fileInputRef={fileInputRef}
             inputRef={inputRef}
@@ -587,6 +634,7 @@ export function IntentDesktopSurface({
             onInputKeyDown={composer.handleInputKeyDown}
             onInputPaste={handleInputPaste}
             selectedAgent={selectedAgent}
+            hasCustomAgent={selectedAgent !== defaultAgent}
             agents={agents}
             isAgentMenuOpen={isAgentMenuOpen}
             setIsAgentMenuOpen={setIsAgentMenuOpen}
@@ -602,7 +650,7 @@ export function IntentDesktopSurface({
             onOpenRegionPointer={() => setRegionPointerOpen(true)}
             canOpenEphemeralCanvas={Boolean(
               onOpenLocalEphemeral ||
-                (ephemeralReadyTask && onOpenEphemeralResult),
+              (ephemeralReadyTask && onOpenEphemeralResult),
             )}
             onOpenEphemeralCanvas={() =>
               composer.executeInstantAction({
@@ -644,6 +692,7 @@ export function IntentDesktopSurface({
           />
 
           <IntentDesktopSuggestions
+            key={actor}
             mode={mode}
             theme={theme}
             dedupedSuggestions={composer.dedupedSuggestions}
@@ -677,6 +726,16 @@ export function IntentDesktopSurface({
             onAcceptHandoff={onAcceptHandoff}
             onDismissHandoff={onDismissHandoff}
           />
+          {(mode === "workspace" || toolsOpen || activeCount > 0) && (
+            <IntentModeQuickBar
+              mode={mode}
+              theme={theme}
+              activeCount={activeCount}
+              modeShortcutLabel={modeShortcutLabel}
+              onToggleMode={toggleMode}
+              onQuickOfficeLayout={onQuickOfficeLayout}
+            />
+          )}
         </div>
 
         <IntentDesktopTaskSection

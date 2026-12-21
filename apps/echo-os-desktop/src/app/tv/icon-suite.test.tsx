@@ -8,6 +8,8 @@ import {
 } from "@/core/icons/echo-glass-icons";
 import { renderWithProviders } from "@/test/harness";
 import TVPage from "./page";
+import { pointTile, resetTilt } from "./home-tilt";
+import { TVTileArt } from "./tile-art";
 
 vi.mock(import("@/core/storage/api"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -38,6 +40,47 @@ beforeEach(() => {
 });
 
 describe("Echo Liquid Glass icon suite", () => {
+  it("keeps the full-width home artwork free of decorative overlays", () => {
+    const { container } = render(<TVTileArt app="echo" />);
+    const tile = container.querySelector(".tv-tile-art")!;
+    expect(tile).toHaveAttribute("aria-hidden", "true");
+    expect(tile.children).toHaveLength(2);
+    expect(tile.querySelector('svg.tv-tile-object[data-art="liquid-glass"]')).toBe(tile.firstElementChild);
+    expect(tile.lastElementChild).toHaveClass("tv-art-outline");
+  });
+
+  it("ignores stationary pointers during remote navigation and cancels tilt in reduced motion", () => {
+    const view = render(
+      <div className="echo-tv">
+        <button onPointerMove={pointTile} onBlur={(event) => resetTilt(event.currentTarget)}>
+          <TVTileArt app="library" />
+        </button>
+        <button>Other</button>
+      </div>,
+    );
+    const shell = view.container.querySelector<HTMLElement>(".echo-tv")!;
+    const [tile, other] = within(shell).getAllByRole("button");
+    const move = (movementX: number) => {
+      const pointer = new MouseEvent("pointermove", { bubbles: true, clientX: 30 });
+      Object.defineProperties(pointer, {
+        movementX: { value: movementX },
+        pointerType: { value: "mouse" },
+      });
+      fireEvent(tile!, pointer);
+    };
+    other!.focus();
+    move(0);
+    expect(other).toHaveFocus();
+    expect(tile).not.toHaveAttribute("data-pointer");
+    move(1);
+    expect(tile).toHaveFocus();
+    expect(tile).toHaveAttribute("data-pointer");
+    shell.dataset.reduceMotion = "true";
+    move(2);
+    expect(tile).not.toHaveAttribute("data-pointer");
+    expect(tile!.style.getPropertyValue("--tv-tilt-x")).toBe("");
+  });
+
   it.each(ECHO_GLASS_ICON_IDS)(
     "renders %s in both square and tv modes with pure vector geometry (zero blur filters)",
     (id) => {

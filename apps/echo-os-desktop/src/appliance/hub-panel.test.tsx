@@ -540,4 +540,119 @@ describe("ECHO Hub panel", () => {
     expect(screen.queryByText("演示应用")).not.toBeInTheDocument();
     expect(screen.getByText(/1\/6 个应用/)).toBeInTheDocument();
   });
+
+  it("opens the offline package import dialog for operators, installs .deb via container subsystem, and explains .flatpak", async () => {
+    const validDebHeader = new TextEncoder().encode(
+      "!<arch>\n" +
+        "debian-binary   0           0     0     100644  4         `\n" +
+        "2.0\n",
+    );
+    let installedDebs: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/appliance/hub/catalog")) {
+        return new Response(JSON.stringify(catalog([installableApp])), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/appliance/deb-apps")) {
+        return new Response(JSON.stringify({ apps: installedDebs, total: installedDebs.length }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/appliance/deb-apps/inspect")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            metadata: {
+              package: "wechat",
+              version: "4.0.1",
+              architecture: "amd64",
+              summary: "微信 Linux 桌面版",
+              description: "微信 Linux 桌面版",
+              maintainer: "Tencent",
+              section: "net",
+              depends: ["libc6"],
+              installedSizeKb: 204800,
+              sizeBytes: validDebHeader.byteLength,
+              sha256: "a".repeat(64),
+              filename: "wechat.deb",
+              hostArchitecture: "amd64",
+              compatible: true,
+              warnings: [],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/appliance/deb-apps/install")) {
+        installedDebs = [
+          {
+            package: "wechat",
+            version: "4.0.1",
+            architecture: "amd64",
+            summary: "微信 Linux 桌面版",
+            sha256: "a".repeat(64),
+            sizeBytes: validDebHeader.byteLength,
+            installMode: "apt",
+            containerName: "echo-debian-apps",
+            desktopEntries: [
+              {
+                desktopId: "echo-deb-wechat-wechat.desktop",
+                name: "微信",
+                exec: "/usr/bin/wechat",
+                path: "/home/u/.local/share/applications/echo-deb-wechat-wechat.desktop",
+              },
+            ],
+            installedAt: "2026-12-14T00:00:00Z",
+          },
+        ];
+        return new Response(JSON.stringify({ ok: true, app: installedDebs[0] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<HubPanel open onClose={vi.fn()} />);
+
+    const importBtn = await screen.findByRole("button", { name: "导入离线包" });
+    await user.click(importBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "导入离线安装包" });
+    const fileInput = within(dialog).getByLabelText("选择离线包文件") as HTMLInputElement;
+
+    await user.upload(fileInput, new File(["flatpak-bytes"], "vlc.flatpak"));
+    expect(
+      await within(dialog).findByText("Echo OS 持久化桌面应用包（Flatpak）"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/flatpak install --bundle/)).toBeInTheDocument();
+
+    await user.upload(fileInput, new File([validDebHeader], "wechat.deb"));
+    expect(await within(dialog).findByText("wechat (4.0.1)")).toBeInTheDocument();
+    expect(within(dialog).getByText("持久化 Debian 容器 · A/B 升级保留")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "安装到 Debian 容器" }));
+    expect(await within(dialog).findByTestId("installed-deb-apps")).toHaveTextContent("微信");
+    expect(within(dialog).getByRole("button", { name: "启动 wechat" })).toBeInTheDocument();
+
+    // Closing the dialog surfaces the installed .deb app directly in ECHO Hub main view
+    await user.click(within(dialog).getByRole("button", { name: "关闭导入弹窗" }));
+    const debCard = await screen.findByTestId("hub-deb-card-wechat");
+    expect(debCard).toHaveTextContent("微信");
+    expect(debCard).toHaveTextContent("Debian 容器");
+    await user.click(within(debCard).getByRole("button", { name: "打开" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes("/api/appliance/deb-apps/wechat/launch"),
+        ),
+      ).toBe(true),
+    );
+  });
 });

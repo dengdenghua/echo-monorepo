@@ -100,7 +100,7 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     expect(onToggleTheme).toHaveBeenCalledOnce();
   });
 
-  it("renders collapsed workspace capsule and toggles options via dropdown", async () => {
+  it("shows the current desktop mode and explains switching windows", async () => {
     const user = userEvent.setup();
     const onToggleMode = vi.fn();
 
@@ -114,6 +114,8 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     const trigger = screen.getByRole("button", { name: "空间与模式控制" });
     expect(trigger).toBeVisible();
     expect(trigger).toHaveTextContent("多窗口工作台");
+    expect(trigger).toHaveAccessibleDescription("多窗口工作台");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     // One line at any width; at phone width the label is screen-reader only.
     expect(trigger).toHaveClass("whitespace-nowrap", "shrink-0");
     expect(screen.getByText("多窗口工作台")).toHaveClass("max-sm:sr-only");
@@ -121,26 +123,78 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     // Open dropdown
     await user.click(trigger);
     expect(screen.getByText("桌面模式")).toBeVisible();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAttribute(
+      "aria-controls",
+      screen.getByRole("dialog").id,
+    );
+    expect(screen.getByText(/^(Alt\+D|⌥D)$/)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: /多窗口工作台.*恢复工作区窗口/ }),
+    ).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText("协作空间")).not.toBeInTheDocument();
 
     // Switch to pure mode
-    await user.click(screen.getByRole("button", { name: /意图纯净态/ }));
+    await user.click(
+      screen.getByRole("button", { name: /简洁桌面.*收起工作区窗口/ }),
+    );
     expect(onToggleMode).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
 
     // Re-render in pure mode
     rerender(
-      <MacWorkspaceDropdown
-        desktopMode="pure"
-        onToggleMode={onToggleMode}
-      />,
+      <MacWorkspaceDropdown desktopMode="pure" onToggleMode={onToggleMode} />,
     );
-    expect(
-      screen.getByRole("button", { name: "空间与模式控制" }),
-    ).toHaveTextContent("意图纯净态");
+    expect(trigger).toHaveTextContent("简洁桌面");
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: /简洁桌面/ }));
+    expect(onToggleMode).toHaveBeenCalledOnce();
   });
 
-  it("navigates Command Hub sections via keyboard ArrowDown/Enter and triggers focus/layout presets", async () => {
+  it("navigates the workspace panel by keyboard and releases focus on Tab out", async () => {
     const user = userEvent.setup();
+    const onSelectSpace = vi.fn();
+    render(
+      <>
+        <MacWorkspaceDropdown
+          desktopMode="workspace"
+          onToggleMode={vi.fn()}
+          spaces={[
+            { id: "a", name: "设计" },
+            { id: "b", name: "调研" },
+          ]}
+          activeSpaceId="a"
+          onSelectSpace={onSelectSpace}
+        />
+        <button type="button">下一项</button>
+      </>,
+    );
+    const trigger = screen.getByRole("button", { name: "空间与模式控制" });
+    expect(trigger).toHaveAccessibleDescription("多窗口工作台，设计");
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: /多窗口工作台/ })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("button", { name: /简洁桌面/ })).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("button", { name: "调研" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onSelectSpace).toHaveBeenCalledWith("b");
+    expect(trigger).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("button", { name: /简洁桌面/ })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("button", { name: "调研" })).toHaveFocus();
+    await user.tab();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一项" })).toHaveFocus();
+  });
+
+  it("navigates Command Hub sections via keyboard ArrowDown/Enter", () => {
     const onFocusWindow = vi.fn();
     const onRunCommand = vi.fn();
     const onSelectAgent = vi.fn();
@@ -204,7 +258,10 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRunCommand).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
 
+  it("triggers focus and layout presets from the workspace menu", async () => {
+    const user = userEvent.setup();
     const onToggleFocusMode = vi.fn();
     const onApplyLayoutPreset = vi.fn();
     render(
@@ -226,6 +283,10 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
     expect(screen.getByText("桌面模式")).toBeVisible();
     expect(screen.queryByText("协作空间")).not.toBeInTheDocument();
+    const layouts = screen.getByRole("button", { name: "办公预设" });
+    expect(layouts).toHaveAttribute("aria-expanded", "false");
+    await user.click(layouts);
+    expect(layouts).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByTestId("workspace-preset-coding"));
     expect(onApplyLayoutPreset).toHaveBeenCalledWith("coding");
 

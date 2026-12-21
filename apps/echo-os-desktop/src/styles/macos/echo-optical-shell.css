@@ -1,0 +1,836 @@
+/* Optical tokens for Echo's desktop surfaces. */
+.macos-desktop-root[data-liquid-custom] {
+  --echo-shell-ink: #effbff;
+  --echo-shell-muted: #c3d7e5;
+  --echo-shell-water: #75e4e1;
+  --echo-shell-panel: rgb(16 34 50 / 0.86);
+  --echo-shell-bar: rgb(7 24 39 / 0.67);
+  --echo-shell-dock: rgb(25 48 68 / 0.44);
+  --echo-shell-face: rgb(198 229 250 / 0.09);
+  --echo-shell-raised: rgb(185 226 250 / 0.18);
+  --echo-shell-rim: rgb(218 247 255 / 0.27);
+  --echo-shell-focus: #85f6ee;
+  --echo-shell-depth: rgb(0 9 23 / 0.44);
+  --echo-shell-curve: cubic-bezier(0.18, 0.78, 0.24, 1);
+  --tahoe-dock-radius: 27px;
+  --tahoe-window-shadow:
+    0 1px 3px rgb(0 28 52 / 0.17), 0 12px 32px -8px var(--echo-shell-depth),
+    0 34px 82px -20px var(--echo-shell-depth);
+  --tahoe-window-shadow-unfocused: 0 8px 32px -11px var(--echo-shell-depth);
+}
+
+.macos-desktop-root.theme-white {
+  --echo-shell-ink: #102c42;
+  --echo-shell-muted: #40576a;
+  --echo-shell-water: #006c7b;
+  --echo-shell-panel: rgb(231 243 250 / 0.9);
+  --echo-shell-bar: rgb(234 247 255 / 0.74);
+  --echo-shell-dock: rgb(232 248 255 / 0.48);
+  --echo-shell-face: rgb(255 255 255 / 0.55);
+  --echo-shell-raised: rgb(255 255 255 / 0.85);
+  --echo-shell-rim: rgb(255 255 255 / 0.72);
+  --echo-shell-focus: #006879;
+  --echo-shell-depth: rgb(12 48 73 / 0.25);
+}
+
+/* Leave the bar itself free of filters so its dropdowns can sample the
+   wallpaper. The single tinted film keeps labels legible on bright skies. */
+.macos-desktop-root[data-liquid-custom] .mac-menu-bar.mac-menu-bar[data-theme] {
+  --tahoe-bar-ink: var(--echo-shell-ink);
+  --tahoe-bar-text-shadow: none;
+  --tahoe-bar-glyph-shadow: none;
+  --tahoe-capsule-fill: color-mix(
+    in srgb,
+    var(--echo-shell-ink) 9%,
+    transparent
+  );
+  --echo-menu-active: color-mix(
+    in srgb,
+    var(--echo-shell-ink) 14%,
+    transparent
+  );
+  --echo-menu-selection: color-mix(
+    in srgb,
+    var(--echo-shell-water) 12%,
+    transparent
+  );
+  background: linear-gradient(
+    180deg,
+    var(--echo-shell-bar),
+    color-mix(in srgb, var(--echo-shell-bar) 85%, transparent)
+  ) !important;
+  border-bottom-color: transparent !important;
+  box-shadow: inset 0 -1px rgb(33 76 112 / 0.09) !important;
+}
+
+.macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-logo svg {
+  width: 22px;
+  height: 22px;
+}
+
+.macos-desktop-root .mac-menu-bar[data-theme] .mac-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+
+.mac-menu-bar .mac-workspace-mode-pill {
+  font-size: 13px;
+  font-weight: 500;
+  padding-inline: 10px;
+}
+
+.mac-menu-bar .mac-workspace-chevron {
+  opacity: 0.72;
+  stroke-width: 2.2;
+}
+
+.mac-menu-bar button[aria-expanded="true"] .mac-workspace-chevron {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+
+.mac-menu-bar .mac-workspace-space-name {
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--echo-menu-active);
+  font-size: 12px;
+}
+
+.mac-menu-bar .mac-menu-left,
+.mac-menu-left [data-menu-root="app"] {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.mac-menu-left [data-menu-root]:not([data-menu-root="app"]) {
+  flex-shrink: 0;
+}
+
+.macos-desktop-root .mac-menu-bar [data-menu-trigger="app"] {
+  display: block;
+  overflow: hidden;
+  max-width: min(100%, clamp(100px, 14vw, 240px));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The moon already signals focus. Keep task and approval indicators available. */
+.mac-menu-center .mac-dynamic-control:has([data-kind="focus"]) {
+  display: none;
+}
+
+@media (min-width: 980px) {
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-right {
+    gap: 6px;
+  }
+
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-status-icon {
+    width: 30px;
+  }
+}
+
+.macos-desktop-root .mac-menu-bar[data-theme] button:focus-visible {
+  outline-offset: -2px;
+}
+
+.macos-desktop-root .mac-menu-dropdown .mac-menu-item {
+  min-height: 30px;
+  border-radius: 8px;
+}
+
+.macos-desktop-root
+  .mac-menu-bar
+  .mac-menu-dropdown
+  button:is(
+    .mac-menu-item,
+    .mac-workspace-preset,
+    .mac-workspace-create,
+    .mac-workspace-space
+  ):enabled {
+  cursor: pointer;
+}
+
+.macos-desktop-root
+  .mac-menu-bar
+  .mac-menu-dropdown
+  button:is(
+    .mac-menu-item,
+    .mac-workspace-preset,
+    .mac-workspace-create,
+    .mac-workspace-space
+  ):enabled:is(:hover, :focus-visible) {
+  background: var(--echo-menu-active) !important;
+  color: var(--echo-shell-ink) !important;
+}
+
+.macos-desktop-root
+  .mac-menu-bar[data-theme]
+  .mac-menu-dropdown
+  .mac-menu-shortcut {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+  color: var(--echo-shell-muted) !important;
+}
+
+/* Workspace controls share the same type and focus treatments as the left menus. */
+.macos-desktop-root .mac-menu-bar .mac-workspace-panel {
+  left: 50%;
+  width: min(264px, 100vw - 16px);
+  line-height: 1.35;
+  transform-origin: top center;
+}
+
+.macos-desktop-root[data-liquid-custom]
+  .mac-menu-bar
+  .mac-menu-dropdown[data-liquid-surface] {
+  border-radius: 14px !important;
+}
+
+.mac-workspace-spaces {
+  padding: 7px 10px;
+}
+
+.mac-workspace-heading {
+  padding: 6px 10px;
+  color: var(--echo-shell-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.macos-desktop-root .mac-workspace-panel .mac-menu-item {
+  gap: 10px;
+  height: auto;
+  padding-block: 7px;
+}
+
+.macos-desktop-root .mac-workspace-panel .mac-workspace-option {
+  font-weight: 500;
+  min-height: 48px;
+}
+
+.mac-workspace-hint {
+  margin-top: 1px;
+  font-size: 11.5px;
+  font-weight: 400;
+  opacity: 0.74;
+}
+
+.mac-workspace-panel
+  :is(.mac-workspace-option, .mac-workspace-space)[aria-pressed="true"] {
+  background: var(--echo-menu-selection);
+  font-weight: 550;
+}
+
+.macos-desktop-root
+  .mac-menu-bar
+  .mac-workspace-panel
+  .mac-workspace-option
+  .mac-workspace-check {
+  color: var(--echo-shell-water) !important;
+  stroke-width: 2.4;
+}
+
+.mac-workspace-switch {
+  background: color-mix(in srgb, var(--echo-shell-muted) 50%, transparent);
+  padding: 2px;
+  width: 26px;
+  border-radius: 10px;
+}
+
+.mac-workspace-switch::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px rgb(0 12 19 / 18%);
+}
+
+.mac-workspace-focus[aria-pressed="true"] .mac-workspace-switch {
+  background: #138781;
+}
+
+.mac-workspace-focus[aria-pressed="true"] .mac-workspace-switch::after {
+  transform: translateX(10px);
+}
+
+.mac-workspace-panel :is(.mac-workspace-preset, .mac-workspace-space) {
+  min-height: 31px;
+  border-radius: 7px;
+  padding: 4px 9px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-size: 12px;
+}
+
+.mac-workspace-panel .mac-workspace-create {
+  margin: -4px -3px -4px 0;
+  padding: 5px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .mac-menu-bar .mac-workspace-chevron {
+    transition:
+      transform 140ms var(--echo-shell-curve),
+      opacity 120ms ease;
+  }
+  .mac-menu-bar .mac-menu-dropdown button {
+    transition: background-color 100ms ease;
+  }
+  .mac-workspace-panel .mac-layout-grid {
+    animation: echo-menu-in 140ms var(--echo-shell-curve);
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .macos-desktop-root .mac-menu-bar[data-theme] button,
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-workspace-chevron,
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-dropdown {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .mac-workspace-focus .mac-workspace-switch {
+    outline: 1px solid ButtonText;
+  }
+  .mac-workspace-switch::after {
+    background: ButtonText;
+  }
+  .mac-workspace-panel [aria-pressed="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+/* Prefer flowing between the menu groups when there isn't space for a
+   centered title plus live tasks, native battery and Wi-Fi controls. */
+@media (max-width: 1279px) {
+  .mac-menu-center:has(.mac-dynamic-control),
+  .mac-menu-bar:has(.mac-menu-right .mac-menu-network) .mac-menu-center {
+    position: static;
+    transform: none;
+  }
+
+  .mac-menu-bar .mac-workspace-space-name {
+    display: none;
+  }
+
+  .mac-menu-center .mac-dynamic-pill {
+    max-width: 120px;
+  }
+}
+
+@media (max-width: 940px) {
+  .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-right {
+    gap: 1px;
+  }
+  .mac-menu-center .mac-dynamic-control {
+    display: none;
+  }
+}
+
+@media (min-width: 800px) and (max-width: 900px) {
+  .mac-menu-bar:not(:has(.mac-menu-network)) .mac-menu-center {
+    position: absolute;
+    transform: translateX(-50%);
+  }
+}
+
+@media (max-width: 799px) {
+  .mac-menu-left > [data-menu-root="orchestration"] {
+    display: none;
+  }
+
+  .mac-menu-bar .mac-workspace-mode-pill {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 640px) {
+  .mac-menu-center .mac-workspace-control,
+  .mac-menu-bar .mac-menu-right > .relative {
+    position: static;
+  }
+  .mac-menu-bar .mac-menu-right .mac-menu-dropdown.right-0 {
+    right: 8px;
+  }
+  .macos-desktop-root .mac-menu-bar .mac-workspace-focus-badge {
+    display: none;
+  }
+}
+
+/* Leave the welcome layout in place while the menu is over the logo. */
+@media (max-height: 1060px) {
+  .macos-desktop-root:has(.mac-workspace-mode-pill[aria-expanded="true"])
+    .intent-stage
+    .echo-os-brand {
+    opacity: 0;
+  }
+}
+
+@media (max-height: 980px) {
+  .macos-desktop-root:has(.mac-workspace-layouts[aria-expanded="true"])
+    .intent-stage
+    .intent-greeting {
+    opacity: 0;
+  }
+}
+
+@media (max-height: 800px) {
+  .macos-desktop-root:has(.mac-workspace-mode-pill[aria-expanded="true"])
+    .intent-stage
+    .intent-greeting {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .macos-desktop-root .intent-stage .intent-greeting {
+    transition: opacity 140ms var(--echo-shell-curve);
+  }
+}
+
+/* The nav still owns position and its single ::before owns the blur. */
+@media (min-width: 721px) {
+  .macos-desktop-root .mac-dock {
+    padding-inline: 12px;
+    gap: 5px;
+  }
+
+  .macos-desktop-root[data-liquid-tuning="default"]:not(
+      [data-liquid-native="ready"]
+    )
+    .mac-dock::before {
+    background-color: var(--echo-shell-dock) !important;
+    background-image:
+      linear-gradient(
+        168deg,
+        rgb(255 255 255 / 0.21),
+        transparent 32% 72%,
+        rgb(173 241 250 / 0.13)
+      ),
+      linear-gradient(180deg, transparent 55%, rgb(23 65 92 / 0.07)) !important;
+    border: 1px solid var(--echo-shell-rim) !important;
+    box-shadow:
+      inset 0 1px 1px rgb(255 255 255 / 0.34),
+      inset 0 -1px 1px rgb(10 37 55 / 0.08),
+      0 2px 5px rgb(0 32 60 / 0.07),
+      0 14px 32px -10px var(--echo-shell-depth) !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item .mac-app-icon {
+    width: 55px;
+    height: 55px;
+    min-width: 55px;
+    min-height: 55px;
+    max-width: 55px;
+    max-height: 55px;
+  }
+
+  .macos-desktop-root .mac-dock .mac-dock-separator {
+    height: 37px;
+    margin-inline: 4px;
+    background: color-mix(in srgb, var(--echo-shell-ink) 19%, transparent);
+    border-radius: 999px;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item[data-running] .mac-dock-running-dot {
+    width: 11px;
+    height: 3px;
+    bottom: -4px;
+    border-radius: 999px;
+    background: var(--echo-shell-water);
+    box-shadow:
+      0 0 0 1px var(--echo-shell-rim),
+      0 1px 3px var(--echo-shell-depth);
+  }
+}
+
+.macos-desktop-root .mac-dock .dock-item:focus-visible {
+  outline: 2px solid var(--echo-shell-focus) !important;
+  outline-offset: -1px;
+  border-radius: var(--echo-icon-radius, 22%);
+  corner-shape: round;
+  box-shadow: 0 0 0 2px var(--echo-shell-rim);
+}
+
+.macos-desktop-root .mac-dock .dock-item[data-file-drag-over]::before {
+  visibility: hidden;
+}
+
+.macos-desktop-root .mac-launchpad .mac-launchpad-pages {
+  overflow: clip;
+}
+
+.macos-desktop-root .mac-launchpad .mac-launchpad-search {
+  max-width: calc(100vw - 112px);
+}
+
+.macos-desktop-root .mac-launchpad .mac-launchpad-grid {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.macos-desktop-root
+  .mac-launchpad
+  .mac-launchpad-app:is(:hover, :focus-visible) {
+  background: rgb(244 252 255 / 0.1);
+}
+
+.macos-desktop-root .mac-launchpad .mac-launchpad-app:focus-visible,
+.macos-desktop-root .mac-launchpad .mac-launchpad-close:focus-visible,
+.macos-desktop-root .mac-launchpad .mac-page-dots button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+  background: rgb(17 57 83 / 0.38);
+}
+
+.macos-desktop-root .mac-launchpad .mac-page-dots button {
+  width: 26px;
+  height: 26px;
+}
+
+.macos-desktop-root .mac-launchpad .mac-page-dots button.is-active::after {
+  width: 16px;
+  border-radius: 8px;
+}
+
+@media (max-height: 555px) {
+  .macos-desktop-root .mac-launchpad {
+    padding-top: calc(var(--mac-menu-height, 28px) + 14px);
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-pages {
+    margin-block: 14px 122px;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-page-dots {
+    bottom: 94px;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-grid {
+    grid-auto-rows: 80px;
+    row-gap: 2px;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-app {
+    gap: 4px;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-app .mac-app-icon {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+.macos-desktop-root .mac-spotlight .mac-spotlight-results {
+  scroll-padding-block: 12px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.macos-desktop-root .mac-spotlight .mac-spotlight-result {
+  border-radius: 12px;
+}
+
+/* Crystal already has its own selection bar. */
+.macos-desktop-root:not(.mac-liquid-crystal)
+  .mac-spotlight
+  .mac-spotlight-result.is-selected {
+  box-shadow: inset 3px 0 var(--echo-shell-water) !important;
+}
+
+.macos-desktop-root .mac-spotlight .mac-spotlight-result:focus-visible,
+.macos-desktop-root .mac-desktop-icon:focus-visible {
+  outline: 2px solid var(--echo-shell-focus);
+  outline-offset: -1px;
+}
+
+/* A sharp top highlight marks the active surface independently of shadow. */
+.macos-desktop-root .mac-window:not(.is-unfocused) {
+  border-color: var(--echo-shell-rim) !important;
+}
+
+.macos-desktop-root
+  .mac-window:not(.is-unfocused)
+  :is(.mac-window-titlebar, .mac-window-compact-titlebar) {
+  background-image: linear-gradient(
+    114deg,
+    color-mix(in srgb, var(--echo-shell-water) 9%, transparent),
+    transparent 62%
+  ) !important;
+  box-shadow: inset 0 1px var(--echo-shell-rim);
+}
+
+.macos-desktop-root
+  .mac-window:not(.is-unfocused)
+  :is(.mac-window-title, .mac-window-compact-title) {
+  font-weight: 650;
+  color: var(--echo-shell-ink);
+}
+
+.macos-desktop-root
+  .mac-window.is-unfocused
+  :is(.mac-window-title, .mac-window-compact-title) {
+  color: var(--echo-shell-muted);
+  opacity: 1;
+}
+
+.macos-desktop-root .mac-window-action:enabled:hover {
+  color: var(--echo-shell-water);
+  background: color-mix(in srgb, var(--echo-shell-water) 11%, transparent);
+}
+
+/* On compact displays keep every control reachable inside the viewport. */
+.macos-desktop-root .mac-control-center {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 42px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 10px;
+}
+
+.macos-desktop-root[data-liquid-tuning="default"]:not(
+    [data-liquid-native="ready"]
+  )
+  .mac-control-center {
+  color: var(--echo-shell-ink) !important;
+  background: var(--echo-shell-panel) !important;
+  border: 1px solid var(--echo-shell-rim) !important;
+  box-shadow: 0 18px 52px -12px var(--echo-shell-depth) !important;
+}
+
+.macos-desktop-root[data-liquid-tuning="default"]:not(
+    [data-liquid-native="ready"]
+  )
+  .mac-control-center
+  :is(
+    .mac-control-network,
+    .mac-control-tile:not(.is-on),
+    .mac-control-slider
+  ) {
+  background: var(--echo-shell-face) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.macos-desktop-root .mac-control-network > span:nth-child(2) {
+  min-width: 0;
+}
+
+.macos-desktop-root .mac-control-network small {
+  color: var(--echo-shell-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.macos-desktop-root
+  .mac-control-center
+  :is(.mac-control-network, .mac-control-tile)
+  strong {
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.macos-desktop-root
+  .mac-control-center
+  :is(.mac-control-round.is-on, .mac-control-tile.is-on .mac-control-round) {
+  color: white !important;
+  background: linear-gradient(145deg, #078894, #055e84) !important;
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 0.38),
+    0 3px 7px -3px rgb(0 76 103 / 0.45);
+}
+
+.macos-desktop-root .mac-control-center .mac-control-tile.is-on {
+  background: color-mix(
+    in srgb,
+    var(--echo-shell-water) 18%,
+    var(--echo-shell-face)
+  ) !important;
+  border-color: transparent !important;
+  box-shadow: none;
+}
+
+.macos-desktop-root
+  :is(
+    .mac-control-center,
+    .mac-menu-bar,
+    .mac-window-titlebar,
+    .mac-window-compact-titlebar
+  )
+  :is(button, input):focus-visible {
+  outline: 2px solid var(--echo-shell-focus) !important;
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  /* Keep hit boxes and Dock magnification independent of press feedback. */
+  .macos-desktop-root .mac-dock .dock-item-spring {
+    transition:
+      translate 165ms var(--echo-shell-curve),
+      filter 110ms ease !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item:active .dock-item-spring {
+    translate: 0 2px;
+    filter: brightness(0.86);
+    transition-duration: 65ms !important;
+  }
+
+  .macos-desktop-root .mac-dock-running-dot {
+    animation: echo-running-in 190ms var(--echo-shell-curve);
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-strip {
+    transition: transform 285ms var(--echo-shell-curve);
+  }
+
+  .macos-desktop-root
+    :is(
+      .mac-status-icon svg,
+      .mac-launchpad-app .mac-app-icon,
+      .mac-spotlight-result .mac-app-icon,
+      .mac-desktop-icon .mac-app-icon
+    ) {
+    transition:
+      translate 165ms var(--echo-shell-curve),
+      filter 130ms ease;
+  }
+
+  .macos-desktop-root
+    :is(.mac-launchpad-app, .mac-desktop-icon):is(:hover, :focus-visible)
+    .mac-app-icon {
+    translate: 0 -2px;
+  }
+
+  .macos-desktop-root .mac-spotlight-result.is-selected .mac-app-icon {
+    translate: 2px 0;
+  }
+
+  .macos-desktop-root .mac-status-icon:active svg,
+  .macos-desktop-root
+    :is(.mac-launchpad-app, .mac-desktop-icon, .mac-spotlight-result):active
+    .mac-app-icon {
+    translate: 0 1px;
+    filter: brightness(0.88);
+  }
+
+  .macos-desktop-root
+    .mac-control-center
+    :is(.mac-control-network, .mac-control-tile, .mac-control-round),
+  .macos-desktop-root .mac-window-action {
+    transition:
+      background-color 160ms ease,
+      color 160ms ease,
+      translate 190ms var(--echo-shell-curve);
+  }
+
+  .macos-desktop-root
+    .mac-control-center
+    button:enabled:active
+    .mac-control-round {
+    translate: 0 1.5px;
+  }
+
+  .macos-desktop-root .mac-window:not([data-window-dragging]) {
+    transition:
+      box-shadow 230ms var(--echo-shell-curve),
+      border-color 180ms ease,
+      filter 220ms ease;
+  }
+}
+
+@keyframes echo-running-in {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root .mac-window,
+  .macos-desktop-root .mac-launchpad .mac-launchpad-app,
+  .macos-desktop-root .mac-dock .dock-item-spring,
+  .macos-desktop-root .mac-dock .dock-item[data-label]::before,
+  .macos-desktop-root .mac-launchpad .mac-page-dots button::after,
+  .macos-desktop-root .mac-app-icon {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-launchpad-app:active {
+    scale: none;
+    background: rgb(12 28 49 / 0.48);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .macos-desktop-root[data-liquid-custom]
+    .mac-menu-bar.mac-menu-bar[data-theme],
+  .macos-desktop-root[data-liquid-tuning="default"]:not(
+      [data-liquid-native="ready"]
+    )
+    .mac-dock::before,
+  .macos-desktop-root[data-liquid-tuning="default"]:not(
+      [data-liquid-native="ready"]
+    )
+    .mac-control-center {
+    background: var(--liquid-film-base, var(--echo-ground)) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .macos-desktop-root .mac-launchpad .mac-launchpad-app:focus-visible,
+  .macos-desktop-root .mac-launchpad .mac-page-dots button:focus-visible,
+  .macos-desktop-root .mac-launchpad .mac-launchpad-close:focus-visible,
+  .macos-desktop-root .mac-desktop-icon:focus-visible,
+  .macos-desktop-root .mac-spotlight .mac-spotlight-result.is-selected,
+  .macos-desktop-root .mac-spotlight .mac-spotlight-result:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .macos-desktop-root .mac-launchpad .mac-page-dots button::after,
+  .macos-desktop-root .mac-app-icon-active,
+  .macos-desktop-root .mac-app-icon-progress::after {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  .macos-desktop-root .mac-app-icon-active,
+  .macos-desktop-root .mac-app-icon-progress {
+    box-shadow: 0 0 0 1px Canvas;
+  }
+
+  .macos-desktop-root .mac-app-icon-progress {
+    background: Canvas;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item:focus-visible,
+  .macos-desktop-root
+    :is(
+      .mac-control-center,
+      .mac-menu-bar,
+      .mac-window-titlebar,
+      .mac-window-compact-titlebar
+    )
+    :focus-visible {
+    outline-color: Highlight !important;
+  }
+
+  .macos-desktop-root .mac-dock .dock-item[data-running] .mac-dock-running-dot {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import type { SearchIcon } from "lucide-react";
 
 export type MacIcon = typeof SearchIcon;
@@ -20,6 +20,12 @@ export type MacShellApp = {
 
 export type MacSystemAction = "logout" | "suspend" | "restart" | "shutdown";
 
+export function appStatusDescription(app: MacShellApp) {
+  if (app.iconState === "thinking") return "正在处理";
+  if (app.iconState === "complete") return "已完成";
+  return app.running || app.iconState === "active" ? "正在运行" : undefined;
+}
+
 export type MacSystemCapabilities = {
   lock: boolean;
   logout: boolean;
@@ -32,11 +38,7 @@ export type MacLiquidGlassStyle = "crystal" | "softlight";
 export type MacLiquidGlassIntensity = "weak" | "balanced" | "strong";
 
 export type OfficeLayoutPreset =
-  | "coding"
-  | "research"
-  | "org-collab"
-  | "phone-collab"
-  | "focus";
+  "coding" | "research" | "org-collab" | "phone-collab" | "focus";
 
 export function isMacOsPlatform(): boolean {
   return (
@@ -51,6 +53,41 @@ export function prefersReducedMotion(): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+/** Keep a dismissed menu inert until its CSS exit finishes. Reopening
+ * cancels the pending unmount, even when the user changes menus quickly. */
+export function useMenuPresence<T extends string>(
+  active: T | null,
+  panel: RefObject<HTMLDivElement | null>,
+) {
+  const [last, setLast] = useState(active);
+  useLayoutEffect(() => {
+    if (active !== null) {
+      setLast(active);
+      return;
+    }
+    const exit = panel.current
+      ?.getAnimations?.()
+      .find(
+        (animation) =>
+          "animationName" in animation &&
+          animation.animationName === "echo-menu-out",
+      );
+    if (!exit) {
+      setLast(null);
+      return;
+    }
+    let cancelled = false;
+    const finish = () => {
+      if (!cancelled) setLast(null);
+    };
+    void exit.finished.then(finish, finish);
+    return () => {
+      cancelled = true;
+    };
+  }, [active, panel]);
+  return active ?? last;
 }
 
 /**

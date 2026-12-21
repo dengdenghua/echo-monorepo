@@ -2,8 +2,10 @@ import { Puzzle } from "lucide-react";
 import type { CapabilityInfo } from "@/core/agents/agent-world-api";
 import type { pluginStoreCopy } from "@/core/i18n/locales/plugin-store";
 import type { HubPluginInfo } from "@/core/plugins/types";
+import type { CinemaSourcePlugin } from "@/core/tv/cinema";
 import {
   TVBuiltinAppsGrid,
+  TVCinemaPluginCard,
   TVStoreCapabilityCard,
   TVStoreLocalPluginCard,
 } from "./plugin-store-cards";
@@ -18,6 +20,69 @@ import {
   type TVBuiltinAppItem,
 } from "./plugin-store-types";
 import { TVTextField } from "./text-field";
+
+export function TVPluginStoreMediaTab({
+  cinemaPlugins,
+  setSelected,
+}: {
+  cinemaPlugins: readonly CinemaSourcePlugin[];
+  setSelected: (target: SelectedPluginTarget) => void;
+}) {
+  const streaming = cinemaPlugins.filter(
+    (p) => p.category === "streaming" || p.category === "instant" || p.category === "open",
+  );
+  const nasAndCloud = cinemaPlugins.filter(
+    (p) => p.category === "server" || p.category === "cloud" || p.category === "scraper",
+  );
+
+  return (
+    <div className="tv-store-section">
+      {streaming.length > 0 && (
+        <div className="tv-store-section">
+          <div className="tv-store-section-head">
+            <div className="tv-store-section-title">
+              <h2>大屏影音与流媒体</h2>
+              <span className="tv-plugin-count">{streaming.length}</span>
+            </div>
+          </div>
+          <div className="tv-store-grid">
+            {streaming.map((plugin) => (
+              <TVCinemaPluginCard
+                key={plugin.id}
+                plugin={plugin}
+                onSelect={(id) => setSelected({ kind: "cinema", id })}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {nasAndCloud.length > 0 && (
+        <div className="tv-store-section">
+          <div className="tv-store-section-head">
+            <div className="tv-store-section-title">
+              <h2>NAS 媒体库、网盘与刮削</h2>
+              <span className="tv-plugin-count">{nasAndCloud.length}</span>
+            </div>
+          </div>
+          <div className="tv-store-grid">
+            {nasAndCloud.map((plugin) => (
+              <TVCinemaPluginCard
+                key={plugin.id}
+                plugin={plugin}
+                onSelect={(id) => setSelected({ kind: "cinema", id })}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {cinemaPlugins.length === 0 && (
+        <p className="tv-muted">暂无可用的影音与 NAS 扩展。</p>
+      )}
+    </div>
+  );
+}
 
 export function TVPluginStoreAppsTab({
   builtinApps,
@@ -49,13 +114,17 @@ export function TVPluginStoreAppsTab({
           <TVBuiltinAppsGrid items={builtinApps} />
         </div>
       )}
-      <div className="tv-store-section-head">
-        <div className="tv-store-section-title">
-          <h2>{copy.sectionTitle}</h2>
-          <span className="tv-plugin-count">{localPlugins.length}</span>
-        </div>
-      </div>
-      <p className="tv-muted">{copy.sectionHint}</p>
+      {localPlugins.length > 0 && (
+        <>
+          <div className="tv-store-section-head">
+            <div className="tv-store-section-title">
+              <h2>{copy.sectionTitle}</h2>
+              <span className="tv-plugin-count">{localPlugins.length}</span>
+            </div>
+          </div>
+          <p className="tv-muted">{copy.sectionHint}</p>
+        </>
+      )}
       {isError && (
         <p role="alert">
           {copy.unavailable}
@@ -76,7 +145,8 @@ export function TVPluginStoreAppsTab({
           ))}
         </div>
       ) : (
-        !isLoading && <p className="tv-muted">暂无本地内置插件。</p>
+        builtinApps.length === 0 &&
+        !isLoading && <p className="tv-muted">暂无适配大屏的本地内置插件。</p>
       )}
     </div>
   );
@@ -85,12 +155,15 @@ export function TVPluginStoreAppsTab({
 export function TVPluginStoreCategoriesTab({
   category,
   categoryEntries,
+  activeCinemaItems,
   activeCategoryItems,
-  localPlugins,
+  activeBuiltinApps,
+  activeLocalPlugins,
   visibleLimit,
   setVisibleLimit,
-  showManual,
-  setShowManual,
+  showDesktopExtras,
+  setShowDesktopExtras,
+  hiddenDesktopCount,
   isAccountFree,
   isCatalogPending,
   copy,
@@ -103,18 +176,27 @@ export function TVPluginStoreCategoriesTab({
     label: string;
     count: number;
   }>;
+  activeCinemaItems: readonly CinemaSourcePlugin[];
   activeCategoryItems: CapabilityInfo[];
-  localPlugins: HubPluginInfo[];
+  activeBuiltinApps: readonly TVBuiltinAppItem[];
+  activeLocalPlugins: HubPluginInfo[];
   visibleLimit: number;
   setVisibleLimit: (updater: (n: number) => number) => void;
-  showManual: boolean;
-  setShowManual: (updater: (v: boolean) => boolean) => void;
+  showDesktopExtras: boolean;
+  setShowDesktopExtras: (next: boolean | ((v: boolean) => boolean)) => void;
+  hiddenDesktopCount: number;
   isAccountFree: boolean;
   isCatalogPending: boolean;
   copy: ReturnType<typeof pluginStoreCopy>;
   openCategory: (next: StoreCategoryFilter) => void;
   setSelected: (target: SelectedPluginTarget) => void;
 }) {
+  const totalActive =
+    activeCinemaItems.length +
+    activeCategoryItems.length +
+    activeBuiltinApps.length +
+    activeLocalPlugins.length;
+
   return (
     <div className="tv-store-split">
       <div className="tv-store-rail" role="tablist" aria-label="插件分类">
@@ -132,7 +214,11 @@ export function TVPluginStoreCategoriesTab({
               <Icon aria-hidden="true" />
               <span>{entry.label}</span>
               <span className="tv-store-rail-count">
-                {!isAccountFree && isCatalogPending && entry.id !== "local"
+                {!isAccountFree &&
+                isCatalogPending &&
+                entry.id !== "media" &&
+                entry.id !== "nas" &&
+                entry.id !== "connect"
                   ? "…"
                   : entry.count}
               </span>
@@ -144,52 +230,69 @@ export function TVPluginStoreCategoriesTab({
         <div className="tv-store-section-head">
           <div className="tv-store-section-title">
             <h2>
-              {categoryEntries.find((c) => c.id === category)?.label ?? "全部"}
+              {categoryEntries.find((c) => c.id === category)?.label ??
+                "全部大屏推荐"}
             </h2>
             <span className="tv-plugin-count">
-              {!isAccountFree && isCatalogPending && category !== "local"
+              {!isAccountFree && isCatalogPending && totalActive === 0
                 ? "…"
-                : category === "local"
-                  ? localPlugins.length
-                  : activeCategoryItems.length}
+                : totalActive}
             </span>
           </div>
-          {category !== "local" && (
+          {hiddenDesktopCount > 0 || showDesktopExtras ? (
             <button
               type="button"
               data-tv-focus
-              aria-pressed={showManual}
-              onClick={() => setShowManual((v) => !v)}
+              aria-pressed={showDesktopExtras}
+              onClick={() => setShowDesktopExtras((v) => !v)}
             >
-              需手动配置密钥：{showManual ? "显示" : "隐藏"}
+              桌面办公/开发能力：
+              {showDesktopExtras
+                ? "已显示"
+                : `已隐藏 (${hiddenDesktopCount})`}
             </button>
-          )}
+          ) : null}
         </div>
 
-        {category === "local" ? (
-          localPlugins.length > 0 ? (
-            <div className="tv-store-grid">
-              {localPlugins.map((plugin) => (
-                <TVStoreLocalPluginCard
-                  key={plugin.id}
-                  plugin={plugin}
-                  copy={copy}
-                  onSelect={(id) => setSelected({ kind: "local", id })}
-                />
-              ))}
-            </div>
-          ) : (
-            <p className="tv-muted">暂无可显示的本地内置插件。</p>
-          )
-        ) : activeCategoryItems.length > 0 ? (
+        {category === "desktop_extra" && (
+          <p className="tv-muted">
+            以下为桌面端办公、设计与开发工具，部分插件需键鼠或扫码在工作台完成授权。
+          </p>
+        )}
+
+        {activeBuiltinApps.length > 0 && (
+          <div className="tv-store-section">
+            <TVBuiltinAppsGrid items={activeBuiltinApps} />
+          </div>
+        )}
+
+        {activeCinemaItems.length +
+          activeCategoryItems.length +
+          activeLocalPlugins.length >
+        0 ? (
           <>
             <div className="tv-store-grid">
+              {activeCinemaItems.map((plugin) => (
+                <TVCinemaPluginCard
+                  key={`cinema:${plugin.id}`}
+                  plugin={plugin}
+                  onSelect={(id) => setSelected({ kind: "cinema", id })}
+                />
+              ))}
               {activeCategoryItems.slice(0, visibleLimit).map((cap) => (
                 <TVStoreCapabilityCard
                   key={`${cap.source}:${cap.id}`}
                   capability={cap}
                   copy={copy}
                   onSelect={(id) => setSelected({ kind: "capability", id })}
+                />
+              ))}
+              {activeLocalPlugins.map((plugin) => (
+                <TVStoreLocalPluginCard
+                  key={plugin.id}
+                  plugin={plugin}
+                  copy={copy}
+                  onSelect={(id) => setSelected({ kind: "local", id })}
                 />
               ))}
             </div>
@@ -206,7 +309,8 @@ export function TVPluginStoreCategoriesTab({
             )}
           </>
         ) : (
-          !isCatalogPending && <p className="tv-muted">当前分类暂无插件。</p>
+          activeBuiltinApps.length === 0 &&
+          !isCatalogPending && <p className="tv-muted">当前分类暂无适配大屏的扩展。</p>
         )}
       </div>
     </div>
@@ -217,6 +321,7 @@ export function TVPluginStoreInstalledTab({
   installedCount,
   installedFilter,
   setInstalledFilter,
+  enabledCinemaPlugins,
   installedCapabilities,
   installedLocalPlugins,
   copy,
@@ -226,6 +331,7 @@ export function TVPluginStoreInstalledTab({
   installedCount: number;
   installedFilter: InstalledSourceFilter;
   setInstalledFilter: (next: InstalledSourceFilter) => void;
+  enabledCinemaPlugins: readonly CinemaSourcePlugin[];
   installedCapabilities: CapabilityInfo[];
   installedLocalPlugins: HubPluginInfo[];
   copy: ReturnType<typeof pluginStoreCopy>;
@@ -236,7 +342,7 @@ export function TVPluginStoreInstalledTab({
     <div className="tv-store-section">
       <div className="tv-store-section-head">
         <div className="tv-store-section-title">
-          <h2>已安装插件</h2>
+          <h2>已装与已启用</h2>
           <span className="tv-plugin-count">{installedCount}</span>
         </div>
         <div
@@ -246,8 +352,9 @@ export function TVPluginStoreInstalledTab({
         >
           {(
             [
-              ["all", `全部已装 (${installedCount})`],
-              ["marketplace", `插件市场 (${installedCapabilities.length})`],
+              ["all", `全部 (${installedCount})`],
+              ["cinema", `影音与 NAS (${enabledCinemaPlugins.length})`],
+              ["marketplace", `AI 技能 (${installedCapabilities.length})`],
               ["local", `本地内置 (${installedLocalPlugins.length})`],
             ] as const
           ).map(([filterId, label]) => (
@@ -267,8 +374,8 @@ export function TVPluginStoreInstalledTab({
       {installedCount === 0 ? (
         <div className="tv-empty">
           <Puzzle />
-          <h2>还没有已安装的插件</h2>
-          <p>前往精选或分类频道挑选常用插件，装好即可在大屏使用。</p>
+          <h2>还没有已启用的扩展</h2>
+          <p>前往精选或影音频道一键启用片源与客厅 AI 技能，打开电视就能用。</p>
           <button
             type="button"
             data-tv-focus
@@ -280,7 +387,15 @@ export function TVPluginStoreInstalledTab({
         </div>
       ) : (
         <div className="tv-store-grid">
-          {installedFilter !== "local" &&
+          {(installedFilter === "all" || installedFilter === "cinema") &&
+            enabledCinemaPlugins.map((plugin) => (
+              <TVCinemaPluginCard
+                key={`cinema:${plugin.id}`}
+                plugin={plugin}
+                onSelect={(id) => setSelected({ kind: "cinema", id })}
+              />
+            ))}
+          {(installedFilter === "all" || installedFilter === "marketplace") &&
             installedCapabilities.map((cap) => (
               <TVStoreCapabilityCard
                 key={`${cap.source}:${cap.id}`}
@@ -289,7 +404,7 @@ export function TVPluginStoreInstalledTab({
                 onSelect={(id) => setSelected({ kind: "capability", id })}
               />
             ))}
-          {installedFilter !== "marketplace" &&
+          {(installedFilter === "all" || installedFilter === "local") &&
             installedLocalPlugins.map((plugin) => (
               <TVStoreLocalPluginCard
                 key={plugin.id}
@@ -308,8 +423,10 @@ export function TVPluginStoreSearchTab({
   search,
   setSearch,
   deferredSearch,
-  showManual,
-  setShowManual,
+  showDesktopExtras,
+  setShowDesktopExtras,
+  hiddenDesktopMatchCount,
+  searchedCinemaPlugins,
   searchedBuiltinApps,
   searchedCapabilities,
   searchedLocalPlugins,
@@ -319,8 +436,10 @@ export function TVPluginStoreSearchTab({
   search: string;
   setSearch: (next: string) => void;
   deferredSearch: string;
-  showManual: boolean;
-  setShowManual: (updater: (v: boolean) => boolean) => void;
+  showDesktopExtras: boolean;
+  setShowDesktopExtras: (next: boolean | ((v: boolean) => boolean)) => void;
+  hiddenDesktopMatchCount: number;
+  searchedCinemaPlugins: readonly CinemaSourcePlugin[];
   searchedBuiltinApps: readonly TVBuiltinAppItem[];
   searchedCapabilities: CapabilityInfo[];
   searchedLocalPlugins: HubPluginInfo[];
@@ -334,7 +453,7 @@ export function TVPluginStoreSearchTab({
           label="搜索应用与插件"
           value={search}
           onChange={setSearch}
-          placeholder="输入应用名、插件名或关键词…"
+          placeholder="搜索爱奇艺、Emby、IPTV、天气或客厅 AI 技能…"
         />
         <div className="tv-plugin-toolbar-actions">
           {search && (
@@ -349,10 +468,10 @@ export function TVPluginStoreSearchTab({
           <button
             type="button"
             data-tv-focus
-            aria-pressed={showManual}
-            onClick={() => setShowManual((v) => !v)}
+            aria-pressed={showDesktopExtras}
+            onClick={() => setShowDesktopExtras((v) => !v)}
           >
-            需手动配置密钥：{showManual ? "显示" : "隐藏"}
+            包含桌面办公/开发工具：{showDesktopExtras ? "开" : "关"}
           </button>
         </div>
       </div>
@@ -371,6 +490,22 @@ export function TVPluginStoreSearchTab({
         ))}
       </div>
 
+      {!showDesktopExtras && hiddenDesktopMatchCount > 0 && deferredSearch && (
+        <div className="tv-store-desktop-banner" role="status">
+          <span>
+            另有 <strong>{hiddenDesktopMatchCount}</strong>{" "}
+            项桌面办公/开发能力匹配“{deferredSearch}”
+          </span>
+          <button
+            type="button"
+            data-tv-focus
+            onClick={() => setShowDesktopExtras(true)}
+          >
+            展开桌面能力
+          </button>
+        </div>
+      )}
+
       {searchedBuiltinApps.length > 0 && deferredSearch && (
         <div className="tv-store-section">
           <div className="tv-store-section-head">
@@ -385,11 +520,19 @@ export function TVPluginStoreSearchTab({
         </div>
       )}
 
-      {searchedCapabilities.length +
+      {searchedCinemaPlugins.length +
+        searchedCapabilities.length +
         searchedLocalPlugins.length +
         (deferredSearch ? searchedBuiltinApps.length : 0) >
       0 ? (
         <div className="tv-store-grid">
+          {searchedCinemaPlugins.map((plugin) => (
+            <TVCinemaPluginCard
+              key={`cinema:${plugin.id}`}
+              plugin={plugin}
+              onSelect={(id) => setSelected({ kind: "cinema", id })}
+            />
+          ))}
           {searchedCapabilities.slice(0, 36).map((cap) => (
             <TVStoreCapabilityCard
               key={`${cap.source}:${cap.id}`}
@@ -410,8 +553,8 @@ export function TVPluginStoreSearchTab({
       ) : (
         <p className="tv-muted">
           {deferredSearch
-            ? `没有与“${deferredSearch}”匹配的应用或插件。`
-            : "输入关键词或点选上方热门词开始搜索。"}
+            ? `没有与“${deferredSearch}”匹配的大屏应用或扩展。`
+            : "输入关键词或点选上方客厅热词开始搜索。"}
         </p>
       )}
     </div>

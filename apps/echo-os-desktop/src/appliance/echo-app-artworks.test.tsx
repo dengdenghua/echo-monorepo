@@ -1,41 +1,48 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { echoGlassIconForApp } from "@/core/icons/echo-glass-icons";
 import { getEchoAppArtwork } from "./echo-app-artworks";
 
 const SYSTEM_APP_IDS = [
   "system:finder",
+  "system:files",
   "system:launchpad",
+  "system:app-store",
   "echo:/hub",
+  "echo:/workspace/store",
   "echo:/browser",
   "echo:/photos",
+  "echo:/phone-mirror",
   "echo:/device-link",
   "echo:/storage-center",
+  "echo:/workspace/storage",
   "system:tasks",
   "system:activity-monitor",
   "echo:/workspace/observability",
   "system:settings",
+  "echo:/workspace",
+  "echo:/workspace/realtime/new",
+  "echo:/workspace/organizations",
+  "echo:/workspace/knowledge?tab=recent",
+  "system:decision-inbox",
 ];
 
 describe("Echo app artworks", () => {
-  it.each(SYSTEM_APP_IDS)("renders a monochrome glyph for %s", (appId) => {
+  it.each(SYSTEM_APP_IDS)("uses the shared app icon for %s", (appId) => {
+    const expected = echoGlassIconForApp(appId);
+    expect(expected).toBeDefined();
     const { container } = render(<>{getEchoAppArtwork(appId)}</>);
-    const svg = container.querySelector("svg.echo-app-glyph")!;
-    expect(svg).toHaveClass("mac-app-icon-art");
+    const tile = container.firstElementChild;
+    expect(tile).toHaveAttribute("data-echo-art", expected!.icon);
+    expect(tile).toHaveAttribute("data-echo-tone", expected!.tone);
+    expect(tile?.children).toHaveLength(1);
+    const svg = tile?.firstElementChild;
+    expect(svg).toHaveAttribute("data-art", "liquid-glass");
     expect(svg).toHaveAttribute("aria-hidden", "true");
-    // 只用 currentColor：底座决定颜色，同一图形在任何底座上都成立。
-    const painted = [...svg.querySelectorAll("[fill], [stroke]")]
-      .filter((node) => !node.closest("mask"))
-      .flatMap((node) => [
-        node.getAttribute("fill"),
-        node.getAttribute("stroke"),
-      ])
-      .filter((value): value is string => !!value && value !== "none");
-    expect(painted.length).toBeGreaterThan(0);
-    expect(new Set(painted)).toEqual(new Set(["currentColor"]));
   });
 
-  it("gives every rendered mask a unique id", () => {
+  it("keeps simultaneous instances independent when SVG definitions are used", () => {
     const { container } = render(
       <>
         {getEchoAppArtwork("system:finder")}
@@ -43,23 +50,35 @@ describe("Echo app artworks", () => {
         {getEchoAppArtwork("echo:/photos")}
       </>,
     );
-    const ids = [...container.querySelectorAll("mask")].map((mask) => mask.id);
-    expect(ids).toHaveLength(3);
-    expect(new Set(ids).size).toBe(3);
+    const ids = Array.from(
+      container.querySelectorAll("[id]"),
+      (node) => node.id,
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const svg of container.querySelectorAll("svg[data-art]")) {
+      const local = new Set(
+        Array.from(svg.querySelectorAll("[id]"), (node) => node.id),
+      );
+      for (const [, id] of svg.innerHTML.matchAll(/url\(#([^)]+)\)/g)) {
+        expect(local.has(id!)).toBe(true);
+      }
+    }
   });
 
-  it("gives 终端日志 its own glyph instead of the activity monitor's", () => {
-    const terminal = render(
-      <>{getEchoAppArtwork("echo:/workspace/observability")}</>,
+  it("distinguishes terminal logs from the activity monitor", () => {
+    const { container } = render(
+      <>
+        {getEchoAppArtwork("echo:/workspace/observability")}
+        {getEchoAppArtwork("system:activity-monitor")}
+      </>,
     );
-    const activity = render(
-      <>{getEchoAppArtwork("system:activity-monitor")}</>,
-    );
-    expect(terminal.container.innerHTML).not.toBe(activity.container.innerHTML);
+    expect(container.children[0]).toHaveAttribute("data-echo-art", "terminal");
+    expect(container.children[1]).toHaveAttribute("data-echo-art", "pulse");
   });
 
-  it("returns null for unknown apps so callers fall back to a line icon", () => {
+  it("returns null for unknown apps so callers can use a fallback", () => {
     expect(getEchoAppArtwork("unknown:app")).toBeNull();
+    expect(getEchoAppArtwork("constructor")).toBeNull();
     expect(getEchoAppArtwork(undefined)).toBeNull();
   });
 });

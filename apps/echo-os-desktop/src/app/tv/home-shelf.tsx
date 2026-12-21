@@ -1,4 +1,15 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  isWallpaperDecoded,
+  preloadWallpaperImage,
+} from "@/appliance/desktop-wallpaper";
+import { DEFAULT_TV_WALLPAPER_URL } from "@/core/tv/preferences";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   Film as TvFilmIcon,
   Image as ImageIcon,
@@ -88,12 +99,12 @@ export type TVShortcutAction = (typeof HOME_SHORTCUTS)[number]["id"];
 
 /** Top-shelf scene shown while each home tile has focus. */
 export const SHELF_SCENES: Record<string, string> = {
-  echo: "/tv/echo-cove.webp",
-  library: "/tv/shelf-library.webp",
-  photos: "/tv/shelf-wallpaper.webp",
-  apps: "/tv/shelf-apps.webp",
-  computer: "/tv/shelf-computer.webp",
-  settings: "/tv/shelf-settings.webp",
+  echo: DEFAULT_TV_WALLPAPER_URL,
+  library: "/tv/wallpapers/orbit.webp",
+  photos: "/echo/wallpaper-nature-2560.webp",
+  apps: "/echo/wallpaper-glass-2560.webp",
+  computer: "/echo/wallpaper-living-2560.webp",
+  settings: "/echo/wallpaper-serenity-2560.webp",
   search: "/tv/shelf-search.webp",
   file: "/tv/shelf-file.webp",
   remote: "/tv/shelf-device.webp",
@@ -118,94 +129,86 @@ export function displayName(filename: string) {
   return filename.replace(/\.[^./\\\s]{1,8}$/, "") || filename;
 }
 
-export function livingRoomMoment(hour: number): {
-  greeting: string;
-  subtitle: string;
-} {
-  if (hour >= 5 && hour < 11) {
-    return {
-      greeting: "早安 · 客厅准备就绪",
-      subtitle: "一句语音，即可唤醒今天的事与影",
-    };
-  }
-  if (hour >= 11 && hour < 14) {
-    return {
-      greeting: "午间轻松一刻",
-      subtitle: "大屏与工作台实时联通",
-    };
-  }
-  if (hour >= 14 && hour < 18) {
-    return {
-      greeting: "下午客厅空间",
-      subtitle: "随时续播或向 Echo 口述想法",
-    };
-  }
-  if (hour >= 18 && hour < 22) {
-    return {
-      greeting: "晚间影院时刻",
-      subtitle: "一键切换护眼影院画质，沉浸开映",
-    };
-  }
-  return {
-    greeting: "深夜静谧模式",
-    subtitle: "柔和光源 · 低声语音即刻响应",
-  };
+export function livingRoomMoment(hour: number): string {
+  if (hour >= 5 && hour < 11) return "早安";
+  if (hour >= 11 && hour < 14) return "中午好";
+  if (hour >= 14 && hour < 18) return "下午好";
+  return "晚上好";
 }
-
 /**
  * Double-buffered top-shelf scenes: at most two DOM blur layers exist during a
  * crossfade (`previous` + `current`), and the retired layer unmounts once the
  * transition completes so idle GPU memory stays minimal.
  */
-export function ShelfScenes({ scene }: { scene: string }) {
-  const [layers, setLayers] = useState<{
-    current: string;
-    previous: string | null;
-    z: number;
-  }>({ current: scene, previous: null, z: 2 });
+export function ShelfScenes({
+  scene,
+  url,
+  reduceMotion,
+}: {
+  scene: string;
+  url?: string;
+  reduceMotion: boolean;
+}) {
+  type Layer = { scene: string; url?: string };
+  const [current, setCurrent] = useState<Layer>({ scene, url });
+  const [previous, setPrevious] = useState<Layer | null>(null);
+  useEffect(() => {
+    if (current.scene === scene && current.url === url) return;
+    let disposed = false;
+    const reveal = () => {
+      if (disposed) return;
+      const instant =
+        reduceMotion ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      setPrevious(instant || current.url === url ? null : current);
+      setCurrent({ scene, url });
+    };
+    if (!url || isWallpaperDecoded(url) || import.meta.env.MODE === "test") {
+      reveal();
+    } else {
+      // Let quick D-pad traversal skip intervening artwork. Never queue all
+      // six full-resolution images while the viewer is at rest.
+      const timer = window.setTimeout(() => {
+        void preloadWallpaperImage(url).then(reveal);
+      }, 65);
+      return () => {
+        disposed = true;
+        clearTimeout(timer);
+      };
+    }
+    return () => {
+      disposed = true;
+    };
+  }, [current, scene, url, reduceMotion]);
 
   useEffect(() => {
-    if (scene === layers.current) return;
-    setLayers((prev) => ({
-      current: scene,
-      previous: prev.current,
-      z: prev.z + 1,
-    }));
-  }, [scene, layers.current]);
-
-  useEffect(() => {
-    if (!layers.previous) return;
-    const timer = window.setTimeout(() => {
-      setLayers((prev) => (prev.previous ? { ...prev, previous: null } : prev));
-    }, 700);
+    if (!previous) return;
+    const timer = window.setTimeout(
+      () => setPrevious(null),
+      reduceMotion ? 0 : 550,
+    );
     return () => window.clearTimeout(timer);
-  }, [layers.previous, layers.current]);
-
-  const activeLayers = layers.previous
-    ? [
-        { id: layers.previous, z: layers.z - 1, active: false },
-        { id: layers.current, z: layers.z, active: true },
-      ]
-    : [{ id: layers.current, z: layers.z, active: true }];
+  }, [previous, reduceMotion]);
 
   return (
     <div className="tv-shelf-scenes" aria-hidden="true">
-      {activeLayers.map((layer) => (
-        <span
-          key={layer.id}
-          className="tv-shelf-scene"
-          data-scene={layer.id}
-          data-active={layer.active || undefined}
-          style={
-            {
-              zIndex: layer.z,
-              "--scene-art": SHELF_SCENES[layer.id]
-                ? `url("${SHELF_SCENES[layer.id]}")`
-                : undefined,
-            } as CSSProperties
-          }
-        />
-      ))}
+      {[previous, current].map(
+        (layer, index) =>
+          layer && (
+            <span
+              key={layer.scene + (layer.url ?? "")}
+              className="tv-shelf-scene"
+              data-scene={layer.scene}
+              data-active={index === 1 || undefined}
+              style={
+                {
+                  zIndex: index,
+                  "--scene-art": layer.url ? `url("${layer.url}")` : undefined,
+                } as CSSProperties
+              }
+            />
+          ),
+      )}
     </div>
   );
 }

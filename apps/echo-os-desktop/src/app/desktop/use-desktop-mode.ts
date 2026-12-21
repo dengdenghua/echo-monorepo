@@ -60,7 +60,7 @@ export function useDesktopMode({
   const toggleFocusMode = useCallback(() => {
     setFocusMode((prev) => {
       const next = !prev;
-      toast.info(next ? "已开启专注办公模式" : "已退出专注办公模式", {
+      toast.info(next ? "已开启深度专注" : "已退出深度专注", {
         description: next
           ? "已自动隐藏桌面图标、背景卡片与桌宠 (⌥⇧F)"
           : "已恢复桌面图标与桌宠显示 (⌥⇧F)",
@@ -85,13 +85,13 @@ export function useDesktopMode({
       persistDesktopMode(next);
       toast.info(
         next === "pure"
-          ? "已进入意图纯净态，工作区窗口已收起"
+          ? "已收起窗口，进入简洁桌面"
           : "已恢复多窗口工作台",
         {
           description:
             next === "pure"
               ? "点击空白壁纸或按空格键可随时恢复窗口"
-              : "点击空白壁纸或按空格键可返回意图纯净态",
+              : "点击空白壁纸或按空格键可返回简洁桌面",
         },
       );
       return next;

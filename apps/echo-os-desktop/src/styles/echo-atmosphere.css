@@ -1,0 +1,120 @@
+/* OS windows manage their own scrolling. A document gutter leaves a white
+   strip at the display edge, including on the sign-in screen. */
+html:has(.macos-desktop-root) {
+  scrollbar-gutter: auto;
+}
+
+/* The artwork stays still. Two small, composited light fields drift over the
+   forest. No video, frame callbacks or full-screen blur are needed. */
+.macos-desktop-root[data-wallpaper-frame="origin"]
+  .desktop-wallpaper-art {
+  object-position: 69% 55%;
+}
+.macos-desktop-root[data-wallpaper-frame="universe"] .desktop-wallpaper-art {
+  object-position: 73% 34%;
+}
+@media (min-aspect-ratio: 2/1) {
+  .macos-desktop-root[data-wallpaper-frame="nature"] .desktop-wallpaper-art {
+    object-position: 50% 58%;
+  }
+  .macos-desktop-root[data-wallpaper-frame="universe"] .desktop-wallpaper-art {
+    object-position: 50% 26%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (update: fast) {
+  .is-mode-pure .echo-forest-light,
+  .is-mode-pure .echo-forest-light::before {
+    position: absolute;
+    z-index: 4;
+    inset: 28% auto auto 42%;
+    pointer-events: none;
+    width: 42%;
+    height: 16%;
+    background: radial-gradient(
+      ellipse,
+      rgba(221, 255, 232, 0.34),
+      rgba(195, 250, 231, 0.13) 39%,
+      transparent 70%
+    );
+    animation: echo-drifting-mist 28s ease-in-out infinite alternate;
+  }
+  .is-mode-pure .echo-forest-light::before {
+    content: "";
+    inset: 75% auto auto -72%;
+    width: 100%;
+    height: 115%;
+    animation-direction: alternate-reverse;
+    animation-duration: 38s;
+  }
+}
+@keyframes echo-drifting-mist {
+  from {
+    transform: translate3d(-35%, 34%, 0) rotate(-10deg);
+    opacity: 0.25;
+  }
+  to {
+    transform: translate3d(23%, -31%, 0) rotate(-14deg);
+    opacity: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root .desktop-wallpaper-art-crossfade-in,
+  .macos-desktop-root .desktop-wallpaper-art-depth {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Soft light is anchored to the reading area, leaving the surrounding art intact. */
+.macos-desktop-root .echo-reading-light {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
+    #f1f9ffcf 0%,
+    #edf7ff8f 38%,
+    #f2fcff33 72%,
+    transparent 100%
+  );
+  transition: opacity 0.35s ease;
+}
+.macos-desktop-root[data-wallpaper-brightness="dark"] .echo-reading-light {
+  background: radial-gradient(
+    ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
+    #05142ba3 0%,
+    #06183370 41%,
+    transparent 100%
+  );
+}
+@media (prefers-reduced-motion: reduce) {
+  .macos-desktop-root .echo-reading-light {
+    transition: none;
+  }
+}
+
+.mac-login-screen .mac-login-vignette {
+  background:
+    radial-gradient(ellipse 58% 83% at center, #020b22a6, #0211292e 87%),
+    linear-gradient(180deg, #010c245e, transparent 55%, #0313326e);
+  -webkit-backdrop-filter: blur(5px) saturate(108%);
+  backdrop-filter: blur(5px) saturate(108%);
+}
+.mac-login-screen .mac-login-avatar {
+  background: linear-gradient(145deg, #184774b8, #031735e6);
+  box-shadow:
+    inset 0 1px #ffffff42,
+    0 12px 36px #00092466;
+}
+.mac-login-screen :is(.mac-login-username, .mac-login-password):focus-within {
+  outline: 2px solid #abedff;
+  outline-offset: 3px;
+}
+
+/* Keep the sunlit dune ridge clear and match the reading area to the sand. */
+.macos-desktop-root[data-wallpaper-frame="serenity"] .echo-reading-light {
+  background: radial-gradient(ellipse min(690px, 77vw) min(445px, 60vh) at 50% 46%,
+    #fff3ebbd, #fff0de7d 38%, transparent 88%);
+}

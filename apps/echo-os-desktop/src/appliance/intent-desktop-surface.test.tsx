@@ -1,14 +1,12 @@
 import {
+  act,
   fireEvent,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  IntentDesktopSurface,
-  roomForAgent,
-} from "./intent-desktop-surface";
+import { IntentDesktopSurface, roomForAgent } from "./intent-desktop-surface";
 import { selectDesktopTasks, taskStatusView } from "./task-presentation";
 import { toast } from "sonner";
 import {
@@ -17,7 +15,6 @@ import {
 } from "@/core/settings/local";
 import { clearCompanionFiles } from "@/components/companion/companion-file-queue";
 import {
-  AGENTS,
   makeTask,
   NOW,
   render,
@@ -130,19 +127,24 @@ describe("IntentDesktopSurface", () => {
     vi.clearAllMocks();
   });
 
-  it("shows the same saved permission as the workbench before dispatch", () => {
-    saveLocalSettings({
-      ...DEFAULT_LOCAL_SETTINGS,
-      context: {
-        ...DEFAULT_LOCAL_SETTINGS.context,
-        permission_mode: "bypassPermissions",
-      },
-    });
-    render(<IntentDesktopSurface onDispatchIntent={vi.fn()} />);
-    expect(
-      screen.getByRole("button", { name: "权限: 完全访问" }),
-    ).toBeVisible();
-  });
+  it.each(["pure", "workspace"] as const)(
+    "shows the same saved permission as the workbench before dispatch in %s mode",
+    (mode) => {
+      saveLocalSettings({
+        ...DEFAULT_LOCAL_SETTINGS,
+        context: {
+          ...DEFAULT_LOCAL_SETTINGS.context,
+          permission_mode: "bypassPermissions",
+        },
+      });
+      render(
+        <IntentDesktopSurface initialMode={mode} onDispatchIntent={vi.fn()} />,
+      );
+      expect(
+        screen.getByRole("button", { name: "权限: 完全访问" }),
+      ).toBeVisible();
+    },
+  );
 
   it("renders only real tasks and never falls back to demo content", () => {
     renderSurface();
@@ -316,14 +318,16 @@ describe("IntentDesktopSurface", () => {
     const onOpenWorkbench = vi.fn();
     renderSurface({ initialMode: "pure", onOpenWorkbench, tasks: [] });
 
-    const input = screen.getByPlaceholderText(/输入意图/i);
-    expect(input).toHaveAttribute(
-      "placeholder",
-      expect.stringContaining("Echo"),
-    );
+    const input = screen.getByRole("textbox", { name: "输入意图" });
+    expect(input).toHaveAttribute("placeholder", "说出想法，剩下的交给我…");
 
+    fireEvent.click(screen.getByRole("button", { name: "更多工具与设置" }));
     fireEvent.click(screen.getByTestId("agent-selector-trigger"));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /编码助手/ }));
+    expect(input).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("编码助手"),
+    );
     fireEvent.change(input, { target: { value: "修复失败的单元测试" } });
     fireEvent.click(screen.getByRole("button", { name: "提交意图" }));
 
@@ -420,7 +424,9 @@ describe("IntentDesktopSurface", () => {
     const onOpenTaskSpace = vi.fn();
     renderSurface({ onOpenTaskSpace });
     // 等待审批的任务优先；画中画默认收起为胶囊。
-    fireEvent.click(await screen.findByRole("button", { name: "展开任务画中画" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "展开任务画中画" }),
+    );
     const pip = await screen.findByTestId("agent-pip-monitor");
     expect(pip).toHaveTextContent("清理旧的照片索引");
     expect(pip).not.toHaveTextContent("演示");
@@ -439,20 +445,20 @@ describe("IntentDesktopSurface", () => {
     renderSurface();
     fireEvent.click(screen.getByRole("button", { name: /多窗口工作台/i }));
 
-    expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+    expect(screen.getByText("简洁桌面")).toBeInTheDocument();
     expect(toast.info).toHaveBeenCalledWith(
-      expect.stringContaining("已进入意图纯净态"),
+      expect.stringContaining("已收起窗口，进入简洁桌面"),
       expect.anything(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /意图纯净态/i }));
+    fireEvent.click(screen.getByRole("button", { name: /简洁桌面/i }));
     expect(screen.getByText("多窗口工作台")).toBeInTheDocument();
   });
 
   it("toggles mode on clicking blank backdrop surface", () => {
     renderSurface();
     fireEvent.click(screen.getByTestId("intent-desktop-surface"));
-    expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+    expect(screen.getByText("简洁桌面")).toBeInTheDocument();
   });
 
   it("switches themes when clicking theme buttons", () => {
@@ -466,7 +472,7 @@ describe("IntentDesktopSurface", () => {
   it("supports keyboard shortcuts Space and Alt+D to toggle mode", () => {
     renderSurface();
     fireEvent.keyDown(window, { key: " ", code: "Space" });
-    expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+    expect(screen.getByText("简洁桌面")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "d", altKey: true });
     expect(screen.getByText("多窗口工作台")).toBeInTheDocument();
   });
@@ -476,21 +482,112 @@ describe("IntentDesktopSurface", () => {
     const badge = screen.getByRole("button", { name: "双态形态切换" });
     expect(badge).toHaveTextContent("打开任务视图 · 1 个进行中");
     fireEvent.click(badge);
-    expect(badge).toHaveTextContent("收起到纯净态");
+    expect(badge).toHaveTextContent("返回简洁桌面");
   });
 
   it("keeps cards out of the way in pure mode", () => {
-    renderSurface({ initialMode: "pure", tasks: [] });
+    renderSurface({
+      initialMode: "pure",
+      tasks: [],
+      agents: [{ id: "general", name: "Eve", icon: "E", description: "助理" }],
+    });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "今天想完成什么？",
+      "Echo 已就绪。",
     );
-    expect(screen.getByPlaceholderText(/输入意图/i)).toBeInTheDocument();
+    const input = screen.getByRole("textbox", { name: "输入意图" });
+    expect(input).toBeVisible();
+    expect(input).toHaveAttribute("placeholder", "说出想法，剩下的交给我…");
     // 纯净态里任务层整体隐藏（invisible + aria-hidden），空状态不会挡住输入框。
     const layer = screen
       .getByTestId("desktop-task-empty")
       .closest("[aria-hidden='true']");
     expect(layer).not.toBeNull();
     expect(layer).toHaveClass("invisible");
+  });
+
+  it("refreshes the local greeting at the hour and when returning to the desktop", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 10, 11, 10, 59, 59));
+      const view = renderSurface({ initialMode: "pure", tasks: [] });
+      const heading = screen.getByRole("heading", { level: 1 });
+      expect(heading).toHaveTextContent("早安，Echo 已就绪。");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(heading).toHaveTextContent("午安，Echo 已就绪。");
+      expect(heading).toHaveAccessibleName("午安，Echo 已就绪。");
+      vi.setSystemTime(new Date(2026, 10, 11, 14, 0));
+      fireEvent(document, new Event("visibilitychange"));
+      expect(heading).toHaveTextContent("下午好，Echo 已就绪。");
+      vi.setSystemTime(new Date(2026, 10, 11, 18, 3));
+      fireEvent(document, new Event("visibilitychange"));
+      expect(heading).toHaveTextContent("晚上好，Echo 已就绪。");
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not restart the welcome when returning from the workspace", () => {
+    renderSurface({ initialMode: "pure", tasks: [] });
+    const surface = screen.getByTestId("intent-desktop-surface");
+    expect(surface.querySelector(".intent-stage")).toHaveAttribute(
+      "data-welcome",
+    );
+    fireEvent.click(surface);
+    expect(surface.querySelector(".intent-stage")).toBeNull();
+    fireEvent.click(surface);
+    expect(surface.querySelector(".intent-stage")).not.toHaveAttribute(
+      "data-welcome",
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Echo 已就绪。",
+    );
+  });
+
+  it("keeps quick actions accessible and restores focus when the pure desktop tools close", () => {
+    renderSurface({
+      initialMode: "pure",
+      tasks: [],
+      onOpenLocalEphemeral: vi.fn(),
+      onDispatchIntent: vi.fn(),
+      hideTopControlBar: true,
+    });
+    const toggle = screen.getByRole("button", { name: "更多工具与设置" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("intent-voice-button")).toBeVisible();
+    expect(screen.getByTestId("intent-attach-button")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /^立即执行 / })).toHaveLength(
+      3,
+    );
+    expect(screen.queryByTestId("agent-selector-trigger")).toBeNull();
+    expect(
+      screen.getByTestId("intent-region-capture-button"),
+    ).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const capture = screen.getByTestId("intent-region-capture-button");
+    expect(capture).toBeVisible();
+    expect(screen.getByTestId("intent-ephemeral-canvas-btn")).toBeVisible();
+    expect(screen.getByRole("button", { name: "双态形态切换" })).toBeVisible();
+    const agent = screen.getByTestId("agent-selector-trigger");
+    expect(agent).toBeVisible();
+    fireEvent.click(agent);
+    const menu = screen.getByRole("menu", { name: "Agent 选择菜单" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(menu).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    capture.focus();
+    fireEvent.keyDown(capture, { key: "Escape" });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "汇总今日工作" },
+    });
+    expect(screen.getByTestId("agent-selector-trigger")).toBeVisible();
+    expect(screen.getByTestId("intent-execution-track")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^权限/ })).toBeVisible();
   });
 
   it("toggles mode when clicking blank area with desktop children present", () => {
@@ -507,7 +604,7 @@ describe("IntentDesktopSurface", () => {
     expect(screen.getByText("多窗口工作台")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("blank-widget-gap"));
-    expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+    expect(screen.getByText("简洁桌面")).toBeInTheDocument();
   });
 
   it("supports dragging task cards by their header", () => {
@@ -542,7 +639,7 @@ describe("IntentDesktopSurface", () => {
       render(<IntentDesktopSurface initialMode="workspace" />);
 
       fireEvent.click(screen.getByRole("button", { name: /多窗口工作台/i }));
-      expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+      expect(screen.getByText("简洁桌面")).toBeInTheDocument();
 
       expect(localStorage.getItem("echo-desktop-mode:alice")).toBe("pure");
       expect(localStorage.getItem("echo-desktop-mode")).toBeNull();
@@ -560,7 +657,7 @@ describe("IntentDesktopSurface", () => {
       setActor("bob");
       rerender(<IntentDesktopSurface initialMode="workspace" />);
       fireEvent.click(screen.getByRole("button", { name: /多窗口工作台/i }));
-      fireEvent.click(screen.getByRole("button", { name: /意图纯净态/i }));
+      fireEvent.click(screen.getByRole("button", { name: /简洁桌面/i }));
 
       expect(localStorage.getItem("echo-desktop-mode:bob")).toBe("workspace");
       // alice 的记录未被 bob 的操作覆盖
@@ -574,7 +671,7 @@ describe("IntentDesktopSurface", () => {
       render(<IntentDesktopSurface initialMode="workspace" />);
 
       // 读到旧设备值即归属当前账号，并删除旧键（迁移助手语义）
-      expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+      expect(screen.getByText("简洁桌面")).toBeInTheDocument();
       expect(localStorage.getItem("echo-desktop-mode:alice")).toBe("pure");
       expect(localStorage.getItem("echo-desktop-mode")).toBeNull();
     });
@@ -586,15 +683,15 @@ describe("IntentDesktopSurface", () => {
       const { rerender } = render(
         <IntentDesktopSurface initialMode="workspace" />,
       );
-      expect(screen.getByText("意图纯净态")).toBeInTheDocument();
+      expect(screen.getByText("简洁桌面")).toBeInTheDocument();
 
       // 切到 bob：他没有自己的形态记录，应回落到 initialMode，
-      // 而不是继续沿用 alice 的"意图纯净态"。
+      // 而不是继续沿用 alice 的"简洁桌面"。
       setActor("bob");
       rerender(<IntentDesktopSurface initialMode="workspace" />);
 
       expect(screen.getByText("多窗口工作台")).toBeInTheDocument();
-      expect(screen.queryByText("意图纯净态")).not.toBeInTheDocument();
+      expect(screen.queryByText("简洁桌面")).not.toBeInTheDocument();
     });
   });
 });

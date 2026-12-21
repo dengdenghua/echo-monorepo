@@ -7,8 +7,40 @@ import {
   type ProactiveWhisper,
 } from "./proactive-ambient-engine";
 import { ProactiveAmbientWhisper } from "./proactive-ambient-whisper";
+import type { StorageUsage } from "./files";
 
 const NOW = Date.parse("2026-11-26T10:00:00Z");
+
+function storageSample(usedPercent: number, freeBytes: number): StorageUsage {
+  const totalBytes = 100_000;
+  return {
+    schema: "echo.storage.usage.v1",
+    readOnly: true,
+    generatedAt: NOW,
+    disk: {
+      totalBytes,
+      usedBytes: totalBytes - freeBytes,
+      freeBytes,
+      usedPercent,
+      reserveBytes: 0,
+      availableForUploadsBytes: freeBytes,
+    },
+    trash: { bytes: 0, files: 0 },
+    library: {
+      logicalBytes: 0,
+      files: 0,
+      directories: 0,
+      scannedEntries: 0,
+      maxEntries: 0,
+      truncated: false,
+      skippedLinks: 0,
+    },
+    categories: [],
+    topFolders: [],
+    quotas: [],
+    uploads: { reservedBytes: 0, active: 0 },
+  };
+}
 
 describe("proactive-ambient-engine", () => {
   beforeEach(() => {
@@ -117,19 +149,28 @@ describe("proactive-ambient-engine", () => {
     expect(afterExpiry?.category).toBe("handoff");
   });
 
+  it.each([
+    [99.5, 500, "磁盘已用 99.5%，剩余 500 B"],
+    [100, 1, "磁盘即将用满，剩余 1 B"],
+    [100, 0, "磁盘已用 100%，剩余 0 B"],
+  ] as const)(
+    "reports remaining space for %s%% used with %s bytes free",
+    (pct, free, title) => {
+      const result = selectTopProactiveWhisper(
+        { storageUsage: storageSample(pct, free) },
+        "alice",
+        NOW,
+      );
+      expect(result?.title).toBe(title);
+      expect(result?.preparedPrompt).toContain(title);
+      expect(result?.id).toBe("storage:100:0");
+    },
+  );
+
   it("ignores low-signal storage and stale browser activity (>15 min)", () => {
     const result = selectTopProactiveWhisper(
       {
-        storageUsage: {
-          homeBytes: 100,
-          trash: { count: 1, bytes: 10 },
-          disk: {
-            totalBytes: 1000,
-            usedBytes: 420,
-            freeBytes: 580,
-            usedPercent: 42,
-          },
-        },
+        storageUsage: storageSample(79.9, 20_100),
         trashCount: 1,
         relayHumanActivity: [
           {

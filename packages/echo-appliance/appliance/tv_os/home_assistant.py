@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +131,9 @@ def load_tv_os_state(state_path: Path) -> dict[str, Any]:
         base["active_profile"] = loaded["active_profile"]
     if loaded.get("active_scene") in base["scenes"]:
         base["active_scene"] = loaded["active_scene"]
-    if isinstance(loaded.get("parent_pin_hash"), str) and isinstance(loaded.get("parent_pin_salt"), str):
+    if isinstance(loaded.get("parent_pin_hash"), str) and isinstance(
+        loaded.get("parent_pin_salt"), str
+    ):
         base["parent_pin_hash"] = loaded["parent_pin_hash"]
         base["parent_pin_salt"] = loaded["parent_pin_salt"]
     if isinstance(loaded.get("automations"), dict):
@@ -141,11 +143,15 @@ def load_tv_os_state(state_path: Path) -> dict[str, Any]:
         if isinstance(auto.get("night_guard_hour"), int):
             base["automations"]["night_guard_hour"] = max(0, min(23, int(auto["night_guard_hour"])))
         if isinstance(auto.get("kids_watch_limit_minutes"), int):
-            base["automations"]["kids_watch_limit_minutes"] = max(0, min(240, int(auto["kids_watch_limit_minutes"])))
+            base["automations"]["kids_watch_limit_minutes"] = max(
+                0, min(240, int(auto["kids_watch_limit_minutes"]))
+            )
         if "pause_half_light_enabled" in auto:
             base["automations"]["pause_half_light_enabled"] = bool(auto["pause_half_light_enabled"])
         if isinstance(auto.get("screensaver_minutes"), int):
-            base["automations"]["screensaver_minutes"] = max(0, min(60, int(auto["screensaver_minutes"])))
+            base["automations"]["screensaver_minutes"] = max(
+                0, min(60, int(auto["screensaver_minutes"]))
+            )
     if isinstance(loaded.get("smart_home"), dict):
         sh = loaded["smart_home"]
         if isinstance(sh.get("ha_url"), str):
@@ -159,7 +165,14 @@ def load_tv_os_state(state_path: Path) -> dict[str, Any]:
                     {
                         k: v
                         for k, v in pval.items()
-                        if k in {"large_text", "voice_tts", "voice_wake", "kids_filter", "parent_lock_enabled"}
+                        if k
+                        in {
+                            "large_text",
+                            "voice_tts",
+                            "voice_wake",
+                            "kids_filter",
+                            "parent_lock_enabled",
+                        }
                     }
                 )
     if isinstance(loaded.get("scenes"), dict):
@@ -214,12 +227,18 @@ async def discover_home_assistant_hubs(
 
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=2.0, follow_redirects=False)
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    configured_base = configured_url.strip().rstrip("/")
     found: list[dict[str, Any]] = []
     try:
         for base in validated_urls[:6]:
+            # Discovery candidates have not been selected as credential recipients.
+            headers = (
+                {"Authorization": f"Bearer {token}"} if token and base == configured_base else {}
+            )
             try:
-                resp = await http_client.get(f"{base}/api/", headers=headers)
+                resp = await http_client.get(
+                    f"{base}/api/", headers=headers, follow_redirects=False
+                )
             except httpx.HTTPError:
                 continue
             if resp.status_code in {200, 401}:
@@ -333,7 +352,9 @@ async def execute_scene_webhooks_and_ha(
                 if token:
                     headers["Authorization"] = f"Bearer {token}"
                 try:
-                    resp = await http_client.request(method, validated_url, json=body, headers=headers)
+                    resp = await http_client.request(
+                        method, validated_url, json=body, headers=headers
+                    )
                     webhook_result = {
                         "configured": True,
                         "ok": bool(resp.is_success),

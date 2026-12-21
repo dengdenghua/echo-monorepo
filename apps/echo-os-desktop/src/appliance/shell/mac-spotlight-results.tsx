@@ -18,7 +18,7 @@ import { withAgentAvatarVersion } from "@/core/agents/avatar";
 import { getBackendBaseURL } from "@/core/config";
 import { cn } from "@/lib/utils";
 import { MacAppIcon } from "./mac-app-icon";
-import type { MacShellApp } from "./mac-shell-types";
+import { appStatusDescription, type MacShellApp } from "./mac-shell-types";
 import type {
   MacSpotlightAgentItem,
   MacSpotlightCommandItem,
@@ -363,6 +363,7 @@ export function SpotlightResultsList({
                 ref={isSelected ? activeItemRef : undefined}
                 type="button"
                 key={app.id}
+                aria-description={appStatusDescription(app)}
                 className={cn(
                   "mac-spotlight-result",
                   isSelected && "is-selected",

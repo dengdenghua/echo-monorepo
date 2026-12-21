@@ -20,3 +20,10 @@
   Source: https://zcode.z.ai/favicon-192x192.png
   Referenced by https://zcode.z.ai/en on 2026-11-27.
   Used only to identify the ZCode integration. Brand rights remain with Z.ai / Zhipu AI.
+
+## TV Cinema / Streaming / NAS / Cloud (`cinema/*`)
+
+- Official mobile app icons (`iqiyi.png`, `tencent_video.png`, `youku.png`, `mgtv.png`, `bilibili.png`, `cctv.png`, `netflix.png`, `youtube.png`, `disney_plus.png`, `apple_tv_plus.png`, `prime_video.png`, `crunchyroll.png`, `max_hbo.png`, `tubi.png`, `jellyfin.png`, `plex.png`, `nas_media.png` [Synology], `aliyun_pan.png`, `quark_pan.png`, `pan_115.png`, `pan_123.png`, `onedrive.png`) are unmodified official publisher app icons retrieved from the Apple App Store (`itunes.apple.com` lookup, downscaled cleanly to `128x128` PNG).
+- Official vector brand marks (`open_cinema.svg` [Blender], `iptv_m3u.svg` [Kodi], `stremio_addon.svg` [Stremio], `emby.svg` [Emby], `alist.svg` [AList], `baidu_pan.svg` [Baidu], `google_drive.svg` [Google Drive], `webdav_nas.svg` [Nextcloud], `tmdb_scraper.svg` [TMDB], `tvmaze_scraper.svg` [Trakt]) are unmodified official vector brand glyphs from `simple-icons@latest` via jsDelivr.
+- `pikpak.svg` is Echo OS's PikPak cloud+bolt emblem matching `plugin_artwork.py`.
+- Used solely to identify each supported streaming channel, media server, cloud drive, or scraper plugin in Echo OS TV. Brand rights remain with their respective owners.

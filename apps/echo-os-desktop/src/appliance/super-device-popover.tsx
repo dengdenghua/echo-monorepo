@@ -483,7 +483,7 @@ export function SuperDevicePopover({
           aria-label="超级终端与多屏协同"
           data-liquid-surface="thick"
           style={{ width: "min(376px, calc(100vw - 24px))" }}
-          className="mac-menu-dropdown right-0 top-[26px] z-50 rounded-3xl p-3"
+          className="mac-menu-dropdown right-0 z-50 rounded-3xl p-3"
         >
           {/* 极简顶栏 */}
           <div className="mb-2 flex items-center justify-between gap-2 px-0.5">

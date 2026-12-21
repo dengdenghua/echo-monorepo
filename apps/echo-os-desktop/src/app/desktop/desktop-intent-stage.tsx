@@ -82,7 +82,7 @@ export function DesktopIntentStage({
   onOpenSpotlightWithQuery,
 }: DesktopIntentStageProps) {
   return (
-    <div className="relative z-10 min-h-0 flex-1 pt-[25px]">
+    <div className="relative z-10 min-h-0 flex-1 pt-[var(--mac-menu-height)]">
       <IntentDesktopSurface
         onOpenPhoneMirror={appLauncher.openPhoneMirror}
         mode={desktopMode}

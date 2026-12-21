@@ -4,6 +4,9 @@ import {
   type CustomOsWallpaper,
 } from "./custom-wallpaper";
 import {
+  DESKTOP_SCENES,
+  LANDSCAPE,
+  activeDesktopWallpaper,
   DesktopWallpaperToneContext,
   desktopWallpaperSources,
   desktopWallpaperThumbUrl,
@@ -12,6 +15,7 @@ import {
   type DesktopWallpaperVariant,
 } from "./desktop-wallpaper";
 import type { DesktopTheme } from "./intent-desktop-surface";
+import "./echo-scene-gallery.css";
 import type { DesktopThemeMode } from "./use-desktop-appearance";
 import {
   BatteryChargingIcon,
@@ -92,7 +96,7 @@ export interface SystemDeviceSettingsProps {
   onSetDisplayBrightness?: (percentage: number) => Promise<unknown> | unknown;
   onWallpaperChange?: (wallpaper: Wallpaper) => void;
   customWallpaper?: CustomOsWallpaper | null;
-  onCustomWallpaperSelect?: (entry: CustomOsWallpaper) => void;
+  onCustomWallpaperSelect?: (entry: CustomOsWallpaper) => boolean | void;
   onCustomWallpaperClear?: () => void;
   desktopTheme?: DesktopTheme;
   onDesktopThemeChange?: (theme: DesktopTheme) => void;
@@ -217,11 +221,8 @@ const WALLPAPERS: Array<{
   id: Wallpaper;
   label: string;
 }> = [
+  ...DESKTOP_SCENES,
   { id: "lakeshore", label: "湖岸晨光" },
-  {
-    id: "orbit",
-    label: "轨道",
-  },
   {
     id: "aurora",
     label: "极光",
@@ -255,6 +256,7 @@ function updateStateLabel(status?: SystemUpdateStatus | null, native = false) {
 
 export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
   const wallpaperTone = useContext(DesktopWallpaperToneContext);
+  const wallpaper = activeDesktopWallpaper(props.wallpaper);
   const [shellMode, setShellMode] = useState<ShellMode>(
     () =>
       props.defaultShellMode ??
@@ -460,7 +462,9 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
         setWallpaperUploadError(res.error);
         return;
       }
-      props.onCustomWallpaperSelect?.(res.wallpaper);
+      if (props.onCustomWallpaperSelect?.(res.wallpaper) === false) {
+        setWallpaperUploadError("本机无法保存这张壁纸。请检查浏览器存储空间或换用较小的图片。");
+      }
     };
 
     return (
@@ -471,7 +475,7 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
               <div>
                 <h2 className="text-sm font-semibold">桌面壁纸</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  液态玻璃效果统一采样当前系统壁纸，不再使用独立工作台主题。
+                  「自然风景」随主题切换沙丘与雾林。「晨昏轮换」按本地时间自动换景。
                 </p>
               </div>
               {props.onCustomWallpaperSelect ? (
@@ -500,9 +504,24 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                 {wallpaperUploadError}
               </p>
             ) : null}
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="echo-scene-preview" aria-live="polite">
+              <img
+                alt=""
+                key={wallpaper}
+                src={desktopWallpaperThumbUrl(wallpaperTone, wallpaper)}
+              />
+              <span>
+                <small>当前壁纸</small>
+                <strong>{wallpaper === "custom" ? props.customWallpaper?.label || "自定义壁纸"
+                  : WALLPAPERS.find((item) => item.id === wallpaper)?.label}</strong>
+                {wallpaper === "daycycle" && <small>05:00 雾林 · 09:00 沙丘 · 17:00 暮湾 · 20:00 星弧</small>}
+                {wallpaper === LANDSCAPE.id && <small>浅色 · 玫瑰沙丘　深色 · 雾林</small>}
+                {wallpaper === "living" && <small>轻雾会缓慢流动。可在系统中开启减少动态效果。</small>}
+              </span>
+            </div>
+            <div className="echo-scene-gallery mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {WALLPAPERS.map((item) => {
-                const selected = props.wallpaper === item.id;
+                const selected = wallpaper === item.id;
                 const palette = getWallpaperAdaptivePalette(
                   item.id,
                   wallpaperTone,
@@ -514,10 +533,10 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                 return (
                   <button
                     key={item.id}
+                    data-scene-id={item.id}
                     type="button"
                     aria-pressed={selected}
-                    onMouseEnter={warmFullRes}
-                    onFocus={warmFullRes}
+                    onPointerDown={warmFullRes}
                     onClick={() => props.onWallpaperChange?.(item.id)}
                     className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
                       selected
@@ -529,13 +548,18 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                       className="relative block aspect-[16/10] overflow-hidden rounded-lg bg-muted"
                       aria-hidden="true"
                     >
-                      {/* Lightweight 480w WebP thumb avoids decoding 9x 2.5K/4K images on open. */}
+                      {/* Only load the 480w preview until a wallpaper is chosen. */}
                       <img
                         className="absolute inset-0 size-full object-cover"
-                        src={desktopWallpaperThumbUrl(wallpaperTone, item.id)}
+                        loading="lazy"
+                        src={desktopWallpaperThumbUrl(item.id === LANDSCAPE.id ? "snow" : wallpaperTone, item.id)}
                         alt=""
                         decoding="async"
                       />
+                      {item.id === LANDSCAPE.id && (
+                        <img className="echo-scene-night absolute inset-0 size-full object-cover"
+                          src={desktopWallpaperThumbUrl("graphite", item.id)} alt="" decoding="async" />
+                      )}
                     </span>
                     <span className="mt-2 flex items-center justify-between gap-1.5 px-1 text-xs font-medium">
                       <span className="flex min-w-0 items-center gap-1.5">

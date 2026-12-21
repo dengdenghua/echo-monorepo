@@ -214,7 +214,7 @@ export function MacDynamicPill({
   };
 
   return (
-    <div ref={rootRef} className="relative flex items-center">
+    <div ref={rootRef} className="mac-dynamic-control relative flex items-center">
       <button
         type="button"
         data-testid="mac-dynamic-pill"
@@ -244,7 +244,7 @@ export function MacDynamicPill({
           data-liquid-surface="thick"
           role="dialog"
           aria-label="多 Agent 实时任务队列"
-          className="mac-menu-dropdown mac-dynamic-pill-popover w-72 left-1/2 -translate-x-1/2 top-[26px] p-2.5"
+          className="mac-menu-dropdown mac-dynamic-pill-popover w-72 left-1/2 -translate-x-1/2 p-2.5"
         >
           <div className="mb-1.5 flex items-center justify-between px-1">
             <span className="text-micro font-semibold text-foreground/90">

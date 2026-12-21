@@ -1,4 +1,4 @@
-import { EchoMark } from "@/components/brand/echo-mark";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { useEscapeToClose, type MacSystemAction } from "./mac-shell-types";
 
 const SYSTEM_ACTION_COPY: Record<
@@ -71,9 +71,7 @@ export function MacSystemActionDialog({
         data-liquid-surface="ultra-thick"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <div className="mac-system-action-mark">
-          <EchoMark tone="light" />
-        </div>
+        <EchoAppIcon icon="echo-brand" className="mac-system-action-mark" />
         <div className="mac-system-action-copy">
           <h2 id="mac-system-action-title">{copy.title}</h2>
           <p>{copy.detail}</p>

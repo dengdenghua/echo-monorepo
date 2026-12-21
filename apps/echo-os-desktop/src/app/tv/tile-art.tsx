@@ -16,9 +16,11 @@ import {
   type TVTileIconKey,
 } from "@/core/icons/echo-glass-icons";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
+import "@/styles/echo-glass-icons.css";
 import "./tile-art.css";
 
-const symbols: Record<TVTileIconKey, typeof Search | null> = {
+type Tile = TVTileIconKey | "folder";
+const symbols: Record<Tile, typeof Search | null> = {
   echo: null,
   library: Clapperboard,
   photos: Images,
@@ -31,19 +33,21 @@ const symbols: Record<TVTileIconKey, typeof Search | null> = {
   scenes: Zap,
   screensaver: Sparkles,
   sources: FolderOpen,
+  folder: FolderOpen,
 };
 
-/**
- * tvOS 26 widescreen (5:3) layered Liquid Glass app icon.
- * Each tile renders three independent depth groups (`.tv-layer-back`,
- * `.tv-layer-mid`, `.tv-layer-front`) that shift at distinct parallax rates
- * when focused/tilted; the line symbol is kept for high-contrast mode.
- */
-export function TVTileArt({ app }: { app: TVTileIconKey }) {
+/** The artwork supplies its own surface. Keep an outline for forced colors. */
+export function TVTileArt({ app }: { app: Tile }) {
   const Symbol = symbols[app];
-  const { icon } = TV_TILE_ICONS[app];
+  const { icon, tone } = TV_TILE_ICONS[app === "folder" ? "sources" : app];
   return (
-    <span className="tv-tile-art" data-tile={app} aria-hidden="true">
+    <span
+      className="tv-tile-art"
+      data-tile={app}
+      data-echo-art={icon}
+      data-echo-tone={tone}
+      aria-hidden="true"
+    >
       <EchoAppIcon icon={icon} variant="tv" className="tv-tile-object" />
       {Symbol ? (
         <Symbol className="tv-art-outline" focusable="false" />

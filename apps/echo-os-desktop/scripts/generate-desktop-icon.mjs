@@ -17,18 +17,13 @@ const appIconSource = path.join(
   "images",
   "echo-app-icon.svg",
 );
-const target = path.resolve(
-  frontendDir,
-  "..",
-  "packaging",
-  "desktop",
-  "icon.png",
-);
+// Keep OS artwork separate from the shared Echo AI packaging resources.
+const target = path.join(frontendDir, "public", "images", "echo-app-icon.png");
 const faviconTargets = [
   path.join(frontendDir, "public", "favicon.ico"),
   path.resolve(
     frontendDir,
-    "..",
+    "../..",
     "deploy",
     "appliance",
     "agent-webui",

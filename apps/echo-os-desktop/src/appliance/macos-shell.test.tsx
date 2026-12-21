@@ -34,13 +34,8 @@ describe("Echo desktop shell", () => {
     expect(icon).toHaveAttribute("data-echo-tone", "lagoon");
     expect(icon?.querySelector("svg.mac-app-icon-art-svg")).toBeInTheDocument();
     expect(icon?.querySelector(".mac-app-icon-glyph")).not.toBeInTheDocument();
-    expect(icon?.querySelector(".mac-app-icon-specular")).toBeInTheDocument();
-    expect(
-      icon?.querySelector(".mac-app-icon-liquid-backdrop > img"),
-    ).toHaveAttribute("src", "/echo/wallpaper-echo-2560.webp");
-    expect(
-      icon?.querySelector(".mac-app-icon-liquid-backdrop > svg"),
-    ).toBeNull();
+    expect(icon?.children).toHaveLength(1);
+    expect(icon).not.toHaveAttribute("data-liquid-backdrop");
   });
 
   it("keeps glass icons free of the graphite family decorations", () => {
@@ -123,7 +118,7 @@ describe("Echo desktop shell", () => {
       "thinking",
     );
     expect(
-      container.querySelector(".mac-app-icon-thinking-ring"),
+      container.querySelector(".mac-app-icon-progress"),
     ).toBeInTheDocument();
 
     rerender(
@@ -137,6 +132,7 @@ describe("Echo desktop shell", () => {
     expect(
       container.querySelector(".mac-app-icon-complete-badge"),
     ).toBeInTheDocument();
+    expect(container.querySelector(".mac-app-icon-progress")).toBeNull();
   });
 
   it("reserves the technology field for telemetry apps without glass art", () => {
@@ -165,11 +161,11 @@ describe("Echo desktop shell", () => {
     const wallpaper = container.querySelector("img.desktop-wallpaper-art");
 
     expect(wallpaper).toBeInTheDocument();
-    expect(wallpaper).toHaveAttribute("src", "/echo/wallpaper-echo-2560.webp");
+    expect(wallpaper).toHaveAttribute("src", "/echo/wallpaper-living-2560.webp");
     expect(wallpaper).toHaveAttribute("alt", "");
   });
 
-  it("samples the Orbit wallpaper with viewport images", () => {
+  it("samples the default landscape with viewport images", () => {
     const { container } = render(
       <MacDesktopWidgets
         agentHealth={unverifiedAgentHealth}
@@ -182,7 +178,7 @@ describe("Echo desktop shell", () => {
     );
     expect(samples.length).toBeGreaterThanOrEqual(2);
     samples.forEach((sample) => {
-      expect(sample).toHaveAttribute("src", "/echo/wallpaper-echo-2560.webp");
+      expect(sample).toHaveAttribute("src", "/echo/wallpaper-living-2560.webp");
     });
     expect(
       container.querySelector(".mac-surface-lens-raster > svg"),

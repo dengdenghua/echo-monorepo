@@ -8,6 +8,9 @@ import {
 import { beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "@/test/harness";
+import { readDesktopWallpaperUrl } from "@/appliance/use-desktop-appearance";
+import { displayArtwork } from "@/appliance/desktop-wallpaper";
+import { readTVPreferences, saveTVPreferences } from "@/core/tv/preferences";
 import TVPage from "./page";
 import { rememberPhoto, readContinueItems } from "@/core/tv/continuity";
 import { saveWatchProgress } from "@/core/tv/playback";
@@ -47,13 +50,15 @@ beforeEach(() => {
   taskProjection.mockReturnValue({});
 });
 
-it("follows the desktop wallpaper and gives each TV app a decorative tile", () => {
+it("starts on the starry sky and gives each TV app a decorative tile", () => {
   renderWithProviders(<TVPage />);
   const shell = screen.getByTestId("tv-shell");
-  expect(shell).toHaveAttribute("data-wallpaper", "shared");
+  expect(shell).toHaveAttribute("data-wallpaper", "universe");
   expect(shell.style.getPropertyValue("--tv-wallpaper")).toContain(
-    "wallpaper-lakeshore",
+    "wallpaper-universe-",
   );
+  expect(shell.querySelector(".tv-shelf-scene[data-active]")?.getAttribute("style"))
+    .toContain("wallpaper-universe-");
   const tiles = within(screen.getByLabelText("常用应用")).getAllByRole(
     "button",
   );
@@ -69,6 +74,23 @@ it("follows the desktop wallpaper and gives each TV app a decorative tile", () =
       tile.querySelector(".tv-tile-art svg, .tv-tile-art img"),
     ).toBeInTheDocument();
   }
+});
+
+it("still follows the desktop when the viewer explicitly selected shared", () => {
+  saveTVPreferences({ ...readTVPreferences(), wallpaper: "shared" });
+  renderWithProviders(<TVPage />);
+  const shell = screen.getByTestId("tv-shell");
+  expect(shell).toHaveAttribute("data-wallpaper", "shared");
+  expect(shell.style.getPropertyValue("--tv-wallpaper")).toContain(
+    displayArtwork(readDesktopWallpaperUrl()),
+  );
+});
+
+it("falls back to the starry sky for a missing legacy photo without rewriting the choice", () => {
+  saveTVPreferences({ ...readTVPreferences(), wallpaper: "custom" });
+  renderWithProviders(<TVPage />);
+  expect(screen.getByTestId("tv-shell")).toHaveAttribute("data-wallpaper", "universe");
+  expect(readTVPreferences().wallpaper).toBe("custom");
 });
 
 it("switches to the desktop by an explicit remote control", () => {
@@ -178,6 +200,8 @@ it("opens QR remote pairing and ambient screensaver directly from home shortcuts
   act(() => saverTile.focus());
   fireEvent.click(saverTile);
   expect(screen.getByTestId("tv-screensaver")).toBeVisible();
+  expect(screen.getByTestId("tv-screensaver").querySelector(".tv-screensaver-media")?.getAttribute("src"))
+    .toContain("wallpaper-universe-");
   fireEvent.keyDown(window, { key: "Enter" });
   expect(screen.queryByTestId("tv-screensaver")).toBeNull();
 });
@@ -250,6 +274,10 @@ it("restricts the native companion to visible hero artwork and releases its desk
   const hidden = { x: 0, y: 0, width: 0, height: 0 };
   const view = renderWithProviders(<TVPage />);
   try {
+    const echo = () => screen.getByRole("button", { name: "呼出 Echo" });
+    expect(setTVHomeRegion).toHaveBeenLastCalledWith(hidden);
+    fireEvent.keyDown(echo(), { key: "Enter" });
+    fireEvent.keyUp(echo(), { key: "Enter" });
     expect(setTVHomeRegion).toHaveBeenLastCalledWith({
       x: 847,
       y: 104,
@@ -275,6 +303,8 @@ it("restricts the native companion to visible hero artwork and releases its desk
     act(() =>
       screen.getByRole("button", { name: "影视库", exact: true }).focus(),
     );
+    expect(setTVHomeRegion).toHaveBeenLastCalledWith(hidden);
+    act(() => echo().focus());
     const resized = { x: 435, y: 80, width: 335, height: 236 };
     await waitFor(() =>
       expect(setTVHomeRegion).toHaveBeenLastCalledWith(resized),
@@ -283,12 +313,14 @@ it("restricts the native companion to visible hero artwork and releases its desk
     expect(setTVHomeRegion).toHaveBeenLastCalledWith(hidden);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.keyUp(screen.getByRole("dialog"), { key: "Escape" });
+    act(() => echo().focus());
     expect(setTVHomeRegion).toHaveBeenLastCalledWith(resized);
     fireEvent.click(
       screen.getByRole("button", { name: "影视库", exact: true }),
     );
     expect(setTVHomeRegion).toHaveBeenLastCalledWith(hidden);
     fireEvent.click(screen.getByRole("button", { name: "首页" }));
+    act(() => echo().focus());
     expect(setTVHomeRegion).toHaveBeenLastCalledWith(resized);
     view.unmount();
     expect(setTVHomeRegion).toHaveBeenLastCalledWith(null);

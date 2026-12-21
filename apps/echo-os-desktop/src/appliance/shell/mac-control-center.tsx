@@ -1,13 +1,11 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import {
-  BatteryChargingIcon,
-  BatteryFullIcon,
   BellIcon,
   BluetoothIcon,
   CheckIcon,
   ChevronRightIcon,
   CommandIcon,
-  DropletsIcon,
+  LayersIcon,
   GlobeIcon,
   LaptopIcon,
   MoonIcon,
@@ -17,6 +15,7 @@ import {
   Volume2Icon,
   VolumeXIcon,
   WifiIcon,
+  WifiOffIcon,
   XIcon,
 } from "lucide-react";
 
@@ -27,7 +26,8 @@ interface AudioSinkItem {
   isDefault?: boolean;
 }
 
-import { EchoMark } from "@/components/brand/echo-mark";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
+import { MacBatteryIcon } from "./mac-battery-icon";
 import { cn } from "@/lib/utils";
 import type { NativeNotification, SystemControlState } from "@/types/electron";
 import { useEscapeToClose } from "./mac-shell-types";
@@ -305,17 +305,22 @@ export function MacControlCenter({
         onClick={onClose}
         aria-label="关闭控制中心"
       />
-      <section className="mac-control-center" data-desktop-interactive>
+      <section
+        className="mac-control-center"
+        data-desktop-interactive
+        aria-label="控制中心"
+      >
         <div className="mac-control-grid">
           <button
             type="button"
             className="mac-control-network"
             data-liquid-surface="thick"
             disabled={wifiUnavailable || busyControl === "wifi"}
+            aria-pressed={wifiUnavailable ? undefined : wifi}
             onClick={() => void toggleWifi()}
           >
             <span className={cn("mac-control-round", wifi && "is-on")}>
-              <WifiIcon />
+              {wifi ? <WifiIcon /> : <WifiOffIcon />}
             </span>
             <span>
               <strong>Wi-Fi</strong>
@@ -334,6 +339,7 @@ export function MacControlCenter({
             className="mac-control-network"
             data-liquid-surface="thick"
             disabled={bluetoothUnavailable || busyControl === "bluetooth"}
+            aria-pressed={bluetoothUnavailable ? undefined : bluetooth}
             onClick={() => void toggleBluetooth()}
           >
             <span className={cn("mac-control-round", bluetooth && "is-on")}>
@@ -378,7 +384,7 @@ export function MacControlCenter({
               title="调节流光玻璃材质与光泽"
             >
               <span className="mac-control-round">
-                <DropletsIcon />
+                <LayersIcon />
               </span>
               <strong>流光玻璃</strong>
             </button>
@@ -522,11 +528,7 @@ export function MacControlCenter({
                   data-testid="control-center-battery"
                   className="inline-flex items-center gap-0.5 text-micro opacity-80"
                 >
-                  {systemControls.battery.state === "charging" ? (
-                    <BatteryChargingIcon className="size-3.5" />
-                  ) : (
-                    <BatteryFullIcon className="size-3.5" />
-                  )}
+                  <MacBatteryIcon battery={systemControls.battery} className="size-3.5" />
                   {systemControls.battery.percentage}%
                 </span>
               )}
@@ -730,9 +732,7 @@ export function MacNotificationCenter({
                 data-liquid-surface="thick"
               >
                 <div className="mac-notification-app">
-                  <span>
-                    <EchoMark tone="light" />
-                  </span>
+                  <EchoAppIcon icon="echo-brand" className="mac-notification-mark" />
                   <strong>{item.appName}</strong>
                   {item.tone && (
                     <i
@@ -783,9 +783,7 @@ export function MacNotificationCenter({
               data-liquid-surface="thick"
             >
               <div className="mac-notification-app">
-                <span>
-                  <EchoMark tone="light" />
-                </span>
+                <EchoAppIcon icon="echo-brand" className="mac-notification-mark" />
                 <strong>{notification.appName}</strong>
                 <small>
                   {new Intl.DateTimeFormat("zh-CN", {

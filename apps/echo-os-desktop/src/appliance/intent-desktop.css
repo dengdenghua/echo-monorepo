@@ -1,0 +1,565 @@
+/* Pure desktop. The workspace composer keeps its own compact layout. */
+.intent-canvas {
+  overflow-x: hidden;
+  padding: clamp(14px, 3vh, 32px) clamp(12px, 3vw, 32px) max(106px, 13vh);
+  scroll-padding-block: 24px 110px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* Offstage task cards must not enlarge the scrollable area on small screens. */
+.intent-canvas > [aria-hidden="true"] {
+  display: none;
+}
+
+.intent-stage {
+  --intent-wall-title: var(--intent-ink);
+  --intent-wall-text: var(--intent-label);
+  --intent-wall-icon: var(--intent-accent);
+  --intent-wall-shadow: var(--intent-halo);
+  --intent-wall-hover: var(--intent-wash);
+  --intent-ink: #162947;
+  --intent-label: #354f70;
+  --intent-subtle: #546c89;
+  --intent-accent: #1667ca;
+  --intent-edge: rgb(255 255 255 / 90%);
+  --intent-line: rgb(21 68 113 / 16%);
+  --intent-panel: rgb(255 255 255 / 78%);
+  --intent-wash: rgb(45 117 205 / 9%);
+  --intent-elevation:
+    0 18px 46px -16px rgb(43 82 140 / 26%), 0 3px 9px rgb(41 89 140 / 5%);
+  --intent-halo: rgb(255 255 255 / 78%);
+  max-width: 676px;
+}
+
+:is(.theme-dark, .theme-glass) > .intent-canvas > .intent-stage {
+  --intent-ink: #f5faff;
+  --intent-label: #dfecff;
+  --intent-subtle: #b8cde8;
+  --intent-accent: #88ceff;
+  --intent-edge: rgb(214 236 255 / 27%);
+  --intent-line: rgb(203 226 255 / 23%);
+  --intent-panel: rgb(20 36 60 / 79%);
+  --intent-wash: rgb(176 210 255 / 12%);
+  --intent-elevation: 0 18px 46px -12px rgb(0 10 28 / 36%);
+  --intent-halo: rgb(7 18 45 / 80%);
+}
+
+/* The wallpaper and the selected panel theme can have opposite luminance. */
+[data-wallpaper-brightness="light"] .intent-stage {
+  --intent-wall-title: #102443;
+  --intent-wall-text: #122f50;
+  --intent-wall-icon: #0851ad;
+  --intent-wall-shadow: rgb(255 255 255 / 92%);
+  --intent-wall-hover: rgb(255 255 255 / 58%);
+}
+
+[data-wallpaper-brightness="dark"] .intent-stage {
+  --intent-wall-title: #fafcff;
+  --intent-wall-text: #f1f7ff;
+  --intent-wall-icon: #9fe5ff;
+  --intent-wall-shadow: rgb(4 17 39 / 92%);
+  --intent-wall-hover: rgb(13 33 64 / 56%);
+}
+
+.intent-stage :is(button, [role="button"]):focus-visible {
+  outline: 2px solid var(--intent-accent);
+  outline-offset: -2px;
+}
+
+.intent-stage .echo-os-brand {
+  width: clamp(64px, 9.5vh, 88px);
+  margin-bottom: clamp(14px, 2.3vh, 24px);
+}
+
+:where(.intent-greeting),
+[data-wallpaper-brightness="light"] .intent-greeting {
+  --echo-ice: #124ba4;
+  --echo-teal: #006371;
+  --echo-glint: #00778e;
+}
+
+.intent-greeting {
+  color: var(--intent-wall-title);
+  font-size: clamp(26px, 4vw, 36px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+  /* Shadow the finished glyphs. A text-shadow paints over clipped gradients. */
+  filter: drop-shadow(0 2px 8px var(--intent-wall-shadow));
+  text-wrap: balance;
+}
+
+/* The title sits directly over the wallpaper. Prefer its measured tone. */
+:where(.theme-glass, .theme-dark) .intent-greeting,
+[data-wallpaper-brightness="dark"] .intent-greeting {
+  --echo-ice: #a2d8ff;
+  --echo-teal: #67f5dd;
+  --echo-glint: #65e7ff;
+}
+
+.intent-greeting > span,
+.intent-greeting-message > span {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.intent-greeting-brand {
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+
+@supports (background-clip: text) {
+  @media (forced-colors: none) {
+    .intent-greeting-brand {
+      color: transparent;
+      background-image: linear-gradient(
+        105deg,
+        var(--echo-ice),
+        var(--echo-teal)
+      );
+      background-clip: text;
+    }
+  }
+}
+
+.intent-canvas .intent-stage .echo-intent-composer-hero {
+  margin-top: clamp(22px, 3.7vh, 36px);
+  padding: 13px 14px;
+  color: var(--intent-ink);
+  border: 1px solid var(--intent-edge);
+  border-radius: 28px;
+  background: var(--intent-panel);
+  box-shadow:
+    0 0 0 1px rgb(55 122 178 / 7%),
+    var(--intent-elevation),
+    inset 0 1px 1px var(--intent-edge);
+}
+
+.intent-canvas
+  .intent-stage
+  .echo-intent-composer-hero:is(:focus-within, [data-drag-over]) {
+  border-color: color-mix(
+    in srgb,
+    var(--intent-accent) 44%,
+    var(--intent-edge)
+  );
+  box-shadow:
+    0 0 0 4px var(--intent-wash),
+    var(--intent-elevation);
+}
+
+.intent-stage .intent-entry {
+  gap: 4px;
+}
+
+.intent-stage .intent-entry input {
+  flex: 1 1 0;
+  color: var(--intent-ink);
+  font-size: 17px;
+  padding-inline: 8px;
+}
+
+.intent-stage .intent-entry input::placeholder {
+  color: var(--intent-subtle);
+  opacity: 1;
+}
+
+.intent-stage .echo-intent-composer-hero [role="menu"] {
+  max-height: min(40dvh, 380px);
+  max-width: calc(100vw - 54px);
+  overflow-y: auto;
+}
+
+.intent-stage .intent-entry > button {
+  color: var(--intent-subtle);
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 14px;
+}
+
+.intent-stage
+  .intent-entry
+  > button:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) {
+  color: var(--intent-accent);
+  background: var(--intent-wash);
+}
+
+.intent-stage .intent-entry > button:active:not(:disabled) {
+  background-color: color-mix(in srgb, var(--intent-accent) 20%, transparent);
+}
+
+.intent-stage [data-listening] .intent-entry > button.intent-dictation {
+  color: #087953;
+  background: #cdfce8;
+}
+
+.intent-tools-toggle {
+  display: grid;
+  place-items: center;
+  background: var(--intent-wash);
+}
+
+.intent-tools-toggle[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+
+.intent-stage .intent-entry > button svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.8;
+}
+
+.intent-stage .intent-entry > button.intent-send {
+  width: 46px;
+  height: 46px;
+  margin-left: 5px;
+  border-radius: 50%;
+  color: white;
+  background: linear-gradient(150deg, #42b3ff, #2673f0 65%, #4462ee);
+  box-shadow:
+    0 4px 12px rgb(23 100 238 / 22%),
+    inset 0 1px 1px rgb(255 255 255 / 48%);
+}
+
+.intent-stage .intent-entry > button.intent-send svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 2.2;
+}
+
+.intent-stage .intent-entry > button.intent-send:disabled {
+  opacity: 0.68;
+  box-shadow: none;
+}
+
+.intent-stage .intent-entry > button.intent-send:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+
+.intent-capture-tools:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--intent-line);
+}
+
+.intent-capture-tools button span {
+  display: inline;
+}
+
+.intent-stage .intent-starters {
+  margin-top: 19px;
+  gap: 4px 14px;
+  max-width: 100%;
+}
+
+.intent-stage .intent-starter {
+  max-width: 100%;
+  position: relative;
+  overflow: visible;
+  border: none;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: var(--intent-wall-text);
+  text-shadow:
+    0 1px 4px var(--intent-wall-shadow),
+    0 1px 10px var(--intent-wall-shadow);
+}
+
+.intent-stage .intent-starter button,
+.intent-stage .intent-mode-links button {
+  justify-content: center;
+  gap: 8px;
+  min-width: 30px;
+  min-height: 36px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  font-size: 15px;
+  font-weight: 550;
+  text-shadow: inherit;
+}
+
+.intent-stage .intent-starter button:first-child {
+  min-width: 0;
+  padding-inline-start: 12px;
+}
+
+.intent-stage .intent-starter svg {
+  color: var(--intent-wall-icon);
+  filter: drop-shadow(0 1px 2px var(--intent-wall-shadow));
+}
+
+.intent-stage .intent-starter button:first-child svg {
+  width: 18px;
+  height: 18px;
+}
+
+.intent-stage .intent-starter button:hover,
+.intent-stage .intent-mode-links button:hover,
+.intent-insights-toggle:hover {
+  color: var(--intent-wall-icon);
+  background: var(--intent-wall-hover);
+}
+
+.intent-stage .intent-label {
+  max-width: 18ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Leave room for the contrast shadow inside each truncation boundary. */
+.intent-stage .intent-label,
+.intent-insights-toggle .truncate {
+  padding: 6px 9px;
+  margin: -6px -9px;
+}
+
+.intent-stage .intent-mode-links button {
+  color: var(--intent-wall-text);
+  text-shadow: 0 1px 6px var(--intent-wall-shadow);
+  font-size: 13px;
+}
+
+.intent-insights {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.intent-insights-toggle {
+  max-width: 100%;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  border-radius: 12px;
+  font-size: 14px;
+  min-height: 36px;
+  padding-inline: 12px;
+  font-weight: 500;
+  color: var(--intent-wall-text);
+  text-shadow:
+    0 1px 3px var(--intent-wall-shadow),
+    0 1px 9px var(--intent-wall-shadow);
+}
+
+.intent-insights-toggle > span:first-child {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--intent-wall-icon);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--intent-wall-icon) 13%, transparent);
+}
+
+.intent-insights-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.intent-stage .intent-insights :is(aside, article) {
+  background: var(--intent-panel);
+  border-color: var(--intent-edge);
+  border-radius: 16px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  box-shadow: none;
+}
+
+.intent-stage .intent-insights :is(aside, article) button {
+  min-height: 32px;
+  min-width: 32px;
+}
+
+@media (min-width: 621px) and (hover: hover) and (pointer: fine) {
+  .intent-stage .intent-starters {
+    padding-inline-start: 24px;
+  }
+
+  .intent-stage .intent-starter:not(:hover, :focus-within) .intent-run {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .intent-canvas .intent-stage .echo-intent-composer-hero {
+    padding: 9px;
+    border-radius: 23px;
+  }
+
+  .intent-stage .intent-entry input {
+    font-size: 16px;
+    padding-inline: 3px;
+  }
+
+  .intent-stage .intent-entry[data-has-input] input {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .intent-stage .intent-entry > button.intent-send {
+    width: 40px;
+    height: 40px;
+    margin-left: auto;
+  }
+
+  .intent-stage .echo-intent-composer-hero :has(> [role="menu"]) {
+    position: static;
+  }
+
+  .intent-stage .intent-starters {
+    width: min(100%, 356px);
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .intent-stage .intent-starter button {
+    min-width: 42px;
+    min-height: 42px;
+  }
+
+  .intent-stage .intent-starter button:first-child {
+    flex: 1;
+    justify-content: flex-start;
+  }
+
+  .intent-stage aside[data-desktop-interactive] {
+    flex-wrap: wrap;
+  }
+
+  .intent-stage aside[data-desktop-interactive] > div:first-child {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 460px) {
+  .intent-stage .intent-entry input {
+    flex-basis: calc(100% - 48px);
+  }
+}
+
+@media (max-height: 650px) {
+  .intent-stage .echo-os-brand {
+    width: 54px;
+    margin-bottom: 8px;
+  }
+  .intent-greeting {
+    font-size: 26px;
+  }
+  .intent-canvas .intent-stage .echo-intent-composer-hero {
+    margin-top: 14px;
+  }
+  .intent-stage .intent-starters {
+    margin-top: 8px;
+  }
+  .intent-insights {
+    margin-top: 0;
+  }
+}
+
+@keyframes intent-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .intent-stage:has(.intent-entry input:focus) .echo-os-brand {
+    transform: translateY(-2px);
+  }
+
+  .intent-stage .echo-os-brand,
+  .intent-tools-toggle svg,
+  .intent-insights-toggle svg,
+  .intent-stage .intent-starter button {
+    transform-origin: center;
+    transition:
+      transform 0.24s ease,
+      opacity 0.16s ease,
+      background-color 0.16s ease,
+      color 0.16s ease;
+  }
+
+  .intent-stage[data-welcome="pending"] .intent-greeting {
+    visibility: hidden;
+  }
+
+  .intent-stage[data-welcome] .echo-os-brand,
+  .intent-capture-tools:not([hidden]),
+  .intent-insights > div:not([hidden]) {
+    animation: intent-arrive 0.28s ease-out;
+  }
+
+  .intent-stage[data-welcome="playing"] .intent-salutation,
+  .intent-stage[data-welcome="playing"] .intent-greeting-brand,
+  .intent-stage[data-welcome="playing"] .intent-greeting-ready {
+    animation: intent-arrive 420ms cubic-bezier(0.18, 0.78, 0.24, 1) backwards;
+  }
+
+  .intent-stage[data-welcome="playing"] .intent-salutation {
+    animation-delay: 70ms;
+  }
+
+  .intent-stage[data-welcome="playing"] .intent-greeting-brand {
+    animation-delay: 165ms;
+  }
+
+  .intent-stage[data-welcome="playing"] .intent-greeting-ready {
+    animation-delay: 260ms;
+  }
+}
+
+/* The highlight is clipped to the actual glyphs. At rest the ready text
+   goes back to ordinary foreground ink, including in high contrast mode. */
+@keyframes intent-ready-glint {
+  from {
+    background-position: 100% center;
+  }
+  to {
+    background-position: 0% center;
+  }
+  0%,
+  100% {
+    color: transparent;
+    background-image: linear-gradient(
+      108deg,
+      var(--intent-wall-title) 40%,
+      var(--echo-glint) 50%,
+      var(--intent-wall-title) 60%
+    );
+  }
+}
+
+@supports (background-clip: text) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .intent-stage[data-welcome="playing"] .intent-greeting-ready {
+      background-size: 260% 100%;
+      background-clip: text;
+      animation-name: intent-arrive, intent-ready-glint;
+      animation-delay: 260ms, 540ms;
+      animation-duration: 420ms, 700ms;
+      animation-timing-function: cubic-bezier(0.18, 0.78, 0.24, 1), ease-in-out;
+      animation-fill-mode: backwards, none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intent-stage,
+  .intent-stage * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

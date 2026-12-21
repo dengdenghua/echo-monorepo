@@ -1,30 +1,16 @@
 import {
   useEffect,
-  useRef,
   useState,
-  type ChangeEvent,
   type ContextType,
   type CSSProperties,
 } from "react";
 import {
   ChevronDown,
   ChevronRight,
-  ImagePlus,
   Mic,
   Shield,
   SlidersHorizontal,
 } from "lucide-react";
-import {
-  compressWallpaperFile,
-  readCustomOsWallpaper,
-  saveCustomOsWallpaper,
-} from "@/appliance/custom-wallpaper";
-import {
-  readDesktopWallpaperLabel,
-  readDesktopWallpaperThumbUrl,
-  readDesktopWallpaperUrl,
-} from "@/appliance/use-desktop-appearance";
-import { preloadWallpaperImage } from "@/appliance/desktop-wallpaper";
 import {
   refreshElectronCompanion,
   resetWebCompanionPositions,
@@ -36,18 +22,14 @@ import { chooseShellMode, type ShellMode } from "@/core/router/shell-mode";
 import {
   buildTVPictureFilter,
   DEFAULT_TV_PICTURE,
-  DEFAULT_TV_WALLPAPER,
   isDefaultTVPicture,
   TV_PICTURE_PRESETS,
-  TV_WALLPAPERS,
   type TVPictureSettings,
   type TVPreferences,
   type TVProfileId,
 } from "@/core/tv/preferences";
 import {
-  createParentMathChallenge,
   setParentPin,
-  verifyParentPin,
   type TVAutomationConfig,
 } from "@/core/tv/tv-os";
 import {
@@ -56,7 +38,14 @@ import {
   PROFILE_MODES,
   TV_LANGUAGE_OPTIONS,
 } from "./settings-constants";
-import { TVConfirm, type useTVAction } from "./settings-shared";
+import { type useTVAction } from "./settings-shared";
+import {
+  moveWallpaperFocus,
+  TVParentGateDialog,
+  TVWallpaperGallery,
+} from "./settings-general-wallpaper";
+
+export { TVParentGateDialog };
 
 export function TVGeneralSettings({
   preferences,
@@ -131,13 +120,6 @@ export function TVGeneralSettings({
     }
   }, [effectiveFocusTarget]);
 
-  useEffect(() => {
-    for (const wp of TV_WALLPAPERS) {
-      if (wp.thumb) void preloadWallpaperImage(wp.thumb);
-    }
-    void preloadWallpaperImage(readDesktopWallpaperThumbUrl());
-  }, []);
-
   const tabIndex =
     activeTab === "display" ? 0 : activeTab === "interaction" ? 1 : 2;
   const activeProfileId = preferences.profile ?? "owner";
@@ -145,7 +127,10 @@ export function TVGeneralSettings({
     PROFILE_MODES.find((m) => m.id === activeProfileId) ?? PROFILE_MODES[0]!;
 
   return (
-    <section className="tv-general-section">
+    <section
+      className="tv-general-section"
+      onKeyDown={activeTab === "display" ? moveWallpaperFocus : undefined}
+    >
       <h3>画面与操作</h3>
       <div
         className="tv-general-tabs"
@@ -175,89 +160,11 @@ export function TVGeneralSettings({
 
       {activeTab === "display" && (
         <div className="tv-general-panel">
-          <div className="tv-wallpaper-header">
-            <h4>壁纸</h4>
-            <TVWallpaperUploadControl
-              preferences={preferences}
-              setPreferences={setPreferences}
-              saveTVPreferences={saveTVPreferences}
-              action={action}
-            />
-          </div>
-          <div className="tv-wallpaper-picker" aria-label="选择壁纸">
-            {TV_WALLPAPERS.filter((wallpaper) => {
-              if (wallpaper.id !== "custom") return true;
-              return Boolean(
-                preferences.customWallpaperUrl || readCustomOsWallpaper()?.url,
-              );
-            }).map((wallpaper) => {
-              const customEntry =
-                wallpaper.id === "custom" ? readCustomOsWallpaper() : null;
-              const fullSrc =
-                wallpaper.id === "shared"
-                  ? readDesktopWallpaperUrl()
-                  : wallpaper.id === "custom"
-                    ? (preferences.customWallpaperUrl ??
-                      customEntry?.url ??
-                      readDesktopWallpaperUrl())
-                    : wallpaper.image;
-              const previewSrc =
-                wallpaper.id === "shared"
-                  ? readDesktopWallpaperThumbUrl()
-                  : wallpaper.id === "custom"
-                    ? (preferences.customWallpaperUrl ??
-                      customEntry?.url ??
-                      readDesktopWallpaperThumbUrl())
-                    : wallpaper.thumb;
-              const warmFullRes = () => {
-                if (fullSrc) void preloadWallpaperImage(fullSrc);
-              };
-              return (
-                <button
-                  key={wallpaper.id}
-                  data-tv-focus
-                  aria-pressed={
-                    (preferences.wallpaper ?? DEFAULT_TV_WALLPAPER) ===
-                    wallpaper.id
-                  }
-                  onMouseEnter={warmFullRes}
-                  onFocus={warmFullRes}
-                  onClick={() =>
-                    void action.run(async () => {
-                      const next = {
-                        ...preferences,
-                        wallpaper: wallpaper.id,
-                      };
-                      saveTVPreferences(next);
-                      setPreferences(next);
-                    })
-                  }
-                >
-                  <img
-                    src={previewSrc ?? undefined}
-                    alt=""
-                    decoding="async"
-                  />
-                  <span>
-                    {wallpaper.id === "shared" ? (
-                      <>
-                        跟随办公模式
-                        <small className="tv-wallpaper-sub">
-                          （{readDesktopWallpaperLabel()}）
-                        </small>
-                      </>
-                    ) : wallpaper.id === "custom" ? (
-                      preferences.customWallpaperLabel ||
-                      customEntry?.label ||
-                      wallpaper.label
-                    ) : (
-                      wallpaper.label
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <TVWallpaperGallery
+            preferences={preferences}
+            setPreferences={setPreferences}
+            saveTVPreferences={saveTVPreferences}
+          />
 
           <div
             id="tv-picture-grading"
@@ -409,7 +316,10 @@ export function TVGeneralSettings({
               <span className="tv-setting-label">
                 大号文字<span className="tv-setting-colon">：</span>
               </span>
-              <span className="tv-setting-value" data-on={preferences.largeText}>
+              <span
+                className="tv-setting-value"
+                data-on={preferences.largeText}
+              >
                 {preferences.largeText ? "开" : "关"}
               </span>
             </button>
@@ -446,8 +356,7 @@ export function TVGeneralSettings({
               aria-pressed={shellMode === "tv"}
               onClick={() =>
                 void action.run(async () => {
-                  const next: ShellMode =
-                    shellMode === "tv" ? "desktop" : "tv";
+                  const next: ShellMode = shellMode === "tv" ? "desktop" : "tv";
                   chooseShellMode(next);
                   setShellMode(next);
                 }, "默认启动模式已更新")
@@ -556,7 +465,8 @@ export function TVGeneralSettings({
               onClick={() => {
                 const opts = [0, 3, 5, 10];
                 const currentMin = preferences.screensaverMinutes ?? 5;
-                const nextMin = opts[(opts.indexOf(currentMin) + 1) % opts.length]!;
+                const nextMin =
+                  opts[(opts.indexOf(currentMin) + 1) % opts.length]!;
                 void action.run(
                   () => saveAutomationPatch({ screensaver_minutes: nextMin }),
                   nextMin === 0
@@ -684,7 +594,9 @@ export function TVGeneralSettings({
                   aria-label="设置家长 PIN 码"
                   placeholder="输入 4-6 位数字 PIN 码"
                   value={pinDraft}
-                  onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) =>
+                    setPinDraft(e.target.value.replace(/\D/g, ""))
+                  }
                 />
                 <div className="tv-pin-editor-actions">
                   <button
@@ -834,143 +746,5 @@ export function TVGeneralSettings({
 
       {action.feedback}
     </section>
-  );
-}
-
-export function TVParentGateDialog({
-  parentGateTarget,
-  hasParentPin,
-  mathChallenge,
-  parentAnswer,
-  setParentAnswer,
-  parentError,
-  setParentError,
-  busy,
-  onCancel,
-  onVerified,
-}: {
-  parentGateTarget: TVProfileId;
-  hasParentPin: boolean;
-  mathChallenge: ReturnType<typeof createParentMathChallenge>;
-  parentAnswer: string;
-  setParentAnswer: (next: string) => void;
-  parentError: string;
-  setParentError: (next: string) => void;
-  busy: boolean;
-  onCancel: () => void;
-  onVerified: (target: TVProfileId, viaPin: boolean) => void;
-}) {
-  return (
-    <TVConfirm
-      title="家长验证"
-      busy={busy}
-      onCancel={onCancel}
-      onConfirm={() => {
-        const raw = parentAnswer.trim();
-        if (hasParentPin) {
-          void verifyParentPin(raw)
-            .then((res) => {
-              if (!res.verified) {
-                setParentError("家长 PIN 码不正确，请重试");
-                return;
-              }
-              onVerified(parentGateTarget, true);
-            })
-            .catch(() => {
-              setParentError("验证服务暂不可用");
-            });
-          return;
-        }
-        if (raw !== mathChallenge.expectedAnswer) {
-          setParentError("验证答案错误，请重新计算");
-          return;
-        }
-        onVerified(parentGateTarget, false);
-      }}
-    >
-      <p>
-        {hasParentPin
-          ? "请输入家长 PIN 码以退出儿童守护模式："
-          : `请计算结果以退出儿童守护模式：${mathChallenge.question}`}
-      </p>
-      <input
-        type={hasParentPin ? "password" : "text"}
-        inputMode="numeric"
-        data-tv-focus
-        aria-label="家长验证码"
-        className="tv-parent-gate-input"
-        value={parentAnswer}
-        onChange={(e) => {
-          setParentAnswer(e.target.value);
-          setParentError("");
-        }}
-      />
-      {parentError && (
-        <p role="alert" className="tv-error">
-          {parentError}
-        </p>
-      )}
-    </TVConfirm>
-  );
-}
-
-function TVWallpaperUploadControl({
-  preferences,
-  setPreferences,
-  saveTVPreferences,
-  action,
-}: {
-  preferences: TVPreferences;
-  setPreferences: (value: TVPreferences) => void;
-  saveTVPreferences: (value: TVPreferences) => void;
-  action: ReturnType<typeof useTVAction>;
-}) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setBusy(true);
-    const result = await compressWallpaperFile(file);
-    setBusy(false);
-    if (!result.ok) {
-      return;
-    }
-    saveCustomOsWallpaper(result.wallpaper);
-    void action.run(async () => {
-      const next: TVPreferences = {
-        ...preferences,
-        wallpaper: "custom",
-        customWallpaperUrl: result.wallpaper.url,
-        customWallpaperLabel: result.wallpaper.label,
-      };
-      saveTVPreferences(next);
-      setPreferences(next);
-    }, "已切换为自定义壁纸");
-  };
-
-  return (
-    <>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="sr-only"
-        hidden
-        onChange={(e) => void handleFile(e)}
-      />
-      <button
-        type="button"
-        data-tv-focus
-        disabled={busy}
-        className="tv-wallpaper-upload-btn"
-        onClick={() => inputRef.current?.click()}
-      >
-        <ImagePlus size={14} aria-hidden="true" />
-        <span>{busy ? "处理中…" : "上传本地壁纸"}</span>
-      </button>
-    </>
   );
 }

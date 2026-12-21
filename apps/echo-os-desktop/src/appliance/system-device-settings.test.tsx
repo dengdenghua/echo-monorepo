@@ -104,10 +104,24 @@ describe("SystemDeviceSettings", () => {
     );
 
     expect(
-      screen.getByText(/液态玻璃效果统一采样当前系统壁纸/),
+      screen.getByText(/按本地时间自动换景/),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "自然风景" })).toHaveAttribute(
+      "aria-pressed", "true",
+    );
+    expect(screen.queryByRole("button", { name: /原声|轨道/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: /极光/ }));
     expect(onWallpaperChange).toHaveBeenCalledWith("aurora");
+  });
+
+  it("shows a single preview for a custom photo alongside the paired landscape", () => {
+    const photo = {url:"data:image/webp;base64,UklGRg==",label:"我的照片"};
+    render(<SystemDeviceSettings section="wallpaper" wallpaper="custom" customWallpaper={photo} />);
+    const pinned = screen.getByRole("button", {name:photo.label});
+    expect(pinned).toHaveAttribute("aria-pressed","true");
+    expect(pinned.querySelectorAll("img")).toHaveLength(1);
+    expect(pinned.querySelector("img")).toHaveAttribute("src",photo.url);
+    expect(screen.getByRole("button",{name:"自然风景"}).querySelectorAll("img")).toHaveLength(2);
   });
 
   it("previews each wallpaper with its own image", () => {
@@ -119,8 +133,9 @@ describe("SystemDeviceSettings", () => {
         image.getAttribute("src"),
       ),
     ).toEqual([
+      ...["serenity","living","nature", "glass", "universe", "serenity", "living"].map((name)=>"/echo/thumbs/wallpaper-"+name+"-thumb.webp"),
+      expect.stringMatching(/wallpaper-(living|serenity|nature|universe)-thumb\.webp$/),
       "/echo/thumbs/wallpaper-lakeshore-thumb.webp",
-      "/echo/thumbs/wallpaper-echo-thumb.webp",
       "/echo/thumbs/wallpaper-aurora-thumb.webp",
       "/echo/thumbs/wallpaper-sunset-thumb.webp",
       "/echo/thumbs/wallpaper-midnight-thumb.webp",

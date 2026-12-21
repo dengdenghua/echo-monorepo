@@ -9,8 +9,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronUp,
-  FolderOpen,
+  Moon,
   Play,
+  Sun,
 } from "lucide-react";
 import { useCrossScreenHandoffs, type CrossScreenHandoff } from "@/core/ambient";
 import { isRemoteBack } from "@/core/tv/navigation";
@@ -34,15 +35,20 @@ import {
   type TVShelfItem,
   type TVShortcutAction,
 } from "./home-shelf";
-import { pointTile, resetTilt, setFocusLight } from "./home-tilt";
+import { pointTile, resetTilt } from "./home-tilt";
 import { timeLabel } from "./player";
 import { TVReceiveButton } from "./report-inbox";
 import { TVTileArt } from "./tile-art";
+import { useShelfContrast } from "./use-tv-adaptive-glass";
+import type { TVCompanionScene } from "./use-tv-companion";
+import { displayArtwork } from "@/appliance/desktop-wallpaper";
 import { useTVVideoStills } from "./video-still";
 
 export type { TVHomeAction, TVShelfItem, TVShortcutAction };
 
 export function TVHome({
+  wallpaperUrl,
+  onCompanionScene,
   returnTile,
   actor,
   reduceMotion,
@@ -54,12 +60,15 @@ export function TVHome({
   onAskEcho,
   activePicturePreset,
   onQuickPicturePreset,
+  clock,
   currentHour,
   unavailable,
   recent,
   movie,
   covered,
 }: {
+  wallpaperUrl?: string | null;
+  onCompanionScene?: (scene: TVCompanionScene) => void;
   returnTile: string;
   actor: string;
   reduceMotion: boolean;
@@ -71,6 +80,7 @@ export function TVHome({
   onAskEcho?: () => void;
   activePicturePreset?: TVPicturePreset;
   onQuickPicturePreset?: (preset: "standard" | "cinema") => void;
+  clock?: Date;
   currentHour?: number;
   unavailable: boolean;
   recent: TVShelfItem[];
@@ -80,7 +90,8 @@ export function TVHome({
   const storageKey = "echo.tv.grid." + actor;
   const desktopToTvHandoffs = useCrossScreenHandoffs("desktop-to-tv", actor);
   const topDesktopHandoff = desktopToTvHandoffs[0] ?? null;
-  const moment = livingRoomMoment(currentHour ?? new Date().getHours());
+  const hour = currentHour ?? (clock ?? new Date()).getHours();
+  const TimeIcon = hour >= 6 && hour < 18 ? Sun : Moon;
   const featuredMovie = movie ?? movies[0];
   const momentRecentPhoto = recent[0];
   const momentAction = topDesktopHandoff
@@ -139,6 +150,7 @@ export function TVHome({
   const action = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLButtonElement | null>(null);
   const restoreOrigin = useRef(false);
+  const focusStatus = useRef(false);
 
   const app = HOME_APPS.find((item) => item.id === selected)!;
   const currentFeature =
@@ -155,6 +167,7 @@ export function TVHome({
   );
   const feature =
     (expanded && shelfItems.find((x) => x.key === browseKey)) || currentFeature;
+  const canBrowse = Boolean(feature) && shelfItems.length > 1;
 
   useEffect(() => {
     const element = home.current;
@@ -207,14 +220,23 @@ export function TVHome({
   const ambientBlocked =
     expanded || Boolean(editId) || Boolean(folderId) || covered;
   const isAmbient = ambient && !ambientBlocked;
-  const prevAmbient = useRef(isAmbient);
+  const companionScene: TVCompanionScene =
+    isAmbient || ambientBlocked || feature || shelfTile === "photos" ||
+    shelfTile === "library" || shelfTile === "screensaver"
+      ? "quiet"
+      : shelfTile === "echo" ? "echo" : "voice-only";
+
+  useLayoutEffect(() => {
+    onCompanionScene?.(companionScene);
+    return () => onCompanionScene?.("quiet");
+  }, [companionScene, onCompanionScene]);
   useEffect(() => {
-    if (isAmbient && !prevAmbient.current) {
-      home.current
-        ?.querySelector<HTMLButtonElement>('[data-home-id="echo"]')
-        ?.focus({ preventScroll: true });
-    }
-    prevAmbient.current = isAmbient;
+    // Keep the previous selection. Scrolling a secondary row back into
+    // view is deferred until wake, so the idle picture fills the screen.
+    if (!isAmbient) return;
+    const shell = home.current?.closest<HTMLElement>(".echo-tv");
+    if (shell && shell.scrollTop > 0)
+      shell.scrollTo({ top: 0, behavior: "instant" });
   }, [isAmbient]);
 
   useEffect(() => {
@@ -240,6 +262,18 @@ export function TVHome({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || isRemoteBack(e.key)) return;
+      if (
+        ambient &&
+        (e.key === "Enter" || e.key === " ") &&
+        e.target instanceof HTMLElement &&
+        home.current?.contains(e.target)
+      ) {
+        // Consume OK before bindRemoteInput can arm long-press editing
+        // or convert key-up to a click on an invisible tile.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
       wake();
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -258,13 +292,13 @@ export function TVHome({
   }, [ambient, ambientBlocked]);
 
   const sources = useMemo(() => {
-    if (covered) return [];
+    if (covered || isAmbient) return [];
     const urls = new Map<string, number>();
     for (const item of [movie, ...recent]) {
       if (item?.videoURL) urls.set(item.videoURL, item.position ?? 0);
     }
     return Array.from(urls, ([url, position]) => ({ url, position }));
-  }, [movie, recent, covered]);
+  }, [movie, recent, covered, isAmbient]);
   const frames = useTVVideoStills(sources);
   const latestPhoto = recent.find((item) => item.kind === "photo");
   const art =
@@ -304,21 +338,17 @@ export function TVHome({
   };
   const title = label(shelfTile);
   const shelfShortcut = HOME_SHORTCUTS.find((x) => x.id === shelfTile);
-  const scene = feature ? "media" : shelfTile;
-
-  useEffect(() => {
-    // Warm only primary row-1 scene backgrounds so focus crossfades without bloating memory.
-    const timer = window.setTimeout(() => {
-      for (const item of HOME_APPS) {
-        const src = SHELF_SCENES[item.id];
-        if (!src) continue;
-        const image = new Image();
-        image.decoding = "async";
-        image.src = src;
-      }
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, []);
+  // Idle uses only the viewer's chosen wallpaper. Preserve the selection for
+  // wake, but unmount personal photos, video previews and their samplers.
+  const scene = isAmbient ? "echo" : feature ? "media" : shelfTile;
+  // Keep the chosen wallpaper visible on the home tile, including custom
+  // photos. A media preview and its contrast always follow the same source.
+  const sceneUrl = scene === "echo" && wallpaperUrl ? wallpaperUrl : SHELF_SCENES[scene] && displayArtwork(SHELF_SCENES[scene]);
+  useShelfContrast(
+    home,
+    covered || sceneUrl === wallpaperUrl ? undefined : sceneUrl,
+    covered || isAmbient ? undefined : art,
+  );
 
   const actionLabel = feature
     ? feature.kind === "photo"
@@ -334,6 +364,16 @@ export function TVHome({
     if (expanded) action.current?.focus();
     else if (restoreOrigin.current) {
       restoreOrigin.current = false;
+      if (focusStatus.current) {
+        focusStatus.current = false;
+        const first = home.current
+          ?.closest(".echo-tv")
+          ?.querySelector<HTMLButtonElement>("[data-tv-status] button:enabled");
+        if (first) {
+          first.focus();
+          return;
+        }
+      }
       const entry = origin.current?.isConnected
         ? origin.current
         : launcher.current?.querySelector<HTMLButtonElement>("[data-tv-home]");
@@ -394,7 +434,6 @@ export function TVHome({
           ) {
             setAmbient(false);
           }
-          setFocusLight(e.currentTarget, e.relatedTarget);
           select(e.currentTarget);
         }}
         onPointerMove={pointTile}
@@ -433,7 +472,7 @@ export function TVHome({
           </span>
         ) : (
           <span className="tv-shortcut-art" aria-hidden>
-            {shortcut ? <TVTileArt app={shortcut.id} /> : <FolderOpen />}
+            <TVTileArt app={shortcut?.id ?? "folder"} />
           </span>
         )}
       </button>
@@ -463,17 +502,7 @@ export function TVHome({
           isRemoteBack(event.key)
         ) {
           event.preventDefault();
-          setAmbient((current) => {
-            const next = !current;
-            const shell = home.current?.closest<HTMLElement>(".echo-tv");
-            if (next && shell && shell.scrollTop > 0) {
-              shell.scrollTo({
-                top: 0,
-                behavior: reduceMotion ? "instant" : "smooth",
-              });
-            }
-            return next;
-          });
+          setAmbient((current) => !current);
           return;
         }
         const card = event.target;
@@ -542,7 +571,7 @@ export function TVHome({
           });
       }}
     >
-      <ShelfScenes scene={scene} />
+      <ShelfScenes scene={scene} url={sceneUrl} reduceMotion={reduceMotion} />
       <div className="tv-home-lead">
         <div
           className="tv-top-shelf"
@@ -557,7 +586,7 @@ export function TVHome({
               expanded &&
               event.target === action.current &&
               feature &&
-              shelfItems.length > 1 &&
+              canBrowse &&
               (event.key === "ArrowRight" || event.key === "ArrowLeft")
             ) {
               event.preventDefault();
@@ -602,6 +631,12 @@ export function TVHome({
               }
             }
             if (!covered && expanded && event.key === "ArrowUp") {
+              if ((event.target as HTMLElement).matches(".tv-preview-back")) {
+                event.preventDefault();
+                focusStatus.current = true;
+                closePreview();
+                return;
+              }
               const expandedBar =
                 event.currentTarget.querySelector<HTMLElement>(
                   '[data-testid="tv-moment-bar-expanded"]',
@@ -643,9 +678,23 @@ export function TVHome({
                 }
               }
             }
+            if (!covered && expanded && event.key === "ArrowDown") {
+              const target = event.target as HTMLElement;
+              const primary = action.current;
+              if (target !== primary && primary) {
+                event.preventDefault();
+                const quick = event.currentTarget.querySelector<HTMLButtonElement>(
+                  ".tv-moment-bar-expanded button:not(:disabled)",
+                );
+                (target.matches(".tv-preview-back") && quick
+                  ? quick
+                  : primary
+                ).focus();
+                return;
+              }
+            }
             if (
-              !covered &&
-              expanded &&
+              !covered && expanded &&
               (event.key === "ArrowDown" || isRemoteBack(event.key))
             ) {
               event.preventDefault();
@@ -653,10 +702,11 @@ export function TVHome({
             }
           }}
         >
-          {!covered && art && (
+          {!covered && !isAmbient && art && (
             <ShelfArtwork key={art} src={art} original={originalArt} />
           )}
           {!covered &&
+            !isAmbient &&
             !reduceMotion &&
             !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
             !editId &&
@@ -675,7 +725,15 @@ export function TVHome({
                   className="tv-moment-eyebrow"
                   data-testid="tv-moment-eyebrow"
                 >
-                  {moment.greeting} · {moment.subtitle}
+                  <TimeIcon aria-hidden />
+                  {livingRoomMoment(hour)}
+                  {clock && (
+                    <span>
+                      {clock.toLocaleDateString("zh-CN", {
+                        month: "long", day: "numeric", weekday: "short",
+                      })}
+                    </span>
+                  )}
                 </p>
               )
             )}
@@ -686,9 +744,18 @@ export function TVHome({
               {feature ? displayName(feature.name) : title}
             </h1>
             {feature ? (
-              feature.kind === "video" &&
-              !!feature.duration && (
-                <p className="tv-shelf-description">
+              feature.kind === "video" && !!feature.duration && (
+                <p className="tv-shelf-description tv-film-position">
+                  {!!feature.position && (
+                    <>
+                      <progress
+                        aria-label="观看进度"
+                        value={feature.position}
+                        max={feature.duration}
+                      />
+                      已看 {timeLabel(feature.position)} ·{" "}
+                    </>
+                  )}
                   全片 {timeLabel(feature.duration)}
                 </p>
               )
@@ -751,6 +818,19 @@ export function TVHome({
                 </div>
               )}
             </div>
+            {expanded && (
+              <p className="tv-preview-hint" data-testid="tv-preview-hint">
+                {canBrowse && (
+                  <span>
+                    {shelfItems.findIndex((item) => item.key === feature?.key) + 1}
+                    {" / "}{shelfItems.length} · ← → 切换内容
+                  </span>
+                )}
+                <span className="tv-hint-primary">↑ 快捷操作</span>
+                <span className="tv-hint-quick">↓ 返回主操作</span>
+                <span className="tv-hint-back">↑ 状态栏 · ↓ 快捷操作</span>
+              </p>
+            )}
           </div>
           {expanded ? (
             <button
@@ -788,8 +868,8 @@ export function TVHome({
           <span className="tv-ambient-dot" />
           <span>
             {topDesktopHandoff
-              ? `桌面投送了「${topDesktopHandoff.title}」· 按确认键呼出 Echo 接力`
-              : "移动指针或按方向键唤出导览 · 按确认键呼出 Echo"}
+              ? `桌面投送了「${topDesktopHandoff.title}」· 按确认键唤醒`
+              : "按确认键或方向键唤醒"}
           </span>
         </div>
         <div

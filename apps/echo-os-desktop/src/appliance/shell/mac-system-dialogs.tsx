@@ -17,7 +17,7 @@ import {
   LIQUID_GLASS_TINTS,
   type LiquidGlassTuning,
 } from "@/appliance/liquid-glass-settings";
-import { EchoMark } from "@/components/brand/echo-mark";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 import type {
@@ -460,9 +460,7 @@ export function MacAboutDialog({
         >
           <XIcon aria-hidden />
         </button>
-        <div className="mac-about-mark">
-          <EchoMark tone="light" />
-        </div>
+        <EchoAppIcon icon="echo-brand" className="mac-about-mark" />
         <h1>ECHO OS</h1>
         <p>
           {english ? "Personal Agent Operating System" : "个人智能体操作系统"}

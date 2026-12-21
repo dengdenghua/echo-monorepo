@@ -181,20 +181,33 @@ function collectProactiveCandidates(
     });
   }
 
-  const usedPct = Math.round(snapshot.storageUsage?.disk.usedPercent ?? 0);
+  const disk = snapshot.storageUsage?.disk;
+  const usedPct = disk?.usedPercent ?? 0;
   const trashCount = snapshot.trashCount ?? 0;
   const trashBytes =
     snapshot.trashBytes ?? snapshot.storageUsage?.trash.bytes ?? 0;
   if (usedPct >= 80 || trashCount >= 5) {
     const parts: string[] = [];
-    if (usedPct >= 80) parts.push(`磁盘已用 ${usedPct}%`);
+    if (disk && usedPct >= 80) {
+      // The API already rounds to one decimal. A nonempty disk can even round to 100%.
+      const usage =
+        usedPct >= 100 && disk.freeBytes > 0
+          ? "磁盘即将用满"
+          : `磁盘已用 ${usedPct}%`;
+      parts.push(
+        disk.freeBytes >= 0
+          ? `${usage}，剩余 ${formatSize(disk.freeBytes)}`
+          : usage,
+      );
+    }
     if (trashCount >= 5) {
       parts.push(
         `废纸篓共 ${trashCount} 项${trashBytes > 0 ? ` (${formatSize(trashBytes)})` : ""}`,
       );
     }
     candidates.push({
-      id: `storage:${usedPct >= 80 ? usedPct : "ok"}:${trashCount}`,
+      // Keep the existing dismissal key stable across fractional changes.
+      id: `storage:${usedPct >= 80 ? Math.round(usedPct) : "ok"}:${trashCount}`,
       category: "storage",
       priority: 70,
       eyebrow: "主动感知 · 存储健康",
@@ -278,9 +291,7 @@ function collectProactiveCandidates(
   const recentPrompt = snapshot.recentIntentPrompt?.trim();
   if (recentPrompt && recentPrompt.length >= 2) {
     const shortLabel =
-      recentPrompt.length > 26
-        ? `${recentPrompt.slice(0, 25)}…`
-        : recentPrompt;
+      recentPrompt.length > 26 ? `${recentPrompt.slice(0, 25)}…` : recentPrompt;
     candidates.push({
       id: `continuity:${shortLabel}`,
       category: "continuity",
@@ -314,9 +325,14 @@ function collectProactiveCandidates(
 
   const graphNodes = snapshot.continuitySnapshot?.context_graph?.nodes ?? [];
   const topGraphNode = graphNodes.find((node) =>
-    ["region_capture", "window", "file", "url", "selection", "superhub"].includes(
-      node.kind,
-    ),
+    [
+      "region_capture",
+      "window",
+      "file",
+      "url",
+      "selection",
+      "superhub",
+    ].includes(node.kind),
   );
   if (topGraphNode) {
     const summaryText = topGraphNode.summary?.trim();

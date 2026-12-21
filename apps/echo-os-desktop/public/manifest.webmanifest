@@ -1,0 +1,28 @@
+{
+  "id": "/#/assistant-mobile",
+  "name": "Echo OS 随身伴侣",
+  "short_name": "Echo OS 伴侣",
+  "description": "Echo OS mobile & iOS PWA companion for NAS host approvals, voice commands, Bark alerts, and Sovereign Vault",
+  "start_url": "/#/assistant-mobile",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#090a0c",
+  "theme_color": "#090a0c",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

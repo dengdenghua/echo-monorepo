@@ -48,6 +48,26 @@ class CoreAppsPolicyTests(unittest.TestCase):
             ("image/png=org.kde.gwenview.desktop;", "image/png=evil.desktop;"),
             ("application/zip=org.kde.ark.desktop;", "application/zip=evil.desktop;"),
             ("video/mp4=org.kde.haruna.desktop;", "video/mp4=evil.desktop;"),
+            (
+                "application/vnd.flatpak=echo-app-store.desktop;",
+                "application/vnd.flatpak=evil.desktop;",
+            ),
+            (
+                "application/vnd.flatpak.ref=echo-app-store.desktop;",
+                "application/vnd.flatpak.ref=evil.desktop;",
+            ),
+            (
+                "application/vnd.flatpak.repo=echo-app-store.desktop;",
+                "application/vnd.flatpak.repo=evil.desktop;",
+            ),
+            (
+                "application/vnd.debian.binary-package=echo-deb-installer.desktop;",
+                "application/vnd.debian.binary-package=evil.desktop;",
+            ),
+            (
+                "application/x-deb=echo-deb-installer.desktop;",
+                "application/x-deb=evil.desktop;",
+            ),
         )
         original = self.mimeapps.read_text(encoding="utf-8")
         for old, new in cases:

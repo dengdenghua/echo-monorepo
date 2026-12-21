@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { displayArtwork } from "@/appliance/desktop-wallpaper";
 import { Bot, Shield, Sparkles } from "lucide-react";
-import type { TVProfileId } from "@/core/tv/preferences";
+import { DEFAULT_TV_WALLPAPER_URL, type TVProfileId } from "@/core/tv/preferences";
 
 export interface TVScreensaverSlide {
   id: string;
@@ -9,6 +10,10 @@ export interface TVScreensaverSlide {
 }
 
 const DEFAULT_FALLBACK_SLIDES: TVScreensaverSlide[] = [
+  { id: "ss-universe", url: displayArtwork(DEFAULT_TV_WALLPAPER_URL), title: "星弧" },
+  { id: "ss-living", url: displayArtwork("/echo/wallpaper-living-2560.webp"), title: "雾林" },
+  { id: "ss-dunes", url: displayArtwork("/echo/wallpaper-serenity-2560.webp"), title: "玫瑰沙丘" },
+  { id: "ss-shore", url: displayArtwork("/echo/wallpaper-nature-2560.webp"), title: "暮湾" },
   { id: "ss-alpine", url: "/tv/wallpapers/alpine.webp", title: "雪山晨光" },
   { id: "ss-orbit", url: "/tv/wallpapers/orbit.webp", title: "地球夜弧" },
   { id: "ss-coast", url: "/tv/wallpapers/coast.webp", title: "海岸日落" },

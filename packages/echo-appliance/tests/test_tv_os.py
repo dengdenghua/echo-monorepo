@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -512,10 +513,16 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
     )
 
     ha_calls: list[tuple[str, str]] = []
+    discovery_auth: dict[str, str | None] = {}
+
+    def _resolve_hub(host, port):
+        assert host == "homeassistant.local"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.51", port))]
 
     def _ha_handler(req: httpx.Request) -> httpx.Response:
         ha_calls.append((req.method, str(req.url)))
         if req.url.path == "/api/":
+            discovery_auth[req.url.host] = req.headers.get("authorization")
             return httpx.Response(200, json={"message": "API running."})
         if req.url.path == "/api/states":
             return httpx.Response(
@@ -535,12 +542,18 @@ def test_tv_os_pin_automations_ha_remote_voice_and_sse(
 
     ha_client = httpx.AsyncClient(transport=httpx.MockTransport(_ha_handler))
     try:
-        discovered = asyncio.run(
-            service.discover_home_assistant(
-                candidates=["http://192.168.1.50:8123"], client=ha_client
+        with monkeypatch.context() as discovery:
+            discovery.setattr(socket, "getaddrinfo", _resolve_hub)
+            discovered = asyncio.run(
+                service.discover_home_assistant(
+                    candidates=["http://192.168.1.50:8123", "http://192.168.1.52:8123"],
+                    client=ha_client,
+                )
             )
-        )
         assert any(hub["url"] == "http://192.168.1.50:8123" for hub in discovered)
+        assert discovery_auth["192.168.1.50"] == "Bearer ha-secret"
+        assert discovery_auth["homeassistant.local"] is None
+        assert discovery_auth["192.168.1.52"] is None
 
         entities = asyncio.run(service.list_home_assistant_entities(client=ha_client))
         assert entities == [

@@ -12,6 +12,56 @@ import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { TVTileArt } from "@/app/tv/tile-art";
 
 describe("Echo app icon family", () => {
+  it("keeps every gradient and clip local even when two copies share the same page", () => {
+    const { container } = render(
+      createElement(
+        "div",
+        null,
+        ...ECHO_GLASS_ICON_IDS.flatMap((icon) =>
+          (["square", "tv", "square"] as const).map((variant, i) =>
+            createElement(EchoAppIcon, { icon, variant, key: icon + i }),
+          ),
+        ),
+      ),
+    );
+    const ids = Array.from(
+      container.querySelectorAll("[id]"),
+      (node) => node.id,
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const svg of container.querySelectorAll("svg")) {
+      const ownIds = new Set(
+        Array.from(svg.querySelectorAll("[id]"), (node) => node.id),
+      );
+      for (const ref of svg.outerHTML.matchAll(/url\(#([^)]+)\)/g)) {
+        expect(ownIds.has(ref[1]!), svg.dataset.icon).toBe(true);
+      }
+    }
+  });
+
+  it("uses the same simple flat plate in the launcher and TV without extra scene art", () => {
+    for (const { icon } of Object.values(TV_TILE_ICONS)) {
+      for (const variant of ["square", "tv"] as const) {
+        const { container, unmount } = render(
+          createElement(EchoAppIcon, { icon, variant }),
+        );
+        const svg = container.querySelector("svg")!;
+        expect(
+          svg.querySelector(
+            "radialGradient, image, filter, animate, animateTransform",
+          ),
+        ).toBeNull();
+        const plate = svg.querySelector(".tv-layer-back > rect");
+        expect(plate).toHaveAttribute("rx", variant === "tv" ? "0" : "22");
+        expect(plate).toHaveAttribute(
+          "width",
+          variant === "tv" ? "160" : "100",
+        );
+        unmount();
+      }
+    }
+  });
+
   it("draws pure-vector 4K artwork without bitmap blur filters for every registered icon", () => {
     for (const id of ECHO_GLASS_ICON_IDS) {
       const { container, unmount } = render(
@@ -40,7 +90,26 @@ describe("Echo app icon family", () => {
     }
   });
 
+  it("gives the browser an independently moving cursor on both surfaces", () => {
+    const browser = echoGlassIconForApp("echo:/browser");
+    expect(browser?.icon).toBe("globe");
+    for (const variant of ["square", "tv"] as const) {
+      const { container, unmount } = render(
+        createElement(EchoAppIcon, { icon: browser!.icon, variant }),
+      );
+      expect(
+        container.querySelector(".tv-layer-front .echo-web-cursor"),
+      ).toBeInTheDocument();
+      expect(container.querySelectorAll(".echo-part")).toHaveLength(1);
+      expect(container.querySelector("[stroke-dasharray]")).toBeNull();
+      unmount();
+    }
+  });
+
   it("maps desktop apps by route and ignores the surface query", () => {
+    expect(echoGlassIconForApp("echo:/workspace/organizations")?.icon).toBe(
+      "organization",
+    );
     expect(echoGlassIconForApp("system:finder")).toEqual({
       icon: "folder",
       tone: "ocean",

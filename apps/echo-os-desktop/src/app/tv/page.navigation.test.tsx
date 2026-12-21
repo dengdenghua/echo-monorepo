@@ -8,6 +8,7 @@ import {
 import { beforeEach, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/harness";
 import TVPage from "./page";
+import { showTVCompanion } from "./use-tv-companion";
 import { rememberPhoto } from "@/core/tv/continuity";
 import { registerTVVisibleThread } from "@/core/ambient";
 import { saveWatchProgress, loadTrackedVideo, type PlaybackAdapter } from "@/core/tv/playback";
@@ -423,7 +424,9 @@ it("saves a folder and a cross-row move, then releases the held selection withou
   vi.useFakeTimers();
   try {
     fireEvent.keyDown(library, { key: "Enter" });
+    expect(library).toHaveAttribute("data-tv-pressed");
     act(() => vi.advanceTimersByTime(650));
+    expect(library).not.toHaveAttribute("data-tv-pressed");
     const repeat = new KeyboardEvent("keydown", {
       key: "Enter",
       repeat: true,
@@ -443,6 +446,7 @@ it("saves a folder and a cross-row move, then releases the held selection withou
   fireEvent.click(screen.getByRole("button", { name: "完成" }));
   const folder = screen.getByRole("button", { name: "周末" });
   expect(folder).toHaveFocus();
+  expect(folder.querySelector('[data-tile="folder"] svg[data-art="liquid-glass"]')).toBeInTheDocument();
   fireEvent.contextMenu(folder);
   fireEvent.click(screen.getByRole("button", { name: "移动位置" }));
   fireEvent.click(screen.getByRole("button", { name: "8 · 本地播放" }));
@@ -541,6 +545,76 @@ it("starts in 4K ambient picture-frame mode, wakes on remote or pointer input, a
   }
 });
 
+it("shows only the chosen picture frame during idle, then restores the last photo on wake", () => {
+  vi.useFakeTimers();
+  rememberPhoto("tv-test", {path:"晨光.jpeg",title:"晨光.jpeg"});
+  const view = renderWithProviders(<TVPage />);
+  try {
+    const home = screen.getByRole("region", {name:"娱乐模式首页"});
+    const card = screen.getByRole("button",{name:"查看照片 晨光.jpeg"});
+    fireEvent.pointerMove(home, {clientX:180,clientY:230});
+    act(()=>card.focus());
+    expect(home.querySelector(".tv-shelf-media")).toBeInTheDocument();
+    act(()=>vi.advanceTimersByTime(15000));
+    expect(home).toHaveAttribute("data-ambient","true");
+    expect(home.querySelector(".tv-shelf-scene[data-active]")).toHaveAttribute("data-scene","echo");
+    expect(home.querySelector(".tv-shelf-media, video")).toBeNull();
+    expect(card).toHaveFocus();
+    fireEvent.keyDown(card,{key:"Enter"});
+    fireEvent.keyUp(card,{key:"Enter"});
+    expect(home.querySelector(".tv-shelf-media")).toBeInTheDocument();
+    expect(card).toHaveFocus();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it("uses the first OK to wake without launching or editing the last selected tile", () => {
+  vi.useFakeTimers();
+  const view = renderWithProviders(<TVPage />);
+  try {
+    const home = screen.getByRole("region", { name: "娱乐模式首页" });
+    const library = screen.getByRole("button", { name: "影视库", exact: true });
+    act(() => library.focus());
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(home).toHaveAttribute("data-ambient", "true");
+    expect(library).toHaveFocus();
+    fireEvent.keyDown(library, { key: "Enter" });
+    expect(library).not.toHaveAttribute("data-tv-pressed");
+    act(() => vi.advanceTimersByTime(650));
+    fireEvent.keyDown(library, { key: "Enter", repeat: true });
+    fireEvent.keyUp(library, { key: "Enter" });
+    expect(home).toHaveAttribute("data-ambient", "false");
+    expect(library).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(library, { key: "Enter" });
+    expect(library).toHaveAttribute("data-tv-pressed");
+    fireEvent.keyUp(library, { key: "Enter" });
+    expect(library).not.toHaveAttribute("data-tv-pressed");
+    expect(home).not.toBeInTheDocument();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it("reaches the status strip by remote and returns to the selected app", () => {
+  renderWithProviders(<TVPage />);
+  const library = screen.getByRole("button", { name: "影视库", exact: true });
+  act(() => library.focus());
+  const up = () => fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  up();
+  expect(screen.getByTestId("tv-preview-hint")).toHaveTextContent("↑ 快捷操作");
+  up();
+  up();
+  expect(document.activeElement).toHaveClass("tv-preview-back");
+  up();
+  expect(document.activeElement?.closest("[data-tv-status]")).not.toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(library).toHaveFocus();
+});
+
 it("shows 10-foot remote quick-intent pills and live background task status in Echo overlay", async () => {
   registerTVVisibleThread("thread-live-1", "tv-test");
   taskProjection.mockReturnValue({
@@ -589,6 +663,10 @@ it("shows 10-foot remote quick-intent pills and live background task status in E
 
 it("opens the unified TV app market from Apps and returns cleanly on Escape", () => {
   renderWithProviders(<TVPage />);
+  const echo = () => screen.getByRole("button", { name: "呼出 Echo" });
+  expect(document.documentElement.dataset.tvOverlayOpen).toBe("1");
+  fireEvent.keyDown(echo(), { key: "Enter" });
+  fireEvent.keyUp(echo(), { key: "Enter" });
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
 
   fireEvent.click(screen.getByRole("button", { name: "应用", exact: true }));
@@ -608,7 +686,42 @@ it("opens the unified TV app market from Apps and returns cleanly on Escape", ()
     key: "Escape",
   });
   expect(screen.queryByRole("heading", { name: "应用市场", level: 1 })).toBeNull();
+  act(() => echo().focus());
   expect(document.documentElement.dataset.tvOverlayOpen).toBe("0");
+});
+
+it("keeps the companion off photos, movies, full-screen previews and cinema", () => {
+  const view = renderWithProviders(<TVPage />);
+  const visible = () => document.documentElement.dataset.tvOverlayOpen === "0";
+  const focus = (name: string) =>
+    act(() => screen.getByRole("button", { name, exact: true }).focus());
+  expect(visible()).toBe(false);
+  for (const name of ["影视库", "家庭相册", "应用", "艺术屏保"]) {
+    focus(name);
+    expect(visible()).toBe(false);
+    focus("呼出 Echo");
+    expect(visible()).toBe(true);
+  }
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+  expect(visible()).toBe(false);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(visible()).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "一键影院画质" }));
+  expect(visible()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "影院画质 · 已开启" }));
+  expect(visible()).toBe(true);
+  view.unmount();
+  expect(document.documentElement.dataset.tvOverlayOpen).toBeUndefined();
+});
+
+it("allows active voice but never standby, media or cinema to summon the companion", () => {
+  expect(showTVCompanion("voice-only", "wake-standby", false)).toBe(false);
+  expect(showTVCompanion("voice-only", "feedback", false)).toBe(false);
+  for (const mode of ["awake", "listening"] as const) {
+    expect(showTVCompanion("voice-only", mode, false)).toBe(true);
+    expect(showTVCompanion("quiet", mode, false)).toBe(false);
+    expect(showTVCompanion("echo", mode, true)).toBe(false);
+  }
 });
 
 it("marks 影视库 (not 首页) with initial focus when entering cinema library", () => {

@@ -1,21 +1,16 @@
 /**
  * Shared desktop wallpaper URLs.
  *
- * The original ECHO palette wallpapers are drawn by
- * scripts/generate-echo-wallpaper.mjs: 轨道 (orbit, the
- * default "Echo" ripples), 极光 (aurora), 日落 (sunset) and 午夜 (midnight).
- * The renderer uses the WebP variants (2560 wide, 3840 for high-DPI panels)
- * through a shared srcset; the default also has a 2560-wide JPEG for the
- * native liquid-glass addon, which loads the path directly and decodes it
- * outside the renderer.
- *
- * The 雪白 (snow) desktop uses the snow variant of the same composition; the
- * graphite and neural-glass desktops and the lock screen use the graphite one.
- *
- * The added image wallpapers retain their original resolution and appearance
- * in both tones. Regenerate the original set with the script above.
+ * The default landscape follows the theme, while explicitly selected photos
+ * stay pinned across theme changes.
  */
 
+import {
+  ECHO_SCENES,
+  echoDayScene,
+  isEchoScene,
+  type EchoScene,
+} from "@/core/appearance/echo-scenes";
 import { createContext, useContext } from "react";
 import type { DesktopWallpaperVariant } from "@/types/liquid-glass-surfaces";
 import {
@@ -35,8 +30,35 @@ export type WallpaperAdaptivePalette = Readonly<{
   label: string;
 }>;
 
+export const LANDSCAPE = { id: "landscape", label: "自然风景" } as const;
+export const DESKTOP_SCENES = [
+  LANDSCAPE,
+  ...ECHO_SCENES.filter(({ id }) => id !== "origin"),
+  { id: "daycycle", label: "晨昏轮换" },
+] as const;
+
+/** Resolve old desktop IDs in memory. TV's orbit is a separate Earth photo. */
+export function activeDesktopWallpaper(
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
+) {
+  return variant === "origin" || variant === "orbit" ? LANDSCAPE.id : variant;
+}
+
+// Resolve the stored preference once for the artwork, thumbnail, contrast,
+// native surfaces and accent. Keep explicitly pinned photos independent.
+export function desktopWallpaperFrame(
+  variant: DesktopWallpaperVariant,
+  tone: DesktopWallpaperTone,
+  phase?: EchoScene,
+) {
+  const selected = activeDesktopWallpaper(variant);
+  if (selected === "daycycle") return phase ?? echoDayScene(new Date().getHours());
+  if (selected === LANDSCAPE.id) return tone === "snow" ? "serenity" : "living";
+  return selected;
+}
+
 const WALLPAPER_PALETTES: Record<
-  DesktopWallpaperVariant,
+  Exclude<DesktopWallpaperVariant, EchoScene | "daycycle" | "landscape">,
   { graphite: WallpaperAdaptivePalette; snow: WallpaperAdaptivePalette }
 > = {
   orbit: {
@@ -201,12 +223,18 @@ const WALLPAPER_PALETTES: Record<
   },
 };
 
+type SceneContext = {
+  phase: ReturnType<typeof echoDayScene>;
+  custom: ReturnType<typeof readCustomOsWallpaper>;
+};
+
 export function getWallpaperAdaptivePalette(
-  variant: DesktopWallpaperVariant = "orbit",
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
   tone: DesktopWallpaperTone = "graphite",
+  scene?: SceneContext,
 ): WallpaperAdaptivePalette {
   if (variant === "custom") {
-    const custom = readCustomOsWallpaper();
+    const custom = scene ? scene.custom : readCustomOsWallpaper();
     if (custom?.accent) {
       return buildAdaptivePaletteFromHex(
         custom.accent,
@@ -215,15 +243,72 @@ export function getWallpaperAdaptivePalette(
       );
     }
   }
-  const entry = WALLPAPER_PALETTES[variant] ?? WALLPAPER_PALETTES.orbit;
+  const id = desktopWallpaperFrame(variant, tone, scene?.phase);
+  if (isEchoScene(id)) {
+    const item = ECHO_SCENES.find((x) => x.id === id) ?? ECHO_SCENES[0];
+    return buildAdaptivePaletteFromHex(
+      tone === "snow" ? item.accent : item.highlight,
+      tone,
+      item.label,
+    );
+  }
+  const entry = WALLPAPER_PALETTES[id] ?? WALLPAPER_PALETTES.orbit;
   return tone === "snow" ? entry.snow : entry.graphite;
 }
 
+/** Contrast of the photo behind unframed desktop text is independent of chrome. */
+export function wallpaperBrightness(
+  id: DesktopWallpaperVariant,
+  tone: DesktopWallpaperTone,
+  customLuminance?: number,
+  hour = new Date().getHours(),
+): "light" | "dark" {
+  if (id === "custom" && typeof customLuminance === "number")
+    return customLuminance >= 0.54 ? "light" : "dark";
+  id = desktopWallpaperFrame(id, tone, echoDayScene(hour));
+  if (
+    id === "glass" ||
+    id === "serenity" ||
+    id === "lakeshore" ||
+    id === "daylight"
+  )
+    return "light";
+  if (
+    id === "living" ||
+    id === "nature" ||
+    id === "universe" ||
+    id === "violet-ribbon" ||
+    id === "amber-dusk" ||
+    id === "ocean-glass"
+  )
+    return "dark";
+  return tone === "snow" ? "light" : "dark";
+}
+
+/** Only the seven packaged display sets have these physical-width renditions. */
+export function displayArtwork(
+  url: string,
+  width = typeof window === "undefined"
+    ? 0
+    : Math.max(window.innerWidth, (window.innerHeight * 16) / 9) *
+      (window.devicePixelRatio || 1),
+) {
+  if (
+    !/^\/echo\/wallpaper-(?:origin(?:-snow)?|living|universe|nature|glass|serenity)-2560\.webp$/.test(
+      url,
+    )
+  )
+    return url;
+  if (width <= 2560) return url;
+  return url.replace("-2560.", width <= 3840 ? "-3840." : "-5120.");
+}
+
 export function wallpaperAdaptiveCssVariables(
-  variant: DesktopWallpaperVariant = "orbit",
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
   tone: DesktopWallpaperTone = "graphite",
+  scene?: SceneContext,
 ): Record<string, string> {
-  const palette = getWallpaperAdaptivePalette(variant, tone);
+  const palette = getWallpaperAdaptivePalette(variant, tone, scene);
   return {
     "--echo-wallpaper-accent": palette.accent,
     "--echo-wallpaper-accent-soft": palette.accentSoft,
@@ -243,10 +328,6 @@ const CUSTOM_WALLPAPERS: Partial<Record<DesktopWallpaperVariant, string>> = {
 const WALLPAPER_STEMS: Partial<
   Record<DesktopWallpaperVariant, Readonly<{ graphite: string; snow: string }>>
 > = {
-  orbit: {
-    graphite: "/echo/wallpaper-echo",
-    snow: "/echo/wallpaper-echo-snow",
-  },
   aurora: {
     graphite: "/echo/wallpaper-aurora",
     snow: "/echo/wallpaper-aurora-snow",
@@ -265,8 +346,10 @@ function wallpaperBase(
   tone: DesktopWallpaperTone,
   variant: DesktopWallpaperVariant,
 ): string {
-  const stems = WALLPAPER_STEMS[variant] ?? WALLPAPER_STEMS.orbit!;
-  return tone === "snow" ? stems.snow : stems.graphite;
+  variant = desktopWallpaperFrame(variant, tone);
+  if (isEchoScene(variant)) return "/echo/wallpaper-" + variant;
+  return WALLPAPER_STEMS[variant]?.[tone] ??
+    "/echo/wallpaper-" + desktopWallpaperFrame(LANDSCAPE.id, tone);
 }
 
 export type DesktopWallpaperSources = Readonly<{
@@ -277,7 +360,7 @@ export type DesktopWallpaperSources = Readonly<{
 
 export function desktopWallpaperSources(
   tone: DesktopWallpaperTone,
-  variant: DesktopWallpaperVariant = "orbit",
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
 ): DesktopWallpaperSources {
   if (variant === "custom") {
     const customWp = readCustomOsWallpaper();
@@ -299,7 +382,12 @@ export function desktopWallpaperSources(
     // Primary source: 2560 wide, matches the common full-screen desktop case.
     url: `${base}-2560.webp`,
     // Candidate set for <img srcSet>; browsers pick by viewport width.
-    srcSet: [`${base}-2560.webp 2560w`, `${base}-3840.webp 3840w`].join(", "),
+    srcSet: (isEchoScene(desktopWallpaperFrame(variant, tone))
+      ? [2560, 3840, 5120]
+      : [2560, 3840]
+    )
+      .map((width) => base + "-" + width + ".webp " + width + "w")
+      .join(", "),
     // The wallpaper always fills the window.
     sizes: "100vw",
   };
@@ -307,17 +395,18 @@ export function desktopWallpaperSources(
 
 export function desktopWallpaperThumbUrl(
   tone: DesktopWallpaperTone,
-  variant: DesktopWallpaperVariant = "orbit",
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
 ): string {
   if (variant === "custom") {
     return (
-      readCustomOsWallpaper()?.url || "/echo/thumbs/wallpaper-lakeshore-thumb.webp"
+      readCustomOsWallpaper()?.url ||
+      "/echo/thumbs/wallpaper-lakeshore-thumb.webp"
     );
   }
   if (CUSTOM_WALLPAPERS[variant]) {
     return `/echo/thumbs/wallpaper-${variant}-thumb.webp`;
   }
-  const stem = wallpaperBase(tone, variant).split("/").pop() || "wallpaper-echo";
+  const stem = wallpaperBase(tone, variant).split("/").pop();
   return `/echo/thumbs/${stem}-thumb.webp`;
 }
 
@@ -336,15 +425,17 @@ export const DESKTOP_WALLPAPER_SIZES = GRAPHITE.sizes;
 export const DesktopWallpaperToneContext =
   createContext<DesktopWallpaperTone>("graphite");
 
-/** The desktop provides the chosen wallpaper; everything else shows 轨道. */
+/** Surfaces outside a desktop use the theme's matching landscape. */
 export const DesktopWallpaperVariantContext =
-  createContext<DesktopWallpaperVariant>("orbit");
+  createContext<DesktopWallpaperVariant>(LANDSCAPE.id);
 
 const decodedWallpaperUrls = new Set<string>();
 const inFlightWallpaperPreloads = new Map<string, Promise<void>>();
 
 export function isWallpaperDecoded(url: string): boolean {
-  return Boolean(url) && (url.startsWith("data:") || decodedWallpaperUrls.has(url));
+  return (
+    Boolean(url) && (url.startsWith("data:") || decodedWallpaperUrls.has(url))
+  );
 }
 
 /**
@@ -352,9 +443,9 @@ export function isWallpaperDecoded(url: string): boolean {
  * resolving cleanly on timeout or error so UI crossfades never stall.
  */
 export function preloadWallpaperImage(url: string): Promise<void> {
+  // Personal photos are already in memory and must not live in the URL cache.
+  if (!url || url.startsWith("data:")) return Promise.resolve();
   if (
-    !url ||
-    url.startsWith("data:") ||
     decodedWallpaperUrls.has(url) ||
     typeof window === "undefined" ||
     typeof Image === "undefined" ||
@@ -404,7 +495,7 @@ export function preloadWallpaperImage(url: string): Promise<void> {
  * toggles never flicker without saturating HTTP/1.1 connection pools at boot.
  */
 export function preloadDesktopWallpapers(
-  variant: DesktopWallpaperVariant = "orbit",
+  variant: DesktopWallpaperVariant = LANDSCAPE.id,
 ): void {
   if (
     typeof window === "undefined" ||

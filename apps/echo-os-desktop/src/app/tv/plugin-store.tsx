@@ -3,14 +3,10 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CAPABILITY_CATEGORIES,
-  capabilityCategory,
-  type CapabilityCategoryId,
-} from "@/components/store/capability-categories";
 import {
   HUB_APPLICATION_PLUGIN_IDS,
   filterStorePlugins,
@@ -34,7 +30,14 @@ import {
   hubListPlugins,
   type HubLifecycleAction,
 } from "@/core/plugins/api";
+import type { HubPluginInfo } from "@/core/plugins/types";
 import { CAPABILITY_SURFACE_QUERY_KEY } from "@/core/plugins/use-capability-surface";
+import {
+  fetchCinemaPlugins,
+  toggleCinemaPlugin,
+  type CinemaSourcePlugin,
+} from "@/core/tv/cinema";
+import { FALLBACK_PLUGINS } from "./cinema-sources-catalog";
 import {
   TVPluginConfig,
   TVPluginPermissionDialog,
@@ -44,15 +47,21 @@ import {
   type UninstallConfirmTarget,
 } from "./plugin-shared";
 import { TVPluginDetailDialog } from "./plugin-store-cards";
-import { TVPluginStoreFeaturedTab } from "./plugin-store-featured";
+import {
+  TVPluginStoreFeaturedTab,
+  type TVSpotlightItem,
+} from "./plugin-store-featured";
+import { TVOfflinePackageImportDialog } from "./plugin-store-import-dialog";
 import {
   TVPluginStoreAppsTab,
   TVPluginStoreCategoriesTab,
   TVPluginStoreInstalledTab,
+  TVPluginStoreMediaTab,
   TVPluginStoreSearchTab,
 } from "./plugin-store-tabs";
 import {
   matchesCapabilityQuery,
+  matchesCinemaPluginQuery,
   PAGE_SIZE,
   type InstalledSourceFilter,
   type SelectedPluginTarget,
@@ -61,6 +70,15 @@ import {
   type TVBuiltinAppItem,
 } from "./plugin-store-types";
 import { useTVAction } from "./settings-shared";
+import {
+  isTVRelevantCapability,
+  isTVRelevantLocalPlugin,
+  TV_BUILTIN_SMARTHOME_ITEMS,
+  TV_STORE_CATEGORIES,
+  tvCategoryForCapability,
+  tvCategoryForCinemaPlugin,
+  type TVStoreCategoryId,
+} from "./tv-store-curation";
 import "./plugin-store.css";
 
 export type { StoreTab, TVBuiltinAppItem };
@@ -70,15 +88,18 @@ export function TVPluginStore({
   initialTab = "featured",
   initialTabSeq = 0,
   onOpenWorkbenchHub,
+  onOpenSmartHome,
 }: {
   builtinApps?: readonly TVBuiltinAppItem[];
   initialTab?: StoreTab;
   initialTabSeq?: number;
   onOpenWorkbenchHub?: () => void;
+  onOpenSmartHome?: (target?: "home-assistant" | "cinema-scenes") => void;
 }) {
   const actor = currentActorId(),
     cache = useQueryClient(),
     action = useTVAction(),
+    storeRef = useRef<HTMLElement>(null),
     locale = useContext(I18nContext)?.locale || "zh-CN",
     copy = pluginStoreCopy(locale),
     hubPluginsCopy = hubCopy(locale).plugins;
@@ -87,12 +108,13 @@ export function TVPluginStore({
     [category, setCategory] = useState<StoreCategoryFilter>("all"),
     [installedFilter, setInstalledFilter] =
       useState<InstalledSourceFilter>("all"),
-    [showManual, setShowManual] = useState(false),
+    [showDesktopExtras, setShowDesktopExtras] = useState(false),
     [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE),
     [search, setSearch] = useState(""),
-    [spotlightId, setSpotlightId] = useState<string>(""),
+    [spotlightKey, setSpotlightKey] = useState<string>(""),
     [selected, setSelected] = useState<SelectedPluginTarget | null>(null),
     [permReview, setPermReview] = useState<PermissionReviewState | null>(null),
+    [importOpen, setImportOpen] = useState(false),
     [confirm, setConfirm] = useState<UninstallConfirmTarget | null>(null),
     [config, setConfig] = useState<{
       id: string;
@@ -106,11 +128,25 @@ export function TVPluginStore({
     if (initialTab === "categories") setVisibleLimit(PAGE_SIZE);
   }, [initialTab, initialTabSeq]);
 
+  useEffect(() => {
+    const contentHost = storeRef.current?.closest(".tv-content");
+    if (contentHost && "scrollTop" in contentHost) {
+      (contentHost as HTMLElement).scrollTop = 0;
+    }
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      try {
+        window.scrollTo(0, 0);
+      } catch {
+        /* jsdom without scrollTo layout */
+      }
+    }
+  }, [tab, category]);
+
   const isAccountFree = getToken() === ACCOUNT_FREE_TOKEN;
   const catalogQueryKey = [
     "tv-plugin-store",
     actor,
-    showManual,
+    showDesktopExtras,
   ] as const;
 
   const catalogQuery = useQuery<CapabilityListResponse>({
@@ -123,7 +159,7 @@ export function TVPluginStore({
         source: "echo",
         limit: 500,
         offset: 0,
-        includeManual: showManual,
+        includeManual: showDesktopExtras,
       }),
   });
 
@@ -133,12 +169,47 @@ export function TVPluginStore({
     retry: false,
   });
 
-  const allCapabilities = useMemo(
+  const cinemaQueryKey = ["tv-plugin-store", actor, "cinema-plugins"] as const;
+  const cinemaQuery = useQuery<CinemaSourcePlugin[]>({
+    queryKey: cinemaQueryKey,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      try {
+        const list = await fetchCinemaPlugins();
+        return list.length > 0 ? list : FALLBACK_PLUGINS;
+      } catch {
+        return FALLBACK_PLUGINS;
+      }
+    },
+  });
+
+  const cinemaPlugins = useMemo(
+    () => cinemaQuery.data ?? [],
+    [cinemaQuery.data],
+  );
+
+  const rawCapabilities = useMemo(
     () => (isAccountFree ? [] : (catalogQuery.data?.capabilities ?? [])),
     [catalogQuery.data?.capabilities, isAccountFree],
   );
 
-  const localPlugins = useMemo(
+  const tvCuratedCapabilities = useMemo(
+    () => rawCapabilities.filter(isTVRelevantCapability),
+    [rawCapabilities],
+  );
+
+  const desktopOnlyCapabilities = useMemo(
+    () => rawCapabilities.filter((cap) => !isTVRelevantCapability(cap)),
+    [rawCapabilities],
+  );
+
+  const visibleCapabilities = useMemo(
+    () => (showDesktopExtras ? rawCapabilities : tvCuratedCapabilities),
+    [rawCapabilities, showDesktopExtras, tvCuratedCapabilities],
+  );
+
+  const allLocalPlugins = useMemo(
     () =>
       filterStorePlugins(pluginsQuery.data ?? [], {
         excludeIds: HUB_APPLICATION_PLUGIN_IDS,
@@ -147,38 +218,120 @@ export function TVPluginStore({
     [copy, pluginsQuery.data],
   );
 
-  const featuredCapabilities = useMemo(
-    () => selectFeaturedCapabilities(allCapabilities),
-    [allCapabilities],
+  const tvLocalPlugins = useMemo(
+    () => allLocalPlugins.filter(isTVRelevantLocalPlugin),
+    [allLocalPlugins],
   );
 
-  const spotlightCap = useMemo(
-    () =>
-      featuredCapabilities.find((cap) => cap.id === spotlightId) ??
-      featuredCapabilities[0],
-    [featuredCapabilities, spotlightId],
+  const desktopOnlyLocalPlugins = useMemo(
+    () => allLocalPlugins.filter((p) => !isTVRelevantLocalPlugin(p)),
+    [allLocalPlugins],
   );
+
+  const visibleLocalPlugins = useMemo(
+    () => (showDesktopExtras ? allLocalPlugins : tvLocalPlugins),
+    [allLocalPlugins, showDesktopExtras, tvLocalPlugins],
+  );
+
+  const hiddenDesktopCount =
+    desktopOnlyCapabilities.length + desktopOnlyLocalPlugins.length;
+
+  const featuredCapabilities = useMemo(() => {
+    const curated = selectFeaturedCapabilities(tvCuratedCapabilities);
+    if (curated.length > 0) return curated;
+    return tvCuratedCapabilities.slice(0, 9);
+  }, [tvCuratedCapabilities]);
+
+  // Living-room-first Hero Spotlight: prioritize TV cinema/NAS plugins, then TV-curated AI skills.
+  const spotlight = useMemo<TVSpotlightItem | undefined>(() => {
+    if (spotlightKey.startsWith("cinema:")) {
+      const id = spotlightKey.slice("cinema:".length);
+      const match = cinemaPlugins.find((p) => p.id === id);
+      if (match) return { kind: "cinema", plugin: match };
+    }
+    if (spotlightKey.startsWith("capability:")) {
+      const id = spotlightKey.slice("capability:".length);
+      const match = visibleCapabilities.find((c) => c.id === id);
+      if (match) return { kind: "capability", capability: match };
+    }
+    if (featuredCapabilities[0]) {
+      return { kind: "capability", capability: featuredCapabilities[0] };
+    }
+    if (cinemaPlugins[0]) {
+      return { kind: "cinema", plugin: cinemaPlugins[0] };
+    }
+    return undefined;
+  }, [cinemaPlugins, featuredCapabilities, spotlightKey, visibleCapabilities]);
 
   const categoryBuckets = useMemo(() => {
-    const out: Record<Exclude<CapabilityCategoryId, "installed">, CapabilityInfo[]> =
-      {
-        featured: [],
-        productivity: [],
-        creative: [],
-        developer: [],
-        business: [],
-        other: [],
-      };
-    for (const cap of allCapabilities) {
-      const cat = capabilityCategory(cap);
-      if (cat !== "installed") out[cat].push(cap);
+    const cinema: Record<TVStoreCategoryId, CinemaSourcePlugin[]> = {
+      media: [],
+      nas: [],
+      smarthome: [],
+      voice_ai: [],
+      connect: [],
+    };
+    const caps: Record<TVStoreCategoryId, CapabilityInfo[]> = {
+      media: [],
+      nas: [],
+      smarthome: [],
+      voice_ai: [],
+      connect: [],
+    };
+    for (const plugin of cinemaPlugins) {
+      cinema[tvCategoryForCinemaPlugin(plugin)].push(plugin);
     }
-    return out;
-  }, [allCapabilities]);
+    for (const cap of tvCuratedCapabilities) {
+      caps[tvCategoryForCapability(cap)].push(cap);
+    }
+    return { cinema, caps };
+  }, [cinemaPlugins, tvCuratedCapabilities]);
 
+  const smarthomeApps = useMemo<TVBuiltinAppItem[]>(
+    () =>
+      TV_BUILTIN_SMARTHOME_ITEMS.map((item) => ({
+        id: item.id,
+        title: item.title,
+        subtitle: item.subtitle,
+        icon: item.id === "home-assistant" ? "pulse" : "play",
+        onOpen: () => {
+          if (onOpenSmartHome) {
+            onOpenSmartHome(
+              item.id === "home-assistant" ? "home-assistant" : "cinema-scenes",
+            );
+            return;
+          }
+          void action.run(
+            async () => {},
+            `请前往电视「设置 → 智能家居」${item.actionLabel}`,
+          );
+        },
+      })),
+    [action, onOpenSmartHome],
+  );
+
+  const categoryCounts = useMemo<Record<TVStoreCategoryId, number>>(
+    () => ({
+      media:
+        categoryBuckets.cinema.media.length + categoryBuckets.caps.media.length,
+      nas: categoryBuckets.cinema.nas.length + categoryBuckets.caps.nas.length,
+      smarthome: categoryBuckets.caps.smarthome.length + smarthomeApps.length,
+      voice_ai: categoryBuckets.caps.voice_ai.length + tvLocalPlugins.length,
+      connect: builtinApps.length + categoryBuckets.caps.connect.length,
+    }),
+    [builtinApps.length, categoryBuckets, smarthomeApps.length, tvLocalPlugins.length],
+  );
+
+  const enabledCinemaPlugins = useMemo(
+    () => cinemaPlugins.filter((p) => p.enabled),
+    [cinemaPlugins],
+  );
+
+  // Installed tab always shows ALL installed capabilities/plugins (even desktop ones already installed)
+  // so users can manage or uninstall anything on the host.
   const installedCapabilities = useMemo(
-    () => allCapabilities.filter((cap) => cap.installed),
-    [allCapabilities],
+    () => rawCapabilities.filter((cap) => cap.installed),
+    [rawCapabilities],
   );
   const installedLocalPlugins = useMemo(
     () =>
@@ -190,7 +343,9 @@ export function TVPluginStore({
     [copy, pluginsQuery.data],
   );
   const installedCount =
-    installedCapabilities.length + installedLocalPlugins.length;
+    enabledCinemaPlugins.length +
+    installedCapabilities.length +
+    installedLocalPlugins.length;
 
   const patchCapability = (
     capabilityId: string,
@@ -219,9 +374,32 @@ export function TVPluginStore({
   };
 
   const openCategory = (next: StoreCategoryFilter) => {
+    if (next === "desktop_extra") {
+      setShowDesktopExtras(true);
+    }
     setCategory(next);
     setVisibleLimit(PAGE_SIZE);
     setTab("categories");
+  };
+
+  const onToggleCinemaPlugin = (plugin: CinemaSourcePlugin) => {
+    const nextEnabled = !plugin.enabled;
+    void action.run(async () => {
+      const res = await toggleCinemaPlugin(plugin.id, { enabled: nextEnabled });
+      const saved = res.plugins?.find((item) => item.id === plugin.id);
+      if (res.ok === false || (saved && saved.enabled !== nextEnabled)) {
+        throw new Error(`${plugin.name} 的启用状态未更新，请检查片源配置`);
+      }
+      cache.setQueryData<CinemaSourcePlugin[]>(cinemaQueryKey, (current) => {
+        if (Array.isArray(res?.plugins) && res.plugins.length > 0) {
+          return res.plugins;
+        }
+        return (current ?? cinemaPlugins).map((item) =>
+          item.id === plugin.id ? { ...item, enabled: nextEnabled } : item,
+        );
+      });
+      await refresh();
+    }, nextEnabled ? `已启用 ${plugin.name}` : `已停用 ${plugin.name}`);
   };
 
   const onInstallCapability = (cap: CapabilityInfo) => {
@@ -348,87 +526,169 @@ export function TVPluginStore({
       setConfig({ id, values: await hubGetPluginConfig(id) });
     }, "");
 
+  const tvCatalogTotal =
+    cinemaPlugins.length +
+    tvCuratedCapabilities.length +
+    tvLocalPlugins.length +
+    builtinApps.length +
+    smarthomeApps.length;
+
   const categoryEntries: ReadonlyArray<{
     id: StoreCategoryFilter;
     label: string;
     count: number;
   }> = [
-    { id: "all", label: "全部", count: allCapabilities.length },
-    ...CAPABILITY_CATEGORIES.filter(
-      (c): c is { id: Exclude<CapabilityCategoryId, "installed">; label: string } =>
-        c.id !== "installed",
-    ).map((c) => ({
-      id: c.id,
+    { id: "all", label: "全部大屏推荐", count: tvCatalogTotal },
+    ...TV_STORE_CATEGORIES.map((c) => ({
+      id: c.id as StoreCategoryFilter,
       label: c.label,
-      count: categoryBuckets[c.id].length,
+      count: categoryCounts[c.id],
     })),
-    { id: "local", label: copy.sectionTitle, count: localPlugins.length },
+    ...(showDesktopExtras || hiddenDesktopCount > 0
+      ? [
+          {
+            id: "desktop_extra" as StoreCategoryFilter,
+            label: "桌面能力（高级）",
+            count: hiddenDesktopCount,
+          },
+        ]
+      : []),
   ];
 
-  const activeCategoryItems = useMemo(() => {
-    if (category === "all") return allCapabilities;
-    if (category === "local") return [];
-    return categoryBuckets[category];
-  }, [allCapabilities, category, categoryBuckets]);
+  const activeCategoryData = useMemo(() => {
+    if (category === "all") {
+      return {
+        cinema: cinemaPlugins,
+        caps: tvCuratedCapabilities,
+        apps: [...builtinApps, ...smarthomeApps],
+        locals: tvLocalPlugins,
+      };
+    }
+    if (category === "desktop_extra") {
+      return {
+        cinema: [] as CinemaSourcePlugin[],
+        caps: desktopOnlyCapabilities,
+        apps: [] as TVBuiltinAppItem[],
+        locals: desktopOnlyLocalPlugins,
+      };
+    }
+    return {
+      cinema: categoryBuckets.cinema[category],
+      caps: categoryBuckets.caps[category],
+      apps:
+        category === "connect"
+          ? builtinApps
+          : category === "smarthome"
+            ? smarthomeApps
+            : ([] as TVBuiltinAppItem[]),
+      locals: category === "voice_ai" ? tvLocalPlugins : ([] as HubPluginInfo[]),
+    };
+  }, [
+    builtinApps,
+    category,
+    categoryBuckets,
+    cinemaPlugins,
+    desktopOnlyCapabilities,
+    desktopOnlyLocalPlugins,
+    smarthomeApps,
+    tvCuratedCapabilities,
+    tvLocalPlugins,
+  ]);
 
+  const searchedCinemaPlugins = useMemo(
+    () =>
+      cinemaPlugins.filter((plugin) =>
+        matchesCinemaPluginQuery(plugin, deferredSearch),
+      ),
+    [cinemaPlugins, deferredSearch],
+  );
   const searchedCapabilities = useMemo(
     () =>
-      allCapabilities.filter((cap) =>
+      visibleCapabilities.filter((cap) =>
         matchesCapabilityQuery(cap, deferredSearch),
       ),
-    [allCapabilities, deferredSearch],
+    [deferredSearch, visibleCapabilities],
   );
+  const hiddenDesktopMatchCount = useMemo(() => {
+    if (showDesktopExtras || !deferredSearch) return 0;
+    const capMatches = desktopOnlyCapabilities.filter((cap) =>
+      matchesCapabilityQuery(cap, deferredSearch),
+    ).length;
+    const localMatches = desktopOnlyLocalPlugins.filter((p) =>
+      `${p.id} ${p.name} ${p.description}`.toLowerCase().includes(deferredSearch.toLowerCase()),
+    ).length;
+    return capMatches + localMatches;
+  }, [
+    deferredSearch,
+    desktopOnlyCapabilities,
+    desktopOnlyLocalPlugins,
+    showDesktopExtras,
+  ]);
   const searchedBuiltinApps = useMemo(() => {
     const q = deferredSearch.toLowerCase();
+    const combined = [...builtinApps, ...smarthomeApps];
     if (!q) return builtinApps;
-    return builtinApps.filter((app) =>
+    if (q.includes("智能家居") || q.includes("家居") || q.includes("米家")) {
+      return [
+        ...smarthomeApps,
+        ...builtinApps.filter((app) =>
+          `${app.id} ${app.title} ${app.subtitle}`.toLowerCase().includes(q),
+        ),
+      ];
+    }
+    return combined.filter((app) =>
       `${app.id} ${app.title} ${app.subtitle}`.toLowerCase().includes(q),
     );
-  }, [builtinApps, deferredSearch]);
+  }, [builtinApps, deferredSearch, smarthomeApps]);
   const searchedLocalPlugins = useMemo(
     () =>
-      filterStorePlugins(pluginsQuery.data ?? [], {
-        excludeIds: HUB_APPLICATION_PLUGIN_IDS,
+      filterStorePlugins(visibleLocalPlugins, {
         searchQuery: deferredSearch,
         copy,
       }),
-    [copy, deferredSearch, pluginsQuery.data],
+    [copy, deferredSearch, visibleLocalPlugins],
   );
 
+  const selectedCinemaPlugin =
+    selected?.kind === "cinema"
+      ? cinemaPlugins.find((plugin) => plugin.id === selected.id)
+      : undefined;
   const selectedCapability =
     selected?.kind === "capability"
-      ? allCapabilities.find((cap) => cap.id === selected.id)
+      ? rawCapabilities.find((cap) => cap.id === selected.id)
       : undefined;
   const selectedLocalPlugin =
     selected?.kind === "local"
-      ? localPlugins.find((plugin) => plugin.id === selected.id)
+      ? allLocalPlugins.find((plugin) => plugin.id === selected.id)
       : undefined;
 
-  const totalCatalogCount =
-    allCapabilities.length + localPlugins.length + builtinApps.length;
-
   return (
-    <section className="tv-section tv-library tv-store" aria-label="应用市场">
+    <section
+      ref={storeRef}
+      className="tv-section tv-library tv-store"
+      aria-label="应用市场"
+    >
       <div className="tv-store-head">
         <div>
-          <p className="tv-eyebrow">ECHO OS · 应用与插件市场</p>
+          <p className="tv-eyebrow">ECHO OS · 客厅大屏应用市场</p>
           <h1>应用市场</h1>
         </div>
-        <div className="tv-store-stats" aria-live="polite">
-          {isAccountFree ? (
+        <div className="tv-store-head-actions">
+          <div className="tv-store-stats" aria-live="polite">
             <span>
-              {builtinApps.length > 0 ? `${builtinApps.length} 项应用 · ` : ""}
-              {localPlugins.length} 项本地内置 · {installedLocalPlugins.length}{" "}
-              项已安装
+              大屏精选 {catalogQuery.isPending && !isAccountFree ? "…" : tvCatalogTotal} 项 ·{" "}
+              {installedCount} 项已启用
+              {hiddenDesktopCount > 0 ? ` · 已过滤 ${hiddenDesktopCount} 项桌面工具` : ""}
             </span>
-          ) : (
-            <span>
-              共 {catalogQuery.isPending ? "…" : totalCatalogCount} 项 ·{" "}
-              {builtinApps.length > 0 ? `${builtinApps.length} 项应用 · ` : ""}
-              {catalogQuery.isPending ? "…" : installedCount} 项已装 ·{" "}
-              {localPlugins.length} 项本地内置
-            </span>
-          )}
+          </div>
+          <button
+            type="button"
+            data-tv-focus
+            className="tv-store-import-btn"
+            onClick={() => setImportOpen(true)}
+          >
+            导入离线包
+          </button>
         </div>
       </div>
 
@@ -440,11 +700,12 @@ export function TVPluginStore({
         {(
           [
             ["featured", "精选"],
+            ["media", `影音与 NAS (${cinemaPlugins.length})`],
             [
               "apps",
               builtinApps.length > 0
-                ? `应用 (${builtinApps.length})`
-                : "本地内置",
+                ? `大屏应用 (${builtinApps.length})`
+                : "大屏应用",
             ],
             ["categories", "分类"],
             [
@@ -477,11 +738,11 @@ export function TVPluginStore({
         </p>
       )}
       {!isAccountFree && catalogQuery.isPending && (
-        <p className="tv-muted">正在读取插件市场目录…</p>
+        <p className="tv-muted">正在读取客厅应用与技能目录…</p>
       )}
       {!isAccountFree && catalogQuery.isError && (
         <p role="alert">
-          读取插件市场失败。
+          读取在线能力目录失败，本地影音与大屏扩展仍可正常使用。
           <button data-tv-focus onClick={() => void catalogQuery.refetch()}>
             重试
           </button>
@@ -490,28 +751,37 @@ export function TVPluginStore({
 
       {tab === "featured" && (
         <TVPluginStoreFeaturedTab
-          spotlightCap={spotlightCap}
-          allCapabilities={allCapabilities}
-          categoryBuckets={categoryBuckets}
+          spotlight={spotlight}
+          cinemaPlugins={cinemaPlugins}
+          categoryCounts={categoryCounts}
           builtinApps={builtinApps}
-          localPlugins={localPlugins}
+          localPlugins={visibleLocalPlugins}
           featuredCapabilities={featuredCapabilities}
           installedCount={installedCount}
+          hiddenDesktopCount={hiddenDesktopCount}
           isAccountFree={isAccountFree}
           busy={action.busy}
           copy={copy}
-          setSpotlightId={setSpotlightId}
+          setSpotlightKey={setSpotlightKey}
           setSelected={setSelected}
           openCategory={openCategory}
           setTab={setTab}
+          onToggleCinemaPlugin={onToggleCinemaPlugin}
           onInstallCapability={onInstallCapability}
+        />
+      )}
+
+      {tab === "media" && (
+        <TVPluginStoreMediaTab
+          cinemaPlugins={cinemaPlugins}
+          setSelected={setSelected}
         />
       )}
 
       {tab === "apps" && (
         <TVPluginStoreAppsTab
           builtinApps={builtinApps}
-          localPlugins={localPlugins}
+          localPlugins={visibleLocalPlugins}
           isError={pluginsQuery.isError}
           isLoading={pluginsQuery.isLoading}
           copy={copy}
@@ -524,12 +794,15 @@ export function TVPluginStore({
         <TVPluginStoreCategoriesTab
           category={category}
           categoryEntries={categoryEntries}
-          activeCategoryItems={activeCategoryItems}
-          localPlugins={localPlugins}
+          activeCinemaItems={activeCategoryData.cinema}
+          activeCategoryItems={activeCategoryData.caps}
+          activeBuiltinApps={activeCategoryData.apps}
+          activeLocalPlugins={activeCategoryData.locals}
           visibleLimit={visibleLimit}
           setVisibleLimit={setVisibleLimit}
-          showManual={showManual}
-          setShowManual={setShowManual}
+          showDesktopExtras={showDesktopExtras}
+          setShowDesktopExtras={setShowDesktopExtras}
+          hiddenDesktopCount={hiddenDesktopCount}
           isAccountFree={isAccountFree}
           isCatalogPending={catalogQuery.isPending}
           copy={copy}
@@ -543,6 +816,7 @@ export function TVPluginStore({
           installedCount={installedCount}
           installedFilter={installedFilter}
           setInstalledFilter={setInstalledFilter}
+          enabledCinemaPlugins={enabledCinemaPlugins}
           installedCapabilities={installedCapabilities}
           installedLocalPlugins={installedLocalPlugins}
           copy={copy}
@@ -556,8 +830,10 @@ export function TVPluginStore({
           search={search}
           setSearch={setSearch}
           deferredSearch={deferredSearch}
-          showManual={showManual}
-          setShowManual={setShowManual}
+          showDesktopExtras={showDesktopExtras}
+          setShowDesktopExtras={setShowDesktopExtras}
+          hiddenDesktopMatchCount={hiddenDesktopMatchCount}
+          searchedCinemaPlugins={searchedCinemaPlugins}
           searchedBuiltinApps={searchedBuiltinApps}
           searchedCapabilities={searchedCapabilities}
           searchedLocalPlugins={searchedLocalPlugins}
@@ -568,22 +844,25 @@ export function TVPluginStore({
 
       {action.feedback}
 
-      {selected && (selectedCapability || selectedLocalPlugin) && (
-        <TVPluginDetailDialog
-          capability={selectedCapability}
-          localPlugin={selectedLocalPlugin}
-          copy={copy}
-          busy={action.busy}
-          onClose={() => setSelected(null)}
-          onInstallCapability={onInstallCapability}
-          onReviewPermissions={onReviewPermissions}
-          onToggleCapability={onToggleCapability}
-          onRequestUninstall={setConfirm}
-          onLocalLifecycle={runLocalLifecycle}
-          onOpenLocalConfig={openLocalConfig}
-          onOpenWorkbenchHub={onOpenWorkbenchHub}
-        />
-      )}
+      {selected &&
+        (selectedCinemaPlugin || selectedCapability || selectedLocalPlugin) && (
+          <TVPluginDetailDialog
+            cinemaPlugin={selectedCinemaPlugin}
+            capability={selectedCapability}
+            localPlugin={selectedLocalPlugin}
+            copy={copy}
+            busy={action.busy}
+            onClose={() => setSelected(null)}
+            onToggleCinemaPlugin={onToggleCinemaPlugin}
+            onInstallCapability={onInstallCapability}
+            onReviewPermissions={onReviewPermissions}
+            onToggleCapability={onToggleCapability}
+            onRequestUninstall={setConfirm}
+            onLocalLifecycle={runLocalLifecycle}
+            onOpenLocalConfig={openLocalConfig}
+            onOpenWorkbenchHub={onOpenWorkbenchHub}
+          />
+        )}
 
       {config && (
         <TVPluginConfig
@@ -600,6 +879,17 @@ export function TVPluginStore({
           busy={action.busy}
           onCancel={() => setPermReview(null)}
           onConfirm={confirmPermissionReview}
+        />
+      )}
+
+      {importOpen && (
+        <TVOfflinePackageImportDialog
+          onClose={() => setImportOpen(false)}
+          onImported={async (message) => {
+            await action.run(async () => {
+              await refresh();
+            }, message);
+          }}
         />
       )}
 

@@ -25,14 +25,37 @@ switch neither re-adds a deliberately removed source nor overwrites an
 administrator's later source policy.
 
 The visible `echo-app-store.desktop` starts KDE Discover with its supported
-`--backends flatpak` whitelist. A higher-precedence hidden desktop entry masks
-Discover's generic PackageKit launcher, because deb packages written to the
-current root would disappear when the other root is activated. The PackageKit
-binary remains a Debian dependency of Discover, but it is not part of the Echo
-application-store route.
+`--backends flatpak` whitelist and advertises the persistent Flatpak package
+MIME types (`application/vnd.flatpak`, `application/vnd.flatpak.ref`, and
+`application/vnd.flatpak.repo`). `/etc/xdg/mimeapps.list` binds those MIME types
+to `echo-app-store.desktop` so double-clicking an offline `.flatpak` bundle or
+`.flatpakref` file opens Echo App Store's sandbox permission flow directly. A
+higher-precedence hidden desktop entry masks Discover's generic PackageKit
+launcher, because deb packages written to the current root would disappear when
+the other root is activated. The PackageKit binary remains a Debian dependency
+of Discover, but it is not part of the Echo application-store route.
 
 Flathub is a third-party catalog, not an Echo OS trust root. Flatpak validates
 repository commits with the public key in the definition; users must still
 review each application's publisher and requested sandbox permissions. Disk
 encryption is still required before application data or the system Flatpak
 repository can be considered protected at rest.
+
+## Containerized `.deb` Compatibility Subsystem
+
+Third-party Linux software distributed only as `.deb` packages (e.g. WeChat,
+QQ, WPS Office, Chrome) is never installed into the read-only dm-verity root.
+Instead, `echo-deb-subsystem` (`/usr/bin/echo-deb-subsystem`) and
+`echo-deb-installer.desktop` route double-clicked `.deb` files and ECHO Hub
+offline uploads into a persistent isolated Debian container
+(`echo-debian-apps`), exporting wrapped `.desktop` launchers into
+`~/.local/share/applications` so installed `.deb` apps survive A/B OS upgrades
+without mutating `/usr`.
+
+The desktop installer, CLI, and Hub share one package registry through
+`DebSubsystemService`. The native image stores the registry at
+`/var/lib/echo-agent/deb-subsystem/installed.json`. In other deployments set
+`ECHO_DATA_DIR` consistently for the Hub and desktop session, or set
+`ECHO_DEB_STATE_DIR` in both processes to override the registry directory.
+The first access merges the previous CLI `registry.json` with the Hub records,
+keeps the latest install per package, and retains the legacy file for recovery.

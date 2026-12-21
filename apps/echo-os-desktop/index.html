@@ -2,24 +2,32 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <title>ECHO OS</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Echo OS 伴侣" />
     <meta name="theme-color" content="#090a0c" />
     <style>
       :root {
         --startup-background: #090a0c;
         --startup-ink: #eef1f4;
-        --startup-core: #6fe3f0;
-        --startup-muted: #9aa3ae;
       }
 
       @media (prefers-color-scheme: light) {
         :root {
           --startup-background: #eef0f3;
           --startup-ink: #111317;
-          --startup-core: #08788a;
-          --startup-muted: #59616c;
         }
       }
 
@@ -43,61 +51,34 @@
       .startup-loader {
         display: flex;
         flex-direction: column;
-        gap: 22px;
+        gap: clamp(14px, 3vh, 22px);
         width: 100%;
         height: 100%;
         align-items: center;
         justify-content: center;
-        background: var(--startup-background);
-        opacity: 0;
-        animation: echo-startup-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms
-          forwards;
+        background:
+          linear-gradient(150deg, #187f911c, transparent 70%),
+          var(--startup-background);
       }
 
       .startup-loader__mark {
-        width: 56px;
-        height: 56px;
-      }
-
-      .startup-loader__frame {
-        stroke: var(--startup-ink);
-      }
-
-      .startup-loader__core {
-        fill: var(--startup-core);
-        filter: drop-shadow(0 0 6px var(--startup-core));
-        animation: echo-core-breathe 2.4s ease-in-out infinite;
+        width: clamp(54px, 11vh, 84px);
+        height: auto;
+        filter: drop-shadow(0 8px 14px rgb(4 28 50 / 24%));
       }
 
       .startup-loader__label {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        color: var(--startup-muted);
+        color: var(--startup-ink);
         font:
-          500 10px/1 ui-monospace,
-          "Cascadia Code",
-          Consolas,
-          monospace;
-        letter-spacing: 0.24em;
+          600 12px/1.2 system-ui,
+          sans-serif;
+        letter-spacing: 0.18em;
+        padding-left: 0.18em;
       }
 
-      .startup-loader__label svg {
-        height: 10px;
-      }
-
-      .startup-loader__label path,
-      .startup-loader__label rect {
-        stroke: var(--startup-ink);
-      }
-
-      @media (prefers-reduced-motion: reduce) {
+      @media (prefers-reduced-motion: no-preference) {
         .startup-loader {
-          animation: none;
-          opacity: 1;
-        }
-        .startup-loader__core {
-          animation: none;
+          animation: echo-startup-in 260ms ease-out both;
         }
       }
 
@@ -109,40 +90,19 @@
           opacity: 1;
         }
       }
-
-      @keyframes echo-core-breathe {
-        0%,
-        100% {
-          opacity: 1;
-        }
-        50% {
-          opacity: 0.55;
-        }
-      }
     </style>
   </head>
   <body>
     <div id="root" role="region" aria-label="ECHO OS 桌面">
       <div class="startup-loader" aria-hidden="true">
-        <svg class="startup-loader__mark" viewBox="0 0 64 64" fill="none">
-          <path
-            class="startup-loader__frame"
-            d="M50 17H24a7 7 0 0 0-7 7v16a7 7 0 0 0 7 7h26"
-            stroke-width="6"
-          />
-          <circle class="startup-loader__core" cx="38" cy="32" r="5" />
-        </svg>
-        <div class="startup-loader__label">
-          <svg viewBox="14 14 174 36" fill="none">
-            <g stroke-width="6">
-              <path d="M50 17H24a7 7 0 0 0-7 7v16a7 7 0 0 0 7 7h26" />
-              <path d="M93 17H67a7 7 0 0 0-7 7v16a7 7 0 0 0 7 7h26" />
-              <path d="M104 14v36M137 14v36M104 32h33" />
-              <rect x="152" y="17" width="33" height="30" rx="7" />
-            </g>
-          </svg>
-          <span>OS</span>
-        </div>
+        <img
+          class="startup-loader__mark"
+          src="/favicon.svg"
+          width="84"
+          height="84"
+          alt=""
+        />
+        <div class="startup-loader__label">ECHO OS</div>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

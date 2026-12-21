@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Echo Debian App Installer
+Name[zh_CN]=Echo Debian 容器应用安装器
+GenericName=Containerized Debian Package Installer
+GenericName[zh_CN]=Debian 容器应用安装器
+Comment=Install .deb packages into the persistent Echo Debian container without modifying the A/B root
+Comment[zh_CN]=将 .deb 离线包安装到持久化 Debian 容器子系统（不修改只读系统根分区，A/B 升级保留）
+Exec=/usr/bin/echo-deb-subsystem open-file %f
+TryExec=/usr/bin/echo-deb-subsystem
+Icon=application-x-deb
+NoDisplay=true
+Categories=System;PackageManager;
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+StartupNotify=true

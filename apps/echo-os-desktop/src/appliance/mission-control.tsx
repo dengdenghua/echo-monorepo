@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useCallback, useMemo, useState } from "react";
 import {
   AppWindowIcon,
   Building2Icon,
@@ -15,6 +15,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { echoGlassIconForApp } from "@/core/icons/echo-glass-icons";
 import { cn } from "@/lib/utils";
 import { dispatchWindowTile } from "./app-window";
 import { getEchoAppArtwork } from "./echo-app-artworks";
@@ -27,6 +28,7 @@ export interface MissionControlWindow {
   url: string;
   workspaceRoute?: string;
   integratedChrome?: boolean;
+  iconUrl?: string;
 }
 
 export interface MissionControlProps {
@@ -51,6 +53,11 @@ export interface MissionControlProps {
 /** 系统窗口（/system/<app>）对应 Dock 与启动台里的应用身份。 */
 const SYSTEM_WINDOW_APP_IDS: Record<string, string> = {
   files: "system:files",
+  finder: "system:finder",
+  launchpad: "system:launchpad",
+  "app-store": "system:app-store",
+  "decision-inbox": "system:decision-inbox",
+  "phone-mirror": "echo:/phone-mirror",
   photos: "echo:/photos",
   hub: "echo:/hub",
   "storage-center": "echo:/storage-center",
@@ -65,15 +72,22 @@ const SYSTEM_WINDOW_APP_IDS: Record<string, string> = {
 export function missionControlAppId(win: MissionControlWindow): string | null {
   const route = (win.workspaceRoute ?? win.url).split(/[?#]/)[0] ?? "";
   const system = /^\/system\/([^/]+)/.exec(route)?.[1];
-  if (system) return SYSTEM_WINDOW_APP_IDS[system] ?? null;
-  if (route === "/phone-mirror") return "echo:/phone-mirror";
+  if (system) {
+    return Object.hasOwn(SYSTEM_WINDOW_APP_IDS, system)
+      ? SYSTEM_WINDOW_APP_IDS[system] ?? null
+      : null;
+  }
   if (route.includes("/workspace/organizations"))
     return "echo:/workspace/organizations";
   if (route.includes("/workspace/observability"))
     return "echo:/workspace/observability";
   if (route.includes("/workspace/realtime"))
     return "echo:/workspace/realtime/new";
-  return null;
+  if (/^\/workspace\/settings(?:\/|$)/.test(route)) return "system:settings";
+  // Resolve nested app routes without passing document or thread IDs to the DOM.
+  const root = /^\/workspace\/[^/]+/.exec(route)?.[0] ?? route;
+  const id = `echo:${root}`;
+  return echoGlassIconForApp(id) ? id : null;
 }
 
 function MissionControlAppIcon({
@@ -84,13 +98,19 @@ function MissionControlAppIcon({
   size: "sm" | "lg";
 }) {
   const appId = missionControlAppId(win);
-  const artwork: ReactNode = appId ? getEchoAppArtwork(appId) : null;
+  const artwork = win.iconUrl ? (
+    <img src={win.iconUrl} alt="" className="size-full object-contain" />
+  ) : (
+    getEchoAppArtwork(appId ?? undefined)
+  );
   return (
     <span
       aria-hidden
       data-app-id={appId ?? undefined}
       className={cn(
-        "grid shrink-0 place-items-center bg-[var(--echo-surface-raised)] text-[var(--echo-ink)] ring-1 ring-[var(--echo-line-strong)] [&_svg]:size-full",
+        "grid shrink-0 place-items-center",
+        !artwork &&
+          "bg-[var(--echo-surface-raised)] text-[var(--echo-ink)] ring-1 ring-[var(--echo-line-strong)]",
         size === "sm" ? "size-5 rounded-md" : "size-16 rounded-2xl",
       )}
     >

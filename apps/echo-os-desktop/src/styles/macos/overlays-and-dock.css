@@ -510,17 +510,10 @@
   align-items: center;
   gap: 6px;
 }
-.mac-notification-app > span {
-  display: grid;
+.mac-notification-mark {
+  flex: none;
   width: 23px;
   height: 23px;
-  place-items: center;
-  color: white;
-  background: linear-gradient(145deg, #8d6cff, #3157d9);
-  border-radius: 6px;
-}
-.mac-notification-app svg {
-  width: 14px;
 }
 .mac-notification-app strong {
   font-size: 12px;
@@ -662,22 +655,9 @@
   opacity: 1;
 }
 .mac-about-mark {
-  display: grid;
+  flex: none;
   width: 108px;
   height: 108px;
-  place-items: center;
-  color: white;
-  background: radial-gradient(circle at 35% 25%, #bb9bff, #704eea 45%, #2545b9);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  border-radius: 28px;
-  box-shadow:
-    inset 0 1px 3px rgba(255, 255, 255, 0.55),
-    0 14px 30px rgba(55, 43, 150, 0.3);
-}
-.mac-about-mark svg {
-  width: 58px;
-  height: 58px;
-  stroke-width: 1.5;
 }
 .mac-about-dialog h1 {
   margin-top: 18px;
@@ -836,19 +816,8 @@
   animation: mac-panel-in 140ms ease-out;
 }
 .mac-system-action-mark {
-  display: grid;
   width: 54px;
   height: 54px;
-  place-items: center;
-  color: white;
-  background: linear-gradient(145deg, #916cff, #2d58db);
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: 15px;
-  box-shadow: 0 8px 20px rgba(45, 57, 155, 0.28);
-}
-.mac-system-action-mark svg {
-  width: 29px;
-  height: 29px;
 }
 .mac-system-action-copy h2 {
   font-size: 15px;
@@ -978,12 +947,6 @@
   place-items: center;
   transform: translate3d(0, 0, 0) scale(1);
   transition: transform 360ms cubic-bezier(0.16, 1.38, 0.36, 1);
-}
-
-.mac-dock .dock-item[data-dock-pressed="true"] .dock-item-spring {
-  transform: translate3d(0, 1.5px, 0) scale(0.88);
-  transition-duration: 72ms;
-  transition-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .mac-dock .mac-app-icon {
@@ -1178,7 +1141,7 @@
   animation: mac-dock-task-spin 1.4s linear infinite;
 }
 .mac-dock-task.is-attention {
-  animation: mac-dock-task-pulse 2s ease-in-out infinite;
+  border-color: #f2b84b;
 }
 .mac-dock-task-glyph {
   position: relative;
@@ -1193,7 +1156,7 @@
   min-width: 17px;
   height: 17px;
   place-items: center;
-  color: white;
+  color: #402700;
   font-size: 11px;
   font-weight: 700;
   background: #f2b84b;
@@ -1213,23 +1176,12 @@
     transform: rotate(270deg);
   }
 }
-@keyframes mac-dock-task-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 6px 16px rgba(0, 0, 0, 0.32),
-      0 0 0 0 rgba(242, 184, 75, 0.45);
-  }
-  50% {
-    box-shadow:
-      0 6px 16px rgba(0, 0, 0, 0.32),
-      0 0 0 6px rgba(242, 184, 75, 0);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .mac-dock-task.is-indeterminate .mac-dock-task-ring,
-  .mac-dock-task.is-attention {
+  .mac-dock-task.is-indeterminate .mac-dock-task-ring {
     animation: none;
+  }
+  .mac-dock-task-ring-value {
+    transition: none;
   }
 }
 @media (max-width: 640px) {

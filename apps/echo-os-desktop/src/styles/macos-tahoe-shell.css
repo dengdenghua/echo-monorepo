@@ -146,19 +146,6 @@
   ) !important;
 }
 
-.macos-desktop-root .mac-menu-bar[data-theme] .mac-workspace-mode-pill {
-  background: var(--tahoe-capsule-fill) !important;
-  box-shadow: var(--tahoe-capsule-shadow);
-  border-color: rgba(0, 0, 0, 0.08);
-  text-shadow: var(--tahoe-bar-text-shadow);
-}
-
-.macos-desktop-root:is(.theme-dark, .theme-glass)
-  .mac-menu-bar[data-theme]
-  .mac-workspace-mode-pill {
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
 .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-left {
   gap: 2px;
 }
@@ -167,20 +154,22 @@
   gap: 4px;
 }
 
-.macos-desktop-root
-  .mac-menu-bar[data-theme]
-  :is(.mac-menu-logo, .mac-menu-button, .mac-status-icon, .mac-clock) {
+/* Full-height targets keep the top edge clickable. Only the inner 22px
+   receive the hover fill. Text and symbols stay on the same baseline. */
+.macos-desktop-root .mac-menu-bar[data-theme]
+  :is(.mac-menu-logo, .mac-menu-button, .mac-status-icon, .mac-clock,
+      .mac-workspace-mode-pill, .mac-menu-ai) {
   position: relative;
-  height: 22px;
+  height: var(--mac-menu-height);
   color: var(--tahoe-bar-ink) !important;
   text-shadow: var(--tahoe-bar-text-shadow);
-  background: transparent !important;
-  border-radius: 999px;
+  background: transparent padding-box !important;
+  border: 0 solid transparent;
+  border-block-width: 3px;
+  border-radius: 7px;
   box-shadow: none;
-  transition:
-    background-color 160ms var(--tahoe-ease-out),
-    box-shadow 160ms var(--tahoe-ease-out),
-    color 160ms ease;
+  cursor: pointer;
+  transition: background-color 140ms var(--tahoe-ease-out), color 140ms ease;
 }
 
 .macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-logo {
@@ -221,16 +210,16 @@
   filter: var(--tahoe-bar-glyph-shadow);
 }
 
-.macos-desktop-root
-  .mac-menu-bar[data-theme]
-  :is(.mac-menu-logo, .mac-menu-button, .mac-status-icon, .mac-clock):is(
-    :hover,
-    .is-active
-  ) {
-  background: var(--tahoe-capsule-fill) !important;
-  box-shadow: var(--tahoe-capsule-shadow);
-  backdrop-filter: blur(10px) saturate(170%);
-  -webkit-backdrop-filter: blur(10px) saturate(170%);
+.macos-desktop-root .mac-menu-bar[data-theme]
+  :is(.mac-menu-logo, .mac-menu-button, .mac-status-icon, .mac-clock,
+      .mac-workspace-mode-pill, .mac-menu-ai):is(:hover, :focus-visible) {
+  background-color: var(--tahoe-capsule-fill) !important;
+}
+
+.macos-desktop-root .mac-menu-bar[data-theme]
+  :is(.mac-menu-logo, .mac-menu-button, .mac-status-icon, .mac-clock,
+      .mac-workspace-mode-pill, .mac-menu-ai):is(:active, .is-active, [aria-expanded="true"]) {
+  background-color: var(--echo-menu-active, var(--tahoe-capsule-fill)) !important;
 }
 
 .macos-desktop-root .mac-menu-bar[data-theme] button:focus-visible {
@@ -243,7 +232,9 @@
  * ========================================================================== */
 .macos-desktop-root .mac-menu-dropdown,
 .macos-desktop-root[data-liquid-custom] .mac-menu-dropdown.mac-menu-dropdown {
-  top: 27px;
+  max-height: calc(100dvh - var(--mac-menu-height) - 14px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   font-family: var(--tahoe-font);
   font-size: 13px;
@@ -265,17 +256,25 @@
   backdrop-filter: blur(28px) saturate(185%) !important;
   -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
   transform-origin: top left;
-  animation: tahoe-menu-in 150ms var(--tahoe-ease-out);
+  animation: echo-menu-in 140ms var(--tahoe-ease-out);
 }
 
-.macos-desktop-root .mac-menu-dropdown.right-0 {
-  transform-origin: top right;
-}
-
-@keyframes tahoe-menu-in {
+@keyframes echo-menu-in {
   from {
     opacity: 0;
-    scale: 0.97;
+    transform: translateY(-4px);
+  }
+}
+
+.macos-desktop-root .mac-menu-bar[data-theme] .mac-menu-dropdown[inert] {
+  pointer-events: none;
+  animation: echo-menu-out 100ms ease-in forwards;
+}
+
+@keyframes echo-menu-out {
+  to {
+    opacity: 0;
+    transform: translateY(-3px);
   }
 }
 
@@ -545,7 +544,7 @@
   display: flex;
   align-items: center;
   flex-direction: column;
-  padding-top: calc(var(--mac-menu-height, 25px) + 34px);
+  padding-top: calc(var(--mac-menu-height, 28px) + 34px);
   color: #fff;
   font-family: var(--tahoe-font);
   animation: none;
@@ -616,7 +615,7 @@
 
 .macos-desktop-root .mac-launchpad .mac-launchpad-close {
   position: absolute;
-  top: calc(var(--mac-menu-height, 25px) + 14px);
+  top: calc(var(--mac-menu-height, 28px) + 14px);
   right: 18px;
   display: grid;
   width: 30px;
@@ -1135,23 +1134,8 @@
 
 .macos-desktop-root[data-launchpad-open="true"]
   .mac-menu-bar.mac-menu-bar[data-theme]
-  :is(
-    button[aria-label*="AI Network"],
-    button[aria-label="空间与模式控制"]
-  ) {
+  :is(.mac-menu-ai, .mac-workspace-mode-pill) {
   color: rgba(255, 255, 255, 0.94) !important;
-  background-color: rgba(255, 255, 255, 0.14) !important;
-  border-color: rgba(255, 255, 255, 0.24) !important;
-}
-
-.macos-desktop-root[data-launchpad-open="true"]
-  .mac-menu-bar.mac-menu-bar[data-theme]
-  :is(
-    button[aria-label*="AI Network"],
-    button[aria-label="空间与模式控制"]
-  ):hover {
-  color: #ffffff !important;
-  background-color: rgba(255, 255, 255, 0.22) !important;
 }
 
 .macos-desktop-root[data-launchpad-open="true"]

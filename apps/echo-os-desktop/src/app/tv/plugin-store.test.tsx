@@ -5,8 +5,15 @@ import type {
   CapabilityInstallPlan,
 } from "@/core/agents/agent-world-api";
 import type { HubPluginInfo } from "@/core/plugins/types";
+import type { CinemaSourcePlugin } from "@/core/tv/cinema";
 import { renderWithProviders } from "@/test/harness";
 import { TVPluginStore } from "./plugin-store";
+import {
+  buildTVCompanionConfigUrl,
+  isTVRelevantCapability,
+  isTVRelevantLocalPlugin,
+  tvCategoryForCapability,
+} from "./tv-store-curation";
 
 const api = vi.hoisted(() => ({
   listPlugins: vi.fn(async (): Promise<HubPluginInfo[]> => []),
@@ -43,18 +50,29 @@ const api = vi.hoisted(() => ({
   uninstallCapability: vi.fn(async () => {}),
   setCapabilityEnabled: vi.fn(async () => {}),
   loadCapabilityIcon: vi.fn(async () => ""),
+  fetchCinemaPlugins: vi.fn(async (): Promise<CinemaSourcePlugin[]> => []),
+  toggleCinemaPlugin: vi.fn(async () => ({ ok: true, plugins: [] as CinemaSourcePlugin[] })),
+  importCinemaPlugin: vi.fn(async () => ({
+    ok: true,
+    plugin: {
+      id: "community-iptv",
+      name: "家庭 IPTV",
+    } as CinemaSourcePlugin,
+    share_code: "echo-cinema://v1/test",
+    plugins: [] as CinemaSourcePlugin[],
+  })),
 }));
 
-vi.mock("@/core/plugins/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/plugins/api")>()),
+vi.mock(import("@/core/plugins/api"), async (importOriginal) => ({
+  ...(await importOriginal()),
   hubListPlugins: api.listPlugins,
   hubChangeLifecycle: api.changeLifecycle,
   hubGetPluginConfig: api.getPluginConfig,
   hubUpdatePluginConfig: api.updatePluginConfig,
 }));
 
-vi.mock("@/core/agents/agent-world-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/agents/agent-world-api")>()),
+vi.mock(import("@/core/agents/agent-world-api"), async (importOriginal) => ({
+  ...(await importOriginal()),
   listCapabilities: api.listCapabilities,
   getCapabilityInstallPlan: api.getCapabilityInstallPlan,
   installCapability: api.installCapability,
@@ -62,6 +80,50 @@ vi.mock("@/core/agents/agent-world-api", async (importOriginal) => ({
   setCapabilityEnabled: api.setCapabilityEnabled,
   loadCapabilityIcon: api.loadCapabilityIcon,
 }));
+
+vi.mock(import("@/core/tv/cinema"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchCinemaPlugins: api.fetchCinemaPlugins,
+  toggleCinemaPlugin: api.toggleCinemaPlugin,
+  importCinemaPlugin: api.importCinemaPlugin,
+}));
+
+function buildFixtureCinemaPlugins(): CinemaSourcePlugin[] {
+  return [
+    {
+      id: "iqiyi",
+      name: "爱奇艺",
+      category: "streaming",
+      source_kind: "channel",
+      summary: "正版大屏剧场 · 4K/杜比自账号直看",
+      zero_config: true,
+      default_enabled: true,
+      supports_quick_connect: false,
+      preset_url: "",
+      preset_base_path: "/",
+      default_ports: [],
+      preset_urls: [],
+      enabled: false,
+      connected_count: 0,
+    },
+    {
+      id: "jellyfin",
+      name: "Jellyfin 家庭影院",
+      category: "server",
+      source_kind: "jellyfin",
+      summary: "连接家中 NAS 的 Jellyfin 媒体库",
+      zero_config: false,
+      default_enabled: false,
+      supports_quick_connect: true,
+      preset_url: "",
+      preset_base_path: "/",
+      default_ports: [8096],
+      preset_urls: [],
+      enabled: true,
+      connected_count: 1,
+    },
+  ];
+}
 
 function buildFixtureCapabilities(): CapabilityInfo[] {
   return [
@@ -87,15 +149,32 @@ function buildFixtureCapabilities(): CapabilityInfo[] {
     {
       id: "browser",
       name: "Browser",
-      name_zh: "Browser",
+      name_zh: "大屏浏览器",
       description: "Control the in-app browser",
-      description_zh: "控制内嵌浏览器",
+      description_zh: "语音搜索与大屏网页浏览",
       type: "plugin",
       auth_mode: "none",
       source: "codex_plugin",
-      author: "OpenAI",
+      author: "Echo",
       mcp_servers: [],
       skill_count: 2,
+      installed: false,
+      enabled: false,
+      featured: true,
+      version: "1.0.0",
+    },
+    {
+      id: "weather-pulse",
+      name: "Living Room Weather",
+      name_zh: "客厅天气与早报",
+      description: "Weather and morning briefing for home TV",
+      description_zh: "语音播报今日天气、空气质量与家庭早报",
+      type: "skill-only",
+      auth_mode: "none",
+      source: "connector",
+      author: "Echo",
+      mcp_servers: [],
+      skill_count: 1,
       installed: false,
       enabled: false,
       featured: true,
@@ -145,7 +224,7 @@ function buildFixtureLocalPlugins(): HubPluginInfo[] {
       id: "clip_studio",
       name: "clip_studio",
       version: "0.7.0",
-      description: "",
+      description: "视频剪辑插件",
       author: "Echo",
       capabilities: [],
       dir: "/plugins",
@@ -160,7 +239,7 @@ function buildFixtureLocalPlugins(): HubPluginInfo[] {
       id: "github",
       name: "github",
       version: "0.1.0",
-      description: "",
+      description: "GitHub 仓库与 PR 管理",
       author: "Echo",
       capabilities: [],
       dir: "/plugins",
@@ -174,6 +253,59 @@ function buildFixtureLocalPlugins(): HubPluginInfo[] {
   ];
 }
 
+describe("tv-store-curation", () => {
+  it("hides desktop office/coding plugins while keeping living-room skills", () => {
+    const caps = buildFixtureCapabilities();
+    const byId = Object.fromEntries(caps.map((c) => [c.id, c]));
+
+    expect(isTVRelevantCapability(byId["opencode-zen"]!)).toBe(false);
+    expect(isTVRelevantCapability(byId["feishu"]!)).toBe(false);
+    expect(isTVRelevantCapability(byId["figma"]!)).toBe(false);
+    expect(isTVRelevantCapability(byId["browser"]!)).toBe(true);
+    expect(isTVRelevantCapability(byId["weather-pulse"]!)).toBe(true);
+    expect(tvCategoryForCapability(byId["weather-pulse"]!)).toBe("smarthome");
+    expect(
+      tvCategoryForCapability({
+        ...byId["weather-pulse"]!,
+        id: "emby-media",
+        name: "Emby",
+        name_zh: "Emby 家庭影视库",
+        description: "Connect family Emby media server",
+        description_zh: "连接家庭 Emby 影视媒体库",
+      }),
+    ).toBe("nas");
+
+    const locals = buildFixtureLocalPlugins();
+    expect(isTVRelevantLocalPlugin(locals[0]!)).toBe(false);
+    expect(isTVRelevantLocalPlugin(locals[1]!)).toBe(false);
+  });
+});
+
+describe("TV companion QR targets", () => {
+  const target = { kind: "cinema", id: "NAS / media" } as const;
+  const lan = { lan_http_url: "http://192.168.0.41:18000" };
+  it("preserves the TV UI port and mount prefix when replacing loopback", () => {
+    expect(buildTVCompanionConfigUrl(target, lan, "http://localhost:13000/ui/#/tv")).toBe(
+      "http://192.168.0.41:13000/ui/#/tv-companion?kind=cinema&target=NAS+%2F+media",
+    );
+  });
+  it("requires a configured web gateway for the native renderer", () => {
+    const page = "echo-app://app/index.html#/tv";
+    expect(buildTVCompanionConfigUrl(target, lan, page)).toBeNull();
+    expect(buildTVCompanionConfigUrl(
+      { kind: "cinema", id: "offline-import" },
+      { ...lan, remote_url: "https://tv.example.test/ui/?private=value#old" },
+      page,
+    )).toBe("https://tv.example.test/ui/#/tv-companion?kind=cinema&target=offline-import");
+  });
+  it("never encodes private renderer schemes, credentials or loopback hosts", () => {
+    for (const url of ["http://localhost:13000", "http://127.1", "http://[::1]",
+      "https://user:password@tv.example.test", "echo-app://app", "file:///index.html"]) {
+      expect(buildTVCompanionConfigUrl(target, { remote_url: url, lan_http_url: url }, url)).toBeNull();
+    }
+  });
+});
+
 describe("TVPluginStore", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -186,9 +318,10 @@ describe("TVPluginStore", () => {
     delete document.documentElement.dataset.echoBrand;
   });
 
-  it("renders Dangbei-style Bento Spotlight, Metro tiles, Categories, Hot Search, and full plugin lifecycle", async () => {
+  it("curates living-room cinema/NAS & TV skills, hides desktop clutter by default, and offers QR phone config", async () => {
     let caps = buildFixtureCapabilities();
     let locals = buildFixtureLocalPlugins();
+    let cinema = buildFixtureCinemaPlugins();
     const onOpenWorkbenchHub = vi.fn();
     const onOpenLibrary = vi.fn();
     const builtinApps = [
@@ -202,6 +335,11 @@ describe("TVPluginStore", () => {
     ];
 
     api.listPlugins.mockImplementation(async () => locals);
+    api.fetchCinemaPlugins.mockImplementation(async () => cinema);
+    api.toggleCinemaPlugin.mockImplementation(async (id: string, body: { enabled: boolean }) => {
+      cinema = cinema.map((p) => (p.id === id ? { ...p, enabled: body.enabled } : p));
+      return { ok: true, plugins: cinema };
+    });
     api.listCapabilities.mockImplementation(async () => ({
       capabilities: caps,
       total: caps.length,
@@ -224,17 +362,11 @@ describe("TVPluginStore", () => {
     }));
     api.installCapability.mockImplementation(async (id: string) => {
       caps = caps.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              installed: true,
-              enabled: c.is_codex_marketplace === true,
-            }
-          : c,
+        c.id === id ? { ...c, installed: true, enabled: true } : c,
       );
       return {
         installed: true,
-        enabled: id === "opencode-zen",
+        enabled: true,
         permissions: id === "browser" ? ["network.remote"] : [],
       };
     });
@@ -267,170 +399,159 @@ describe("TVPluginStore", () => {
       { locale: "zh-CN" },
     );
 
-    // Hero Spotlight + Bento Metro tiles + built-in apps strip + local ECHO OS hint
-    expect(
-      await screen.findByRole("heading", { level: 2, name: /OpenCode/ }),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("tv-builtin-app-tv-library")).toBeInTheDocument();
+    // Living-room hero & shelves appear; desktop-only OpenCode/Feishu/Figma are filtered out of Featured
+    const iqiyiCard = await screen.findByTestId("tv-store-cinema-iqiyi");
+    expect(iqiyiCard).toBeInTheDocument();
+    const iqiyiBrandImg = iqiyiCard.querySelector(
+      '[data-brand-icon="iqiyi"] img',
+    );
+    expect(iqiyiBrandImg).toHaveAttribute("src", "/brands/cinema/iqiyi.png");
+
+    const jellyfinCard = screen.getByTestId("tv-store-cinema-jellyfin");
+    const jellyfinBrandImg = jellyfinCard.querySelector(
+      '[data-brand-icon="jellyfin"] img',
+    );
+    expect(jellyfinBrandImg).toHaveAttribute(
+      "src",
+      "/brands/cinema/jellyfin.png",
+    );
+
+    expect(screen.getByTestId("tv-store-cap-weather-pulse")).toBeInTheDocument();
+    expect(screen.queryByTestId("tv-store-cap-opencode-zen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tv-store-cap-feishu")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tv-store-cap-figma")).not.toBeInTheDocument();
+    expect(screen.getByText(/已为大屏自动过滤/)).toBeInTheDocument();
+
+    // 6 Bento Metro tiles preserve liquid-glass EchoAppIcon artwork & accessible labels
     const metro = screen.getByLabelText("快捷分类入口");
-    expect(
-      within(metro).getByRole("button", { name: /全部插件/ }),
-    ).toHaveTextContent("4 项完整目录");
-    expect(
-      within(metro).getByRole("button", { name: /大屏应用/ }),
-    ).toHaveTextContent("1 项");
-    expect(
-      within(metro).getByRole("button", { name: /效率办公/ }),
-    ).toHaveTextContent("1 项");
-    expect(screen.getByText(/随 ECHO OS 提供/)).toBeInTheDocument();
+    const categories = within(metro).getAllByRole("button");
+    expect(categories).toHaveLength(6);
+    for (const category of categories) {
+      expect(category.querySelector('svg[data-art="liquid-glass"]')).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+      expect(category).toHaveAccessibleName();
+    }
+    expect(within(metro).getByRole("button", { name: /影音流媒体/ })).toBeInTheDocument();
+    expect(within(metro).getByRole("button", { name: /NAS 与云盘/ })).toBeInTheDocument();
+    const smartHomeTile = within(metro).getByRole("button", { name: /智能家居/ });
+    expect(smartHomeTile).toBeInTheDocument();
+    expect(smartHomeTile).not.toHaveTextContent("0 项");
+    expect(within(metro).getByRole("button", { name: /客厅 AI 技能/ })).toBeInTheDocument();
 
-    // Direct jump to Built-in Apps tab via Metro "大屏应用"
-    fireEvent.click(within(metro).getByRole("button", { name: /大屏应用/ }));
-    expect(screen.getByRole("tab", { name: "应用 (1)" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    fireEvent.click(screen.getByTestId("tv-builtin-app-tv-library"));
-    expect(onOpenLibrary).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("tab", { name: "精选" }));
-
-    // Direct 1-click install from Hero Spotlight (Codex plugin)
-    fireEvent.click(screen.getByRole("button", { name: "立即安装" }));
+    // Opening a NAS cinema plugin shows QR companion handoff & 1-click toggle
+    fireEvent.click(screen.getByTestId("tv-store-cinema-jellyfin"));
+    const jfDialog = await screen.findByRole("dialog", { name: "Jellyfin 家庭影院" });
+    expect(within(jfDialog).getByTestId("tv-store-qr-config")).toBeInTheDocument();
+    fireEvent.click(within(jfDialog).getByRole("button", { name: "停用 Jellyfin 家庭影院" }));
     await waitFor(() =>
-      expect(api.installCapability).toHaveBeenCalledWith("opencode-zen"),
+      expect(api.toggleCinemaPlugin).toHaveBeenCalledWith("jellyfin", { enabled: false }),
     );
+    fireEvent.click(within(jfDialog).getByRole("button", { name: "关闭" }));
 
-    // Opening a signed capability card opens Detail Dialog -> Permission Review -> Install & Enable
-    fireEvent.click(await screen.findByTestId("tv-store-cap-browser"));
-    const detail = await screen.findByRole("dialog", { name: "Browser" });
-    fireEvent.click(
-      within(detail).getByRole("button", { name: "一键安装 Browser" }),
-    );
-    const permDialog = await screen.findByRole("dialog", {
-      name: "确认插件权限 · Browser",
-    });
-    expect(within(permDialog).getByText("访问外部网络服务")).toBeInTheDocument();
+    // Installing a TV-curated capability still runs permission review -> install -> enable
+    fireEvent.click(screen.getByTestId("tv-store-cap-browser"));
+    const detail = await screen.findByRole("dialog", { name: "大屏浏览器" });
+    fireEvent.click(within(detail).getByRole("button", { name: "一键安装 大屏浏览器" }));
+    const permDialog = await screen.findByRole("dialog", { name: "确认插件权限 · 大屏浏览器" });
     fireEvent.click(within(permDialog).getByRole("button", { name: "确认" }));
     await waitFor(() =>
-      expect(api.installCapability).toHaveBeenCalledWith(
-        "browser",
-        "plan-browser",
-      ),
-    );
-    await waitFor(() =>
-      expect(api.setCapabilityEnabled).toHaveBeenCalledWith("browser", true, [
-        "network.remote",
-      ]),
+      expect(api.installCapability).toHaveBeenCalledWith("browser", "plan-browser"),
     );
     fireEvent.click(within(detail).getByRole("button", { name: "关闭" }));
 
-    // Clicking Metro "效率办公" jumps straight to Categories tab + "效率" rail
-    fireEvent.click(
-      within(screen.getByLabelText("快捷分类入口")).getByRole("button", {
-        name: /效率办公/,
-      }),
-    );
-    expect(
-      await screen.findByRole("tab", { name: /^效率/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("tv-store-cap-feishu")).toBeInTheDocument();
-    expect(screen.queryByTestId("tv-store-cap-figma")).not.toBeInTheDocument();
-
-    expect(api.listCapabilities).toHaveBeenCalledWith(
-      expect.objectContaining({ source: "echo", includeManual: false }),
-    );
-
-    // Toggling manual key visibility refetches catalog with includeManual=true
-    fireEvent.click(
-      screen.getByRole("button", { name: /需手动配置密钥：/ }),
-    );
-    await waitFor(() =>
-      expect(api.listCapabilities).toHaveBeenLastCalledWith(
-        expect.objectContaining({ source: "echo", includeManual: true }),
-      ),
-    );
-
-    // Search tab: matches built-in TV apps + hot keyword chip
+    // Search uses living-room hot terms AND exposes hidden desktop matches on demand
     fireEvent.click(screen.getByRole("tab", { name: "搜索" }));
+    fireEvent.click(
+      within(screen.getByLabelText("热门搜索")).getByRole("button", { name: "爱奇艺" }),
+    );
+    expect(screen.getByTestId("tv-store-cinema-iqiyi")).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("搜索应用与插件"), {
-      target: { value: "影视库" },
+      target: { value: "飞书" },
     });
-    expect(screen.getByTestId("tv-builtin-app-tv-library")).toBeInTheDocument();
-    fireEvent.click(
-      within(screen.getByLabelText("热门搜索")).getByRole("button", {
-        name: "飞书",
-      }),
-    );
-    expect(screen.getByTestId("tv-store-cap-feishu")).toBeInTheDocument();
-    expect(screen.queryByTestId("tv-store-cap-figma")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
-    expect(screen.getByTestId("tv-store-cap-figma")).toBeInTheDocument();
+    expect(screen.queryByTestId("tv-store-cap-feishu")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开桌面能力" }));
+    expect(await screen.findByTestId("tv-store-cap-feishu")).toBeInTheDocument();
 
-    // Installed management tab -> Disable/Uninstall capability & Local plugin config/uninstall
+    // Installed management tab keeps previously-installed desktop items manageable + shows QR
     fireEvent.click(screen.getByRole("tab", { name: /^管理/ }));
-    fireEvent.click(screen.getByTestId("tv-store-cap-figma"));
-    const figmaDialog = await screen.findByRole("dialog", { name: "Figma" });
-    fireEvent.click(
-      within(figmaDialog).getByRole("button", { name: "停用 Figma" }),
-    );
-    await waitFor(() =>
-      expect(api.setCapabilityEnabled).toHaveBeenCalledWith("figma", false),
-    );
-    await waitFor(() =>
-      expect(
-        within(figmaDialog).getByRole("button", { name: "卸载（保留数据）" }),
-      ).toBeEnabled(),
-    );
-    fireEvent.click(
-      within(figmaDialog).getByRole("button", { name: "卸载（保留数据）" }),
-    );
-    const uninstallDialog = await screen.findByRole("dialog", {
-      name: "卸载插件",
-    });
-    fireEvent.click(within(uninstallDialog).getByRole("button", { name: "确认" }));
-    await waitFor(() =>
-      expect(api.uninstallCapability).toHaveBeenCalledWith("figma"),
-    );
-    fireEvent.click(within(figmaDialog).getByRole("button", { name: "关闭" }));
-
     fireEvent.click(screen.getByTestId("tv-store-local-github"));
     const ghDialog = await screen.findByRole("dialog", { name: "GitHub" });
-    fireEvent.click(
-      within(ghDialog).getByRole("button", { name: "配置 GitHub" }),
-    );
-    const cfgDialog = await screen.findByRole("dialog", { name: "插件配置" });
-    expect(within(cfgDialog).getByLabelText("retry")).toHaveValue("2");
-    fireEvent.click(within(cfgDialog).getByRole("button", { name: "返回插件设置" }));
+    expect(within(ghDialog).getByTestId("tv-store-qr-config")).toBeInTheDocument();
     fireEvent.click(within(ghDialog).getByRole("button", { name: "关闭" }));
   });
 
-  it("shows empty installed state CTA to jump back to Featured", async () => {
+  it("shows empty installed state CTA when nothing is enabled", async () => {
     api.listCapabilities.mockResolvedValue({ capabilities: [], total: 0 });
     api.listPlugins.mockResolvedValue([]);
+    api.fetchCinemaPlugins.mockResolvedValue([
+      {
+        ...buildFixtureCinemaPlugins()[0]!,
+        enabled: false,
+      },
+    ]);
 
     renderWithProviders(<TVPluginStore />, { locale: "zh-CN" });
 
     fireEvent.click(await screen.findByRole("tab", { name: "管理" }));
-    expect(screen.getByText("还没有已安装的插件")).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "去精选市场看看" }),
+    expect(screen.getByText("还没有已启用的扩展")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "去精选市场看看" }));
+    expect(screen.getByRole("tab", { name: "精选" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    expect(
-      screen.getByRole("tab", { name: "精选" }),
-    ).toHaveAttribute("aria-selected", "true");
   });
 
-  it("displays ellipsis instead of 0 while catalogQuery is pending", async () => {
-    api.listCapabilities.mockReturnValue(new Promise(() => {}));
+  it("opens the TV offline package import dialog and imports a .echo-plugin.json file", async () => {
+    api.listCapabilities.mockResolvedValue({ capabilities: [], total: 0 });
     api.listPlugins.mockResolvedValue([]);
+    api.fetchCinemaPlugins.mockResolvedValue(buildFixtureCinemaPlugins());
+    api.importCinemaPlugin.mockResolvedValue({
+      ok: true,
+      plugin: {
+        ...buildFixtureCinemaPlugins()[0]!,
+        id: "community-iptv",
+        name: "家庭 IPTV",
+      },
+      share_code: "echo-cinema://v1/test",
+      plugins: buildFixtureCinemaPlugins(),
+    });
 
-    const { container } = renderWithProviders(<TVPluginStore />, { locale: "zh-CN" });
-    expect(container.querySelector(".tv-store-stats")).toHaveTextContent("共 … 项");
+    renderWithProviders(<TVPluginStore />, { locale: "zh-CN" });
 
-    fireEvent.click(screen.getByRole("tab", { name: "分类" }));
-    const railCounts = Array.from(container.querySelectorAll(".tv-store-rail-count")).map(
-      (el) => el.textContent,
+    fireEvent.click(await screen.findByRole("button", { name: "导入离线包" }));
+    const dialog = await screen.findByRole("dialog", { name: "导入离线安装包" });
+    expect(within(dialog).getByTestId("tv-import-qr-panel")).toBeInTheDocument();
+
+    const fileInput = within(dialog).getByLabelText("选择本地离线包文件");
+    const file = new File(
+      [
+        JSON.stringify({
+          schema: "echo.cinema.plugin/v1",
+          name: "家庭 IPTV",
+          source_kind: "iptv",
+          preset_url: "http://192.168.1.10/live.m3u",
+        }),
+      ],
+      "home-iptv.echo-plugin.json",
+      { type: "application/json" },
     );
-    expect(railCounts.slice(0, -1).every((t) => t === "…")).toBe(true);
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(
+      await within(dialog).findByTestId("tv-offline-import-preview"),
+    ).toHaveTextContent("家庭 IPTV");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认导入并安装" }));
+
+    await waitFor(() =>
+      expect(api.importCinemaPlugin).toHaveBeenCalledWith(
+        expect.objectContaining({
+          auto_connect: true,
+          manifest: expect.objectContaining({ name: "家庭 IPTV" }),
+        }),
+      ),
+    );
   });
 });

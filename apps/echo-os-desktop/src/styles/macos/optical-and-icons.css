@@ -477,62 +477,6 @@
     drop-shadow(0 0 5px rgba(206, 237, 255, 0.1));
 }
 
-.macos-desktop-root.mac-liquid-crystal .mac-desktop-icon .mac-app-icon-gloss {
-  opacity: 0.68;
-}
-
-.macos-desktop-root.mac-liquid-crystal
-  .mac-desktop-icon
-  .mac-app-icon-specular {
-  background:
-    linear-gradient(
-      132deg,
-      transparent 12%,
-      rgba(255, 255, 255, 0.2) 36%,
-      rgba(255, 255, 255, 0.05) 47%,
-      transparent 64%
-    ),
-    radial-gradient(
-      88% 58% at 20% 2%,
-      rgba(255, 255, 255, 0.26),
-      transparent 72%
-    ),
-    radial-gradient(
-      90% 64% at 84% 100%,
-      rgba(255, 255, 255, 0.08),
-      transparent 70%
-    );
-  background-size:
-    220% 180%,
-    130% 120%,
-    130% 120%;
-  background-position:
-    0% 0%,
-    0% 0%,
-    100% 100%;
-  opacity: 0.62;
-  transition: background-position 360ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.macos-desktop-root.mac-liquid-crystal
-  .mac-desktop-icon[data-liquid-active="true"]
-  .mac-app-icon-specular {
-  animation: mac-icon-liquid-sweep 420ms cubic-bezier(0.16, 1, 0.3, 1) 1;
-}
-
-.macos-desktop-root.mac-liquid-crystal
-  .mac-desktop-icon
-  .mac-app-icon-specular {
-  opacity: 0.72;
-}
-
-.macos-desktop-root.mac-liquid-crystal
-  .mac-dock
-  .mac-app-icon[data-app-id="system:trash"]
-  .mac-app-icon-specular {
-  opacity: 0.62;
-}
-
 .macos-desktop-root.mac-liquid-crystal .mac-desktop-icon-label {
   text-shadow:
     0 1px 2px rgba(0, 0, 0, 0.68),
@@ -635,30 +579,9 @@
   }
 }
 
-@keyframes mac-icon-liquid-sweep {
-  from {
-    background-position:
-      0% 0%,
-      0% 0%,
-      100% 100%;
-  }
-  to {
-    background-position:
-      100% 42%,
-      24% 8%,
-      76% 92%;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .macos-desktop-root .desktop-wallpaper-art,
   .macos-desktop-root .desktop-wallpaper-fold {
-    animation: none;
-  }
-
-  .macos-desktop-root.mac-liquid-crystal
-    .mac-desktop-icon
-    .mac-app-icon-specular {
     animation: none;
   }
 }
@@ -765,12 +688,6 @@
   [data-liquid-surface]::before,
   [data-liquid-surface]::after {
     transition-duration: 0.01ms;
-  }
-
-  .macos-desktop-root.mac-liquid-crystal
-    .mac-desktop-icon[data-liquid-active="true"]
-    .mac-app-icon-specular {
-    animation: none;
   }
 }
 
@@ -1136,38 +1053,14 @@
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
   :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
-  :is(.mac-app-icon-gloss, .mac-app-icon-specular, .mac-app-icon-tint) {
+  .mac-app-icon-tint {
   border-radius: 0;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
-  .mac-app-icon-gloss {
-  opacity: 0.46;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app)
-  .mac-app-icon-specular {
-  opacity: 0.38;
 }
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
   .mac-launchpad-app
   .mac-app-icon {
   box-shadow: 0 5px 13px rgba(4, 16, 45, 0.16);
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-launchpad-app
-  .mac-app-icon-gloss {
-  opacity: 0.34;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-launchpad-app
-  .mac-app-icon-specular {
-  opacity: 0.26;
 }
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
@@ -1415,7 +1308,7 @@
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
   .mac-dock
   .mac-app-icon[data-app-id="system:trash"]
-  :is(.mac-app-icon-gloss, .mac-app-icon-specular, .mac-app-icon-tint) {
+  .mac-app-icon-tint {
   display: none;
 }
 
@@ -1697,187 +1590,10 @@
 }
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-tech-field {
-  position: absolute;
-  inset: 1px;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(
-      color-mix(in srgb, var(--echo-app-accent) 10%, transparent) 1px,
-      transparent 1px
-    ),
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--echo-app-accent) 9%, transparent) 1px,
-      transparent 1px
-    ),
-    radial-gradient(
-      circle at 74% 23%,
-      color-mix(in srgb, var(--echo-app-accent) 22%, transparent),
-      transparent 30%
-    );
-  background-size:
-    8px 8px,
-    8px 8px,
-    auto;
-  border-radius: inherit;
-  opacity: 0.26;
-  -webkit-mask-image: linear-gradient(145deg, #000, transparent 72%);
-  mask-image: linear-gradient(145deg, #000, transparent 72%);
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
   :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
   .mac-app-icon[data-echo-family="true"]
   .mac-app-icon-tint {
   display: none;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-echo-signal {
-  position: absolute;
-  inset: 9%;
-  z-index: 1;
-  pointer-events: none;
-  background: conic-gradient(
-    from 42deg,
-    transparent 0deg 50deg,
-    var(--echo-app-accent) 54deg 306deg,
-    transparent 310deg 360deg
-  );
-  border-radius: 50%;
-  filter: drop-shadow(0 0 4px var(--echo-app-glow));
-  opacity: 0.055;
-  -webkit-mask: radial-gradient(
-    circle,
-    transparent 0 75%,
-    #000 77% 81%,
-    transparent 83%
-  );
-  mask: radial-gradient(
-    circle,
-    transparent 0 75%,
-    #000 77% 81%,
-    transparent 83%
-  );
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-echo-signal
-  > span {
-  position: absolute;
-  top: 50%;
-  right: -1%;
-  width: 4px;
-  height: 4px;
-  background: var(--echo-app-accent);
-  border-radius: 50%;
-  box-shadow:
-    0 0 4px var(--echo-app-accent),
-    0 0 9px var(--echo-app-glow);
-  transform: translateY(-50%);
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-gloss {
-  z-index: 2;
-  display: block;
-  inset: 0;
-  background:
-    radial-gradient(
-      92% 68% at 16% -8%,
-      rgba(255, 255, 255, 0.2),
-      rgba(198, 231, 255, 0.055) 38%,
-      transparent 68%
-    ),
-    radial-gradient(
-      74% 52% at 88% 112%,
-      color-mix(in srgb, var(--echo-app-accent) 12%, transparent),
-      transparent 70%
-    );
-  border-radius: inherit;
-  opacity: 0.86;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-specular {
-  z-index: 4;
-  display: block;
-  background:
-    radial-gradient(
-      46% 38% at var(--mac-icon-glint-x, 16%) var(--mac-icon-glint-y, 6%),
-      rgba(255, 255, 255, 0.24),
-      rgba(196, 232, 255, 0.07) 42%,
-      transparent 74%
-    ),
-    linear-gradient(
-      126deg,
-      transparent 18% 31%,
-      rgba(255, 255, 255, 0.1) 38%,
-      rgba(143, 214, 255, 0.035) 43%,
-      transparent 51% 100%
-    );
-  border-radius: inherit;
-  mix-blend-mode: screen;
-  opacity: 0.26;
-  transition: opacity 160ms ease;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  [data-liquid-icon][data-liquid-active="true"]
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-specular {
-  opacity: 0.52;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-optical-rim {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  padding: 1px;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      82% 56% at 12% -2%,
-      rgba(255, 255, 255, 0.86),
-      rgba(203, 235, 255, 0.32) 28%,
-      transparent 62%
-    ),
-    radial-gradient(
-      56% 70% at 104% 94%,
-      color-mix(in srgb, var(--echo-app-accent) 68%, transparent),
-      color-mix(in srgb, var(--echo-app-accent) 18%, transparent) 36%,
-      transparent 68%
-    ),
-    conic-gradient(
-      from 218deg,
-      rgba(207, 234, 255, 0.12),
-      rgba(255, 255, 255, 0.52) 14%,
-      rgba(255, 255, 255, 0.07) 31%,
-      transparent 47% 72%,
-      color-mix(in srgb, var(--echo-app-accent) 26%, transparent) 89%,
-      rgba(207, 234, 255, 0.12)
-    );
-  border-radius: inherit;
-  corner-shape: inherit;
-  opacity: 0.38;
-  mix-blend-mode: screen;
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask-composite: exclude;
 }
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
@@ -1918,13 +1634,6 @@
 
 .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
   .mac-app-icon[data-echo-family="true"][data-app-id="echo:/workspace/realtime/new"]
-  .mac-app-icon-echo-signal {
-  inset: 4%;
-  opacity: 0.08;
-}
-
-.macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-  .mac-app-icon[data-echo-family="true"][data-app-id="echo:/workspace/realtime/new"]
   .mac-app-icon-art {
   width: 74%;
   height: 74%;
@@ -1948,49 +1657,43 @@
   color: rgba(241, 249, 255, 0.96);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .macos-desktop-root.mac-liquid-crystal.mac-wallpaper-orbit
-    :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app):hover
-    .mac-app-icon[data-echo-family="true"]
-    .mac-app-icon-echo-signal {
-    opacity: 0.14;
-    transform: rotate(12deg);
-    transition:
-      opacity 180ms ease,
-      transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+/* Shared Echo icon states. These stay independent from the wallpaper so the
+ * same app reads consistently on the desktop, in Launchpad and in the Dock. */
+.mac-app-icon-progress {
+  position: absolute;
+  inset: auto 22% 7%;
+  z-index: 6;
+  height: clamp(3px, 6%, 5px);
+  overflow: hidden;
+  background: rgb(5 26 48 / 0.76);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
+  pointer-events: none;
+}
+
+.mac-app-icon-progress::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: #91ffec;
+  border-radius: inherit;
+  transform: translateX(75%);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .mac-app-icon-progress::after {
+    animation: mac-app-progress 1050ms ease-in-out infinite alternate;
   }
 }
 
-/* Shared Echo icon states. These stay independent from the wallpaper so the
- * same app reads consistently on the desktop, in Launchpad and in the Dock. */
-.macos-desktop-root.mac-liquid-crystal
-  .mac-app-icon[data-echo-family="true"][data-icon-state="active"] {
-  box-shadow:
-    inset 0 -11px 17px rgba(12, 34, 67, 0.075),
-    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 42%, transparent),
-    0 5px 14px rgba(3, 9, 25, 0.16),
-    0 0 18px var(--echo-app-glow);
-}
-
-.macos-desktop-root.mac-liquid-crystal
-  .mac-app-icon[data-echo-family="true"][data-icon-state="thinking"] {
-  box-shadow:
-    inset 0 -11px 17px rgba(12, 34, 67, 0.075),
-    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 52%, transparent),
-    0 5px 14px rgba(3, 9, 25, 0.16),
-    0 0 22px var(--echo-app-glow);
-}
-
-.mac-app-icon-thinking-ring {
-  position: absolute;
-  inset: 3px;
-  z-index: 6;
-  pointer-events: none;
-  border: 2px solid color-mix(in srgb, var(--echo-app-accent) 76%, white);
-  border-color: color-mix(in srgb, var(--echo-app-accent) 76%, white)
-    transparent transparent;
-  border-radius: 20%;
-  corner-shape: squircle;
+@keyframes mac-app-progress {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(150%);
+  }
 }
 
 .mac-app-icon-complete-badge {
@@ -1999,32 +1702,20 @@
   bottom: 3px;
   z-index: 7;
   display: grid;
-  width: 17px;
-  height: 17px;
+  width: clamp(12px, 32%, 20px);
+  aspect-ratio: 1;
   place-items: center;
   color: white;
-  background: #246bfd;
+  background: #006d62;
   border: 1px solid rgba(255, 255, 255, 0.92);
   border-radius: 50%;
   box-shadow: 0 2px 6px rgba(10, 38, 105, 0.32);
 }
 
 .mac-app-icon-complete-badge > svg {
-  width: 11px;
-  height: 11px;
+  width: 82%;
+  height: 82%;
   stroke-width: 2.5;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .mac-app-icon[data-icon-state="thinking"] .mac-app-icon-thinking-ring {
-    animation: mac-app-icon-thinking 1.25s linear infinite;
-  }
-}
-
-@keyframes mac-app-icon-thinking {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* Legibility floor under the tunable film -----------------------------------
@@ -2100,35 +1791,6 @@
 .macos-desktop-root
   :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
   .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-gloss {
-  display: none;
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-specular {
-  display: none;
-  animation: none;
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"]
-  .mac-app-icon-optical-rim {
-  display: none;
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"]
-  :is(.mac-app-icon-tech-field, .mac-app-icon-echo-signal) {
-  display: none !important;
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"]
   :is(.mac-app-icon-art, .mac-app-icon-glyph) {
   z-index: 3;
   width: 58%;
@@ -2150,26 +1812,6 @@
   .mac-app-icon[data-app-id="system:launchpad"]
   .mac-app-icon-glyph {
   color: #667085 !important;
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"][data-icon-state="active"] {
-  box-shadow:
-    inset 0 -10px 16px rgba(12, 34, 67, 0.075),
-    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 42%, transparent),
-    0 5px 14px rgba(3, 9, 25, 0.16),
-    0 0 18px var(--echo-app-glow);
-}
-
-.macos-desktop-root
-  :is(.mac-desktop-icon, .mac-dock, .mac-launchpad-app, .mac-spotlight-result)
-  .mac-app-icon[data-echo-family="true"][data-icon-state="thinking"] {
-  box-shadow:
-    inset 0 -10px 16px rgba(12, 34, 67, 0.075),
-    0 0 0 2px color-mix(in srgb, var(--echo-app-accent) 52%, transparent),
-    0 5px 14px rgba(3, 9, 25, 0.16),
-    0 0 22px var(--echo-app-glow);
 }
 
 @media (min-width: 721px) {
@@ -2206,12 +1848,6 @@
     transform: none;
   }
 
-  .macos-desktop-root
-    .mac-dock
-    .dock-item[data-dock-pressed="true"]
-    .dock-item-spring {
-    transform: translateY(0.5px) scale(0.97);
-  }
 }
 
 /* Softlight is diffusion, not geometric refraction. The compositor path can
@@ -2387,11 +2023,7 @@
     display: none !important;
   }
 
-  .macos-desktop-root .mac-dock .dock-item:hover .mac-app-icon,
-  .macos-desktop-root
-    .mac-dock
-    .dock-item[data-dock-pressed="true"]
-    .mac-app-icon {
+  .macos-desktop-root .mac-dock .dock-item:hover .mac-app-icon {
     filter: none !important;
     transform: none !important;
   }

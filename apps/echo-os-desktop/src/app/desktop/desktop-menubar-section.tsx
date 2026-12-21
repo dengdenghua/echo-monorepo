@@ -154,6 +154,7 @@ export function DesktopMenuBarSection({
       }
       modelStatus={
         <AiNetworkPulse
+          className="mac-menu-ai"
           liveMode
           activeTaskCount={approvals.activeTaskCount}
           agents={desktopAgents.map((agent) => ({
@@ -223,7 +224,7 @@ export function DesktopMenuBarSection({
       }
       onOpenMemorySentinel={() => suggestionsState.setMemorySentinelOpen(true)}
       centerContent={
-        <div className="flex items-center gap-1.5">
+        <div className="flex h-full items-center gap-1.5">
           <MacWorkspaceDropdown
             desktopMode={desktopMode}
             onToggleMode={handleToggleDesktopMode}

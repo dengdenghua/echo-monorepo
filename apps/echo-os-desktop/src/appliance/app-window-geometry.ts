@@ -30,7 +30,8 @@ export const MIN_H = 240;
 /** 窗口可占用区域相对工作区的留白：顶部让出菜单栏，右侧让出中转站把手，底部让出 Dock。 */
 export const WINDOW_SIDE_INSET = 6;
 export const WINDOW_RIGHT_EDGE_INSET = 36;
-export const WINDOW_TOP_INSET = 31;
+export const MENU_BAR_HEIGHT = 28;
+export const WINDOW_TOP_INSET = MENU_BAR_HEIGHT + 3;
 export const WINDOW_BOTTOM_INSET = 16;
 export const NORMAL_WINDOW_DOCK_CLEARANCE = 88;
 /** 内建应用把导航并入窗口内容，顶部这一条的空白处都可以拖动窗口。 */
@@ -331,7 +332,7 @@ export function initialRect(
   );
   return {
     x: Math.max(20, (window.innerWidth - w) / 2 - 60 + offset),
-    y: Math.max(16, (window.innerHeight - h) / 2 - 40 + offset),
+    y: Math.max(WINDOW_TOP_INSET, (window.innerHeight - h) / 2 - 40 + offset),
     w,
     h,
   };
@@ -355,7 +356,7 @@ export function detectSnapZone(
     }
     return "right";
   }
-  if (clientY <= workArea.y + 26) {
+  if (clientY <= workArea.y + MENU_BAR_HEIGHT) {
     return "maximize";
   }
   return "none";

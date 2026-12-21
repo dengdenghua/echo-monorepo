@@ -5,15 +5,15 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { useDesktopWallpaperSources } from "@/appliance/desktop-wallpaper";
 import {
-  BatteryFullIcon,
   BellIcon,
   BotIcon,
   ChevronRightIcon,
-  DropletsIcon,
+  LayersIcon,
   HardDriveIcon,
   InfoIcon,
   LayoutGridIcon,
@@ -28,9 +28,11 @@ import {
   SunIcon,
   TvIcon,
   WifiIcon,
+  WifiOffIcon,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { MacBatteryIcon } from "./mac-battery-icon";
 import { EchoMark } from "@/components/brand/echo-mark";
 import type {
   AgentDesktopHealth,
@@ -40,12 +42,14 @@ import type { SystemControlState } from "@/types/electron";
 import type { DesktopMode } from "@/appliance/intent-desktop-surface";
 import "@/styles/macos-desktop.css";
 // Tahoe shell layer: menu bar, Dock platter, Launchpad and window chrome.
-// Imported after macos-desktop.css so it is the final word on those surfaces.
 import "@/styles/macos-tahoe-shell.css";
+import "@/styles/macos/echo-optical-shell.css";
 
 import {
+  appStatusDescription,
   isMacOsPlatform,
   useEscapeToClose,
+  useMenuPresence,
   type MacShellApp,
   type MacSystemAction,
   type MacSystemCapabilities,
@@ -74,14 +78,18 @@ function enabledMenuItems(
 
 function MacMenuDropdown({
   items,
-  align = "left",
+  panelRef,
+  closing,
 }: {
   items: MenuAction[];
-  align?: "left" | "right";
+  panelRef: RefObject<HTMLDivElement | null>;
+  closing: boolean;
 }) {
   return (
     <div
-      className={cn("mac-menu-dropdown", align === "right" && "right-0")}
+      className="mac-menu-dropdown"
+      ref={panelRef}
+      inert={closing}
       data-liquid-surface="thick"
     >
       {items.map((item, index) =>
@@ -200,6 +208,8 @@ export function MacMenuBar({
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const menuRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const visibleMenu = useMenuPresence(activeMenu, panelRef);
 
   useEscapeToClose(Boolean(activeMenu), () => {
     const closingKey = activeMenu;
@@ -216,21 +226,36 @@ export function MacMenuBar({
   });
 
   useEffect(() => {
-    // 页面不可见时暂停时钟，回到前台立即刷新，避免后台每秒空转 setState
-    const timer = window.setInterval(() => {
+    // The clock only displays minutes. Don't rerender open menus every second.
+    let timer: number | undefined;
+    const tick = () => {
+      window.clearTimeout(timer);
       if (document.hidden) return;
-      setNow(new Date());
-    }, 1000);
-    return () => window.clearInterval(timer);
+      const time = new Date();
+      setNow(time);
+      timer = window.setTimeout(tick, 60_000 - (time.getTime() % 60_000));
+    };
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, []);
 
   useEffect(() => {
-    const close = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setActiveMenu(null);
+    if (!activeMenu) return;
+    const close = (event: Event) => {
+      const root = menuRef.current?.querySelector(".mac-menu-left");
+      if (!root?.contains(event.target as Node)) setActiveMenu(null);
     };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, []);
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("focusin", close);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("focusin", close);
+    };
+  }, [activeMenu]);
 
   const select = (action: () => void) => {
     setActiveMenu(null);
@@ -275,7 +300,11 @@ export function MacMenuBar({
       case "ArrowRight":
       case "ArrowLeft": {
         event.preventDefault();
-        const keys = ["system", ...menus.map((menu) => menu.key)];
+        const keys = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>("[data-menu-root]"),
+        )
+          .filter((node) => getComputedStyle(node).display !== "none")
+          .map((node) => node.dataset.menuRoot!);
         const step = event.key === "ArrowRight" ? 1 : -1;
         const next =
           keys[(keys.indexOf(key) + step + keys.length) % keys.length]!;
@@ -365,7 +394,7 @@ export function MacMenuBar({
                 label:
                   desktopMode === "pure"
                     ? "切换到多窗口工作台"
-                    : "切换到意图纯净态",
+                    : "切换到简洁桌面",
                 shortcut: isMac ? "⌥D" : "Alt+D",
                 onSelect: () => select(onToggleDesktopMode),
               },
@@ -374,7 +403,7 @@ export function MacMenuBar({
         ...(onToggleFocusMode
           ? [
               {
-                label: focusMode ? "退出专注办公模式" : "开启专注办公模式",
+                label: focusMode ? "退出深度专注" : "开启深度专注",
                 shortcut: isMac ? "⌥⇧F" : "Alt+Shift+F",
                 onSelect: () => select(onToggleFocusMode),
               },
@@ -476,11 +505,14 @@ export function MacMenuBar({
               setActiveMenu((value) => (value === "system" ? null : "system"))
             }
             aria-label="ECHO 菜单"
+            onPointerEnter={() => activeMenu && setActiveMenu("system")}
           >
             <EchoMark className="size-[17px]" />
           </button>
-          {activeMenu === "system" && (
+          {visibleMenu === "system" && (
             <MacMenuDropdown
+              panelRef={panelRef}
+              closing={!activeMenu}
               items={[
                 { label: "关于本机", onSelect: () => select(onOpenAbout) },
                 { divider: true },
@@ -538,7 +570,7 @@ export function MacMenuBar({
             <div
               key={menu.key}
               data-menu-root={menu.key}
-              className={cn("relative", index === 0 && "mr-1")}
+              className="relative"
             >
               <button
                 type="button"
@@ -547,9 +579,7 @@ export function MacMenuBar({
                 aria-expanded={activeMenu === menu.key}
                 className={cn(
                   "mac-menu-button",
-                  index === 0
-                    ? "font-bold text-inherit"
-                    : "text-inherit opacity-90 font-normal",
+                  index === 0 ? "font-semibold" : "font-normal",
                   activeMenu === menu.key && "is-active",
                 )}
                 onClick={() =>
@@ -561,8 +591,8 @@ export function MacMenuBar({
               >
                 {menu.label}
               </button>
-              {activeMenu === menu.key && (
-                <MacMenuDropdown items={menu.items} />
+              {visibleMenu === menu.key && (
+                <MacMenuDropdown items={menu.items} panelRef={panelRef} closing={!activeMenu} />
               )}
             </div>
           );
@@ -571,7 +601,7 @@ export function MacMenuBar({
           <button
             type="button"
             data-testid="menubar-pending-approvals"
-            onClick={onOpenDecisionInbox ?? onOpenTaskSpace}
+            onClick={() => select((onOpenDecisionInbox ?? onOpenTaskSpace)!)}
             className="ml-1 inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/20 px-1.5 text-micro font-semibold tabular-nums text-amber-700 transition hover:bg-amber-500/30 dark:text-amber-300"
             title={
               onOpenDecisionInbox ? "打开审批收件箱" : "打开任务空间与待审批队列"
@@ -620,7 +650,7 @@ export function MacMenuBar({
             title="流光玻璃设置"
             aria-pressed={liquidGlassOpen}
           >
-            <DropletsIcon className="size-[15px]" />
+            <LayersIcon className="size-[15px]" />
           </button>
         )}
         {onToggleTheme && (
@@ -649,23 +679,22 @@ export function MacMenuBar({
             title={batteryLabel}
             onClick={onToggleControlCenter}
           >
-            <BatteryFullIcon className="size-[15px]" />
+            <MacBatteryIcon battery={systemControls?.battery} className="size-[15px]" />
           </button>
         )}
         {(showWifi || Boolean(systemControls?.nativeShell)) && (
           <button
             type="button"
-            className={cn(
-              "mac-status-icon",
-              systemControls?.nativeShell &&
-                systemControls.wifi.enabled === false &&
-                "opacity-45",
-            )}
+            className="mac-status-icon mac-menu-network"
             aria-label={wifiLabel}
             title={wifiLabel}
             onClick={onToggleControlCenter}
           >
-            <WifiIcon className="size-[15px]" />
+            {systemControls?.nativeShell && !systemControls.wifi.enabled ? (
+              <WifiOffIcon className="size-[15px]" />
+            ) : (
+              <WifiIcon className="size-[15px]" />
+            )}
           </button>
         )}
         <button
@@ -673,6 +702,7 @@ export function MacMenuBar({
           className={cn("mac-status-icon", controlCenterOpen && "is-active")}
           onClick={onToggleControlCenter}
           aria-label="控制中心"
+          aria-expanded={controlCenterOpen}
           title="控制中心"
         >
           <SlidersHorizontalIcon className="size-[15px]" />
@@ -682,6 +712,7 @@ export function MacMenuBar({
           className="mac-status-icon"
           onClick={onOpenSpotlight}
           aria-label="全局搜索"
+          aria-haspopup="dialog"
           title={isMac ? "全局指挥中心 (⌘K)" : "全局指挥中心 (Ctrl+K)"}
         >
           <SearchIcon className="size-[14px]" />
@@ -694,6 +725,7 @@ export function MacMenuBar({
             notificationCount > 0 && "has-notifications",
           )}
           onClick={onToggleNotifications}
+          aria-expanded={notificationsOpen}
           aria-label={
             notificationCount > 0
               ? `通知中心，${notificationCount} 条通知`
@@ -722,9 +754,11 @@ export function MacDesktopIcon({ app }: { app: MacShellApp }) {
       data-desktop-interactive
       data-liquid-icon
       className="mac-desktop-icon"
+      aria-description={appStatusDescription(app)}
       onDoubleClick={app.onOpen}
       onClick={(event) => {
-        if (event.detail === 2) app.onOpen();
+        // Keyboard and assistive activation produce a click with no tap count.
+        if (event.detail === 0) app.onOpen();
       }}
       title={`打开${app.name}`}
     >

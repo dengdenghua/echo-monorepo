@@ -13,8 +13,14 @@ export function bindRemoteInput(root: HTMLElement, goHome: () => void) {
     tile: HTMLElement | null;
   } | null = null;
   let suppressClickUntil = 0;
+  // The captured OK key bypasses the browser's native :active feedback.
+  const releasePress = () => {
+    keyTarget?.removeAttribute("data-tv-pressed");
+    keyTarget?.removeEventListener("blur", releasePress);
+  };
   const cancel = () => {
     clearTimeout(timer);
+    releasePress();
     keyTarget = null;
     held = "";
     fired = false;
@@ -61,8 +67,13 @@ export function bindRemoteInput(root: HTMLElement, goHome: () => void) {
     cancel();
     held = e.key;
     keyTarget = e.target instanceof HTMLElement ? e.target : null;
+    if (!back && keyTarget) {
+      keyTarget.setAttribute("data-tv-pressed", "");
+      keyTarget.addEventListener("blur", releasePress);
+    }
     timer = window.setTimeout(() => {
       fired = true;
+      releasePress();
       if (back) goHome();
       else if (tile?.isConnected) edit(tile);
     }, 600);

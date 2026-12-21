@@ -498,6 +498,9 @@ describe("TV mode living-room enhancements", () => {
     expect(onQuickPicturePreset).toHaveBeenCalledWith("cinema");
 
     fireEvent.keyDown(cinemaPill, { key: "ArrowDown" });
+    expect(primaryAction).toHaveFocus();
+    expect(preview).toBeVisible();
+    fireEvent.keyDown(primaryAction, { key: "ArrowDown" });
     expect(echoTile).toHaveFocus();
   });
 
@@ -545,6 +548,7 @@ describe("TV mode living-room enhancements", () => {
 
     fireEvent.keyDown(actionBtn, { key: "ArrowRight" });
     expect(screen.getByRole("dialog", { name: "乙预览" })).toBeVisible();
+    expect(screen.getByTestId("tv-preview-hint")).toHaveTextContent("2 / 2");
 
     fireEvent.keyDown(actionBtn, { key: "ArrowUp" });
     const expandedBar = screen.getByTestId("tv-moment-bar-expanded");
@@ -552,6 +556,10 @@ describe("TV mode living-room enhancements", () => {
 
     fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
     expect(screen.getByRole("button", { name: "退出全屏预览" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(expandedBar.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(libraryTile).toHaveFocus();
   });
 
   it("parses picture.preset and navigate.desktop TV voice commands", () => {

@@ -537,9 +537,11 @@ export function MacSpotlight({
           <SearchIcon className="mac-spotlight-search-icon" />
           <input
             ref={inputRef}
+            aria-label="搜索应用、系统指令或任务"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 if (quickLookFile) {
                   event.preventDefault();

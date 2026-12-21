@@ -5,8 +5,7 @@
  * （`echo:desktop-appearance`），一次读写；主题切换联动玻璃参数，
  * 消除 theme/liquid-glass-style/intensity/wallpaper 碎片化导致的视觉打架。
  *
- * 兼容策略：首次读取时如果新 key 不存在，从旧四个 key 迁移并写回新 key，
- * 旧 key 保留（别的组件可能还在读），后续以新 key 为准。
+ * 优先读取统一偏好；兼容旧键及已退役壁纸，读取时不写回。
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,8 +20,12 @@ import {
   type CustomOsWallpaper,
 } from "./custom-wallpaper";
 import type { DesktopTheme } from "./intent-desktop-surface";
+import { isEchoScene, echoDayScene } from "@/core/appearance/echo-scenes";
 import type { DesktopWallpaperVariant } from "./desktop-wallpaper";
 import {
+  DESKTOP_SCENES,
+  LANDSCAPE,
+  activeDesktopWallpaper,
   desktopWallpaperSources,
   desktopWallpaperThumbUrl,
   wallpaperAdaptiveCssVariables,
@@ -57,13 +60,13 @@ export type DesktopAppearance = {
 const APPEARANCE_STORAGE_KEY = "echo:desktop-appearance";
 
 const DEFAULT_APPEARANCE: DesktopAppearance = {
-  // Daylight is the new-install default; saved choices remain explicit.
+  // New desktops follow the theme. Keep previously saved choices unchanged.
   theme: "theme-white",
   themeMode: "manual",
   liquidGlassStyle: "softlight",
   liquidGlassIntensity: "weak",
   liquidGlassTuning: DEFAULT_LIQUID_GLASS_TUNING,
-  wallpaper: "lakeshore",
+  wallpaper: LANDSCAPE.id,
   adaptiveAccent: true,
 };
 
@@ -84,17 +87,17 @@ const THEME_GLASS_PRESETS: Record<
   "theme-white": {
     liquidGlassStyle: "softlight",
     liquidGlassIntensity: "weak",
-    wallpaper: "lakeshore",
+    wallpaper: LANDSCAPE.id,
   },
   "theme-glass": {
     liquidGlassStyle: "crystal",
     liquidGlassIntensity: "balanced",
-    wallpaper: "orbit",
+    wallpaper: LANDSCAPE.id,
   },
   "theme-dark": {
     liquidGlassStyle: "crystal",
     liquidGlassIntensity: "strong",
-    wallpaper: "orbit",
+    wallpaper: LANDSCAPE.id,
   },
 };
 
@@ -102,14 +105,14 @@ function normalizeWallpaper(
   value: string | null,
   theme: DesktopTheme,
 ): WallpaperVariant {
-  // 旧值迁移：tahoe→orbit, sequoia→aurora, sonoma→sunset
-  if (value === "tahoe") return "orbit";
+  if (value === "tahoe") return LANDSCAPE.id;
   if (value === "sequoia") return "aurora";
   if (value === "sonoma") return "sunset";
   if (value === "custom" && readCustomOsWallpaper()?.url) return "custom";
+  if (isEchoScene(value) || value === "orbit") return activeDesktopWallpaper(value);
+  if (value === "daycycle" || value === LANDSCAPE.id) return value;
   return value === "lakeshore" ||
     value === "daylight" ||
-    value === "orbit" ||
     value === "aurora" ||
     value === "sunset" ||
     value === "midnight" ||
@@ -171,7 +174,6 @@ function loadAppearance(): DesktopAppearance {
         themeMode === "manual"
           ? rawTheme
           : resolveAutoDesktopTheme(themeMode, rawTheme);
-      // orbit 是 ECHO 石墨回响壁纸，深浅主题都直接使用，不再改写为 midnight。
       const wallpaper = normalizeWallpaper(parsed.wallpaper ?? null, theme);
       return {
         theme,
@@ -229,21 +231,23 @@ function loadAppearance(): DesktopAppearance {
   }
 }
 
-export const DESKTOP_WALLPAPER_LABELS: Record<
-  DesktopWallpaperVariant,
-  string
-> = {
-  lakeshore: "湖岸晨光",
-  orbit: "轨道",
-  aurora: "极光",
-  sunset: "日落",
-  midnight: "午夜",
-  daylight: "晴空",
-  "ocean-glass": "深海蓝",
-  "violet-ribbon": "紫色流光",
-  "amber-dusk": "暖色暮景",
-  custom: "自定义壁纸",
-};
+export const DESKTOP_WALLPAPER_LABELS: Record<DesktopWallpaperVariant, string> =
+  {
+    ...(Object.fromEntries(
+      DESKTOP_SCENES.map(({ id, label }) => [id, label]),
+    ) as Record<(typeof DESKTOP_SCENES)[number]["id"], string>),
+    lakeshore: "湖岸晨光",
+    origin: LANDSCAPE.label,
+    orbit: LANDSCAPE.label,
+    aurora: "极光",
+    sunset: "日落",
+    midnight: "午夜",
+    daylight: "晴空",
+    "ocean-glass": "深海蓝",
+    "violet-ribbon": "紫色流光",
+    "amber-dusk": "暖色暮景",
+    custom: "自定义壁纸",
+  };
 
 export function readDesktopWallpaperUrl(): string {
   const { theme, wallpaper } = loadAppearance();
@@ -447,14 +451,16 @@ export function useDesktopAppearance() {
     [appearance.liquidGlassTuning, update],
   );
   const setWallpaper = useCallback(
-    (wallpaper: WallpaperVariant) => update({ wallpaper }),
+    (wallpaper: WallpaperVariant) =>
+      update({ wallpaper: activeDesktopWallpaper(wallpaper) }),
     [update],
   );
   const setCustomWallpaper = useCallback(
     (entry: CustomOsWallpaper) => {
-      saveCustomOsWallpaper(entry);
+      if (!saveCustomOsWallpaper(entry)) return false;
       setCustomWallpaperState(entry);
       update({ wallpaper: "custom" });
+      return true;
     },
     [update],
   );
@@ -462,7 +468,7 @@ export function useDesktopAppearance() {
     clearCustomOsWallpaper();
     setCustomWallpaperState(null);
     if (appearance.wallpaper === "custom") {
-      update({ wallpaper: "lakeshore" });
+      update({ wallpaper: LANDSCAPE.id });
     }
   }, [appearance.wallpaper, update]);
   const setAdaptiveAccent = useCallback(
@@ -472,9 +478,9 @@ export function useDesktopAppearance() {
 
   const cycleWallpaper = useCallback(() => {
     const order: WallpaperVariant[] = [
+      ...DESKTOP_SCENES.map((x) => x.id),
       "lakeshore",
       "daylight",
-      "orbit",
       "aurora",
       "sunset",
       "midnight",
@@ -484,7 +490,7 @@ export function useDesktopAppearance() {
       ...(readCustomOsWallpaper()?.url ? (["custom"] as const) : []),
     ];
     const index = order.indexOf(appearance.wallpaper);
-    setWallpaper(order[(index + 1) % order.length] ?? "orbit");
+    setWallpaper(order[(index + 1) % order.length] ?? LANDSCAPE.id);
   }, [appearance.wallpaper, setWallpaper]);
 
   const resetLiquidGlass = useCallback(() => {
@@ -495,7 +501,20 @@ export function useDesktopAppearance() {
     });
   }, [update]);
 
-  const wallpaperTone = appearance.theme === "theme-white" ? "snow" : "graphite";
+  const [phase, setPhase] = useState(() => echoDayScene(new Date().getHours()));
+  useEffect(() => {
+    if (appearance.wallpaper !== "daycycle") return;
+    const sync = () => setPhase(echoDayScene(new Date().getHours()));
+    sync();
+    const timer = window.setInterval(sync, 60_000);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [appearance.wallpaper]);
+  const wallpaperTone =
+    appearance.theme === "theme-white" ? "snow" : "graphite";
   const adaptiveAccent = appearance.adaptiveAccent !== false;
 
   const liquidGlassVariables = useMemo(
@@ -503,14 +522,18 @@ export function useDesktopAppearance() {
       ({
         ...liquidGlassCssVariables(appearance.liquidGlassTuning),
         ...(adaptiveAccent
-          ? wallpaperAdaptiveCssVariables(appearance.wallpaper, wallpaperTone)
+          ? wallpaperAdaptiveCssVariables(appearance.wallpaper, wallpaperTone, {
+              phase,
+              custom: customWallpaper,
+            })
           : {}),
       }) as CSSProperties,
     [
       adaptiveAccent,
       appearance.liquidGlassTuning,
       appearance.wallpaper,
-      customWallpaper?.accent,
+      customWallpaper,
+      phase,
       wallpaperTone,
     ],
   );
@@ -520,6 +543,7 @@ export function useDesktopAppearance() {
 
   return {
     ...appearance,
+    wallpaperPhase: appearance.wallpaper === "daycycle" ? phase : undefined,
     themeMode,
     setThemeMode,
     adaptiveAccent,

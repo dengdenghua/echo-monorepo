@@ -1,10 +1,11 @@
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import { ArrowLeft, Shield, SlidersHorizontal, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
+import { ArrowLeft, AudioLines, Shield, SlidersHorizontal, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
 import { chooseShellMode } from "@/core/router/shell-mode";
 import type { OSComponentId, useOSProfile } from "@/core/appliance/profile";
 import type { CrossScreenHandoff } from "@/core/ambient";
 import type { CinemaCatalog, CinemaEpisode, CinemaItem } from "@/core/tv/cinema";
 import type { ContinueItem } from "@/core/tv/continuity";
+import { isRemoteBack } from "@/core/tv/navigation";
 import {
   normalizeTVPicture,
   readTVPreferences,
@@ -38,6 +39,7 @@ import { TVScreensaver, type TVScreensaverSlide } from "./screensaver";
 import { TVSettings, type TVSettingsSection } from "./settings";
 import { TVConfirm } from "./settings-shared";
 import { TVVoiceHud } from "./tv-voice-hud";
+import type { TVCompanionScene } from "./use-tv-companion";
 import type { useTVVoiceAssistant } from "./use-tv-voice";
 import type {
   CastNoticeState,
@@ -122,7 +124,27 @@ export function TVWorkspaceHeader({
           ))}
         </nav>
       )}
-      <div className="tv-header-end">
+      <div
+        className="tv-header-end"
+        data-tv-status={section === "home" || undefined}
+        onKeyDown={(event) => {
+          if (section !== "home" || event.defaultPrevented) return;
+          if (event.key === "ArrowDown" || isRemoteBack(event.key)) {
+            const home = event.currentTarget
+              .closest(".echo-tv")
+              ?.querySelector<HTMLElement>(".tv-home");
+            if (!home) return;
+            const buttons = home.querySelectorAll<HTMLButtonElement>(
+              ".tv-launcher > button[data-home-id]",
+            );
+            const previous = Array.from(buttons).find(
+              (button) => button.dataset.homeId === home.dataset.selectedApp,
+            );
+            event.preventDefault();
+            (previous ?? buttons[0])?.focus();
+          }
+        }}
+      >
         <time>
           {clock.toLocaleTimeString("zh-CN", {
             hour: "2-digit",
@@ -135,9 +157,10 @@ export function TVWorkspaceHeader({
             data-tv-focus
             className="tv-header-profile-pill"
             aria-label="切换家庭成员模式"
+            data-status-label={profile === "elder" ? "长辈关怀" : "儿童守护"}
             onClick={() => onOpenSettings("general", true)}
           >
-            <Shield />
+            <Shield aria-hidden="true" />
             <span>
               {profile === "elder" ? "长辈关怀" : "儿童守护"}
             </span>
@@ -153,7 +176,7 @@ export function TVWorkspaceHeader({
           title="手机扫码伴侣遥控"
           onClick={onOpenRemotePair}
         >
-          <Smartphone />
+          <Smartphone aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -170,7 +193,11 @@ export function TVWorkspaceHeader({
           }
           onClick={onToggleVoice}
         >
-          <Mic />
+          {voiceMode === "listening" || voiceMode === "awake" ? (
+            <AudioLines aria-hidden="true" />
+          ) : (
+            <Mic aria-hidden="true" />
+          )}
         </button>
         <button
           data-tv-focus
@@ -179,7 +206,7 @@ export function TVWorkspaceHeader({
           title="切到工作模式"
           onClick={onOpenDesktopMode}
         >
-          <Monitor />
+          <Monitor aria-hidden="true" />
           <span className="tv-mode-label">切到工作模式</span>
         </button>
         {onCyclePicturePreset && (
@@ -189,10 +216,11 @@ export function TVWorkspaceHeader({
             data-testid="tv-header-picture-preset"
             className="tv-header-profile-pill"
             aria-label="切换客厅画质模式"
+            data-status-label={`画质 · ${PICTURE_PRESET_LABEL[picturePreset || "standard"] ?? "标准"}`}
             title="一键切换客厅画质 / 观影氛围"
             onClick={onCyclePicturePreset}
           >
-            <SlidersHorizontal />
+            <SlidersHorizontal aria-hidden="true" />
             <span>
               画质：{PICTURE_PRESET_LABEL[picturePreset || "standard"] ?? "标准"}
             </span>
@@ -203,7 +231,7 @@ export function TVWorkspaceHeader({
           aria-label="控制中心"
           onClick={() => onOpenSettings()}
         >
-          <Settings />
+          <Settings aria-hidden="true" />
         </button>
       </div>
     </header>
@@ -647,6 +675,8 @@ export function TVWorkspaceOverlays({
 export function TVWorkspaceMain({
   section,
   homeGeneration,
+  homeWallpaper,
+  onCompanionScene,
   returnTile,
   actor,
   preferences,
@@ -684,10 +714,13 @@ export function TVWorkspaceMain({
   onRefreshCatalog,
   onAskEchoAgent,
   onOpenDesktopPlugins,
+  onOpenSmartHome,
   onOpenLocalMedia,
 }: {
   section: TVSection;
   homeGeneration: number;
+  homeWallpaper?: string | null;
+  onCompanionScene?: (scene: TVCompanionScene) => void;
   returnTile: string;
   actor: string;
   preferences: TVPreferences;
@@ -725,6 +758,7 @@ export function TVWorkspaceMain({
   onRefreshCatalog: () => void;
   onAskEchoAgent: (prompt: string) => void;
   onOpenDesktopPlugins: () => void;
+  onOpenSmartHome?: () => void;
   onOpenLocalMedia: (media: TVMedia) => void;
 }) {
   return (
@@ -733,6 +767,8 @@ export function TVWorkspaceMain({
         {section === "home" && (
           <TVHome
             key={homeGeneration}
+            wallpaperUrl={homeWallpaper}
+            onCompanionScene={onCompanionScene}
             returnTile={returnTile}
             actor={actor}
             reduceMotion={preferences.reduceMotion}
@@ -743,7 +779,7 @@ export function TVWorkspaceMain({
             onAskEcho={onAskEchoVoice}
             activePicturePreset={normalizeTVPicture(preferences.picture).preset}
             onQuickPicturePreset={onQuickPicturePreset}
-            currentHour={clock.getHours()}
+            clock={clock}
             unavailable={healthUnavailable}
             recent={recent}
             movies={movies}
@@ -781,6 +817,7 @@ export function TVWorkspaceMain({
             initialTab={appsInitialTab}
             initialTabSeq={appsTabSeq}
             onOpenWorkbenchHub={onOpenDesktopPlugins}
+            onOpenSmartHome={onOpenSmartHome}
           />
         )}
       </main>

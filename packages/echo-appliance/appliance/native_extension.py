@@ -81,11 +81,25 @@ def register_app(app: Any, _context: Any) -> None:
         # commands. Only registered desktop users on loopback may access it.
         data_dir = os.environ.get("ECHO_DATA_DIR") or os.environ.get("ECHO_DATA")
         if data_dir:
+            from appliance.deb_subsystem import (
+                DebSubsystemService,
+                create_deb_subsystem_router,
+            )
+
             app.include_router(
                 create_tv_transport_router(
                     service=TVOSService(data_dir),
                     authenticator=NativeTaskAuthenticator(context),
                     loopback_only=True,
+                )
+            )
+            deb_subsystem = DebSubsystemService(data_dir)
+            app.state.echo_deb_subsystem = deb_subsystem
+            app.include_router(
+                create_deb_subsystem_router(
+                    deb_subsystem,
+                    authenticator=authenticator,
+                    audit=None,
                 )
             )
 

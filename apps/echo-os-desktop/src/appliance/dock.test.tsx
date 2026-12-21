@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DOCK_MAX_SCALE,
@@ -34,6 +34,50 @@ describe("Dock", () => {
     return { nav, items: screen.getAllByRole("button") };
   }
 
+  it("moves focus between apps without launching one or trapping Tab", () => {
+    const launch = vi.fn();
+    render(
+      <Dock className="mac-dock">
+        <DockItem title="文件" onClick={launch} running>
+          文件
+        </DockItem>
+        <span className="mac-dock-separator" />
+        <button className="dock-item" disabled type="button">
+          不可用
+        </button>
+        <DockItem title="应用库" onClick={launch}>
+          应用库
+        </DockItem>
+        <DockItem title="系统设置" onClick={launch}>
+          系统设置
+        </DockItem>
+      </Dock>,
+    );
+    const files = screen.getByRole("button", { name: "文件" });
+    const library = screen.getByRole("button", { name: "应用库" });
+    const settings = screen.getByRole("button", { name: "系统设置" });
+    expect(files).toHaveAttribute("aria-description", "正在运行");
+    expect(files).toHaveAttribute("data-running", "true");
+    expect(library).not.toHaveAttribute("data-running");
+    files.focus();
+    fireEvent.keyDown(files, { key: "ArrowRight" });
+    expect(library).toHaveFocus();
+    fireEvent.keyDown(library, { key: "End" });
+    expect(settings).toHaveFocus();
+    fireEvent.keyDown(settings, { key: "ArrowRight" });
+    expect(files).toHaveFocus();
+    fireEvent.keyDown(files, { key: "ArrowLeft" });
+    expect(settings).toHaveFocus();
+    fireEvent.keyDown(settings, { key: "Home" });
+    expect(files).toHaveFocus();
+    expect(fireEvent.keyDown(files, { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(files, { key: "ArrowRight", altKey: true })).toBe(
+      true,
+    );
+    expect(files).toHaveFocus();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it("measures a resting glass width from the unscaled icons", () => {
     const { nav } = renderSizedDock();
     const lens = nav.querySelector<HTMLElement>(".mac-dock-lens");
@@ -41,7 +85,7 @@ describe("Dock", () => {
     expect(lens).toHaveAttribute("aria-hidden", "true");
     expect(lens?.querySelector("img")).toHaveAttribute(
       "src",
-      "/echo/wallpaper-echo-2560.webp",
+      "/echo/wallpaper-living-2560.webp",
     );
     expect(nav.style.getPropertyValue("--dock-glass-width")).toBe("145px");
   });
@@ -147,6 +191,34 @@ describe("Dock", () => {
 });
 
 describe("Dock at phone width", () => {
+  it("reveals the next focused app on a scrolling right-to-left Dock", () => {
+    render(
+      <Dock className="mac-dock">
+        <DockItem title="文件">文件</DockItem>
+        <DockItem title="系统设置">系统设置</DockItem>
+        <DockItem title="废纸篓">废纸篓</DockItem>
+      </Dock>,
+    );
+    const nav = screen.getByRole("navigation");
+    nav.style.direction = "rtl";
+    const files = screen.getByRole("button", { name: "文件" });
+    const settings = screen.getByRole("button", { name: "系统设置" });
+    const reveal = vi.fn();
+    settings.scrollIntoView = reveal;
+    Object.defineProperties(nav.querySelector(".mac-dock-track")!, {
+      scrollWidth: { value: 500 },
+      clientWidth: { value: 358 },
+    });
+    files.focus();
+    fireEvent.keyDown(files, { key: "ArrowLeft" });
+    expect(settings).toHaveFocus();
+    expect(reveal).toHaveBeenCalledWith({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant",
+    });
+  });
+
   it("keeps every item in one track the phone layout can scroll", () => {
     render(
       <Dock className="mac-dock">

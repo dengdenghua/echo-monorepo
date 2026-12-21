@@ -1,11 +1,14 @@
-import type {
-  ChangeEvent,
-  ClipboardEvent,
-  KeyboardEvent,
-  RefObject,
+import {
+  useId,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type RefObject,
 } from "react";
 import {
   ArrowRightIcon,
+  ArrowUpIcon,
+  AudioLinesIcon,
   CrosshairIcon,
   FileTextIcon,
   GlobeIcon,
@@ -15,13 +18,17 @@ import {
   PaperclipIcon,
   PictureInPicture2Icon,
   PinIcon,
+  PlusIcon,
   SparklesIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ExecutionTrackSummary } from "@/core/ambient";
-import type { PermissionMode } from "@/core/permissions";
+import {
+  normalizePermissionMode,
+  type PermissionMode,
+} from "@/core/permissions";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import type { ContextGraphNode } from "./context-graph";
 import type { DesktopAutomationBinding } from "./desktop-automation-target-picker";
@@ -46,6 +53,9 @@ import {
 interface IntentDesktopComposerProps {
   mode: DesktopMode;
   theme: DesktopTheme;
+  toolsOpen: boolean;
+  toolsTrigger: RefObject<HTMLButtonElement | null>;
+  onToggleTools: () => void;
   isDragOver: boolean;
   fileInputRef: RefObject<HTMLInputElement | null>;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -63,6 +73,7 @@ interface IntentDesktopComposerProps {
   onInputKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
   onInputPaste: (e: ClipboardEvent<HTMLInputElement>) => void;
   selectedAgent: DesktopAgentOption | null;
+  hasCustomAgent: boolean;
   agents: readonly DesktopAgentOption[];
   isAgentMenuOpen: boolean;
   setIsAgentMenuOpen: (next: boolean | ((prev: boolean) => boolean)) => void;
@@ -95,13 +106,21 @@ interface IntentDesktopComposerProps {
   setDuplexVoiceEnabled: (next: boolean) => void;
   matchingSlashCommands: readonly SlashOfficeCommand[];
   onExecuteInstantAction: (action: InstantDesktopAction) => boolean;
-  urlIntentActions: ReadonlyArray<{ id: string; label: string; prompt: string }>;
+  urlIntentActions: ReadonlyArray<{
+    id: string;
+    label: string;
+    prompt: string;
+  }>;
   contextNodes: readonly ContextGraphNode[];
   onDismissContextNode?: (nodeId: string) => void;
   attachedItems: readonly AttachedComposerFile[];
   onRemoveAttachedFile: (id: string) => void;
   onAttachAppshot: (files: File[]) => void;
-  fileIntentActions: ReadonlyArray<{ id: string; label: string; prompt: string }>;
+  fileIntentActions: ReadonlyArray<{
+    id: string;
+    label: string;
+    prompt: string;
+  }>;
   showPlanPreview: boolean;
   planPreview: readonly IntentPlanStep[] | null;
   skippedStepIds: ReadonlySet<string>;
@@ -118,6 +137,9 @@ interface IntentDesktopComposerProps {
 export function IntentDesktopComposer({
   mode,
   theme,
+  toolsOpen,
+  toolsTrigger,
+  onToggleTools,
   isDragOver,
   fileInputRef,
   inputRef,
@@ -135,6 +157,7 @@ export function IntentDesktopComposer({
   onInputKeyDown,
   onInputPaste,
   selectedAgent,
+  hasCustomAgent,
   agents,
   isAgentMenuOpen,
   setIsAgentMenuOpen,
@@ -174,9 +197,58 @@ export function IntentDesktopComposer({
   permissionMode,
   onPermissionModeChange,
 }: IntentDesktopComposerProps) {
+  const toolsId = useId();
+  const showOptions =
+    mode === "workspace" ||
+    toolsOpen ||
+    showTrackLabel ||
+    attachedItems.length > 0 ||
+    isAgentMenuOpen ||
+    (canDispatchIntent &&
+      normalizePermissionMode(permissionMode) !== "default");
+  const captureTools = (
+    <>
+      <button
+        type="button"
+        data-testid="intent-region-capture-button"
+        onClick={onOpenRegionPointer}
+        aria-label="圈选屏幕区域作为上下文"
+        title="圈选屏幕区域并直接下达意图 (Alt+S)"
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2 text-xs font-medium transition-colors",
+          regionPointerOpen
+            ? "bg-core/15 text-core"
+            : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+        )}
+      >
+        <CrosshairIcon className="size-3.5" />
+        <span className="hidden sm:inline">圈选</span>
+      </button>
+      {canOpenEphemeralCanvas && (
+        <button
+          type="button"
+          data-testid="intent-ephemeral-canvas-btn"
+          onClick={onOpenEphemeralCanvas}
+          aria-label="打开即时微界面"
+          title="即时生成交互决策微界面（随需生长、用完即消）"
+          className={cn(
+            "inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors",
+            theme === "theme-white"
+              ? "border-black/10 bg-black/[0.03] text-foreground/80 hover:border-core/35 hover:bg-core/10 hover:text-core"
+              : "border-white/12 bg-white/[0.05] text-foreground/85 hover:border-cyan-400/35 hover:bg-cyan-400/12 hover:text-cyan-200",
+          )}
+        >
+          <SparklesIcon className="size-3.5 text-core" />
+          <span className="hidden sm:inline">微界面</span>
+        </button>
+      )}
+    </>
+  );
   return (
     <div
       data-intent-composer
+      data-drag-over={isDragOver || undefined}
+      data-listening={voice.listening || undefined}
       data-desktop-interactive
       className={cn(
         "group/composer echo-intent-composer-hero mt-6 w-full rounded-[22px] border p-4 backdrop-blur-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:-translate-y-0.5 focus-within:ring-2 focus-within:ring-core/30",
@@ -240,8 +312,30 @@ export function IntentDesktopComposer({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-2.5 lg:flex-nowrap">
-        <SparklesIcon className="size-5 shrink-0 text-core" />
+      <div
+        className="intent-entry flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-2.5 lg:flex-nowrap"
+        data-has-input={
+          Boolean(intentInput.trim() || attachedItems.length) || undefined
+        }
+      >
+        {mode === "pure" ? (
+          <button
+            ref={toolsTrigger}
+            type="button"
+            className="intent-tools-toggle"
+            aria-expanded={toolsOpen}
+            aria-controls={toolsId}
+            aria-label="更多工具与设置"
+            title={
+              toolsOpen ? "收起工具与设置 (Esc)" : "展开工具、上下文与任务视图"
+            }
+            onClick={onToggleTools}
+          >
+            <PlusIcon aria-hidden />
+          </button>
+        ) : (
+          <SparklesIcon className="size-5 shrink-0 text-core" />
+        )}
         <input
           ref={inputRef}
           data-testid="desktop-intent-input"
@@ -250,7 +344,15 @@ export function IntentDesktopComposer({
           onChange={(e) => onIntentInputChange(e.target.value)}
           onKeyDown={onInputKeyDown}
           onPaste={onInputPaste}
-          placeholder={`输入意图，告诉 ${selectedAgent?.name ?? "Echo"} 你想完成什么…`}
+          placeholder={
+            mode === "pure"
+              ? voice.listening
+                ? "正在听…"
+                : hasCustomAgent && selectedAgent
+                  ? `说出想法，交给${selectedAgent.name}…`
+                  : "说出想法，剩下的交给我…"
+              : `输入意图，告诉 ${selectedAgent?.name ?? "Echo"} 你想完成什么…`
+          }
           aria-label="输入意图"
           className="min-w-0 flex-1 basis-[calc(100%-2rem)] bg-transparent py-2 text-base text-ellipsis outline-none placeholder:text-muted-foreground lg:basis-0"
         />
@@ -292,46 +394,13 @@ export function IntentDesktopComposer({
             <span className="hidden sm:inline">在工作台中编辑</span>
           </button>
         )}
-        <button
-          type="button"
-          data-testid="intent-region-capture-button"
-          onClick={onOpenRegionPointer}
-          aria-label="圈选屏幕区域作为上下文"
-          title="圈选屏幕区域并直接下达意图 (Alt+S)"
-          className={cn(
-            "inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2 text-xs font-medium transition-colors",
-            regionPointerOpen
-              ? "bg-core/15 text-core"
-              : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
-          )}
-        >
-          <CrosshairIcon className="size-3.5" />
-          <span className="hidden sm:inline">圈选</span>
-        </button>
-        {canOpenEphemeralCanvas && (
-          <button
-            type="button"
-            data-testid="intent-ephemeral-canvas-btn"
-            onClick={onOpenEphemeralCanvas}
-            aria-label="打开即时微界面"
-            title="即时生成交互决策微界面（随需生长、用完即消）"
-            className={cn(
-              "inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors",
-              theme === "theme-white"
-                ? "border-black/10 bg-black/[0.03] text-foreground/80 hover:border-core/35 hover:bg-core/10 hover:text-core"
-                : "border-white/12 bg-white/[0.05] text-foreground/85 hover:border-cyan-400/35 hover:bg-cyan-400/12 hover:text-cyan-200",
-            )}
-          >
-            <SparklesIcon className="size-3.5 text-core" />
-            <span className="hidden sm:inline">微界面</span>
-          </button>
-        )}
+        {mode === "workspace" && captureTools}
         <button
           type="button"
           data-testid="intent-attach-button"
           onClick={() => fileInputRef.current?.click()}
           aria-label="添加文件或图片附件"
-          title="添加文件或图片附件（支持拖拽投喂）"
+          title="添加文件或图片附件（支持拖放）"
           className="flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
         >
           <PaperclipIcon className="size-4" />
@@ -344,9 +413,9 @@ export function IntentDesktopComposer({
           aria-pressed={voice.listening}
           title={voice.listening ? "停止语音听写" : "开始语音听写"}
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
+            "intent-dictation flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
             voice.listening
-              ? "animate-pulse bg-emerald-500/15 text-emerald-500 ring-1 ring-cyan-400/50"
+              ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-cyan-400/50"
               : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
           )}
         >
@@ -357,7 +426,7 @@ export function IntentDesktopComposer({
           onClick={() => onSubmitIntent()}
           disabled={!canSubmitIntent}
           className={cn(
-            "ml-auto flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200 lg:ml-0",
+            "intent-send ml-auto flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200 lg:ml-0",
             canSubmitIntent
               ? "bg-primary text-primary-foreground shadow-md shadow-black/20 hover:scale-105 active:scale-95"
               : "cursor-not-allowed bg-foreground/10 text-muted-foreground opacity-40",
@@ -371,9 +440,19 @@ export function IntentDesktopComposer({
                 : "在工作台中继续 (Enter)"
           }
         >
-          <ArrowRightIcon className="size-4" />
+          {mode === "pure" ? (
+            <ArrowUpIcon aria-hidden />
+          ) : (
+            <ArrowRightIcon className="size-4" />
+          )}
         </button>
       </div>
+
+      {mode === "pure" && (
+        <div id={toolsId} className="intent-capture-tools" hidden={!toolsOpen}>
+          {captureTools}
+        </div>
+      )}
 
       {matchingSlashCommands.length > 0 && (
         <div
@@ -427,7 +506,9 @@ export function IntentDesktopComposer({
               variant="square"
               className="size-5 shrink-0"
             />
-            <span className="truncate font-semibold">{instantAction.label}</span>
+            <span className="truncate font-semibold">
+              {instantAction.label}
+            </span>
           </div>
           <button
             type="button"
@@ -491,7 +572,7 @@ export function IntentDesktopComposer({
           className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-left text-xs text-emerald-700 dark:text-emerald-300"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="size-2 shrink-0 animate-ping rounded-full bg-cyan-400" />
+            <AudioLinesIcon className="size-4 shrink-0" aria-hidden />
             <span className="truncate font-medium">
               {voice.speaking
                 ? "正在语音播报（可随时开口打断）…"
@@ -532,7 +613,7 @@ export function IntentDesktopComposer({
         </div>
       )}
 
-      {contextNodes.length > 0 && (
+      {showOptions && contextNodes.length > 0 && (
         <div
           data-testid="intent-context-graph-bar"
           className="mt-2 flex flex-wrap items-center gap-1.5"
@@ -655,30 +736,32 @@ export function IntentDesktopComposer({
         />
       )}
 
-      <IntentComposerFooter
-        mode={mode}
-        agents={agents}
-        selectedAgent={selectedAgent}
-        isAgentMenuOpen={isAgentMenuOpen}
-        setIsAgentMenuOpen={setIsAgentMenuOpen}
-        agentMenuRef={agentMenuRef}
-        inputRef={inputRef}
-        onSelectAgent={onSelectAgent}
-        automationBinding={automationBinding}
-        onAutomationBindingChange={onAutomationBindingChange}
-        onAttachAppshot={onAttachAppshot}
-        onOpenOperatorPip={onOpenOperatorPip}
-        onOpenComputerConsole={onOpenComputerConsole}
-        onOpenBrowser={onOpenBrowser}
-        onOpenAutomationSetup={onOpenAutomationSetup}
-        instantAction={instantAction}
-        executionTrack={executionTrack}
-        showTrackLabel={showTrackLabel}
-        onOpenMemorySentinel={onOpenMemorySentinel}
-        canShowPermissionIndicator={canDispatchIntent}
-        permissionMode={permissionMode}
-        onPermissionModeChange={onPermissionModeChange}
-      />
+      {showOptions && (
+        <IntentComposerFooter
+          mode={mode}
+          agents={agents}
+          selectedAgent={selectedAgent}
+          isAgentMenuOpen={isAgentMenuOpen}
+          setIsAgentMenuOpen={setIsAgentMenuOpen}
+          agentMenuRef={agentMenuRef}
+          inputRef={inputRef}
+          onSelectAgent={onSelectAgent}
+          automationBinding={automationBinding}
+          onAutomationBindingChange={onAutomationBindingChange}
+          onAttachAppshot={onAttachAppshot}
+          onOpenOperatorPip={onOpenOperatorPip}
+          onOpenComputerConsole={onOpenComputerConsole}
+          onOpenBrowser={onOpenBrowser}
+          onOpenAutomationSetup={onOpenAutomationSetup}
+          instantAction={instantAction}
+          executionTrack={executionTrack}
+          showTrackLabel={showTrackLabel}
+          onOpenMemorySentinel={onOpenMemorySentinel}
+          canShowPermissionIndicator={canDispatchIntent}
+          permissionMode={permissionMode}
+          onPermissionModeChange={onPermissionModeChange}
+        />
+      )}
     </div>
   );
 }

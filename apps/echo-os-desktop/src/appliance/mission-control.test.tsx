@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { WINDOW_TILE_EVENT } from "./app-window";
-import { MissionControl } from "./mission-control";
+import { MissionControl, missionControlAppId } from "./mission-control";
 
 describe("MissionControl Component", () => {
   const mockWindows = [
@@ -63,12 +63,53 @@ describe("MissionControl Component", () => {
     expect(screen.queryByText("/phone-mirror")).not.toBeInTheDocument();
     const files = screen.getByTestId("mission-card-win-1");
     expect(
-      files.querySelector('[data-app-id="system:files"] svg.echo-app-glyph'),
-    ).not.toBeNull();
+      files.querySelectorAll(
+        '[data-app-id="system:files"] [data-echo-art="folder"] svg[data-art="liquid-glass"]',
+      ),
+    ).toHaveLength(2);
     const phone = screen.getByTestId("mission-card-win-2");
     expect(
-      phone.querySelector('[data-app-id="echo:/phone-mirror"]'),
-    ).not.toBeNull();
+      phone.querySelectorAll(
+        '[data-app-id="echo:/phone-mirror"] [data-echo-art="phone"]',
+      ),
+    ).toHaveLength(2);
+    const unknown = screen.getByTestId("mission-card-win-3");
+    expect(unknown.querySelector("[data-echo-art]")).toBeNull();
+    expect(unknown.querySelector(".lucide-app-window")).toBeTruthy();
+  });
+
+  it.each([
+    ["/system/task-space", "system:tasks"],
+    ["/system/device-link", "echo:/device-link"],
+    ["/system/decision-inbox", "system:decision-inbox"],
+    ["/workspace/organizations/45?mode=team", "echo:/workspace/organizations"],
+    ["/workspace/knowledge/42#outline", "echo:/workspace/knowledge"],
+    ["/workspace/realtime/thread-1", "echo:/workspace/realtime/new"],
+    ["/workspace/observability/logs", "echo:/workspace/observability"],
+    ["/workspace/settings/account", "system:settings"],
+    ["/photos?tab=today", "echo:/photos"],
+    ["/system/unknown", null],
+  ] as const)("identifies the owning app of %s", (workspaceRoute, appId) => {
+    expect(missionControlAppId({ ...mockWindows[0]!, workspaceRoute })).toBe(
+      appId,
+    );
+  });
+
+  it("uses a supplied native icon before the shared artwork at both sizes", () => {
+    render(
+      <MissionControl
+        open
+        windows={[{ ...mockWindows[0]!, iconUrl: "/native-file-icon.png" }]}
+        onSelectWindow={vi.fn()}
+        onCloseWindow={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const files = screen.getByTestId("mission-card-win-1");
+    expect(
+      files.querySelectorAll('img[src="/native-file-icon.png"]'),
+    ).toHaveLength(2);
+    expect(files.querySelector("[data-echo-art]")).toBeNull();
   });
 
   it("calls onSelectWindow and closes when clicking a window card", () => {

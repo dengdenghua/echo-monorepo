@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import re
 import threading
 import time
-from typing import Any, Callable, Iterator
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
 from .emby_connector import invalidate_emby_auth_cache
 from .source_security import (
@@ -18,6 +19,30 @@ from .source_security import (
     _utc_now_iso,
     validate_remote_url,
 )
+
+
+def source_matches_plugin(source: dict[str, Any], plugin: dict[str, Any]) -> bool:
+    """Use the persisted owner when present, falling back to pre-owner records."""
+    kind = plugin["source_kind"]
+    if source["kind"] != kind:
+        return False
+    if source.get("plugin_id"):
+        return source["plugin_id"] == plugin["id"]
+    if plugin.get("is_custom"):
+        return source.get("name") == plugin["name"] or (
+            bool(plugin.get("preset_url"))
+            and source["url"].rstrip("/") == plugin["preset_url"].rstrip("/")
+        )
+    if kind == "webdav":
+        path = plugin.get("preset_base_path", "/")
+        return (
+            source.get("name") == plugin["name"]
+            or plugin["id"] in source.get("name", "").lower()
+            or (path != "/" and source.get("base_path") == path)
+            or (plugin["id"] == "webdav_nas" and source.get("base_path", "/") == "/")
+        )
+    return kind in {"emby", "jellyfin", "iptv", "stremio"}
+
 
 class CinemaStateStore:
     """Thread-safe atomic JSON state persistence for cinema sources, scraper settings, cache, and progress."""
@@ -137,6 +162,7 @@ class CinemaStateStore:
         """Strip credential secrets before returning source records to clients."""
         return {
             "id": source["id"],
+            "plugin_id": source.get("plugin_id"),
             "name": source["name"],
             "kind": source["kind"],
             "url": source["url"],
@@ -171,10 +197,28 @@ class CinemaStateStore:
         url = validate_remote_url(str(payload.get("url") or ""))
         name = str(payload.get("name") or "").strip() or f"{kind.upper()} 媒体库"
         base_path = "/" + str(payload.get("base_path") or "/").strip().lstrip("/")
-        source_id = str(payload.get("id") or "").strip() or f"src_{uuid.uuid4().hex[:10]}"
+        source_id = str(payload.get("id") or "").strip()
+        plugin_id = payload.get("plugin_id")
         now = _utc_now_iso()
 
         with self._lock:
+            # Preserve the source ID (and its playback history) when a phone retries
+            # the same save. Distinct accounts and WebDAV mounts remain independent.
+            if not source_id and plugin_id:
+                for item in self._state["sources"]:
+                    if (
+                        item["kind"] == kind
+                        and (
+                            item.get("plugin_id") == plugin_id
+                            or (not item.get("plugin_id") and item["name"] == name)
+                        )
+                        and item["url"].rstrip("/") == url.rstrip("/")
+                        and item.get("base_path", "/").rstrip("/") == base_path.rstrip("/")
+                        and item.get("username", "") == str(payload.get("username") or "").strip()
+                    ):
+                        source_id = item["id"]
+                        break
+            source_id = source_id or f"src_{uuid.uuid4().hex[:10]}"
             existing_idx = next(
                 (i for i, item in enumerate(self._state["sources"]) if item.get("id") == source_id),
                 -1,
@@ -182,13 +226,26 @@ class CinemaStateStore:
             prev = self._state["sources"][existing_idx] if existing_idx >= 0 else {}
             record = {
                 "id": source_id,
+                "plugin_id": plugin_id or prev.get("plugin_id"),
                 "name": name,
                 "kind": kind,
                 "url": url,
-                "username": str(payload.get("username") if payload.get("username") is not None else prev.get("username") or "").strip(),
-                "password": str(payload["password"]) if payload.get("password") else str(prev.get("password") or ""),
-                "api_key": str(payload["api_key"]).strip() if payload.get("api_key") else str(prev.get("api_key") or ""),
-                "user_id": str(payload.get("user_id") if payload.get("user_id") is not None else prev.get("user_id") or "").strip(),
+                "username": str(
+                    payload.get("username")
+                    if payload.get("username") is not None
+                    else prev.get("username") or ""
+                ).strip(),
+                "password": str(payload["password"])
+                if payload.get("password")
+                else str(prev.get("password") or ""),
+                "api_key": str(payload["api_key"]).strip()
+                if payload.get("api_key")
+                else str(prev.get("api_key") or ""),
+                "user_id": str(
+                    payload.get("user_id")
+                    if payload.get("user_id") is not None
+                    else prev.get("user_id") or ""
+                ).strip(),
                 "base_path": base_path,
                 "enabled": bool(payload.get("enabled", prev.get("enabled", True))),
                 "created_at": prev.get("created_at") or now,
@@ -203,7 +260,26 @@ class CinemaStateStore:
             self._save()
             return self.redact_source(record)
 
-    def update_source_status(self, source_id: str, *, user_id: str | None = None, last_sync_at: str | None = None, last_error: str | None = None) -> None:
+    def set_plugin_sources_enabled(self, plugin: dict[str, Any], enabled: bool) -> bool:
+        """Toggle the saved sources used by the catalog, preserving settings."""
+        with self._lock:
+            matches = [s for s in self._state["sources"] if source_matches_plugin(s, plugin)]
+            if not matches:
+                return False
+            for source in matches:
+                source["enabled"] = enabled
+                source["updated_at"] = _utc_now_iso()
+            self._save()
+            return True
+
+    def update_source_status(
+        self,
+        source_id: str,
+        *,
+        user_id: str | None = None,
+        last_sync_at: str | None = None,
+        last_error: str | None = None,
+    ) -> None:
         with self._lock:
             for item in self._state["sources"]:
                 if item.get("id") == source_id:
@@ -224,7 +300,9 @@ class CinemaStateStore:
                 for item in self._state["sources"]
                 if item.get("id") == source_id and item.get("url")
             ]
-            self._state["sources"] = [item for item in self._state["sources"] if item.get("id") != source_id]
+            self._state["sources"] = [
+                item for item in self._state["sources"] if item.get("id") != source_id
+            ]
             if len(self._state["sources"]) == before:
                 return False
             self._save()
@@ -429,7 +507,9 @@ class CinemaStateStore:
             return ""
         if allow_local_api and cleaned.startswith("/api/appliance/cinema/"):
             return cleaned
-        target_for_check = cleaned.replace("{query}", "demo") if allow_query_placeholder else cleaned
+        target_for_check = (
+            cleaned.replace("{query}", "demo") if allow_query_placeholder else cleaned
+        )
         validate_remote_url(target_for_check)
         return cleaned.rstrip("/") if not allow_query_placeholder else cleaned
 
@@ -472,7 +552,9 @@ class CinemaStateStore:
         region = "global" if str(payload.get("region") or "").strip().lower() == "global" else "cn"
         author = str(payload.get("author") or author_fallback or "社区创作者").strip()[:48]
         version = str(payload.get("version") or "1.0.0").strip()[:24] or "1.0.0"
-        summary = str(payload.get("summary") or f"由 {author} 分享的 {kind.upper()} 影视插件").strip()[:300]
+        summary = str(
+            payload.get("summary") or f"由 {author} 分享的 {kind.upper()} 影视插件"
+        ).strip()[:300]
         badge_default = "海外自制" if (kind == "channel" and region == "global") else "社区插件"
         badge = str(payload.get("badge") or badge_default).strip()[:24]
         base_path = "/" + str(payload.get("preset_base_path") or "/").strip().lstrip("/")
@@ -528,7 +610,11 @@ class CinemaStateStore:
             origin_val = default_origin
 
         raw_id = str(payload.get("id") or "").strip()
-        plugin_id = raw_id if raw_id.startswith("custom_") and len(raw_id) <= 48 else f"custom_{uuid.uuid4().hex[:10]}"
+        plugin_id = (
+            raw_id
+            if raw_id.startswith("custom_") and len(raw_id) <= 48
+            else f"custom_{uuid.uuid4().hex[:10]}"
+        )
         now = _utc_now_iso()
 
         with self._lock:

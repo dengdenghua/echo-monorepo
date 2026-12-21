@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
-from pathlib import Path
 import socket
-import time
-from types import SimpleNamespace
+from pathlib import Path
+from unittest.mock import AsyncMock
 
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
 import httpx
 import pytest
-
 from appliance.cinema import (
     CinemaLibraryService,
     CinemaStateStore,
@@ -26,7 +21,8 @@ from appliance.cinema import (
     rewrite_m3u8_playlist,
     validate_remote_url,
 )
-from appliance.data_access import DataAccessScope, DataPathRule
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 class _StubAuth:
@@ -130,7 +126,7 @@ def test_convert_subtitle_formats_to_webvtt() -> None:
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         "Dialogue: 0,0:01:02.35,0:01:05.80,Default,,0,0,0,,{\\an8\\c&HFFFFFF&}第一行\\N第二行\n"
-    ).encode("utf-8")
+    ).encode()
     vtt_ass = convert_subtitle_to_webvtt(ass_text, ".ass")
     assert "00:01:02.350 --> 00:01:05.800" in vtt_ass
     assert "第一行\n第二行" in vtt_ass
@@ -157,7 +153,9 @@ def _build_mock_transport() -> httpx.MockTransport:
             if request.url.path == "/Users/AuthenticateByName":
                 return httpx.Response(200, json={"AccessToken": "tok-emby", "User": {"Id": "u1"}})
             if request.url.path == "/System/Info":
-                return httpx.Response(200, json={"ServerName": "LivingRoom Emby", "Version": "4.8.0"})
+                return httpx.Response(
+                    200, json={"ServerName": "LivingRoom Emby", "Version": "4.8.0"}
+                )
             if request.url.path == "/Users/u1/Items":
                 return httpx.Response(
                     200,
@@ -178,8 +176,18 @@ def _build_mock_transport() -> httpx.MockTransport:
                                     {
                                         "Id": "ms1",
                                         "MediaStreams": [
-                                            {"Type": "Video", "Height": 2160, "Codec": "HEVC", "VideoRange": "HDR"},
-                                            {"Type": "Subtitle", "Index": 2, "Language": "chi", "DisplayTitle": "简中特效"},
+                                            {
+                                                "Type": "Video",
+                                                "Height": 2160,
+                                                "Codec": "HEVC",
+                                                "VideoRange": "HDR",
+                                            },
+                                            {
+                                                "Type": "Subtitle",
+                                                "Index": 2,
+                                                "Language": "chi",
+                                                "DisplayTitle": "简中特效",
+                                            },
                                         ],
                                     }
                                 ],
@@ -189,7 +197,9 @@ def _build_mock_transport() -> httpx.MockTransport:
                     },
                 )
             if request.url.path == "/Items/m-emby-1/Images/Primary":
-                return httpx.Response(200, content=b"FAKEJPEG", headers={"content-type": "image/jpeg"})
+                return httpx.Response(
+                    200, content=b"FAKEJPEG", headers={"content-type": "image/jpeg"}
+                )
             if request.url.path == "/Videos/m-emby-1/stream":
                 rng = request.headers.get("range")
                 if rng == "bytes=0-3":
@@ -202,15 +212,21 @@ def _build_mock_transport() -> httpx.MockTransport:
                             "accept-ranges": "bytes",
                         },
                     )
-                return httpx.Response(200, content=b"VIDEOSTEAM", headers={"content-type": "video/mp4"})
+                return httpx.Response(
+                    200, content=b"VIDEOSTEAM", headers={"content-type": "video/mp4"}
+                )
             if request.url.path.endswith("/Stream.vtt"):
-                return httpx.Response(200, content=b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEmby Sub\n")
+                return httpx.Response(
+                    200, content=b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nEmby Sub\n"
+                )
 
         # WebDAV mock
         if host == "webdav.local":
             if request.method == "PROPFIND" and request.url.path in {"/", ""}:
                 if request.headers.get("depth") == "0":
-                    return httpx.Response(207, text="<D:multistatus xmlns:D='DAV:'></D:multistatus>")
+                    return httpx.Response(
+                        207, text="<D:multistatus xmlns:D='DAV:'></D:multistatus>"
+                    )
                 xml = """<?xml version="1.0" encoding="utf-8"?>
                 <D:multistatus xmlns:D="DAV:">
                   <D:response><D:href>/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>
@@ -219,7 +235,9 @@ def _build_mock_transport() -> httpx.MockTransport:
                 </D:multistatus>"""
                 return httpx.Response(207, text=xml)
             if request.url.path == "/Oppenheimer.2023.4K.HDR.zh.srt":
-                return httpx.Response(200, content=b"1\n00:00:02,000 --> 00:00:04,000\nWebDAV Sub\n")
+                return httpx.Response(
+                    200, content=b"1\n00:00:02,000 --> 00:00:04,000\nWebDAV Sub\n"
+                )
 
         # TMDB mock
         if host == "api.themoviedb.org":
@@ -242,7 +260,10 @@ def _build_mock_transport() -> httpx.MockTransport:
                         "release_date": "2023-07-21",
                         "runtime": 180,
                         "genres": [{"name": "传记"}, {"name": "历史"}],
-                        "credits": {"crew": [{"job": "Director", "name": "Christopher Nolan"}], "cast": []},
+                        "credits": {
+                            "crew": [{"job": "Director", "name": "Christopher Nolan"}],
+                            "cast": [],
+                        },
                     },
                 )
             if request.url.path == "/3/movie/693134":
@@ -271,7 +292,9 @@ def _build_mock_transport() -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-def test_cinema_router_end_to_end_local_remote_scrape_subtitles_and_progress(tmp_path: Path) -> None:
+def test_cinema_router_end_to_end_local_remote_scrape_subtitles_and_progress(
+    tmp_path: Path,
+) -> None:
     nas_root = tmp_path / "nas"
     movie_dir = nas_root / "Movies" / "Dune 2 (2024)"
     movie_dir.mkdir(parents=True)
@@ -294,13 +317,21 @@ def test_cinema_router_end_to_end_local_remote_scrape_subtitles_and_progress(tmp
     service = CinemaLibraryService(store=store, nas_root=nas_root, http_client=mock_client)
 
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
     # 1. Add Emby + WebDAV sources (and verify secret redaction)
     r_emby = client.post(
         "/api/appliance/cinema/sources",
-        json={"name": "客厅 Emby", "kind": "emby", "url": "http://emby.local:8096", "username": "u", "password": "secret"},
+        json={
+            "name": "客厅 Emby",
+            "kind": "emby",
+            "url": "http://emby.local:8096",
+            "username": "u",
+            "password": "secret",
+        },
     )
     assert r_emby.status_code == 200
     emby_src = r_emby.json()["source"]
@@ -310,13 +341,23 @@ def test_cinema_router_end_to_end_local_remote_scrape_subtitles_and_progress(tmp
 
     r_wd = client.post(
         "/api/appliance/cinema/sources",
-        json={"name": "Alist 网盘", "kind": "webdav", "url": "http://webdav.local:5244", "base_path": "/"},
+        json={
+            "name": "Alist 网盘",
+            "kind": "webdav",
+            "url": "http://webdav.local:5244",
+            "base_path": "/",
+        },
     )
     assert r_wd.status_code == 200
     wd_src = r_wd.json()["source"]
 
     # 2. Configure TMDB & scrape structured items
-    assert client.post("/api/appliance/cinema/scraper", json={"tmdb_api_key": "tmdb-key-123456"}).status_code == 200
+    assert (
+        client.post(
+            "/api/appliance/cinema/scraper", json={"tmdb_api_key": "tmdb-key-123456"}
+        ).status_code
+        == 200
+    )
     r_scrape = client.post("/api/appliance/cinema/scrape", json={"force": False})
     assert r_scrape.status_code == 200
     assert r_scrape.json()["scraped"] >= 1
@@ -337,7 +378,9 @@ def test_cinema_router_end_to_end_local_remote_scrape_subtitles_and_progress(tmp
     assert "沙丘2" in titles
 
     # 4. Local art, subtitle conversion (local + WebDAV), path escape rejection
-    art_resp = client.get("/api/appliance/cinema/local-art", params={"path": "Movies/Dune 2 (2024)/poster.jpg"})
+    art_resp = client.get(
+        "/api/appliance/cinema/local-art", params={"path": "Movies/Dune 2 (2024)/poster.jpg"}
+    )
     assert art_resp.status_code == 200
 
     sub_resp = client.get(
@@ -408,20 +451,31 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
             if path == "/System/Info/Public":
                 return httpx.Response(
                     200,
-                    json={"ServerName": "Home Jellyfin", "ProductName": "Jellyfin Server", "Version": "10.9.1"},
+                    json={
+                        "ServerName": "Home Jellyfin",
+                        "ProductName": "Jellyfin Server",
+                        "Version": "10.9.1",
+                    },
                 )
             if path == "/QuickConnect/Initiate":
-                return httpx.Response(200, json={"Secret": "qc-sec-1", "Code": "849201", "Authenticated": False})
+                return httpx.Response(
+                    200, json={"Secret": "qc-sec-1", "Code": "849201", "Authenticated": False}
+                )
             if path == "/QuickConnect/Connect":
                 return httpx.Response(200, json={"Authenticated": True})
             if path == "/Users/AuthenticateWithQuickConnect":
-                return httpx.Response(200, json={"AccessToken": "jf-qc-token", "User": {"Id": "jf-u1"}})
+                return httpx.Response(
+                    200, json={"AccessToken": "jf-qc-token", "User": {"Id": "jf-u1"}}
+                )
 
         if host == "127.0.0.1" and port == 5244:
             if path == "/api/public/settings":
                 return httpx.Response(200, json={"code": 200, "data": {"site_title": "家庭 Alist"}})
             if path == "/api/fs/list":
-                return httpx.Response(200, json={"code": 200, "data": {"content": [{"name": "阿里云盘", "is_dir": True}]}})
+                return httpx.Response(
+                    200,
+                    json={"code": 200, "data": {"content": [{"name": "阿里云盘", "is_dir": True}]}},
+                )
 
         if host == "api.tvmaze.com" and path == "/singlesearch/shows":
             return httpx.Response(
@@ -436,7 +490,9 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
                     "summary": "<p>记忆分割职场悬疑剧。</p>",
                     "image": {"original": "https://img.tvmaze.test/severance.jpg"},
                     "_embedded": {
-                        "cast": [{"person": {"name": "Adam Scott"}, "character": {"name": "Mark S."}}]
+                        "cast": [
+                            {"person": {"name": "Adam Scott"}, "character": {"name": "Mark S."}}
+                        ]
                     },
                 },
             )
@@ -450,7 +506,9 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
     # 1. Plugins list contains zero-config & preset providers
@@ -487,15 +545,27 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     )
 
     # 2. Zero-config Open Cinema plugin toggle + same-origin SVG artwork
-    assert client.post("/api/appliance/cinema/plugins/open_cinema/toggle", json={"enabled": True}).status_code == 200
+    assert (
+        client.post(
+            "/api/appliance/cinema/plugins/open_cinema/toggle", json={"enabled": True}
+        ).status_code
+        == 200
+    )
     cat_open = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
-    assert any(it["source_kind"] == "plugin" and "辛特尔" in it["title"] for it in cat_open["items"])
+    assert any(
+        it["source_kind"] == "plugin" and "辛特尔" in it["title"] for it in cat_open["items"]
+    )
     art_ok = client.get("/api/appliance/cinema/open-art/sintel", params={"kind": "poster"})
     assert art_ok.status_code == 200
     assert "image/svg+xml" in art_ok.headers["content-type"]
     assert "辛特尔" in art_ok.text
     assert client.get("/api/appliance/cinema/open-art/unknown").status_code == 404
-    assert client.post("/api/appliance/cinema/plugins/open_cinema/toggle", json={"enabled": False}).status_code == 200
+    assert (
+        client.post(
+            "/api/appliance/cinema/plugins/open_cinema/toggle", json={"enabled": False}
+        ).status_code
+        == 200
+    )
     cat_closed = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
     assert not any(it["source_kind"] == "plugin" for it in cat_closed["items"])
 
@@ -509,7 +579,9 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     assert any("Series" in f["label"] for f in disc["folders"])
 
     # 4. Jellyfin Quick Connect 6-digit pairing auto-saves redacted source
-    qc_init = client.post("/api/appliance/cinema/quick-connect/initiate", json={"url": "http://127.0.0.1:8096"}).json()
+    qc_init = client.post(
+        "/api/appliance/cinema/quick-connect/initiate", json={"url": "http://127.0.0.1:8096"}
+    ).json()
     assert qc_init["code"] == "849201"
     qc_poll = client.post(
         "/api/appliance/cinema/quick-connect/poll",
@@ -527,7 +599,10 @@ def test_cinema_plugins_discovery_quick_connect_and_tvmaze(tmp_path: Path) -> No
     cat_scraped = client.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
     sev = next(it for it in cat_scraped["items"] if it["media_type"] == "series")
     assert sev["title"] == "人生切割术"
-    assert sev["poster_url"] == "/api/appliance/cinema/art-proxy?url=https%3A%2F%2Fimg.tvmaze.test%2Fseverance.jpg"
+    assert (
+        sev["poster_url"]
+        == "/api/appliance/cinema/art-proxy?url=https%3A%2F%2Fimg.tvmaze.test%2Fseverance.jpg"
+    )
 
 
 def test_parse_m3u_and_rewrite_hls_safely() -> None:
@@ -540,7 +615,9 @@ http://169.254.169.254/latest/meta-data
 #EXTINF:-1 tvg-id="unsafe",Javascript Bad
 javascript:alert(1)
 """
-    items = parse_m3u_playlist(sample, source_id="iptv_1", source_name="测试 IPTV", ffmpeg_available=True)
+    items = parse_m3u_playlist(
+        sample, source_id="iptv_1", source_name="测试 IPTV", ffmpeg_available=True
+    )
     assert len(items) == 1
     first = items[0]
     assert first["title"] == "CCTV-1 综合 4K"
@@ -563,8 +640,14 @@ https://169.254.169.254/steal.ts
         base_url="https://cdn.example.test/live/master.m3u8",
         source_id="iptv_1",
     )
-    assert 'URI="/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fkeys%2Fenc.key"' in rewritten
-    assert "/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fseg001.ts" in rewritten
+    assert (
+        'URI="/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fkeys%2Fenc.key"'
+        in rewritten
+    )
+    assert (
+        "/api/appliance/cinema/proxy/iptv/iptv_1?url=https%3A%2F%2Fcdn.example.test%2Flive%2Fseg001.ts"
+        in rewritten
+    )
     assert "169.254.169.254" not in rewritten
 
 
@@ -576,9 +659,9 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
         if host == "iptv.test":
             if path == "/cn.m3u":
                 body = (
-                    '#EXTM3U\n'
+                    "#EXTM3U\n"
                     '#EXTINF:-1 tvg-id="demo1" tvg-logo="https://iptv.test/logo.png" group-title="卫视直播",测试卫视 1080P\n'
-                    'https://iptv.test/hls/demo1.m3u8\n'
+                    "https://iptv.test/hls/demo1.m3u8\n"
                 )
                 return httpx.Response(200, text=body)
             if path == "/hls/demo1.m3u8":
@@ -600,7 +683,11 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
                         "types": ["movie", "series"],
                         "catalogs": [
                             {"type": "series", "id": "top", "name": "热门剧集"},
-                            {"type": "movie", "id": "search-only", "extra": [{"name": "search", "isRequired": True}]},
+                            {
+                                "type": "movie",
+                                "id": "search-only",
+                                "extra": [{"name": "search", "isRequired": True}],
+                            },
                         ],
                     },
                 )
@@ -630,8 +717,18 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
                             "id": "tt0903747",
                             "name": "绝命毒师",
                             "videos": [
-                                {"id": "tt0903747:1:1", "title": "试播集", "season": 1, "episode": 1},
-                                {"id": "tt0903747:1:2", "title": "袋中之猫", "season": 1, "episode": 2},
+                                {
+                                    "id": "tt0903747:1:1",
+                                    "title": "试播集",
+                                    "season": 1,
+                                    "episode": 1,
+                                },
+                                {
+                                    "id": "tt0903747:1:2",
+                                    "title": "袋中之猫",
+                                    "season": 1,
+                                    "episode": 2,
+                                },
                             ],
                         }
                     },
@@ -641,8 +738,16 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
                     200,
                     json={
                         "streams": [
-                            {"name": "HLS 主线路", "title": "1080P 直连", "url": "https://cdn.stremio.test/s01e01.m3u8"},
-                            {"name": "外部官网", "title": "跳转正版平台", "externalUrl": "https://www.iqiyi.com/"},
+                            {
+                                "name": "HLS 主线路",
+                                "title": "1080P 直连",
+                                "url": "https://cdn.stremio.test/s01e01.m3u8",
+                            },
+                            {
+                                "name": "外部官网",
+                                "title": "跳转正版平台",
+                                "externalUrl": "https://www.iqiyi.com/",
+                            },
                             {"name": "非法协议", "url": "javascript:alert(1)"},
                         ]
                     },
@@ -712,12 +817,20 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
     )
     assert added.status_code == 200
     wl_id = added.json()["item"]["id"]
-    assert any(w["title"] == "庆余年 第二季" for w in client.get("/api/appliance/cinema/watchlist").json()["watchlist"])
+    assert any(
+        w["title"] == "庆余年 第二季"
+        for w in client.get("/api/appliance/cinema/watchlist").json()["watchlist"]
+    )
 
     # 3. Connect IPTV M3U source & Stremio Addon source
     iptv_save = client.post(
         "/api/appliance/cinema/sources",
-        json={"name": "中文测试 IPTV", "kind": "iptv", "url": "https://iptv.test/cn.m3u", "verify": True},
+        json={
+            "name": "中文测试 IPTV",
+            "kind": "iptv",
+            "url": "https://iptv.test/cn.m3u",
+            "verify": True,
+        },
     )
     assert iptv_save.status_code == 200
     iptv_sid = iptv_save.json()["source"]["id"]
@@ -740,39 +853,80 @@ def test_streaming_channels_watchlist_iptv_and_stremio_end_to_end(tmp_path: Path
     assert sum(1 for c in catalog["channels"] if c["region"] == "cn") == 6
     assert sum(1 for c in catalog["channels"] if c["region"] == "global") == 6
     assert any(w["id"] == wl_id for w in catalog["watchlist"])
-    assert any(it["source_kind"] == "iptv" and it["title"] == "测试卫视 1080P" for it in catalog["items"])
-    assert any(it["source_kind"] == "stremio" and it["title"] == "绝命毒师" for it in catalog["items"])
+    assert any(
+        it["source_kind"] == "iptv" and it["title"] == "测试卫视 1080P" for it in catalog["items"]
+    )
+    assert any(
+        it["source_kind"] == "stremio" and it["title"] == "绝命毒师" for it in catalog["items"]
+    )
 
     # 5. IPTV proxy rewrites m3u8 segments cleanly & blocks metadata IP
-    proxy_ok = client.get(f"/api/appliance/cinema/proxy/iptv/{iptv_sid}", params={"url": "https://iptv.test/hls/demo1.m3u8"})
+    proxy_ok = client.get(
+        f"/api/appliance/cinema/proxy/iptv/{iptv_sid}",
+        params={"url": "https://iptv.test/hls/demo1.m3u8"},
+    )
     assert proxy_ok.status_code == 200
-    assert f"/api/appliance/cinema/proxy/iptv/{iptv_sid}?url=https%3A%2F%2Fiptv.test%2Fhls%2Fseg1.ts" in proxy_ok.text
-    assert client.get(f"/api/appliance/cinema/proxy/iptv/{iptv_sid}", params={"url": "http://169.254.169.254/meta"}).status_code == 400
+    assert (
+        f"/api/appliance/cinema/proxy/iptv/{iptv_sid}?url=https%3A%2F%2Fiptv.test%2Fhls%2Fseg1.ts"
+        in proxy_ok.text
+    )
+    assert (
+        client.get(
+            f"/api/appliance/cinema/proxy/iptv/{iptv_sid}",
+            params={"url": "http://169.254.169.254/meta"},
+        ).status_code
+        == 400
+    )
 
     # 6. Stremio meta + lazy stream lookup
     meta_resp = client.get(f"/api/appliance/cinema/stremio/meta/{stremio_sid}/series/tt0903747")
     assert meta_resp.status_code == 200
     assert len(meta_resp.json()["episodes"]) == 2
 
-    streams_resp = client.get(f"/api/appliance/cinema/stremio/streams/{stremio_sid}/series/tt0903747:1:1")
+    streams_resp = client.get(
+        f"/api/appliance/cinema/stremio/streams/{stremio_sid}/series/tt0903747:1:1"
+    )
     assert streams_resp.status_code == 200
     streams = streams_resp.json()["streams"]
     assert len(streams) == 2
-    assert streams[0]["url"] == "https://cdn.stremio.test/s01e01.m3u8" and streams[0]["is_hls"] is True
+    assert (
+        streams[0]["url"] == "https://cdn.stremio.test/s01e01.m3u8" and streams[0]["is_hls"] is True
+    )
     assert streams[1]["external_url"] == "https://www.iqiyi.com"
 
     # 7. Built-in demo M3U & demo Stremio endpoints + relative preset URL resolution
     assert "#EXTM3U" in client.get("/api/appliance/cinema/demo-iptv.m3u").text
-    assert client.get("/api/appliance/cinema/demo-stremio/manifest.json").json()["id"] == "org.echo.cinema.demo"
-    assert len(client.get("/api/appliance/cinema/demo-stremio/catalog/movie/echo-open-cinema.json").json()["metas"]) == 6
-    assert client.get("/api/appliance/cinema/demo-stremio/stream/movie/echo:sintel.json").json()["streams"][0]["url"].endswith("/open-stream/sintel")
+    assert (
+        client.get("/api/appliance/cinema/demo-stremio/manifest.json").json()["id"]
+        == "org.echo.cinema.demo"
+    )
+    assert (
+        len(
+            client.get(
+                "/api/appliance/cinema/demo-stremio/catalog/movie/echo-open-cinema.json"
+            ).json()["metas"]
+        )
+        == 6
+    )
+    assert (
+        client.get("/api/appliance/cinema/demo-stremio/stream/movie/echo:sintel.json")
+        .json()["streams"][0]["url"]
+        .endswith("/open-stream/sintel")
+    )
 
     rel_toggle = client.post(
         "/api/appliance/cinema/plugins/stremio_addon/toggle",
-        json={"enabled": True, "url": "/api/appliance/cinema/demo-stremio/manifest.json", "verify": False},
+        json={
+            "enabled": True,
+            "url": "/api/appliance/cinema/demo-stremio/manifest.json",
+            "verify": False,
+        },
     )
     assert rel_toggle.status_code == 200
-    assert rel_toggle.json()["source"]["url"] == "http://testserver/api/appliance/cinema/demo-stremio/manifest.json"
+    assert (
+        rel_toggle.json()["source"]["url"]
+        == "http://testserver/api/appliance/cinema/demo-stremio/manifest.json"
+    )
 
     # Delete watchlist item
     assert client.delete(f"/api/appliance/cinema/watchlist/{wl_id}").status_code == 200
@@ -858,7 +1012,9 @@ def test_zero_key_cinemeta_bangumi_art_cache_and_manual_match(tmp_path: Path) ->
             )
 
         if host == "bad.test":
-            return httpx.Response(200, headers={"Content-Type": "text/html"}, text="<html>bad</html>")
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text="<html>bad</html>"
+            )
 
         return httpx.Response(404)
 
@@ -869,7 +1025,9 @@ def test_zero_key_cinemeta_bangumi_art_cache_and_manual_match(tmp_path: Path) ->
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
     # 1. Manual full scrape runs Cinemeta + Bangumi with zero TMDB key
@@ -897,19 +1055,39 @@ def test_zero_key_cinemeta_bangumi_art_cache_and_manual_match(tmp_path: Path) ->
     assert upstream_image_hits == 1
 
     # SSRF block, HTML rejection, and SVG fallback on down upstream
-    assert client.get("/api/appliance/cinema/art-proxy", params={"url": "http://169.254.169.254/latest"}).status_code == 400
-    assert client.get("/api/appliance/cinema/art-proxy", params={"url": "https://bad.test/page"}).status_code == 502
+    assert (
+        client.get(
+            "/api/appliance/cinema/art-proxy", params={"url": "http://169.254.169.254/latest"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/api/appliance/cinema/art-proxy", params={"url": "https://bad.test/page"}
+        ).status_code
+        == 502
+    )
     fallback_art = client.get(
         "/api/appliance/cinema/art-proxy",
-        params={"url": "https://down.test/missing.jpg", "fallback_slug": "sintel", "kind": "poster"},
+        params={
+            "url": "https://down.test/missing.jpg",
+            "fallback_slug": "sintel",
+            "kind": "poster",
+        },
     )
-    assert fallback_art.status_code == 200 and "image/svg+xml" in fallback_art.headers["content-type"]
+    assert (
+        fallback_art.status_code == 200 and "image/svg+xml" in fallback_art.headers["content-type"]
+    )
 
     # 3. Search candidates & apply custom match override
-    search_resp = client.get("/api/appliance/cinema/scrape/search", params={"q": "流浪地球", "media_type": "movie"})
+    search_resp = client.get(
+        "/api/appliance/cinema/scrape/search", params={"q": "流浪地球", "media_type": "movie"}
+    )
     assert search_resp.status_code == 200
     cands = search_resp.json()["candidates"]
-    assert len(cands) >= 1 and all(c["poster_url"].startswith("/api/appliance/cinema/art-proxy") for c in cands)
+    assert len(cands) >= 1 and all(
+        c["poster_url"].startswith("/api/appliance/cinema/art-proxy") for c in cands
+    )
 
     apply_resp = client.post(
         "/api/appliance/cinema/scrape/apply",
@@ -932,14 +1110,17 @@ def test_zero_key_cinemeta_bangumi_art_cache_and_manual_match(tmp_path: Path) ->
     assert "tt7605074" in updated_movie["poster_url"]
 
     # 4. Scrape status & auto_scrape config toggle
-    assert client.get("/api/appliance/cinema/scrape/status").json()["scrape_status"]["running"] is False
+    assert (
+        client.get("/api/appliance/cinema/scrape/status").json()["scrape_status"]["running"]
+        is False
+    )
     upd = client.post("/api/appliance/cinema/scraper", json={"auto_scrape": False}).json()
     assert upd["scraper"]["auto_scrape"] is False
 
 
-
 def test_scraper_rejects_unrelated_bangumi_and_preserves_chinese_title() -> None:
     import asyncio
+
     import httpx
     from appliance.cinema.scraper import scrape_bangumi_metadata, scrape_unified_metadata
 
@@ -997,13 +1178,16 @@ def test_scraper_rejects_unrelated_bangumi_and_preserves_chinese_title() -> None
             assert unified["title"] == "辛特尔 · 寻龙记"
             assert unified["original_title"] == "Sintel"
             assert unified["imdb_id"] == "tt1727587"
-            assert unified["poster_path"] == "https://images.metahub.space/poster/medium/tt1727587/img"
+            assert (
+                unified["poster_path"] == "https://images.metahub.space/poster/medium/tt1727587/img"
+            )
 
     asyncio.run(_run())
 
 
 def test_tmdb_dual_auth_and_key_verification(tmp_path: Path) -> None:
     import asyncio
+
     from appliance.cinema.sources import build_tmdb_auth, scrape_tmdb_metadata
 
     bearer_token = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlY2hvLXR2In0.signature123"
@@ -1057,10 +1241,14 @@ def test_tmdb_dual_auth_and_key_verification(tmp_path: Path) -> None:
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
-    r_v3 = client.post("/api/appliance/cinema/scraper/test-tmdb", json={"tmdb_api_key": "valid-v3-key"})
+    r_v3 = client.post(
+        "/api/appliance/cinema/scraper/test-tmdb", json={"tmdb_api_key": "valid-v3-key"}
+    )
     assert r_v3.status_code == 200
     assert r_v3.json()["auth_mode"] == "api_key"
 
@@ -1075,7 +1263,9 @@ def test_tmdb_dual_auth_and_key_verification(tmp_path: Path) -> None:
     assert r_bad.status_code == 400
     assert "无效" in r_bad.json()["detail"]
 
-    saved = client.post("/api/appliance/cinema/scraper", json={"tmdb_api_key": f"Bearer {bearer_token}"})
+    saved = client.post(
+        "/api/appliance/cinema/scraper", json={"tmdb_api_key": f"Bearer {bearer_token}"}
+    )
     assert saved.status_code == 200
     assert saved.json()["scraper"]["has_tmdb_api_key"] is True
 
@@ -1103,11 +1293,15 @@ def test_cinema_favorites_and_watched_state_persistence(tmp_path: Path) -> None:
     service = CinemaLibraryService(store=store, nas_root=nas_root)
 
     app_alice = FastAPI()
-    app_alice.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app_alice.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client_alice = TestClient(app_alice)
 
     app_bob = FastAPI()
-    app_bob.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
+    app_bob.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:bob"))
+    )
     client_bob = TestClient(app_bob)
 
     cat0 = client_alice.get("/api/appliance/cinema/catalog", params={"refresh": "false"}).json()
@@ -1155,16 +1349,91 @@ def test_cinema_favorites_and_watched_state_persistence(tmp_path: Path) -> None:
     assert upd2.json()["completed"] is False
 
 
+def test_plugin_save_retry_and_disable_use_the_same_persisted_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "cinema.json"
+    store = CinemaStateStore(path)
+    service = CinemaLibraryService(store=store)
+    fetch = AsyncMock(return_value=([], "user"))
+    monkeypatch.setattr("appliance.cinema.service.emby_fetch_catalog_items", fetch)
+    app = FastAPI()
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
+    client = TestClient(app)
+    endpoint = "/api/appliance/cinema/plugins/jellyfin/toggle"
+    data = {"url": "http://192.168.1.40:8096", "username": "alice", "enabled": True}
+    first = client.post(endpoint, json={**data, "password": "example"}).json()["source"]
+    retry = client.post(endpoint, json={**data, "url": data["url"] + "/"}).json()["source"]
+    assert retry["id"] == first["id"]
+    assert retry["has_password"]
+    assert len(store.list_sources()) == 1
+    catalog = "/api/appliance/cinema/catalog?refresh=true"
+    assert client.get(catalog).json()["stats"]["sources_connected"] == 1
+    assert fetch.await_count == 1
+
+    off = client.post(endpoint, json={"enabled": False}).json()
+    assert not next(p for p in off["plugins"] if p["id"] == "jellyfin")["enabled"]
+    assert client.get(catalog).json()["stats"]["sources_connected"] == 0
+    assert fetch.await_count == 1
+    reloaded = CinemaStateStore(path)
+    assert not reloaded.list_sources()[0]["enabled"]
+    assert not next(
+        p
+        for p in CinemaLibraryService(store=reloaded).list_plugins_with_status()
+        if p["id"] == "jellyfin"
+    )["connected_count"]
+    on = client.post(endpoint, json={"enabled": True}).json()
+    assert next(p for p in on["plugins"] if p["id"] == "jellyfin")["connected_count"] == 1
+    assert store.get_source(first["id"])["enabled"]
+    assert store.get_source(first["id"])["url"].rstrip("/") == data["url"]
+    assert client.get(catalog).json()["stats"]["sources_connected"] == 1
+    assert fetch.await_count == 2
+
+
+def test_plugin_toggle_keeps_separate_webdav_mounts_and_legacy_sources(tmp_path: Path) -> None:
+    store = CinemaStateStore(tmp_path / "cinema.json")
+    app = FastAPI()
+    app.include_router(
+        create_cinema_router(
+            service=CinemaLibraryService(store=store), authenticator=_StubAuth("local:alice")
+        )
+    )
+    client = TestClient(app)
+    endpoint = "/api/appliance/cinema/plugins"
+    for plugin in ("alist", "webdav_nas"):
+        response = client.post(
+            f"{endpoint}/{plugin}/toggle",
+            json={
+                "url": "http://192.168.1.40",
+                "base_path": "/dav",
+                "enabled": True,
+            },
+        )
+        assert response.status_code == 200
+    assert len(store.list_sources()) == 2
+    client.post(f"{endpoint}/webdav_nas/toggle", json={"enabled": False})
+    assert [s["enabled"] for s in store.list_sources()] == [True, False]
+    legacy = store.upsert_source({"kind": "emby", "url": "http://192.168.1.41:8096"})
+    client.post(f"{endpoint}/emby/toggle", json={"enabled": False})
+    assert not store.get_source(legacy["id"])["enabled"]
+
+
 def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path: Path) -> None:
     store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
     service = CinemaLibraryService(store=store, nas_root=None)
 
     app_alice = FastAPI()
-    app_alice.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app_alice.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client_alice = TestClient(app_alice)
 
     app_bob = FastAPI()
-    app_bob.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:bob")))
+    app_bob.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:bob"))
+    )
     client_bob = TestClient(app_bob)
 
     # 1. Built-in plugin cards all serve bespoke dark-glass SVG covers
@@ -1196,7 +1465,9 @@ def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path:
     share_code = created_body["share_code"]
     assert custom_id.startswith("custom_")
     assert share_code.startswith("echo-cinema://v1/")
-    assert any(ch["id"] == custom_id and ch["region"] == "global" for ch in created_body["channels"])
+    assert any(
+        ch["id"] == custom_id and ch["region"] == "global" for ch in created_body["channels"]
+    )
 
     custom_art = client_alice.get(f"/api/appliance/cinema/channel-art/{custom_id}")
     assert custom_art.status_code == 200
@@ -1208,12 +1479,18 @@ def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path:
     assert star_res.status_code == 200
     assert star_res.json()["starred"] is True
     assert star_res.json()["star_count"] == 1
+    bob_star = client_bob.post(f"/api/appliance/cinema/plugins/{custom_id}/star")
+    assert bob_star.status_code == 200
+    assert bob_star.json()["starred"] is True
+    assert bob_star.json()["star_count"] == 2
 
     # 4. Import share code into Bob's separate store & test security rejection on unsafe URLs
     bob_store = CinemaStateStore(tmp_path / "state" / "bob_cinema.json")
     bob_service = CinemaLibraryService(store=bob_store, nas_root=None)
     bob_app = FastAPI()
-    bob_app.include_router(create_cinema_router(service=bob_service, authenticator=_StubAuth("local:bob")))
+    bob_app.include_router(
+        create_cinema_router(service=bob_service, authenticator=_StubAuth("local:bob"))
+    )
     bob_import_client = TestClient(bob_app)
 
     imported = bob_import_client.post(
@@ -1228,13 +1505,25 @@ def test_community_custom_plugin_studio_share_import_stars_and_artwork(tmp_path:
 
     bad_xss = bob_import_client.post(
         "/api/appliance/cinema/plugins/import",
-        json={"manifest": {"name": "XSS 插件", "source_kind": "channel", "home_url": "javascript:alert(1)"}},
+        json={
+            "manifest": {
+                "name": "XSS 插件",
+                "source_kind": "channel",
+                "home_url": "javascript:alert(1)",
+            }
+        },
     )
     assert bad_xss.status_code == 400
 
     bad_ssrf = bob_import_client.post(
         "/api/appliance/cinema/plugins/import",
-        json={"manifest": {"name": "SSRF 插件", "source_kind": "iptv", "preset_url": "http://169.254.169.254/latest"}},
+        json={
+            "manifest": {
+                "name": "SSRF 插件",
+                "source_kind": "iptv",
+                "preset_url": "http://169.254.169.254/latest",
+            }
+        },
     )
     assert bad_ssrf.status_code == 400
 
@@ -1276,9 +1565,15 @@ def test_ssrf_dns_redirect_and_iptv_allowlist_guards(
             return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
         if host == "iptv.example.test":
             if request.url.path == "/list.m3u":
-                return httpx.Response(200, text="#EXTM3U\n#EXTINF:-1,CH1\nhttps://iptv.example.test/live/ch1.m3u8\n")
+                return httpx.Response(
+                    200, text="#EXTM3U\n#EXTINF:-1,CH1\nhttps://iptv.example.test/live/ch1.m3u8\n"
+                )
             if request.url.path == "/live/ch1.m3u8":
-                return httpx.Response(200, text="#EXTM3U\n#EXTINF:5,\nseg0.ts\n", headers={"Content-Type": "application/vnd.apple.mpegurl"})
+                return httpx.Response(
+                    200,
+                    text="#EXTM3U\n#EXTINF:5,\nseg0.ts\n",
+                    headers={"Content-Type": "application/vnd.apple.mpegurl"},
+                )
         return httpx.Response(404)
 
     store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
@@ -1288,22 +1583,36 @@ def test_ssrf_dns_redirect_and_iptv_allowlist_guards(
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
-    redir_resp = client.get("/api/appliance/cinema/art-proxy", params={"url": "https://redir.example.test/img.jpg"})
+    redir_resp = client.get(
+        "/api/appliance/cinema/art-proxy", params={"url": "https://redir.example.test/img.jpg"}
+    )
     assert redir_resp.status_code == 400
 
     src_resp = client.post(
         "/api/appliance/cinema/sources",
-        json={"name": "IPTV", "kind": "iptv", "url": "https://iptv.example.test/list.m3u", "verify": False},
+        json={
+            "name": "IPTV",
+            "kind": "iptv",
+            "url": "https://iptv.example.test/list.m3u",
+            "verify": False,
+        },
     )
     assert src_resp.status_code == 200
     sid = src_resp.json()["source"]["id"]
 
-    ok_proxy = client.get(f"/api/appliance/cinema/proxy/iptv/{sid}", params={"url": "https://iptv.example.test/live/ch1.m3u8"})
+    ok_proxy = client.get(
+        f"/api/appliance/cinema/proxy/iptv/{sid}",
+        params={"url": "https://iptv.example.test/live/ch1.m3u8"},
+    )
     assert ok_proxy.status_code == 200
-    bad_proxy = client.get(f"/api/appliance/cinema/proxy/iptv/{sid}", params={"url": "http://10.0.0.1/secret"})
+    bad_proxy = client.get(
+        f"/api/appliance/cinema/proxy/iptv/{sid}", params={"url": "http://10.0.0.1/secret"}
+    )
     assert bad_proxy.status_code == 400
 
 
@@ -1311,7 +1620,11 @@ def test_art_cache_lru_eviction_and_subtitle_hardening(tmp_path: Path) -> None:
     from appliance.cinema.scraper import CinemaArtCache
 
     cache = CinemaArtCache(tmp_path / "art", max_entries=2, max_total_bytes=20)
-    u1, u2, u3 = "https://img.example.test/1.jpg", "https://img.example.test/2.jpg", "https://img.example.test/3.jpg"
+    u1, u2, u3 = (
+        "https://img.example.test/1.jpg",
+        "https://img.example.test/2.jpg",
+        "https://img.example.test/3.jpg",
+    )
     cache.put_cached(u1, b"12345678", "image/jpeg")
     cache.put_cached(u2, b"abcdefgh", "image/jpeg")
     os.utime(cache._entry_paths(u1)[0], (100.0, 100.0))
@@ -1322,7 +1635,7 @@ def test_art_cache_lru_eviction_and_subtitle_hardening(tmp_path: Path) -> None:
     assert cache.get_cached(u2) is None
     assert cache.get_cached(u3) is not None
 
-    srt = "1\n0:01:02,50 --> 0:01:05,5\n{\\an8}Alpha --> Beta\n".encode("utf-8")
+    srt = b"1\n0:01:02,50 --> 0:01:05,5\n{\\an8}Alpha --> Beta\n"
     vtt = convert_subtitle_to_webvtt(srt, ".srt")
     assert "00:01:02.500 --> 00:01:05.500" in vtt
     assert "Alpha --> Beta" in vtt
@@ -1338,7 +1651,9 @@ def test_webdav_xxe_lang_stremio_imdb_and_plex_discovery(tmp_path: Path) -> None
     from appliance.cinema.sources import _parse_propfind_xml, webdav_crawl_items
 
     with pytest.raises(ValueError):
-        _parse_propfind_xml('<?xml version="1.0"?><!DOCTYPE foo><D:multistatus xmlns:D="DAV:"/>', "http://wd.local/")
+        _parse_propfind_xml(
+            '<?xml version="1.0"?><!DOCTYPE foo><D:multistatus xmlns:D="DAV:"/>', "http://wd.local/"
+        )
 
     def handler(request: httpx.Request) -> httpx.Response:
         host = (request.url.host or "").lower()
@@ -1352,9 +1667,18 @@ def test_webdav_xxe_lang_stremio_imdb_and_plex_discovery(tmp_path: Path) -> None
             return httpx.Response(207, text=xml)
         if host == "stremio.local":
             if request.url.path == "/manifest.json":
-                return httpx.Response(200, json={"id": "demo", "name": "Demo", "catalogs": [{"type": "movie", "id": "top"}]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "demo",
+                        "name": "Demo",
+                        "catalogs": [{"type": "movie", "id": "top"}],
+                    },
+                )
             if request.url.path == "/catalog/movie/top.json":
-                return httpx.Response(200, json={"metas": [{"id": "tt2543164", "type": "movie", "name": "Arrival"}]})
+                return httpx.Response(
+                    200, json={"metas": [{"id": "tt2543164", "type": "movie", "name": "Arrival"}]}
+                )
         if host == "plex.local":
             return httpx.Response(200, text='<MediaContainer machineIdentifier="plex-1" />')
         return httpx.Response(404)
@@ -1362,16 +1686,29 @@ def test_webdav_xxe_lang_stremio_imdb_and_plex_discovery(tmp_path: Path) -> None
     async def _run() -> None:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             wd_items = await webdav_crawl_items(
-                {"id": "wd1", "name": "WD", "kind": "webdav", "url": "http://wd.local", "base_path": "/Movies"},
+                {
+                    "id": "wd1",
+                    "name": "WD",
+                    "kind": "webdav",
+                    "url": "http://wd.local",
+                    "base_path": "/Movies",
+                },
                 client,
                 ffmpeg_available=True,
             )
             assert len(wd_items) == 1
             assert wd_items[0]["subtitles"][0]["lang"] == "en"
-            assert wd_items[0]["fallback_stream_url"].startswith("/api/appliance/cinema/proxy/remux/wd1?")
+            assert wd_items[0]["fallback_stream_url"].startswith(
+                "/api/appliance/cinema/proxy/remux/wd1?"
+            )
 
             st_items = await stremio_fetch_catalog_items(
-                {"id": "st1", "name": "ST", "kind": "stremio", "url": "http://stremio.local/manifest.json"},
+                {
+                    "id": "st1",
+                    "name": "ST",
+                    "kind": "stremio",
+                    "url": "http://stremio.local/manifest.json",
+                },
                 client,
             )
             assert st_items[0]["imdb_id"] == "tt2543164"
@@ -1403,7 +1740,14 @@ def test_catalog_cache_invalidation_and_emby_auth_cache_401_retry(tmp_path: Path
             if request.headers.get("X-Emby-Token") != current_token:
                 return httpx.Response(401)
             items_calls += 1
-            return httpx.Response(200, json={"Items": [{"Id": "m1", "Name": "TestFilm", "Type": "Movie", "ProductionYear": 2024}]})
+            return httpx.Response(
+                200,
+                json={
+                    "Items": [
+                        {"Id": "m1", "Name": "TestFilm", "Type": "Movie", "ProductionYear": 2024}
+                    ]
+                },
+            )
         return httpx.Response(404)
 
     store = CinemaStateStore(tmp_path / "state" / "cinema_state.json")
@@ -1413,12 +1757,21 @@ def test_catalog_cache_invalidation_and_emby_auth_cache_401_retry(tmp_path: Path
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     app = FastAPI()
-    app.include_router(create_cinema_router(service=service, authenticator=_StubAuth("local:alice")))
+    app.include_router(
+        create_cinema_router(service=service, authenticator=_StubAuth("local:alice"))
+    )
     client = TestClient(app)
 
     src_resp = client.post(
         "/api/appliance/cinema/sources",
-        json={"name": "Emby", "kind": "emby", "url": "http://emby-cache.local:8096", "username": "u", "password": "p", "verify": True},
+        json={
+            "name": "Emby",
+            "kind": "emby",
+            "url": "http://emby-cache.local:8096",
+            "username": "u",
+            "password": "p",
+            "verify": True,
+        },
     )
     assert src_resp.status_code == 200
     auth_after_add = auth_calls
@@ -1427,10 +1780,13 @@ def test_catalog_cache_invalidation_and_emby_auth_cache_401_retry(tmp_path: Path
     assert client.get("/api/appliance/cinema/catalog").status_code == 200
     assert client.get("/api/appliance/cinema/catalog").status_code == 200
     assert items_calls == items_before + 1  # second call served from 30s catalog cache
-    assert auth_calls == auth_after_add   # reused cached Emby auth token
+    assert auth_calls == auth_after_add  # reused cached Emby auth token
 
     # Mutation invalidates catalog cache immediately
-    client.post("/api/appliance/cinema/item-state", json={"item_id": f"remote:{src_resp.json()['source']['id']}:m1", "favorite": True})
+    client.post(
+        "/api/appliance/cinema/item-state",
+        json={"item_id": f"remote:{src_resp.json()['source']['id']}:m1", "favorite": True},
+    )
     assert client.get("/api/appliance/cinema/catalog").status_code == 200
     assert items_calls == items_before + 2
 

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from typing import Any, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
-import httpx
 from starlette.background import BackgroundTask
 
 from .open_protocols import (
@@ -82,10 +82,15 @@ def register_plugin_and_open_routes(
                 author_fallback=actor.split(":")[-1] or "社区创作者",
                 default_origin="custom",
             )
-            if body.auto_connect and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"} and saved.get("preset_url"):
+            if (
+                body.auto_connect
+                and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"}
+                and saved.get("preset_url")
+            ):
                 target_url = resolve_input_url(str(saved["preset_url"]), request)
                 service.store.upsert_source(
                     {
+                        "plugin_id": saved["id"],
                         "name": saved["name"],
                         "kind": saved["source_kind"],
                         "url": target_url,
@@ -110,7 +115,9 @@ def register_plugin_and_open_routes(
         request: Request,
         actor: str = Depends(require_operator),
     ) -> dict[str, Any]:
-        raw_pkg: str | dict[str, Any] = body.manifest if body.manifest is not None else (body.code or "")
+        raw_pkg: str | dict[str, Any] = (
+            body.manifest if body.manifest is not None else (body.code or "")
+        )
         try:
             decoded = decode_cinema_plugin_package(raw_pkg)
             if decoded.get("preset_url"):
@@ -120,10 +127,15 @@ def register_plugin_and_open_routes(
                 author_fallback=actor.split(":")[-1] or "社区导入",
                 default_origin="community",
             )
-            if body.auto_connect and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"} and saved.get("preset_url"):
+            if (
+                body.auto_connect
+                and saved["source_kind"] in {"iptv", "stremio", "webdav", "emby", "jellyfin"}
+                and saved.get("preset_url")
+            ):
                 target_url = resolve_input_url(str(saved["preset_url"]), request)
                 service.store.upsert_source(
                     {
+                        "plugin_id": saved["id"],
                         "name": saved["name"],
                         "kind": saved["source_kind"],
                         "url": target_url,
@@ -163,7 +175,9 @@ def register_plugin_and_open_routes(
     ) -> dict[str, Any]:
         definition = get_plugin_definition(plugin_id) or service.store.get_custom_plugin(plugin_id)
         if not definition:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院插件")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院插件"
+            )
         starred, star_count = service.store.toggle_actor_plugin_star(actor, plugin_id)
         return {
             "ok": True,
@@ -181,7 +195,9 @@ def register_plugin_and_open_routes(
     ) -> dict[str, Any]:
         definition = get_plugin_definition(plugin_id) or service.store.get_custom_plugin(plugin_id)
         if not definition:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院来源插件")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的影院来源插件"
+            )
 
         kind = definition.get("source_kind")
         if kind == "channel" or plugin_id in {"open_cinema", "tvmaze_scraper"}:
@@ -192,11 +208,18 @@ def register_plugin_and_open_routes(
                 "channels": service.list_enabled_channels(),
             }
 
-        if body.enabled and kind in {"emby", "jellyfin", "webdav", "iptv", "stremio"}:
+        if kind in {"emby", "jellyfin", "webdav", "iptv", "stremio"}:
+            if not body.enabled or not body.model_fields_set.difference({"enabled"}):
+                found = service.store.set_plugin_sources_enabled(definition, body.enabled)
+                if found or not body.enabled:
+                    return {"ok": True, "plugins": service.list_plugins_with_status(actor_id=actor)}
             target_url = resolve_input_url(body.url or definition.get("preset_url") or "", request)
             if not target_url:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请选择或填写服务器地址")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail="请选择或填写服务器地址"
+                )
             payload: dict[str, Any] = {
+                "plugin_id": plugin_id,
                 "name": (body.name or definition["name"]).strip(),
                 "kind": kind,
                 "url": target_url,
@@ -213,7 +236,9 @@ def register_plugin_and_open_routes(
                         payload["user_id"] = test_info["user_id"]
                 saved = service.store.upsert_source(payload)
             except ValueError as exc:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
             except httpx.HTTPError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -354,19 +379,22 @@ def register_plugin_and_open_routes(
         except httpx.HTTPError as exc:
             if service.owns_client:
                 await client.aclose()
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游流连接失败: {exc}") from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游流连接失败: {exc}"
+            ) from exc
 
         if upstream_resp.status_code >= 400:
             code = upstream_resp.status_code
             await stream_ctx.__aexit__(None, None, None)
             if service.owns_client:
                 await client.aclose()
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游返回 HTTP {code}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=f"IPTV 上游返回 HTTP {code}"
+            )
 
         ctype = (upstream_resp.headers.get("content-type") or "").lower()
         is_m3u8 = (
-            "mpegurl" in ctype
-            or ".m3u8" in (urlparse(target_url).path or "").lower()
+            "mpegurl" in ctype or ".m3u8" in (urlparse(target_url).path or "").lower()
         ) and not range_header
 
         if is_m3u8:
@@ -448,14 +476,18 @@ def register_plugin_and_open_routes(
     ) -> dict[str, Any]:
         source = service.store.get_source(source_id)
         if not source or source.get("kind") != "stremio":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源"
+            )
         client = service._create_client(timeout=12.0)
         try:
             meta = await stremio_fetch_meta(source, media_type, item_id, client)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except httpx.HTTPError as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 详情失败: {exc}") from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 详情失败: {exc}"
+            ) from exc
         finally:
             if service.owns_client:
                 await client.aclose()
@@ -479,14 +511,18 @@ def register_plugin_and_open_routes(
         _ = actor
         source = service.store.get_source(source_id)
         if not source or source.get("kind") != "stremio":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的 Stremio 插件来源"
+            )
         client = service._create_client(timeout=12.0)
         try:
             streams = await stremio_fetch_streams(source, media_type, item_id, client)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         except httpx.HTTPError as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 播放流失败: {exc}") from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=f"获取 Stremio 播放流失败: {exc}"
+            ) from exc
         finally:
             if service.owns_client:
                 await client.aclose()
@@ -495,7 +531,9 @@ def register_plugin_and_open_routes(
     @router.get("/demo-iptv.m3u")
     async def get_demo_iptv_playlist(request: Request) -> Response:
         content = render_demo_iptv_m3u(str(request.base_url).rstrip("/"))
-        return Response(content=content.encode("utf-8"), media_type="audio/x-mpegurl; charset=utf-8")
+        return Response(
+            content=content.encode("utf-8"), media_type="audio/x-mpegurl; charset=utf-8"
+        )
 
     @router.get("/demo-stremio/manifest.json")
     async def get_demo_stremio_manifest() -> dict[str, Any]:

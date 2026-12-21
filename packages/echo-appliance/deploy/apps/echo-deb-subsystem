@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Command-line and file-manager entry points for Echo OS Debian applications."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+# The immutable native image ships the same appliance package as the Hub.
+# In a source checkout use the adjacent package without requiring installation.
+_NATIVE_PACKAGES = Path("/opt/echo-agent/site-packages")
+_SOURCE_ROOT = Path(__file__).resolve().parents[2]
+if _NATIVE_PACKAGES.is_dir():
+    sys.path.insert(0, str(_NATIVE_PACKAGES))
+elif (_SOURCE_ROOT / "appliance/deb_subsystem").is_dir():
+    sys.path.insert(0, str(_SOURCE_ROOT))
+
+from appliance.deb_subsystem import DebSubsystemService, inspect_deb_file  # noqa: E402
+
+
+def _service() -> DebSubsystemService:
+    # Match echo-agent.service on an installed image and extension.py in dev.
+    default = "/var/lib/echo-agent" if _NATIVE_PACKAGES.is_dir() else "."
+    return DebSubsystemService(os.environ.get("ECHO_DATA_DIR") or os.environ.get("ECHO_DATA") or default)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="echo-deb-subsystem")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status")
+    sub.add_parser("list")
+
+    p_inspect = sub.add_parser("inspect")
+    p_inspect.add_argument("deb_file", type=Path)
+
+    p_install = sub.add_parser("install")
+    p_install.add_argument("deb_file", type=Path)
+    p_install.add_argument("--no-export", action="store_true")
+
+    p_open = sub.add_parser("open-file")
+    p_open.add_argument("deb_file", type=Path)
+
+    p_uninstall = sub.add_parser("uninstall")
+    p_uninstall.add_argument("package")
+
+    p_run = sub.add_parser("run")
+    p_run.add_argument("cmd", nargs=argparse.REMAINDER)
+
+    args = parser.parse_args(argv)
+
+    service = _service()
+    if args.command == "status":
+        result = service.status()
+    elif args.command == "list":
+        result = {"apps": service.list_apps()}
+    elif args.command == "inspect":
+        result = inspect_deb_file(args.deb_file, local_cli=True).to_dict()
+    elif args.command == "install":
+        result = service.install_file(args.deb_file, export_desktop=not args.no_export)
+    elif args.command == "open-file":
+        konsole = shutil.which("konsole")
+        if konsole and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            subprocess.Popen([konsole, "--hold", "-e", sys.executable, __file__, "install", str(args.deb_file.absolute())])
+            return 0
+        result = service.install_file(args.deb_file)
+    elif args.command == "uninstall":
+        result = service.uninstall(args.package)
+    elif args.command == "run":
+        cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+        if not cmd:
+            raise ValueError("缺少需要运行的容器命令")
+        return service.run_desktop_command(cmd)
+    else:
+        return 1
+
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"echo-deb-subsystem error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

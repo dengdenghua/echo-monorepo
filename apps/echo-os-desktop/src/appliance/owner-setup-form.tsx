@@ -18,7 +18,7 @@ import {
   ownerPasswordChecks,
   ownerPasswordProblem,
 } from "@/appliance/owner-setup";
-import { EchoMark } from "@/components/brand/echo-mark";
+import { DesktopBrand } from "./intent-desktop-brand";
 
 export function OwnerSetupForm({
   username,
@@ -41,9 +41,7 @@ export function OwnerSetupForm({
   if (!reachable) {
     return (
       <section className="mac-login-form mac-owner-setup" role="status">
-        <div className="mac-login-avatar">
-          <EchoMark tone="light" />
-        </div>
+        <DesktopBrand />
         <h1>设置设备所有者</h1>
         <p>
           这台设备还没有所有者。首次设置只能在设备所在的局域网内完成，请连接同一网络后打开
@@ -104,9 +102,7 @@ export function OwnerSetupForm({
       aria-label="设置设备所有者"
       noValidate
     >
-      <div className="mac-login-avatar">
-        <EchoMark tone="light" />
-      </div>
+      <DesktopBrand pending={submitting} />
       <h1>设置设备所有者</h1>
       <p>
         这台设备还没有所有者。为管理员账号 {username} 设置密码后即可进入桌面。

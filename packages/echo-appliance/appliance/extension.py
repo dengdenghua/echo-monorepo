@@ -341,6 +341,21 @@ def register_app(app: Any, context: Any) -> None:
         )
     )
 
+    from appliance.deb_subsystem import (
+        DebSubsystemService,
+        create_deb_subsystem_router,
+    )
+
+    deb_subsystem = DebSubsystemService(data_dir)
+    app.state.echo_deb_subsystem = deb_subsystem
+    app.include_router(
+        create_deb_subsystem_router(
+            deb_subsystem,
+            authenticator=authenticator,
+            audit=audit,
+        )
+    )
+
     # 原生存储面:存储权威是主机本身(内核 / zpool / smartctl / 系统账号),
     # 不再依赖 OpenMediaVault。读取全部走标准件；窄写面只发布当前主机真正
     # 具备依赖的能力，前端据此隐藏不适用操作，不保留会落到 501 的假入口。

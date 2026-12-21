@@ -1,6 +1,18 @@
 import { useLayoutEffect, type RefObject } from "react";
+import type { TVVoiceMode } from "./use-tv-voice";
 
 const hidden = { x: 0, y: 0, width: 0, height: 0 };
+
+export type TVCompanionScene = "quiet" | "echo" | "voice-only";
+
+export function showTVCompanion(
+  scene: TVCompanionScene,
+  voice: TVVoiceMode,
+  cinema: boolean,
+): boolean {
+  if (cinema || scene === "quiet") return false;
+  return scene === "echo" || voice === "listening" || voice === "awake";
+}
 
 /** The companion is a separate native window. Keep its entire window inside
  * the visible artwork beside the copy, including when the TV page scrolls. */

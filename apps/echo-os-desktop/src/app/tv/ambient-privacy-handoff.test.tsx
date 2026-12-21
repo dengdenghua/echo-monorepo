@@ -417,7 +417,7 @@ describe("OSTA × Muse Living-Room TV privacy shield, dual-tier memory, voice & 
     //    and the non-overlapping interactive strip lets the user open or dismiss it.
     expect(
       screen.getByText(
-        "桌面投送了「国庆家庭云南旅行幻灯片」· 按确认键呼出 Echo 接力",
+        "桌面投送了「国庆家庭云南旅行幻灯片」· 按确认键唤醒",
       ),
     ).toBeInTheDocument();
     const handoffStrip = screen.getByTestId("tv-home-handoff-strip");

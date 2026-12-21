@@ -189,7 +189,7 @@ export function DesktopDockSection({
               });
             }}
           >
-            {desktopMode === "pure" ? "展开多窗口工作台" : "收起到纯净态"}
+            {desktopMode === "pure" ? "展开多窗口工作台" : "返回简洁桌面"}
             <span>Alt+D</span>
           </button>
           <div />

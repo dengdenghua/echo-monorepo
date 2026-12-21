@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
+import { liveCompanionCopy } from "@/core/i18n/locales/live-companion";
 import {
   clearCompanionFiles,
   enqueueCompanionFiles,
@@ -205,7 +206,7 @@ describe("IntentDesktopSurface · composer, HMAF route & pure-mode pulse", () =>
           latestInstance?.onerror?.({ error: "not-allowed" });
         });
         expect(toast.error).toHaveBeenCalledWith(
-          expect.stringContaining("麦克风权限未授权"),
+          liveCompanionCopy("zh-CN").micPermission,
         );
       } finally {
         win.SpeechRecognition = prevSR;

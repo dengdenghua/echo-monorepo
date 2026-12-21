@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/harness";
 import { TVComputer } from "./computer";
@@ -145,13 +151,35 @@ it("shows only one primary control and reveals typing after clicking an editable
 });
 
 it("does not undo an explicit stop with another automatic start", async () => {
-  renderWithProviders(<TVComputer onClose={vi.fn()} onThread={vi.fn()} />);
-  await screen.findByText("Echo 可操作");
-  fireEvent.click(screen.getByRole("button", { name: "更多电脑操作" }));
-  fireEvent.click(screen.getByRole("button", { name: "停止会话" }));
-  await screen.findByText("电脑未打开");
-  await new Promise((resolve) => setTimeout(resolve, 1100));
-  expect(calls.filter((c) => c.path.endsWith("/start"))).toHaveLength(0);
+  vi.useFakeTimers();
+  try {
+    renderWithProviders(<TVComputer onClose={vi.fn()} onThread={vi.fn()} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("Echo 可操作")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "更多电脑操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止会话" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("电脑未打开")).toBeVisible();
+
+    const statusCalls = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).endsWith("/status")).length;
+    const stopped = statusCalls();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(statusCalls()).toBeGreaterThanOrEqual(stopped + 2);
+    expect(screen.getByText("电脑未打开")).toBeVisible();
+    expect(calls.filter((c) => c.path.endsWith("/stop"))).toHaveLength(1);
+    expect(calls.filter((c) => c.path.endsWith("/start"))).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("falls back cleanly to unified desktop live preview when work-computer session returns 404", async () => {
@@ -166,21 +194,31 @@ it("falls back cleanly to unified desktop live preview when work-computer sessio
   const close = vi.fn();
   const openDesktop = vi.fn();
   const view = renderWithProviders(
-    <TVComputer onClose={close} onThread={vi.fn()} onOpenDesktop={openDesktop} />,
+    <TVComputer
+      onClose={close}
+      onThread={vi.fn()}
+      onOpenDesktop={openDesktop}
+    />,
   );
 
   await screen.findByText("工作模式预览 · 已就绪");
   expect(screen.queryByText("Not Found")).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-  const iframe = view.container.querySelector("iframe.tv-computer-preview-frame");
+  const iframe = view.container.querySelector(
+    "iframe.tv-computer-preview-frame",
+  );
   expect(iframe).toBeInTheDocument();
   expect(iframe?.getAttribute("src")).toContain("#/desktop?tv_preview=1");
 
-  const toolbar = view.container.querySelector(".tv-computer-toolbar") as HTMLElement;
+  const toolbar = view.container.querySelector(
+    ".tv-computer-toolbar",
+  ) as HTMLElement;
   expect(within(toolbar).getAllByRole("button")).toHaveLength(1);
 
-  fireEvent.click(within(toolbar).getByRole("button", { name: "打开工作模式" }));
+  fireEvent.click(
+    within(toolbar).getByRole("button", { name: "打开工作模式" }),
+  );
   expect(close).toHaveBeenCalledTimes(1);
   expect(openDesktop).toHaveBeenCalledTimes(1);
 

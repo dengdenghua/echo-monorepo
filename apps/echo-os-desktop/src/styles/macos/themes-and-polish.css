@@ -73,20 +73,6 @@
   color: var(--mac-bar-hover-ink);
 }
 
-/* 象牙白状态栏中的 AI Network 胶囊与工作区下拉按钮 */
-:is(.theme-white .mac-menu-bar, .mac-menu-bar.theme-white)
-  :is(button[aria-label*="AI Network"], button[aria-label="空间与模式控制"]) {
-  border-color: var(--mac-bar-pill-border);
-  background-color: var(--mac-bar-pill-bg);
-  color: var(--mac-bar-ink);
-}
-
-:is(.theme-white .mac-menu-bar, .mac-menu-bar.theme-white)
-  :is(button[aria-label*="AI Network"], button[aria-label="空间与模式控制"]):hover {
-  background-color: var(--mac-bar-pill-hover-bg);
-  color: var(--mac-bar-hover-ink);
-}
-
 /* ==========================================================================
  * SURFACE LENS GHOSTING REMOVAL
  * 彻底消除小组件错位重影、双重图片采样与反光撕裂
@@ -694,19 +680,7 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   color: var(--echo-core) !important;
 }
 
-/* About and system confirmations ---------------------------------------------
- * The ECHO app tile is graphite with the snow mark and its core light, not a
- * violet gradient; primary buttons are the monochrome action, not system
- * blue. On the graphite and neural-glass desktops these dialogs sit on the
- * graphite film with snow text instead of graphite text on grey glass. */
-.macos-desktop-root :is(.mac-about-mark, .mac-system-action-mark) {
-  background: linear-gradient(180deg, #1b1f25, #0c0e11) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 12px 28px rgba(0, 0, 0, 0.35) !important;
-}
-
+/* About and system confirmations ------------------------------------------- */
 .macos-desktop-root
   :is(
     .mac-about-settings,
@@ -871,12 +845,6 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   .macos-desktop-root .mac-about-dialog .mac-about-mark {
     width: 72px;
     height: 72px;
-    border-radius: 20px;
-  }
-
-  .macos-desktop-root .mac-about-dialog .mac-about-mark svg {
-    width: 40px;
-    height: 40px;
   }
 
   .macos-desktop-root .mac-about-dialog h1 {
@@ -912,10 +880,8 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
 }
 
 /* --------------------------------------------------------------------------
- * Echo glass glyph icon family (core/icons/echo-glyph-icons.tsx).
- * Every built-in app shares one frosted-glass plate with a white monochrome
- * line symbol (styles/echo-glass-icons.css); colour comes from the wallpaper.
- * Declared last so it outranks the legacy graphite artwork rules above.
+ * Shared app artwork supplies the complete plate, glyph and material.
+ * Keep the host transparent so only the authored edges are visible.
  * -------------------------------------------------------------------------- */
 .macos-desktop-root .mac-app-icon[data-icon-source="glass"][data-echo-tone],
 .macos-desktop-root.mac-liquid-crystal
@@ -941,35 +907,10 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   content: none !important;
 }
 
-.macos-desktop-root
-  .mac-app-icon[data-icon-source="glass"]
-  .mac-app-icon-gloss {
-  opacity: 0 !important;
-}
-
-.macos-desktop-root
-  .mac-app-icon[data-icon-source="glass"]
-  .mac-app-icon-symbol {
-  position: relative;
-  z-index: 3;
-  display: block;
-  width: 54% !important;
-  height: 54% !important;
-  color: #fff;
-  filter: var(--echo-glass-symbol-shadow);
-  transition: transform 240ms var(--echo-glass-ease, ease-out);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .macos-desktop-root
-    :is(.dock-item:hover, .mac-launchpad-app:hover, .mac-desktop-icon:hover)
-    .mac-app-icon[data-icon-source="glass"]
-    .mac-app-icon-symbol {
-    transform: scale(1.06);
-  }
-}
-
 @media (forced-colors: active) {
+  .mac-notification-mark,
+  .mac-about-mark,
+  .mac-system-action-mark,
   .macos-desktop-root .mac-app-icon[data-icon-source="glass"] {
     forced-color-adjust: none;
   }
@@ -1015,24 +956,25 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   }
 }
 
-/* Task states on glass icons: a white halo indicates active work. */
-.macos-desktop-root .mac-app-icon[data-icon-source="glass"] {
-  --echo-app-accent: #ffffff;
-  --echo-app-glow: rgb(120 200 255 / 0.45);
+/* A persistent marker shows which apps are open. Dock items already have
+   their own running indicator below the artwork. */
+.mac-app-icon-active {
+  position: absolute;
+  inset: auto auto 6% 40%;
+  z-index: 5;
+  width: 20%;
+  height: max(3px, 5%);
+  background: white;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgb(10 47 81 / 0.55);
+  pointer-events: none;
 }
 
-.macos-desktop-root
-  .mac-app-icon[data-icon-source="glass"]:is(
-    [data-icon-state="active"],
-    [data-icon-state="thinking"]
-  ) {
-  box-shadow:
-    var(--echo-glass-plate-shadow),
-    0 0 0 2px rgb(255 255 255 / 0.75),
-    0 0 18px var(--echo-app-glow) !important;
+.dock-item[data-running] .mac-app-icon-active {
+  display: none;
 }
 
-/* Dock utilities (Downloads, Trash) share the same plate and squircle. */
+/* Dock utilities share a common sizing frame. */
 .mac-dock-glass-plate {
   position: relative;
   width: 100%;
@@ -1040,32 +982,6 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   overflow: hidden;
   border-radius: 22%;
   corner-shape: squircle;
-}
-
-.mac-dock-trash .mac-dock-glass-plate > svg.echo-glass-symbol,
-.mac-dock-stack-folder .mac-dock-glass-plate > svg.echo-glass-symbol {
-  width: 54% !important;
-  height: 54% !important;
-  overflow: visible;
-  filter: var(--echo-glass-symbol-shadow) !important;
-  transition: transform 240ms var(--echo-glass-ease, ease-out);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .mac-dock .dock-item:hover .mac-dock-glass-plate > svg.echo-glass-symbol {
-    transform: scale(1.06);
-  }
-}
-
-.mac-dock-glass-plate .mac-trash-contents {
-  position: absolute;
-  top: 17%;
-  right: 17%;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 0 6px rgb(255 255 255 / 0.85);
 }
 
 @media (min-width: 641px) {
@@ -1581,18 +1497,14 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, 46vh, 0) scale(0.24, 0.16);
+    transform: translate3d(0, 24vh, 0) scale(0.38);
   }
 }
 
 @keyframes mac-window-dock-restore {
   0% {
     opacity: 0;
-    transform: translate3d(0, 36vh, 0) scale(0.32, 0.22);
-  }
-  70% {
-    opacity: 1;
-    transform: translate3d(0, -3px, 0) scale(1.012);
+    transform: translate3d(0, 24vh, 0) scale(0.38);
   }
   100% {
     opacity: 1;
@@ -1619,7 +1531,7 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
 
 .macos-desktop-root .mac-window.is-restoring {
   transform-origin: 50% 100%;
-  animation: mac-window-dock-restore 260ms cubic-bezier(0.22, 1.12, 0.36, 1) both !important;
+  animation: mac-window-dock-restore 260ms cubic-bezier(0.18, 0.78, 0.24, 1) both !important;
 }
 
 .macos-desktop-root .mac-window.is-closing {
@@ -1744,7 +1656,6 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   border-radius: 9999px;
   background: var(--echo-wallpaper-accent, #38bdf8);
   box-shadow: 0 0 8px var(--echo-wallpaper-accent, #38bdf8);
-  animation: mac-dock-task-pulse 2s ease-in-out infinite;
 }
 
 .mac-dynamic-pill[data-tone="rose"] .mac-dynamic-pill-dot {

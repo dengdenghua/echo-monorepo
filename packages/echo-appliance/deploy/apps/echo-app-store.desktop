@@ -11,6 +11,7 @@ TryExec=/usr/bin/plasma-discover
 Icon=plasmadiscover
 StartupWMClass=plasma-discover
 Categories=System;PackageManager;
+MimeType=application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.flatpak.repo;
 Keywords=flatpak;flathub;store;apps;
 StartupNotify=true
 SingleMainWindow=true

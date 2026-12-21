@@ -1,5 +1,10 @@
+import type * as pluginsApi from "@/core/plugins/api";
+import type * as agentWorldApi from "@/core/agents/agent-world-api";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as customWallpaper from "@/appliance/custom-wallpaper";
+import * as artwork from "@/appliance/desktop-wallpaper";
+import { currentActorId } from "@/core/auth/api";
 import type {
   CapabilityInfo,
   CapabilityInstallPlan,
@@ -15,6 +20,8 @@ import {
   buildTVPictureTint,
   DEFAULT_TV_PICTURE,
   readTVPreferences,
+  saveTVPreferences,
+  TV_WALLPAPERS,
 } from "@/core/tv/preferences";
 const api = vi.hoisted(() => ({
   request: vi.fn(),
@@ -56,14 +63,14 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/core/tv/api", () => ({ tvRequest: api.request }));
 vi.mock("@/core/plugins/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/plugins/api")>()),
+  ...(await importOriginal<typeof pluginsApi>()),
   hubListPlugins: api.listPlugins,
   hubChangeLifecycle: api.changeLifecycle,
   hubGetPluginConfig: api.getPluginConfig,
   hubUpdatePluginConfig: api.updatePluginConfig,
 }));
 vi.mock("@/core/agents/agent-world-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/agents/agent-world-api")>()),
+  ...(await importOriginal<typeof agentWorldApi>()),
   listCapabilities: api.listCapabilities,
   getCapabilityInstallPlan: api.getCapabilityInstallPlan,
   installCapability: api.installCapability,
@@ -80,6 +87,9 @@ vi.mock("@/core/coder/api", () => ({
   updateCoderModelProfile: api.updateProfile,
 }));
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   delete document.documentElement.dataset.echoBrand;
 });
 
@@ -253,6 +263,154 @@ it("exposes TV general companion, default shell mode, language, and platform det
 
   fireEvent.click(screen.getByRole("tab", { name: "成员与守护" }));
   expect(screen.getByRole("button", { name: "English" })).toBeInTheDocument();
+});
+
+it("defaults missing, unreadable and desktop-only TV selections to stars without changing saved photos", () => {
+  const key = `echo.tv.preferences.v1:${currentActorId() || "local"}`;
+  expect(TV_WALLPAPERS.map(({ id }) => id)).not.toContain("landscape");
+  expect(readTVPreferences().wallpaper).toBe("universe");
+  localStorage.setItem(key, "{");
+  expect(readTVPreferences().wallpaper).toBe("universe");
+  localStorage.setItem(key, JSON.stringify({ wallpaper: "landscape", customWallpaperUrl: "data:image/png;base64,YQ==" }));
+  expect(readTVPreferences()).toMatchObject({
+    wallpaper: "universe",
+    customWallpaperUrl: "data:image/png;base64,YQ==",
+  });
+  expect(TV_WALLPAPERS.map(({ id }) => id)).not.toContain("origin");
+  const saved = JSON.stringify({ wallpaper: "origin", customWallpaperUrl: "data:image/png;base64,YQ==" });
+  localStorage.setItem(key, saved);
+  expect(readTVPreferences()).toMatchObject({
+    wallpaper: "universe",
+    customWallpaperUrl: "data:image/png;base64,YQ==",
+  });
+  expect(localStorage.getItem(key)).toBe(saved);
+  saveTVPreferences({ ...readTVPreferences(), wallpaper: "orbit" });
+  expect(readTVPreferences().wallpaper).toBe("orbit");
+});
+
+it("moves into the selected TV wallpaper and preserves focus columns without applying a preview", () => {
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  const tab = screen.getByRole("tab", { name: "显示与壁纸" });
+  const shared = screen.getByRole("button", { name: /跟随办公模式（/ });
+  const grid = screen.getByRole("group", { name: "选择壁纸" });
+  const cards = within(grid).getAllByRole("button");
+  expect(within(grid).queryByRole("button", { name: "原声" })).toBeNull();
+  expect(within(grid).getByRole("button", { name: "地球夜弧" })).toBeVisible();
+  const down = (target: HTMLElement) => fireEvent.keyDown(target, { key: "ArrowDown" });
+  down(tab);
+  const space = within(grid).getByRole("button", { name: "深空 · 星弧" });
+  expect(space).toHaveFocus();
+  expect(space).toHaveAttribute("aria-pressed", "true");
+  expect(shared).toHaveAttribute("aria-pressed", "false");
+  fireEvent.keyDown(space, { key: "ArrowUp" });
+  const upload = screen.getByRole("button", { name: "上传本地壁纸" });
+  expect(upload).toHaveFocus();
+  fireEvent.keyDown(upload, { key: "ArrowLeft" });
+  expect(shared).toHaveFocus();
+  fireEvent.click(shared);
+  expect(readTVPreferences().wallpaper).toBe("shared");
+  tab.focus();
+  down(tab);
+  expect(shared).toHaveFocus();
+  down(shared);
+  expect(cards[0]).toHaveFocus();
+  fireEvent.keyDown(cards[0]!, { key: "ArrowRight" });
+  expect(cards[1]).toHaveFocus();
+  down(cards[1]!);
+  expect(cards[5]).toHaveFocus();
+  expect(shared).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(cards[5]!);
+  expect(cards[5]).toHaveAttribute("aria-pressed", "true");
+  expect(shared).toHaveAttribute("aria-pressed", "false");
+  tab.focus();
+  down(tab);
+  expect(cards[5]).toHaveFocus();
+  grid.style.setProperty("--tv-wallpaper-columns", "3");
+  down(cards[5]!);
+  expect(cards[8]).toHaveFocus();
+  expect(cards[5]).toHaveAttribute("aria-pressed", "true");
+  down(cards[8]!);
+  expect(cards[10]).toHaveFocus();
+  down(cards[10]!);
+  expect(screen.getByRole("button", { name: /自定义微调/ })).toHaveFocus();
+});
+
+it("only warms the screen-sized artwork after a stable pause and cancels it on tab change", () => {
+  saveTVPreferences({ ...readTVPreferences(), wallpaper: "shared" });
+  const preload = vi.spyOn(artwork, "preloadWallpaperImage");
+  vi.stubGlobal("devicePixelRatio", 4);
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  const nature = screen.getByRole("button", { name: "自然 · 暮湾" });
+  const space = screen.getByRole("button", { name: "深空 · 星弧" });
+  vi.useFakeTimers();
+  fireEvent.mouseEnter(nature);
+  vi.advanceTimersByTime(150);
+  fireEvent.mouseLeave(nature);
+  fireEvent.focus(space);
+  vi.advanceTimersByTime(200);
+  expect(preload).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(30);
+  expect(preload).toHaveBeenCalledExactlyOnceWith("/echo/wallpaper-universe-5120.webp");
+  fireEvent.focus(nature);
+  fireEvent.click(screen.getByRole("tab", { name: "交互与氛围" }));
+  vi.advanceTimersByTime(300);
+  expect(preload).toHaveBeenCalledOnce();
+});
+
+const desktopPhoto = { label: "办公照片", url: "data:image/png;base64,QUFB" };
+const tvPhoto = { label: "客厅照片", url: "data:image/png;base64,QkJC" };
+
+function uploadTVPhoto() {
+  const input = document.querySelector<HTMLInputElement>('.tv-wallpaper-header input[type="file"]')!;
+  fireEvent.change(input, {
+    target: { files: [new File(["photo"], "photo.png", { type: "image/png" })] },
+  });
+}
+
+it("keeps custom TV photos separate from the desktop wallpaper", async () => {
+  customWallpaper.saveCustomOsWallpaper(desktopPhoto);
+  vi.spyOn(customWallpaper, "compressWallpaperFile").mockResolvedValue({ ok: true, wallpaper: tvPhoto });
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  const grid = screen.getByRole("group", { name: "选择壁纸" });
+  expect(within(grid).queryByRole("button", { name: desktopPhoto.label })).toBeNull();
+  uploadTVPhoto();
+  const card = await within(grid).findByRole("button", { name: tvPhoto.label });
+  expect(card).toHaveAttribute("aria-pressed", "true");
+  expect(readTVPreferences()).toMatchObject({
+    wallpaper: "custom",
+    customWallpaperUrl: tvPhoto.url,
+    customWallpaperLabel: tvPhoto.label,
+  });
+  expect(customWallpaper.readCustomOsWallpaper()).toMatchObject(desktopPhoto);
+});
+
+it("retains a legacy custom selection without continuing to share desktop writes", () => {
+  customWallpaper.saveCustomOsWallpaper(desktopPhoto);
+  saveTVPreferences({ ...readTVPreferences(), wallpaper: "custom" });
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  const legacy = screen.getByRole("button", { name: desktopPhoto.label });
+  expect(legacy).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "自然 · 暮湾" }));
+  expect(readTVPreferences().customWallpaperUrl).toBe(desktopPhoto.url);
+  expect(legacy).toHaveAttribute("aria-pressed", "false");
+});
+
+it("reports decode and storage failures without changing either wallpaper", async () => {
+  customWallpaper.saveCustomOsWallpaper(desktopPhoto);
+  vi.spyOn(customWallpaper, "compressWallpaperFile")
+    .mockResolvedValueOnce({ ok: false, error: "图片解码失败" })
+    .mockResolvedValueOnce({ ok: true, wallpaper: tvPhoto });
+  renderWithProviders(<TVSettings onClose={vi.fn()} direct initialSection="general" />);
+  uploadTVPhoto();
+  expect(await screen.findByRole("alert")).toHaveTextContent("图片解码失败");
+  vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  uploadTVPhoto();
+  expect(await screen.findByRole("alert")).toHaveTextContent("壁纸未保存");
+  expect(screen.getByRole("button", { name: "上传本地壁纸" })).toBeEnabled();
+  expect(readTVPreferences().wallpaper).toBe("universe");
+  expect(customWallpaper.readCustomOsWallpaper()).toMatchObject(desktopPhoto);
 });
 
 it("aligns TV plugins with AI optional store plugins without duplicates or retired clutter", async () => {

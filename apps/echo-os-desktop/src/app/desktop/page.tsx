@@ -11,6 +11,8 @@ import { currentActorId } from "@/core/auth/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import {
+  desktopWallpaperFrame,
+  wallpaperBrightness,
   DesktopWallpaperToneContext,
   DesktopWallpaperVariantContext,
   desktopWallpaperSources,
@@ -28,6 +30,7 @@ import {
 import { useAgentDesktopHealth } from "@/appliance/agent-health";
 import { ApplianceSessionGate } from "@/appliance/login";
 import { useEchoTaskProjection } from "@/appliance/task-space";
+import "../../styles/echo-atmosphere.css";
 import { MacDesktopWallpaperArtwork } from "@/appliance/shell/mac-app-icon";
 import { SuperDeviceHandoffBanner } from "@/appliance/super-device-handoff-banner";
 import {
@@ -395,13 +398,17 @@ function AuthenticatedDesktopShell({
     organizerState.setDesktopMenu(null);
   };
 
-  // 雪白桌面换用雪白壁纸；石墨与神经玻璃共用石墨壁纸。
   const wallpaperTone = desktopTheme === "theme-white" ? "snow" : "graphite";
+
+  const frame = desktopWallpaperFrame(wallpaper, wallpaperTone, appearance.wallpaperPhase);
 
   const desktop = (
     <main
       aria-label="ECHO OS 桌面"
       data-tv-preview={isTvPreview ? "true" : undefined}
+      data-wallpaper-phase={appearance.wallpaperPhase}
+      data-wallpaper-frame={frame}
+      data-wallpaper-brightness={wallpaperBrightness(frame, wallpaperTone, appearance.customWallpaper?.luminance)}
       className={cn(
         // Clip, never scroll: a scrollIntoView() inside a window must not
         // shift the whole desktop (overflow: hidden can be scrolled by script).
@@ -450,6 +457,8 @@ function AuthenticatedDesktopShell({
       {(IS_NATIVE_DESKTOP || !isElectronShell) && (
         <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
           <MacDesktopWallpaperArtwork />
+          {desktopMode === "pure" && <span className="echo-reading-light" />}
+          {frame === "living" && !isTvPreview && <span className="echo-forest-light" />}
         </div>
       )}
       <MacNativeLiquidGlass
@@ -458,7 +467,7 @@ function AuthenticatedDesktopShell({
           liquidGlassUsesNativeDefaults &&
           wallpaperTone === "graphite"
         }
-        wallpaper={wallpaper}
+        wallpaper={frame}
       />
       <Suspense fallback={null}>
         <MacLiquidGlassWebGL

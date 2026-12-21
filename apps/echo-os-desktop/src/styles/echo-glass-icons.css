@@ -1,41 +1,27 @@
-/* Echo app icons (core/icons/echo-app-icons.tsx): macOS 26 style colourful
-   glass icons with original artwork, shared by the Dock, Launchpad,
-   Spotlight, desktop shortcuts and intent chips. Each SVG draws its own
-   background, so the tile itself is only the squircle mask and the shadow. */
+/* Desktop artwork has rx=22 in a 100-unit viewBox. Match its circular
+   corners so the host shadow follows the painted edge at every size. */
 :root {
   --echo-glass-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Consumed by the icon block at the end of macos-desktop.css. */
+  --echo-icon-radius: 22%;
   --echo-glass-plate-fill: transparent;
   --echo-glass-plate-blur: none;
-  --echo-glass-plate-shadow:
-    0 1px 2px rgb(0 0 0 / 0.16), 0 4px 10px -2px rgb(0 0 0 / 0.22),
-    0 12px 24px -10px rgb(0 0 0 / 0.42);
-  --echo-glass-symbol-shadow: none;
+  --echo-glass-plate-shadow: 0 1px 2px rgb(10 32 58 / 0.16);
 }
 
-.macos-desktop-root .mac-app-icon.echo-app-tile[data-icon-source="glass"] {
-  border-radius: 22.5% !important;
-  corner-shape: squircle;
+.macos-desktop-root .mac-app-icon.echo-app-tile[data-icon-source="glass"],
+[data-app-id] > [data-echo-art][data-echo-tone],
+[data-slot="echo-entity-icon"][data-echo-glass-icon],
+.mac-dock-glass-plate[data-plate-kind="squircle"] {
+  border-radius: var(--echo-icon-radius) !important;
+  corner-shape: round;
+  box-shadow: var(--echo-glass-plate-shadow) !important;
 }
 
+/* Preserve the authored palette in the dark Dock as well. */
 .macos-desktop-root
-  .mac-app-icon.echo-app-tile[data-icon-source="glass"]
-  .mac-app-icon-specular {
-  border-radius: inherit;
-  corner-shape: inherit;
-  opacity: 1 !important;
-  mix-blend-mode: normal;
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    transparent 30%,
-    transparent 84%,
-    rgba(15, 23, 42, 0.05) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.44),
-    inset 0 0 0 0.75px rgba(255, 255, 255, 0.18),
-    inset 0 -1px 1px rgba(15, 23, 42, 0.1);
+  .mac-dock
+  .mac-app-icon.echo-app-tile[data-icon-source="glass"] {
+  filter: none;
 }
 
 .macos-desktop-root
@@ -49,16 +35,10 @@
   border-radius: 0;
 }
 
-/* Dock utilities: Downloads is a squircle app tile, Trash a free object. */
+/* Downloads uses the app frame. Trash keeps its own silhouette. */
 .mac-dock-glass-plate[data-plate-kind] {
   display: block;
   background: none !important;
-}
-
-.mac-dock-glass-plate[data-plate-kind="squircle"] {
-  border-radius: 22.5%;
-  corner-shape: squircle;
-  box-shadow: var(--echo-glass-plate-shadow);
 }
 
 .mac-dock-glass-plate[data-plate-kind="object"] {
@@ -79,32 +59,61 @@
 }
 
 .mac-dock-glass-plate[data-plate-kind="object"] > svg.mac-dock-app-svg {
-  filter: drop-shadow(0 4px 8px rgb(0 0 0 / 0.28)) !important;
+  filter: drop-shadow(0 1px 1px rgb(10 32 58 / 0.2)) !important;
 }
 
-.macos-desktop-root .mac-dock-trash .mac-dock-glass-plate[data-plate-kind="object"] {
-  padding: 5px;
-  overflow: hidden;
-  border-radius: 22.5%;
-  corner-shape: squircle;
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.24),
-    rgba(210, 224, 240, 0.12)
-  ) !important;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    var(--echo-glass-plate-shadow);
-}
+/* A single detail responds after focus settles. Move a nested element, so the
+   part never replaces the TV pointer transform or the Dock's magnification. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (not (update: slow)) {
+  .echo-part {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: transform 130ms cubic-bezier(0.24, 0.64, 0.35, 1);
+  }
+  .echo-core {
+    --echo-pose: translateX(2px);
+  }
+  .echo-paper {
+    --echo-pose: translateY(-3px);
+  }
+  .echo-petals {
+    --echo-pose: rotate(6deg);
+  }
+  .echo-play {
+    --echo-pose: translateX(2px);
+  }
+  .echo-block {
+    --echo-pose: rotate(-3deg);
+  }
+  .echo-sun {
+    --echo-pose: translateY(-3px);
+  }
+  .echo-cog {
+    --echo-pose: rotate(6deg);
+  }
+  .echo-web-cursor {
+    --echo-pose: translate(-2px, -2px);
+  }
+  .echo-handle {
+    --echo-pose: translateY(-2px);
+  }
+  .echo-phone {
+    --echo-pose: translateY(-2px);
+  }
+  .echo-pad {
+    --echo-pose: scale(1.05);
+  }
 
-.macos-desktop-root:is(.theme-dark, .theme-glass)
-  .mac-dock-trash
-  .mac-dock-glass-plate[data-plate-kind="object"] {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.14),
-    rgba(180, 200, 230, 0.06)
-  ) !important;
-  border-color: rgba(255, 255, 255, 0.22);
+  .macos-desktop-root
+    :is(.dock-item, .mac-launchpad-app, .mac-desktop-icon):is(
+      :hover,
+      :focus-visible
+    ):not(:active, :disabled)
+    .echo-part,
+  .echo-tv:not([data-reduce-motion="true"])
+    :is([data-home-id], .tv-app-card):focus:not(:active, [data-tv-pressed])
+    .echo-part {
+    transform: var(--echo-pose);
+    transition: transform 190ms var(--echo-glass-ease) 90ms;
+  }
 }

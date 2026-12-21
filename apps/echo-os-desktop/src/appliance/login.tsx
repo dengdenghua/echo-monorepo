@@ -19,7 +19,7 @@ import {
   ApplianceSecondFactorRequiredError,
   applianceLogin,
 } from "@/appliance/auth";
-import { EchoMark } from "@/components/brand/echo-mark";
+import { DesktopBrand } from "./intent-desktop-brand";
 import { OwnerSetupForm } from "@/appliance/owner-setup-form";
 import {
   fetchOwnerSetupStatus,
@@ -29,7 +29,7 @@ import type {
   MacSystemAction,
   MacSystemCapabilities,
 } from "@/appliance/shell/mac-shell-types";
-import { MacDesktopWallpaperArtwork } from "@/appliance/shell/mac-app-icon";
+import { EchoLockArtwork } from "@/appliance/shell/mac-app-icon";
 
 function getGreetingByHour(hour: number): string {
   if (hour >= 5 && hour < 11) return "早上好";
@@ -127,8 +127,8 @@ export function ApplianceLogin({
       data-echo-theme="graphite"
       className="macos-desktop-root mac-login-screen relative h-screen overflow-hidden bg-transparent text-white"
     >
-      <div aria-hidden className="desktop-wallpaper mac-login-wallpaper-breathe absolute inset-0 z-0">
-        <MacDesktopWallpaperArtwork />
+      <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
+        <EchoLockArtwork />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-a" />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-b" />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-c" />
@@ -164,16 +164,12 @@ export function ApplianceLogin({
         />
       ) : setupStatus === undefined ? (
         <div className="mac-login-form" aria-busy="true">
-          <div className="mac-login-avatar">
-            <EchoMark tone="light" />
-          </div>
+          <DesktopBrand pending />
           <h1>ECHO</h1>
         </div>
       ) : (
         <form onSubmit={submit} className="mac-login-form">
-          <div className="mac-login-avatar">
-            <EchoMark tone="light" />
-          </div>
+          <DesktopBrand pending={submitting} />
           <h1>ECHO</h1>
           <p>{username.trim() === "admin" ? "设备管理员" : "家庭成员"}</p>
 
@@ -221,7 +217,7 @@ export function ApplianceLogin({
                 aria-label="验证并进入桌面"
               >
                 {submitting ? (
-                  <Loader2Icon className="animate-spin" />
+                  <Loader2Icon className="motion-safe:animate-spin" />
                 ) : (
                   <ArrowRightIcon />
                 )}
@@ -248,7 +244,7 @@ export function ApplianceLogin({
             {!secondFactorRequired && (
               <button type="submit" disabled={submitting} aria-label="进入桌面">
                 {submitting ? (
-                  <Loader2Icon className="animate-spin" />
+                  <Loader2Icon className="motion-safe:animate-spin" />
                 ) : (
                   <ArrowRightIcon />
                 )}
@@ -348,7 +344,7 @@ export function ApplianceSessionGate({
       aria-busy={!unavailable}
     >
       <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
-        <MacDesktopWallpaperArtwork />
+        <EchoLockArtwork />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-a" />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-b" />
         <span className="desktop-wallpaper-fold desktop-wallpaper-fold-c" />
@@ -358,13 +354,7 @@ export function ApplianceSessionGate({
         className="mac-login-form"
         role={unavailable ? "alert" : "status"}
       >
-        <div className="mac-login-avatar">
-          {unavailable ? (
-            <EchoMark tone="light" />
-          ) : (
-            <Loader2Icon className="animate-spin" aria-hidden />
-          )}
-        </div>
+        <DesktopBrand pending={!unavailable} />
         <h1>{heading}</h1>
         <p>{detail}</p>
         {unavailable && onRetry ? (

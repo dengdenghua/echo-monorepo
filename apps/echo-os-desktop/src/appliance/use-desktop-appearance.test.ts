@@ -19,7 +19,7 @@ vi.mock("sonner", () => ({
 const APPEARANCE_KEY = "echo:desktop-appearance";
 
 it("uses the desktop wallpaper and theme tone for a following TV", () => {
-  expect(readDesktopWallpaperUrl()).toBe("/echo/wallpaper-lakeshore.webp");
+  expect(readDesktopWallpaperUrl()).toBe("/echo/wallpaper-serenity-2560.webp");
   localStorage.setItem(
     APPEARANCE_KEY,
     JSON.stringify({ theme: "theme-white", wallpaper: "aurora" }),
@@ -43,7 +43,7 @@ it("falls back to the default appearance when storage is empty", () => {
   expect(result.current.theme).toBe("theme-white");
   expect(result.current.liquidGlassStyle).toBe("softlight");
   expect(result.current.liquidGlassIntensity).toBe("weak");
-  expect(result.current.wallpaper).toBe("lakeshore");
+  expect(result.current.wallpaper).toBe("landscape");
 });
 
 it("persists and restores the new wallpaper choice", () => {
@@ -131,20 +131,26 @@ it("writes the unified key and mirrors the legacy keys for existing readers", ()
 it("cycles wallpapers in a stable order", () => {
   const { result } = renderHook(useDesktopAppearance);
   const seen: string[] = [];
-  for (let step = 0; step < 9; step += 1) {
+  for (let step = 0; step < 15; step += 1) {
     act(() => result.current.cycleWallpaper());
     seen.push(result.current.wallpaper);
   }
   expect(seen).toEqual([
+    "nature",
+    "glass",
+    "universe",
+    "serenity",
+    "living",
+    "daycycle",
+    "lakeshore",
     "daylight",
-    "orbit",
     "aurora",
     "sunset",
     "midnight",
     "ocean-glass",
     "violet-ribbon",
     "amber-dusk",
-    "lakeshore",
+    "landscape",
   ]);
 });
 
@@ -172,17 +178,27 @@ it("survives a corrupt unified payload without throwing", () => {
   localStorage.setItem(APPEARANCE_KEY, "{not json");
   const { result } = renderHook(useDesktopAppearance);
   expect(result.current.theme).toBe("theme-white");
-  expect(result.current.wallpaper).toBe("lakeshore");
+  expect(result.current.wallpaper).toBe("landscape");
 });
 
-it("keeps the graphite Echo wallpaper under the dark theme", () => {
-  localStorage.setItem("echo-desktop-theme", "theme-dark");
-  localStorage.setItem("echo:desktop-wallpaper", "orbit");
+it.each(["origin", "orbit", "tahoe"])(
+  "resolves retired %s to the landscape without rewriting either preference format",
+  (wallpaper) => {
+    const legacy = "echo:desktop-wallpaper";
+    localStorage.setItem("echo-desktop-theme", "theme-dark");
+    localStorage.setItem(legacy, wallpaper);
+    expect(readDesktopWallpaperUrl()).toContain("wallpaper-living-");
+    expect(localStorage.getItem(APPEARANCE_KEY)).toBeNull();
 
-  const { result } = renderHook(useDesktopAppearance);
-  expect(result.current.theme).toBe("theme-dark");
-  expect(result.current.wallpaper).toBe("orbit");
-});
+    const saved = JSON.stringify({ theme: "theme-white", wallpaper });
+    localStorage.setItem(APPEARANCE_KEY, saved);
+    const { result } = renderHook(useDesktopAppearance);
+    expect(result.current.wallpaper).toBe("landscape");
+    expect(readDesktopWallpaperUrl()).toContain("wallpaper-serenity-");
+    expect(localStorage.getItem(APPEARANCE_KEY)).toBe(saved);
+    expect(localStorage.getItem(legacy)).toBe(wallpaper);
+  },
+);
 
 it("preserves the user-selected wallpaper when switching themes", () => {
   const { result } = renderHook(useDesktopAppearance);
@@ -200,10 +216,18 @@ it("preserves the user-selected wallpaper when switching themes", () => {
 
 it("supports scheduled and system theme modes cleanly", () => {
   expect(
-    resolveAutoDesktopTheme("schedule", "theme-white", new Date(2026, 0, 1, 10, 0)),
+    resolveAutoDesktopTheme(
+      "schedule",
+      "theme-white",
+      new Date(2026, 0, 1, 10, 0),
+    ),
   ).toBe("theme-white");
   expect(
-    resolveAutoDesktopTheme("schedule", "theme-white", new Date(2026, 0, 1, 22, 0)),
+    resolveAutoDesktopTheme(
+      "schedule",
+      "theme-white",
+      new Date(2026, 0, 1, 22, 0),
+    ),
   ).toBe("theme-glass");
 
   const { result } = renderHook(useDesktopAppearance);
@@ -230,7 +254,85 @@ it("stores custom wallpapers, notifies listeners, and clears cleanly", () => {
   expect(onChange).toHaveBeenCalled();
 
   act(() => result.current.clearCustomWallpaper());
-  expect(result.current.wallpaper).toBe("lakeshore");
+  expect(result.current.wallpaper).toBe("landscape");
   expect(readCustomOsWallpaper()).toBeNull();
   window.removeEventListener(OS_APPEARANCE_CHANGE_EVENT, onChange);
+});
+
+it("changes the scheduled artwork in place, without replacing the saved mode", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 6, 1, 8, 59));
+    const { result, unmount } = renderHook(useDesktopAppearance);
+    act(() => result.current.setWallpaper("daycycle"));
+    expect(result.current.wallpaperPhase).toBe("living");
+    act(() => vi.advanceTimersByTime(60000));
+    expect(result.current.wallpaperPhase).toBe("serenity");
+    expect(readDesktopWallpaperUrl()).toContain("serenity");
+    for (const [hour, phase] of [
+      [17, "nature"],
+      [20, "universe"],
+      [5, "living"],
+    ] as const) {
+      vi.setSystemTime(new Date(2026, 6, 2, hour, 1));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(result.current.wallpaperPhase).toBe(phase);
+      expect(result.current.wallpaper).toBe("daycycle");
+      expect(readDesktopWallpaperUrl()).toContain(phase);
+    }
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retains a previously selected lakeshore image when switching themes", () => {
+  localStorage.setItem(
+    APPEARANCE_KEY,
+    JSON.stringify({ theme: "theme-white", wallpaper: "lakeshore" }),
+  );
+  const { result } = renderHook(useDesktopAppearance);
+  act(() => result.current.toggleTheme());
+  expect(readDesktopWallpaperUrl()).toBe("/echo/wallpaper-lakeshore.webp");
+});
+
+it("keeps the previous selection if a custom upload cannot be saved", () => {
+  const { result } = renderHook(useDesktopAppearance);
+  const setItem = vi
+    .spyOn(window.localStorage, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+  try {
+    act(() => {
+      expect(
+        result.current.setCustomWallpaper({
+          url: "data:image/webp;base64,UklGRg==",
+          label: "夕阳",
+        }),
+      ).toBe(false);
+    });
+    expect(result.current.wallpaper).toBe("landscape");
+    expect(result.current.customWallpaper).toBeNull();
+  } finally {
+    setItem.mockRestore();
+  }
+});
+
+it("uses the landscape pair for every theme and keeps a manually pinned scene", () => {
+  const { result } = renderHook(useDesktopAppearance);
+  expect(readDesktopWallpaperUrl()).toContain("wallpaper-serenity-");
+  for (const theme of ["theme-glass", "theme-dark"] as const) {
+    act(() => result.current.setTheme(theme));
+    expect(readDesktopWallpaperUrl()).toContain("wallpaper-living-");
+  }
+  act(() => result.current.setTheme("theme-white"));
+  expect(readDesktopWallpaperUrl()).toContain("wallpaper-serenity-");
+  act(() => result.current.setWallpaper("living"));
+  expect(readDesktopWallpaperUrl()).toContain("wallpaper-living-");
+  act(() => result.current.setWallpaper("origin"));
+  expect(result.current.wallpaper).toBe("landscape");
+  expect(readDesktopWallpaperUrl()).toContain("wallpaper-serenity-");
 });

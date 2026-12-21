@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ApplianceLogin } from "@/appliance/login";
-import { MacDesktopWallpaperArtwork } from "@/appliance/shell/mac-app-icon";
+import { EchoLockArtwork } from "@/appliance/shell/mac-app-icon";
 import { MacSystemActionDialog } from "@/appliance/shell/mac-system-action-dialog";
 import { useSystemControls } from "@/appliance/use-system-controls";
-import { EchoMark } from "@/components/brand/echo-mark";
+import { DesktopBrand } from "@/appliance/intent-desktop-brand";
 import { hasDesktopOwnerLogin } from "@/core/auth/api";
 import { isPackagedShell } from "@/core/backend/desktop-shell";
 import { useI18n } from "@/core/i18n/hooks";
@@ -49,13 +49,11 @@ export function DesktopOwnerLoginGate() {
       className="macos-desktop-root mac-login-screen relative h-screen overflow-hidden bg-transparent text-white"
     >
       <div aria-hidden className="desktop-wallpaper absolute inset-0 z-0">
-        <MacDesktopWallpaperArtwork />
+        <EchoLockArtwork />
       </div>
       <div className="mac-login-vignette" />
       <section className="mac-login-form">
-        <div className="mac-login-avatar">
-          <EchoMark tone="light" />
-        </div>
+        <DesktopBrand pending={state === "pending"} />
         <h1>ECHO OS</h1>
         <button
           type="button"

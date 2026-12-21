@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEventHandler,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -64,6 +65,49 @@ function scrollingTrack(nav: HTMLElement): HTMLElement | null {
   );
   if (!track || getComputedStyle(track).display === "contents") return null;
   return track.scrollWidth > track.clientWidth + 1 ? track : null;
+}
+
+// Keep all buttons in the normal Tab order. Arrow navigation is local to
+// the Dock so menus, text fields and desktop shortcuts keep their own keys.
+function navigateDock(event: ReactKeyboardEvent<HTMLElement>) {
+  const { target, currentTarget: nav, key } = event;
+  if (
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(target instanceof HTMLButtonElement) ||
+    !target.classList.contains("dock-item") ||
+    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)
+  ) {
+    return;
+  }
+
+  const items = Array.from(
+    nav.querySelectorAll<HTMLButtonElement>("button.dock-item:enabled"),
+  ).filter((item) => !item.closest('[hidden], [inert], [aria-hidden="true"]'));
+  const current = items.indexOf(target);
+  if (current < 0 || items.length < 2) return;
+  const rtl = getComputedStyle(nav).direction === "rtl";
+  const step = (key === "ArrowRight") !== rtl ? 1 : -1;
+  const next =
+    key === "Home"
+      ? items[0]
+      : key === "End"
+        ? items.at(-1)
+        : items[(current + step + items.length) % items.length];
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus({ preventScroll: true });
+  if (scrollingTrack(nav)) {
+    next.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant",
+    });
+  }
 }
 
 /** Which ends of a scrolling track hide items, for the edge fades. */
@@ -308,6 +352,7 @@ export function Dock({
       aria-label="程序坞"
       data-desktop-interactive
       className={className}
+      onKeyDown={navigateDock}
       onPointerMove={handlePointerMove}
       onPointerLeave={resetMagnification}
       onPointerCancel={resetMagnification}
@@ -430,6 +475,8 @@ export function DockItem({
       // Dock and the TV launcher label their apps the same way.
       data-label={title}
       aria-label={title}
+      aria-description={running ? "正在运行" : undefined}
+      data-running={running ? "true" : undefined}
       className={`dock-item ${className ?? ""}`}
     >
       {dragOver && onFileDrop ? (

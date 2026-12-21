@@ -42,6 +42,12 @@ const DesktopWorkspaceShell = lazy(() =>
 );
 const MediaAppPage = lazy(() => import("@/app/apps/media/page"));
 const TVPage = lazy(() => import("@/app/tv/page"));
+const TVCompanionPage = lazy(() => import("@/app/tv/tv-companion-page"));
+const AssistantMobileCompanionPage = lazy(() =>
+  import("@/components/workspace/assistant-mobile-companion").then((m) => ({
+    default: m.AssistantMobileCompanion,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 function LegacyAccountRouteRedirect() {
@@ -186,6 +192,11 @@ export function AppRouter() {
             <Route element={<ProtectedRoute />}>
               <Route path="/receive-report" element={<ReceiveReportPage />} />
               <Route path="/tv" element={<TVPage />} />
+              <Route path="/tv-companion" element={<TVCompanionPage />} />
+              <Route
+                path="/assistant-mobile"
+                element={<AssistantMobileCompanionPage />}
+              />
               <Route
                 path="/settings"
                 element={

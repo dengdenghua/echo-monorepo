@@ -1,12 +1,17 @@
+import { useState } from "react";
 import {
   BotIcon,
+  BoxIcon,
   CheckCircle2Icon,
   LibraryIcon,
   Loader2Icon,
+  PackagePlusIcon,
+  PlayIcon,
   RefreshCwIcon,
   SearchIcon,
   ShieldCheckIcon,
   ShoppingBagIcon,
+  Trash2Icon,
   UnplugIcon,
 } from "lucide-react";
 
@@ -19,6 +24,7 @@ import {
 import { APP_PRESENTATION_LABELS } from "@/core/apps/app-presentation";
 import { cn } from "@/lib/utils";
 import { CoreAppCard } from "./core-app-card";
+import { HubOfflineImportDialog } from "./hub-offline-import-dialog";
 import { AgentAssetDetailSheet } from "./hub-panel-agent-detail";
 import { AppDetailSheet } from "./hub-panel-app-detail";
 import { AgentAssetCard, AppCard } from "./hub-panel-cards";
@@ -52,6 +58,7 @@ export function HubPanel({
   onOpenAgentAssets,
 }: HubPanelProps) {
   const inWindow = useInSystemAppWindow();
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
   const {
     view,
     setView,
@@ -92,7 +99,11 @@ export function HubPanel({
     visibleCoreApps,
     visibleApps,
     visibleWorkbenchApps,
+    visibleDebApps,
+    debActionPkg,
     visibleAgentAssets,
+    handleLaunchDebApp,
+    handleUninstallDebApp,
     closeDetails,
     openDetails,
     refresh,
@@ -144,20 +155,32 @@ export function HubPanel({
             <ShoppingBagIcon className="size-4 text-core" />
             ECHO Hub
           </div>
-          <button
-            type="button"
-            onClick={refreshActiveView}
-            disabled={view === "agent" ? agentLoading : loading}
-            aria-label="刷新应用目录"
-            className="ml-auto grid size-8 place-items-center rounded-full text-muted-foreground transition hover:bg-muted/70 disabled:opacity-50"
-          >
-            <RefreshCwIcon
-              className={cn(
-                "size-4",
-                (view === "agent" ? agentLoading : loading) && "animate-spin",
-              )}
-            />
-          </button>
+          <div className="ml-auto flex items-center gap-1.5">
+            {canManageDevice && (
+              <button
+                type="button"
+                onClick={() => setImportDialogOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card/80 px-3 text-xs font-medium text-foreground shadow-[inset_0_0_0_1px_rgba(148,163,184,.22)] transition hover:bg-muted/70"
+              >
+                <PackagePlusIcon className="size-3.5 text-core" />
+                导入离线包
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={refreshActiveView}
+              disabled={view === "agent" ? agentLoading : loading}
+              aria-label="刷新应用目录"
+              className="grid size-8 place-items-center rounded-full text-muted-foreground transition hover:bg-muted/70 disabled:opacity-50"
+            >
+              <RefreshCwIcon
+                className={cn(
+                  "size-4",
+                  (view === "agent" ? agentLoading : loading) && "animate-spin",
+                )}
+              />
+            </button>
+          </div>
         </header>
 
         <div className="shrink-0 px-6 pb-5 pt-6">
@@ -438,7 +461,9 @@ export function HubPanel({
                 </button>
               </div>
             </div>
-          ) : visibleApps.length === 0 && visibleWorkbenchApps.length === 0 ? (
+          ) : visibleApps.length === 0 &&
+            visibleWorkbenchApps.length === 0 &&
+            visibleDebApps.length === 0 ? (
             <div className="grid h-56 place-items-center text-sm text-muted-foreground">
               {visibleCoreApps.length === 0 ? "没有找到匹配的应用" : ""}
             </div>
@@ -481,6 +506,64 @@ export function HubPanel({
                   />
                 </div>
               ))}
+              {visibleDebApps.map((debApp) => {
+                const displayName =
+                  debApp.desktopEntries[0]?.name || debApp.package;
+                const acting = debActionPkg === debApp.package;
+                return (
+                  <div
+                    key={`deb:${debApp.package}`}
+                    data-testid={`hub-deb-card-${debApp.package}`}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card/82 p-4 shadow-sm"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/12 text-core">
+                        <BoxIcon className="size-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <h3 className="truncate text-sm font-semibold text-foreground">
+                            {displayName}
+                          </h3>
+                          <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-core">
+                            Debian 容器
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {debApp.package} · v{debApp.version} · {debApp.architecture}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+                      {debApp.summary}
+                    </p>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      {debApp.desktopEntries.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={!canManageDevice || acting}
+                          onClick={() => void handleLaunchDebApp(debApp.package)}
+                          className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          <PlayIcon className="size-3" />
+                          打开
+                        </button>
+                      )}
+                      {canManageDevice && (
+                        <button
+                          type="button"
+                          disabled={acting}
+                          onClick={() => void handleUninstallDebApp(debApp.package)}
+                          className="inline-flex items-center gap-1 rounded-full bg-breach/10 px-3 py-1.5 text-xs font-medium text-breach transition hover:bg-breach/20 disabled:opacity-50"
+                        >
+                          <Trash2Icon className="size-3" />
+                          卸载
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -564,6 +647,16 @@ export function HubPanel({
       <HubRevealedCredentialsDialog
         revealedCredentials={revealedCredentials}
         onClose={() => setRevealedCredentials(null)}
+      />
+
+      <HubOfflineImportDialog
+        open={importDialogOpen}
+        onClose={() => setImportDialogOpen(false)}
+        onImported={() => {
+          refresh();
+          refreshAgentCatalog();
+          onAppsChanged?.();
+        }}
       />
     </>
   );
