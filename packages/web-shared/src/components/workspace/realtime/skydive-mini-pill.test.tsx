@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   clearAnnotations: vi.fn(),
   captureScreen: vi.fn(),
   startWatching: vi.fn(),
+  fetchProactiveContext: vi.fn(),
 }));
 
 vi.mock("@/core/assistant/control", async (importOriginal) => {
@@ -38,6 +39,7 @@ vi.mock("@/core/assistant/control", async (importOriginal) => {
   return {
     ...actual,
     useAssistantVoiceStatus: () => ({ data: mocks.voiceStatus, isLoading: false }),
+    fetchProactiveContext: (...args: unknown[]) => mocks.fetchProactiveContext(...args),
   };
 });
 
@@ -103,6 +105,17 @@ describe("SkydiveMiniPill", () => {
     mocks.takeover.mockReset();
     mocks.clearAnnotations.mockReset();
     mocks.clearAnnotations.mockResolvedValue({ ok: true, cleared: 2, active_count: 0 });
+    mocks.fetchProactiveContext.mockReset();
+    mocks.fetchProactiveContext.mockResolvedValue({
+      schema: "echo.proactive_context.v1",
+      paused: false,
+      privacy_redacted: false,
+      local_only: true,
+      active_app: "",
+      active_title: "",
+      suggestions: [],
+      elapsed_ms: 0.4,
+    });
     mocks.voiceStatus = {
       schema: "echo.assistant_voice.v1",
       neural_tts_available: true,
@@ -254,5 +267,36 @@ describe("SkydiveMiniPill", () => {
       if (prevEcho === undefined) delete window.echo;
       else window.echo = prevEcho;
     }
+  });
+
+  it("shows a whisper-quiet proactive context suggestion and dismisses on click", async () => {
+    mocks.fetchProactiveContext.mockResolvedValue({
+      schema: "echo.proactive_context.v1",
+      paused: false,
+      privacy_redacted: false,
+      local_only: true,
+      active_app: "Code.exe",
+      active_title: "main.py - Visual Studio Code",
+      suggestions: [
+        {
+          id: "ctx-code",
+          category: "code",
+          title: "排查当前报错或解释代码",
+          prompt: "帮我看下当前屏幕里的报错或代码逻辑",
+          confidence: 0.86,
+          app_name: "Code.exe",
+          local_only: true,
+        },
+      ],
+      elapsed_ms: 0.5,
+    });
+
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+
+    const whisper = await screen.findByTestId("skydive-mini-whisper");
+    expect(whisper).toHaveTextContent("排查当前报错或解释代码");
+    fireEvent.click(screen.getByText("排查当前报错或解释代码"));
+    expect(screen.queryByTestId("skydive-mini-whisper")).toBeNull();
   });
 });

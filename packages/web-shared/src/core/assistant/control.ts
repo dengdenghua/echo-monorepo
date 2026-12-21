@@ -841,7 +841,91 @@ export function useStopTeachRecorder() {
       ),
     onSuccess: (data) => {
       qc.setQueryData(["assistant-teach-recorder", getBackendBaseURL()], data.session);
+      void qc.invalidateQueries({ queryKey: ["assistant-teach-recorder", getBackendBaseURL()] });
       void qc.invalidateQueries({ queryKey: ["assistant-taught-skills"] });
     },
+  });
+}
+
+export interface ProactiveContextSuggestion {
+  id: string;
+  category: string;
+  title: string;
+  prompt: string;
+  confidence: number;
+  app_name: string;
+  local_only: boolean;
+}
+
+export interface ProactiveContextResponse {
+  schema: string;
+  paused: boolean;
+  privacy_redacted: boolean;
+  local_only: boolean;
+  active_app: string;
+  active_title: string;
+  suggestions: ProactiveContextSuggestion[];
+  elapsed_ms: number;
+}
+
+export interface OsPostureResponse {
+  schema: string;
+  readiness_score: number;
+  local_first: {
+    ollama_ready: boolean;
+    offline_tts_ready: boolean;
+    cloud_voice_ready: boolean;
+    auto_failover: boolean;
+    score: number;
+  };
+  proactive_context: {
+    enabled: boolean;
+    paused: boolean;
+    local_only: boolean;
+    privacy_blackout: boolean;
+    score: number;
+  };
+  desktop_copilot: {
+    uia_fast_path: boolean;
+    capability_count: number;
+    score: number;
+  };
+  system_resources: {
+    rss_mb: number;
+    memory_status: "healthy" | "elevated" | "high" | string;
+    score: number;
+  };
+  next_actions: string[];
+}
+
+export async function fetchProactiveContext(
+  locale = "zh-CN",
+): Promise<ProactiveContextResponse> {
+  return untypedApi.get<ProactiveContextResponse>(
+    `/api/assistant/proactive-context?locale=${encodeURIComponent(locale)}`,
+    {
+      baseUrl: getBackendBaseURL(),
+      reason: "Fetch local-only proactive foreground context suggestions",
+    },
+  );
+}
+
+export async function setProactiveContextPaused(
+  paused: boolean,
+): Promise<{ ok: boolean; paused: boolean }> {
+  return untypedApi.post<{ ok: boolean; paused: boolean }>(
+    "/api/assistant/proactive-context/pause",
+    {
+      baseUrl: getBackendBaseURL(),
+      body: { paused },
+      reason: "Toggle local proactive context pause state",
+    },
+  );
+}
+
+export async function fetchOsPosture(): Promise<OsPostureResponse> {
+  return untypedApi.get<OsPostureResponse>("/api/assistant/os-posture", {
+    baseUrl: getBackendBaseURL(),
+    reason: "Fetch live Next-Gen OS readiness posture",
   });
 }

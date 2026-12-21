@@ -24,6 +24,11 @@ from runtime.platform.assistant_voice import (
     transcribe_audio,
 )
 from runtime.platform.gemini_live_bridge import relay_gemini_live_websocket
+from runtime.platform.os_posture import build_os_posture
+from runtime.platform.proactive_context import (
+    build_proactive_context,
+    set_proactive_context_paused,
+)
 from runtime.safety.auth.scope import TenantScope
 from runtime.safety.auth.websocket_auth import authenticate_websocket
 
@@ -53,6 +58,40 @@ class VoiceRealtimeSessionBody(BaseModel):
     voice: str = Field(default="nova", max_length=32)
     model: str | None = Field(default=None, max_length=96)
     instructions: str | None = Field(default=None, max_length=2000)
+
+
+class ProactivePauseBody(BaseModel):
+    paused: bool
+
+
+def _register_os_intelligence_routes(
+    router: APIRouter,
+    _scope: Callable[[Request, Response], TenantScope | None],
+) -> None:
+    """Mount local-only proactive context and Next-Gen OS posture routes."""
+
+    @router.get("/proactive-context")
+    def assistant_proactive_context(
+        request: Request,
+        response: Response,
+        locale: str = "zh-CN",
+    ) -> dict[str, Any]:
+        _scope(request, response)
+        return build_proactive_context(locale=locale)
+
+    @router.post("/proactive-context/pause")
+    def assistant_proactive_context_pause(
+        body: ProactivePauseBody,
+        request: Request,
+        response: Response,
+    ) -> dict[str, Any]:
+        _scope(request, response)
+        return {"ok": True, "paused": set_proactive_context_paused(body.paused)}
+
+    @router.get("/os-posture")
+    def assistant_os_posture(request: Request, response: Response) -> dict[str, Any]:
+        _scope(request, response)
+        return build_os_posture()
 
 
 def register_companion_routes(
@@ -205,6 +244,8 @@ def register_companion_routes(
             api_key=g_key,
             live_model=resolve_gemini_live_model(),
         )
+
+    _register_os_intelligence_routes(router, _scope)
 
 
 __all__ = ["register_companion_routes"]

@@ -8,6 +8,7 @@ import {
   Maximize2Icon,
   OctagonXIcon,
   Settings2Icon,
+  SparklesIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -31,7 +32,11 @@ import {
   dispatchVoiceToCopilot,
   executeRealtimeComputerTool,
 } from "@/core/ambient/voice-computer-bridge";
-import { useAssistantVoiceStatus } from "@/core/assistant/control";
+import {
+  fetchProactiveContext,
+  useAssistantVoiceStatus,
+  type ProactiveContextSuggestion,
+} from "@/core/assistant/control";
 import {
   captureComputerScreen,
   clearComputerAnnotations,
@@ -109,6 +114,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
   const [stopping, setStopping] = useState(false);
   const [nativeWatching, setNativeWatching] = useState(false);
   const [nativeStarting, setNativeStarting] = useState(false);
+  const [whisper, setWhisper] = useState<ProactiveContextSuggestion | null>(null);
 
   const activeRunRef = useRef<ComputerCopilotActiveRun | null>(null);
   activeRunRef.current = activeRun;
@@ -232,6 +238,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
     realtime.disconnect();
     setNativeWatching(false);
     setHadActiveRun(false);
+    setWhisper(null);
     if (liveWatchingRef.current) liveWatch.stopWatching();
     if (standalone) {
       if (window.echo?.shell?.closeVoicePill) {
@@ -290,6 +297,23 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
       if (run) setHadActiveRun(true);
     });
   }, [open]);
+
+  useEffect(() => {
+    if (!open || activeRun || realtime.speaking) return;
+    let cancelled = false;
+    void fetchProactiveContext(locale)
+      .then((res) => {
+        if (cancelled) return;
+        const first = res.suggestions?.[0] ?? null;
+        setWhisper(first);
+      })
+      .catch(() => {
+        if (!cancelled) setWhisper(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRun, locale, open, realtime.speaking]);
 
   useEffect(() => {
     if (!open || !nativeWatching || !realtime.connected) return;
@@ -687,6 +711,40 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
           </Button>
         </div>
       </div>
+
+      {whisper && !activeRun && !realtime.speaking ? (
+        <div
+          data-testid="skydive-mini-whisper"
+          style={noDragStyle}
+          className="flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 py-1 pl-2.5 pr-1 text-[11px] text-foreground/90"
+        >
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-foreground"
+            onClick={() => {
+              const prompt = whisper.prompt;
+              setWhisper(null);
+              if (standalone) {
+                void window.echo?.shell?.focusMainWindow?.({
+                  route: "/workspace/realtime/new",
+                });
+              }
+              handleUserTranscript(prompt);
+            }}
+          >
+            <SparklesIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate">{whisper.title}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={isZh ? "忽略建议" : "Dismiss suggestion"}
+            className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background/80 hover:text-foreground"
+            onClick={() => setWhisper(null)}
+          >
+            <XIcon className="size-3" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

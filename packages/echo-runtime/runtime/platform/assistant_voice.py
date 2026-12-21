@@ -206,8 +206,70 @@ def resolve_gemini_live_model() -> str:
     return (os.environ.get("ECHO_GEMINI_LIVE_MODEL") or DEFAULT_GEMINI_LIVE_MODEL).strip()
 
 
+def is_local_os_tts_available() -> bool:
+    """Return True when the host OS provides a built-in offline speech synthesizer."""
+    import shutil
+    import sys
+
+    if sys.platform == "win32":
+        return bool(shutil.which("powershell.exe") or shutil.which("powershell"))
+    if sys.platform == "darwin":
+        return bool(shutil.which("say"))
+    return False
+
+
+def synthesize_local_speech_wav(text: str, *, speed: float = 1.0) -> bytes:
+    """Synthesize WAV audio offline via Windows System.Speech when cloud TTS drops."""
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    if sys.platform != "win32":
+        raise RuntimeError("local_os_tts_unavailable")
+    ps_bin = shutil.which("powershell.exe") or shutil.which("powershell")
+    if not ps_bin:
+        raise RuntimeError("local_os_tts_unavailable")
+
+    safe_rate = max(-10, min(10, int(round((float(speed) - 1.0) * 10))))
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        out_path = Path(tmp.name)
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Rate = [int]$env:ECHO_LOCAL_TTS_RATE; "
+        "$s.SetOutputToWaveFile($env:ECHO_LOCAL_TTS_OUT); "
+        "$s.Speak($env:ECHO_LOCAL_TTS_TEXT); "
+        "$s.Dispose()"
+    )
+    env = dict(os.environ)
+    env["ECHO_LOCAL_TTS_TEXT"] = text
+    env["ECHO_LOCAL_TTS_OUT"] = str(out_path)
+    env["ECHO_LOCAL_TTS_RATE"] = str(safe_rate)
+    try:
+        subprocess.run(  # noqa: S603 — fixed PowerShell command, args passed via env vars
+            [ps_bin, "-NoProfile", "-NonInteractive", "-Command", script],
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=12,
+        )
+        data = out_path.read_bytes()
+        if data[:4] != b"RIFF":
+            raise RuntimeError("local_os_tts_invalid_wav")
+        return data
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise RuntimeError("local_os_tts_unavailable") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            out_path.unlink(missing_ok=True)
+
+
 def get_voice_status() -> dict[str, Any]:
     """Report whether neural speech synthesis / transcription is configured."""
+    offline_tts = is_local_os_tts_available()
     _, api_key, tts_model, stt_model = resolve_neural_voice_config()
     if api_key:
         env_configured = bool(
@@ -222,6 +284,7 @@ def get_voice_status() -> dict[str, Any]:
             "schema": VOICE_STATUS_SCHEMA,
             "neural_tts_available": True,
             "neural_stt_available": True,
+            "offline_tts_fallback_available": offline_tts,
             "realtime_webrtc_available": True,
             "realtime_live_available": True,
             "realtime_transport": "webrtc",
@@ -243,6 +306,7 @@ def get_voice_status() -> dict[str, Any]:
             "schema": VOICE_STATUS_SCHEMA,
             "neural_tts_available": True,
             "neural_stt_available": True,
+            "offline_tts_fallback_available": offline_tts,
             "realtime_webrtc_available": False,
             "realtime_live_available": True,
             "realtime_transport": "gemini_live_ws",
@@ -260,6 +324,7 @@ def get_voice_status() -> dict[str, Any]:
         "schema": VOICE_STATUS_SCHEMA,
         "neural_tts_available": False,
         "neural_stt_available": False,
+        "offline_tts_fallback_available": offline_tts,
         "realtime_webrtc_available": False,
         "realtime_live_available": False,
         "realtime_transport": "fallback",
@@ -274,6 +339,57 @@ def get_voice_status() -> dict[str, Any]:
     }
 
 
+def _synthesize_gemini_tts(
+    clean_text: str,
+    safe_voice: str,
+    g_base: str,
+    g_key: str,
+    g_tts_model: str,
+    client: Any,
+) -> bytes:
+    import httpx  # type: ignore[import-untyped]
+
+    gemini_voice = _GEMINI_VOICE_MAP.get(safe_voice, "Aoede")
+    payload: dict[str, Any] = {
+        "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gemini_voice}}},
+        },
+    }
+    url = f"{g_base}/models/{g_tts_model}:generateContent"
+    if client is not None:
+        resp = client.post(url, params={"key": g_key}, json=payload)
+        resp.raise_for_status()
+        parsed = resp.json()
+    else:
+        with httpx.Client(timeout=20.0) as http_client:
+            resp = http_client.post(url, params={"key": g_key}, json=payload)
+            resp.raise_for_status()
+            parsed = resp.json()
+    candidates = parsed.get("candidates") if isinstance(parsed, dict) else None
+    parts = (
+        candidates[0].get("content", {}).get("parts", [])
+        if isinstance(candidates, list) and candidates
+        else []
+    )
+    inline = parts[0].get("inlineData") if isinstance(parts, list) and parts else None
+    raw_b64 = str(inline.get("data") or "") if isinstance(inline, dict) else ""
+    if not raw_b64:
+        raise RuntimeError("gemini_tts_empty_audio")
+    audio_bytes = base64.b64decode(raw_b64)
+    mime_type = str(inline.get("mimeType") or "").lower()
+    if (mime_type.startswith("audio/l16") or mime_type.startswith("audio/pcm")) and (
+        audio_bytes[:4] != b"RIFF"
+    ):
+        rate = 24000
+        if "rate=" in mime_type:
+            with contextlib.suppress(ValueError):
+                rate = int(mime_type.split("rate=", 1)[1].split(";", 1)[0].strip())
+        audio_bytes = _pcm16_to_wav(audio_bytes, sample_rate=rate)
+    return audio_bytes
+
+
 def synthesize_speech(
     text: str,
     *,
@@ -281,7 +397,9 @@ def synthesize_speech(
     speed: float = 1.0,
     client: Any = None,
 ) -> bytes:
-    """Synthesize MP3 audio via an OpenAI-compatible ``/audio/speech`` endpoint."""
+    """Synthesize speech via OpenAI/Gemini TTS with offline OS fallback on network outage."""
+    import httpx  # type: ignore[import-untyped]
+
     clean_text = (text or "").strip()[:_MAX_TTS_CHARS]
     if not clean_text:
         raise ValueError("speech text must not be empty")
@@ -293,58 +411,18 @@ def synthesize_speech(
         g_base, g_key, g_tts_model, _, _ = resolve_gemini_voice_config()
         if not g_key:
             raise RuntimeError("neural_tts_unavailable")
-        import httpx  # type: ignore[import-untyped]
-
-        gemini_voice = _GEMINI_VOICE_MAP.get(safe_voice, "Aoede")
-        payload: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gemini_voice}}
-                },
-            },
-        }
-        url = f"{g_base}/models/{g_tts_model}:generateContent"
-        if client is not None:
-            resp = client.post(url, params={"key": g_key}, json=payload)
-            resp.raise_for_status()
-            parsed = resp.json()
-        else:
-            with httpx.Client(timeout=20.0) as http_client:
-                resp = http_client.post(url, params={"key": g_key}, json=payload)
-                resp.raise_for_status()
-                parsed = resp.json()
-        candidates = parsed.get("candidates") if isinstance(parsed, dict) else None
-        parts = (
-            candidates[0].get("content", {}).get("parts", [])
-            if isinstance(candidates, list) and candidates
-            else []
-        )
-        inline = parts[0].get("inlineData") if isinstance(parts, list) and parts else None
-        raw_b64 = str(inline.get("data") or "") if isinstance(inline, dict) else ""
-        if not raw_b64:
-            raise RuntimeError("gemini_tts_empty_audio")
-        audio_bytes = base64.b64decode(raw_b64)
-        mime_type = str(inline.get("mimeType") or "").lower()
-        if (mime_type.startswith("audio/l16") or mime_type.startswith("audio/pcm")) and (
-            audio_bytes[:4] != b"RIFF"
-        ):
-            rate = 24000
-            if "rate=" in mime_type:
-                with contextlib.suppress(ValueError):
-                    rate = int(mime_type.split("rate=", 1)[1].split(";", 1)[0].strip())
-            audio_bytes = _pcm16_to_wav(audio_bytes, sample_rate=rate)
-        return audio_bytes
+        try:
+            return _synthesize_gemini_tts(
+                clean_text, safe_voice, g_base, g_key, g_tts_model, client
+            )
+        except (OSError, TimeoutError, httpx.HTTPError):
+            if client is None and is_local_os_tts_available():
+                with contextlib.suppress(RuntimeError):
+                    return synthesize_local_speech_wav(clean_text, speed=speed)
+            raise
 
     safe_speed = max(0.5, min(2.0, float(speed)))
-
-    import httpx  # type: ignore[import-untyped]
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
         "model": tts_model,
         "input": clean_text,
@@ -357,10 +435,16 @@ def synthesize_speech(
         resp.raise_for_status()
         return bytes(resp.content)
 
-    with httpx.Client(timeout=15.0) as http_client:
-        resp = http_client.post(f"{base_url}/audio/speech", json=payload, headers=headers)
-        resp.raise_for_status()
-        return bytes(resp.content)
+    try:
+        with httpx.Client(timeout=15.0) as http_client:
+            resp = http_client.post(f"{base_url}/audio/speech", json=payload, headers=headers)
+            resp.raise_for_status()
+            return bytes(resp.content)
+    except (OSError, TimeoutError, httpx.HTTPError):
+        if is_local_os_tts_available():
+            with contextlib.suppress(RuntimeError):
+                return synthesize_local_speech_wav(clean_text, speed=speed)
+        raise
 
 
 _GEMINI_AUDIO_MIME_ALIASES: dict[str, str] = {

@@ -10,6 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiGet, isApiErrorStatus, untypedApi } from "@/core/api/request";
+import { fetchOsPosture, type OsPostureResponse } from "@/core/assistant/control";
 import { getBackendBaseURL } from "@/core/config";
 import { emitOpenSettings } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
@@ -81,6 +82,14 @@ async function fetchSelfCheckQuietly(): Promise<SelfCheckResp | null> {
   }
 }
 
+async function fetchOsPostureQuietly(): Promise<OsPostureResponse | null> {
+  try {
+    return await fetchOsPosture();
+  } catch {
+    return null;
+  }
+}
+
 export function SystemHealthCard({
   onOpenDeveloperDiagnostics,
 }: {
@@ -98,6 +107,12 @@ export function SystemHealthCard({
   const selfCheck = useQuery({
     queryKey: ["observability", "system-health", "self-check"],
     queryFn: fetchSelfCheckQuietly,
+    retry: false,
+  });
+
+  const osPosture = useQuery({
+    queryKey: ["observability", "system-health", "os-posture"],
+    queryFn: fetchOsPostureQuietly,
     retry: false,
   });
 
@@ -130,6 +145,7 @@ export function SystemHealthCard({
   const refreshAll = () => {
     void health.refetch();
     void selfCheck.refetch();
+    void osPosture.refetch();
     void models.refetch();
   };
 
@@ -284,6 +300,82 @@ export function SystemHealthCard({
           }
         />
       </div>
+
+      {osPosture.data ? (
+        <div
+          data-testid="system-health-os-posture"
+          className="rounded-lg border border-border-default bg-background/50 p-3.5"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">
+              {locale.toLowerCase().startsWith("zh")
+                ? "下一代 OS 就绪度"
+                : "Next-Gen OS Readiness"}
+            </span>
+            <Badge variant="secondary" className="text-xs font-semibold">
+              {osPosture.data.readiness_score}/100
+            </Badge>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-[11px] text-muted-foreground">
+                {locale.toLowerCase().startsWith("zh") ? "端侧容灾" : "Local-First"}
+              </div>
+              <div className="font-medium">
+                {osPosture.data.local_first.ollama_ready
+                  ? locale.toLowerCase().startsWith("zh")
+                    ? "Ollama 就绪"
+                    : "Ollama Ready"
+                  : osPosture.data.local_first.offline_tts_ready
+                    ? locale.toLowerCase().startsWith("zh")
+                      ? "离线语音就绪"
+                      : "Offline TTS"
+                    : locale.toLowerCase().startsWith("zh")
+                      ? "仅云端"
+                      : "Cloud Only"}
+              </div>
+            </div>
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-[11px] text-muted-foreground">
+                {locale.toLowerCase().startsWith("zh") ? "主动上下文" : "Proactive Context"}
+              </div>
+              <div className="font-medium">
+                {osPosture.data.proactive_context.enabled
+                  ? locale.toLowerCase().startsWith("zh")
+                    ? "本地静默运行"
+                    : "Local Active"
+                  : locale.toLowerCase().startsWith("zh")
+                    ? "已暂停"
+                    : "Paused"}
+              </div>
+            </div>
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-[11px] text-muted-foreground">
+                {locale.toLowerCase().startsWith("zh") ? "桌面共驾" : "Desktop Co-Pilot"}
+              </div>
+              <div className="font-medium">
+                {osPosture.data.desktop_copilot.uia_fast_path
+                  ? locale.toLowerCase().startsWith("zh")
+                    ? "UIA 快路径"
+                    : "UIA Fast Path"
+                  : locale.toLowerCase().startsWith("zh")
+                    ? "视觉模式"
+                    : "Vision Mode"}
+              </div>
+            </div>
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-[11px] text-muted-foreground">
+                {locale.toLowerCase().startsWith("zh") ? "内存占用" : "Memory RSS"}
+              </div>
+              <div className="font-medium">
+                {osPosture.data.system_resources.rss_mb > 0
+                  ? `${osPosture.data.system_resources.rss_mb} MB`
+                  : osPosture.data.system_resources.memory_status}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {failedChecks.length > 0 || (selfCheck.data?.warnings?.length ?? 0) > 0 ? (
         <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs text-foreground">
