@@ -107,6 +107,18 @@ export function pcm16BytesToFloat32(buffer: ArrayBuffer): Float32Array {
   return out;
 }
 
+export function computeAudioRmsLevel(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i] ?? 0;
+    sumSq += s * s;
+  }
+  const rms = Math.sqrt(sumSq / samples.length);
+  if (rms < 0.008) return 0;
+  return Math.min(1, Math.pow(rms * 3.8, 0.72));
+}
+
 export function buildGeminiLiveWebSocketUrl(
   wsPath: string,
   backendBaseUrl: string,
@@ -252,6 +264,7 @@ export function useRealtimeVoiceWebRtc(
   const [phase, setPhase] = useState<RealtimeVoicePhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [liveTranscript, setLiveTranscript] = useState("");
+  const [audioLevel, setAudioLevel] = useState(0);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
@@ -269,6 +282,26 @@ export function useRealtimeVoiceWebRtc(
   const imageSeqRef = useRef(0);
   const lastImageSigRef = useRef<string | null>(null);
   const lastImageSentAtRef = useRef(0);
+  const smoothedLevelRef = useRef(0);
+  const lastLevelUpdateAtRef = useRef(0);
+  const levelTimerRef = useRef<number | null>(null);
+
+  const resetAudioLevel = useCallback(() => {
+    smoothedLevelRef.current = 0;
+    lastLevelUpdateAtRef.current = 0;
+    setAudioLevel(0);
+  }, []);
+
+  const pushAudioSamples = useCallback((samples: Float32Array) => {
+    const raw = computeAudioRmsLevel(samples);
+    const prev = smoothedLevelRef.current;
+    const next = raw > prev ? prev * 0.35 + raw * 0.65 : prev * 0.72 + raw * 0.28;
+    smoothedLevelRef.current = next < 0.02 ? 0 : next;
+    const now = Date.now();
+    if (now - lastLevelUpdateAtRef.current < 60 && next > 0.02) return;
+    lastLevelUpdateAtRef.current = now;
+    setAudioLevel(Math.round(smoothedLevelRef.current * 50) / 50);
+  }, []);
 
   const stopPlaybackQueue = useCallback(() => {
     for (const source of playbackSourcesRef.current) {
@@ -284,7 +317,12 @@ export function useRealtimeVoiceWebRtc(
   }, []);
 
   const disconnect = useCallback(() => {
+    if (levelTimerRef.current !== null) {
+      window.clearInterval(levelTimerRef.current);
+      levelTimerRef.current = null;
+    }
     stopPlaybackQueue();
+    resetAudioLevel();
     if (processorRef.current) {
       try {
         processorRef.current.onaudioprocess = null;
@@ -337,7 +375,7 @@ export function useRealtimeVoiceWebRtc(
     lastImageSigRef.current = null;
     lastImageSentAtRef.current = 0;
     setPhase("idle");
-  }, [stopPlaybackQueue]);
+  }, [resetAudioLevel, stopPlaybackQueue]);
 
   useEffect(() => disconnect, [disconnect]);
 
@@ -412,6 +450,7 @@ export function useRealtimeVoiceWebRtc(
 
   const bargeIn = useCallback(() => {
     stopPlaybackQueue();
+    resetAudioLevel();
     const dc = dcRef.current;
     if (dc && dc.readyState === "open") {
       try {
@@ -425,7 +464,7 @@ export function useRealtimeVoiceWebRtc(
       } catch {}
     }
     setPhase((prev) => (prev === "speaking" ? "connected" : prev));
-  }, [stopPlaybackQueue]);
+  }, [resetAudioLevel, stopPlaybackQueue]);
 
   const connect = useCallback(async (): Promise<boolean> => {
     if (
@@ -459,6 +498,7 @@ export function useRealtimeVoiceWebRtc(
           if (!ctx || buffer.byteLength < 2) return;
           const samples = pcm16BytesToFloat32(buffer);
           if (samples.length === 0) return;
+          pushAudioSamples(samples);
           const audioBuffer = ctx.createBuffer(1, samples.length, outputSampleRateRef.current);
           audioBuffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
           const source = ctx.createBufferSource();
@@ -470,6 +510,7 @@ export function useRealtimeVoiceWebRtc(
           source.onended = () => {
             playbackSourcesRef.current.delete(source);
             if (playbackSourcesRef.current.size === 0) {
+              resetAudioLevel();
               setPhase((prev) => (prev === "speaking" ? "connected" : prev));
             }
           };
@@ -535,12 +576,14 @@ export function useRealtimeVoiceWebRtc(
                 onUserTranscript?.(msg.text);
               } else if (kind === "interrupted") {
                 stopPlaybackQueue();
+                resetAudioLevel();
                 assistantBufRef.current = "";
                 setPhase("connected");
                 onSpeechStartedRef.current?.();
               } else if (kind === "turn_complete") {
                 const final = assistantBufRef.current;
                 assistantBufRef.current = "";
+                resetAudioLevel();
                 setPhase("connected");
                 if (final) onAssistantTranscript?.(final, true);
               } else if (
@@ -627,9 +670,11 @@ export function useRealtimeVoiceWebRtc(
             const silentGain = audioCtx.createGain();
             silentGain.gain.value = 0;
             processor.onaudioprocess = (ev) => {
+              const channelData = ev.inputBuffer.getChannelData(0);
+              pushAudioSamples(channelData);
               if (ws.readyState !== WebSocket.OPEN) return;
               const pcm = downsampleFloat32ToPcm16(
-                ev.inputBuffer.getChannelData(0),
+                channelData,
                 audioCtx.sampleRate,
                 16000,
               );
@@ -676,8 +721,46 @@ export function useRealtimeVoiceWebRtc(
       const audioEl = document.createElement("audio");
       audioEl.autoplay = true;
       remoteAudioRef.current = audioEl;
+      let remoteAnalyser: AnalyserNode | null = null;
+      let micAnalyser: AnalyserNode | null = null;
+      const WebRtcAudioCtxCtor =
+        typeof window !== "undefined"
+          ? (window.AudioContext ??
+            (window as unknown as { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext)
+          : undefined;
+      const ensureWebRtcAudioCtx = () => {
+        if (!WebRtcAudioCtxCtor) return null;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new WebRtcAudioCtxCtor();
+        }
+        return audioCtxRef.current;
+      };
+      const attachStreamAnalyser = (stream: MediaStream): AnalyserNode | null => {
+        const ctx = ensureWebRtcAudioCtx();
+        if (
+          !ctx ||
+          typeof ctx.createMediaStreamSource !== "function" ||
+          typeof ctx.createAnalyser !== "function"
+        ) {
+          return null;
+        }
+        try {
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          return analyser;
+        } catch {
+          return null;
+        }
+      };
       pc.ontrack = (event) => {
-        audioEl.srcObject = event.streams[0] ?? null;
+        const remoteStream = event.streams[0] ?? null;
+        audioEl.srcObject = remoteStream;
+        if (remoteStream) {
+          remoteAnalyser = attachStreamAnalyser(remoteStream);
+        }
       };
 
       const micStream = await navigator.mediaDevices.getUserMedia({
@@ -688,6 +771,24 @@ export function useRealtimeVoiceWebRtc(
         },
       });
       micStreamRef.current = micStream;
+      micAnalyser = attachStreamAnalyser(micStream);
+      if (micAnalyser || remoteAnalyser) {
+        const sampleBuf = new Float32Array(128);
+        levelTimerRef.current = window.setInterval(() => {
+          let peakRaw = 0;
+          let chosen: Float32Array | null = null;
+          for (const analyser of [remoteAnalyser, micAnalyser]) {
+            if (!analyser) continue;
+            analyser.getFloatTimeDomainData(sampleBuf);
+            const lvl = computeAudioRmsLevel(sampleBuf);
+            if (lvl >= peakRaw) {
+              peakRaw = lvl;
+              chosen = sampleBuf.slice();
+            }
+          }
+          if (chosen) pushAudioSamples(chosen);
+        }, 75);
+      }
       for (const track of micStream.getTracks()) {
         pc.addTrack(track, micStream);
       }
@@ -720,6 +821,7 @@ export function useRealtimeVoiceWebRtc(
           } else if (msg.type === "response.audio_transcript.done") {
             const final = msg.transcript || assistantBufRef.current;
             assistantBufRef.current = "";
+            resetAudioLevel();
             setPhase("connected");
             if (final) onAssistantTranscript?.(final, true);
           } else if (
@@ -787,6 +889,8 @@ export function useRealtimeVoiceWebRtc(
     onAssistantTranscript,
     onFallback,
     onUserTranscript,
+    pushAudioSamples,
+    resetAudioLevel,
     stopPlaybackQueue,
     voice,
   ]);
@@ -798,6 +902,7 @@ export function useRealtimeVoiceWebRtc(
     connecting: phase === "connecting",
     error,
     liveTranscript,
+    audioLevel,
     connect,
     disconnect,
     bargeIn,

@@ -6,6 +6,7 @@ import {
   buildRealtimeImageFrameEvents,
   buildRealtimeSessionUpdate,
   buildRealtimeToolOutputEvents,
+  computeAudioRmsLevel,
   downsampleFloat32ToPcm16,
   pcm16BytesToFloat32,
   requestRealtimeVoiceSession,
@@ -409,5 +410,17 @@ describe("useRealtimeVoiceWebRtc", () => {
     });
     expect(sent[3]).toEqual({ type: "barge_in" });
     unmount();
+  });
+
+  it("computes normalized audio RMS levels with a quiet noise floor", () => {
+    expect(computeAudioRmsLevel(new Float32Array(0))).toBe(0);
+    expect(computeAudioRmsLevel(new Float32Array([0.002, -0.003, 0.001]))).toBe(0);
+    const speech = computeAudioRmsLevel(new Float32Array([0.12, -0.15, 0.1, -0.14]));
+    expect(speech).toBeGreaterThan(0.2);
+    expect(speech).toBeLessThanOrEqual(1);
+    expect(computeAudioRmsLevel(new Float32Array([1, -1, 1, -1]))).toBe(1);
+
+    const { result } = renderHook(() => useRealtimeVoiceWebRtc());
+    expect(result.current.audioLevel).toBe(0);
   });
 });

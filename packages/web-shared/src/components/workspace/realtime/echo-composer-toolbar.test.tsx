@@ -178,4 +178,37 @@ describe("EchoComposerToolbar", () => {
     companionMocks.watching = false;
     companionMocks.thumbnailUrl = null;
   });
+
+  it("suppresses generic thinking when an explicit step plan is shown, while keeping active delegation strips", () => {
+    const { container, rerender } = renderWithProviders(
+      <EchoComposerToolbar
+        isLoading
+        suppressGenericThinking
+        events={[]}
+        onInsertMention={vi.fn()}
+      />,
+      { locale: "zh-CN" },
+    );
+    expect(container.firstChild).toBeNull();
+
+    const runningEvents: LiveToolEvent[] = [
+      {
+        id: "run-2",
+        name: "call_agent_parallel",
+        status: "running",
+        startedAt: 1000,
+        iteration: 1,
+        input: { specs: [{ agent_id: "kane", prompt: "排查" }] },
+      },
+    ];
+    rerender(
+      <EchoComposerToolbar
+        isLoading
+        suppressGenericThinking
+        events={runningEvents}
+        onInsertMention={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("echo-live-coordination-strip")).toBeInTheDocument();
+  });
 });

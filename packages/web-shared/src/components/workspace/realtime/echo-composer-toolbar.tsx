@@ -26,6 +26,8 @@ export interface EchoComposerToolbarProps {
   ownerName?: string;
   latestAssistantText?: string;
   onVoiceAutoSend?: (message: { text: string; images?: File[] }) => void | boolean;
+  /** Suppress the generic thinking strip when an explicit step-plan pill is already shown. */
+  suppressGenericThinking?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ function EchoComposerToolbarInner({
   onOpenTeamRoster,
   latestAssistantText,
   onVoiceAutoSend,
+  suppressGenericThinking = false,
   agents,
 }: EchoComposerToolbarProps & { agents: Agent[] }) {
   const copy = companionCopy(useI18n().locale);
@@ -71,7 +74,8 @@ function EchoComposerToolbarInner({
     return names;
   }, [agents, runningDispatches]);
 
-  const showCoordination = isLoading || runningDispatches.length > 0;
+  const showCoordination =
+    runningDispatches.length > 0 || (isLoading && !suppressGenericThinking);
   if (!liveCompanion.showLiveStrip && !showCoordination) {
     return null;
   }
@@ -81,31 +85,33 @@ function EchoComposerToolbarInner({
       <EchoLiveCompanionStatusStrip companion={liveCompanion} />
 
       {showCoordination && (
-        <div
-          data-testid="echo-live-coordination-strip"
-          className="flex items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-1.5 text-xs"
-        >
-          <div className="flex min-w-0 items-center gap-2 text-foreground/90">
-            <RadioIcon
-              className="size-3.5 shrink-0 animate-pulse text-primary"
-              aria-hidden="true"
-            />
-            <span className="truncate">
-              {runningLabels.length > 0
-                ? copy.coordinating(runningLabels, runningDispatches.length)
-                : copy.thinking}
-            </span>
+        <div className="flex w-full justify-center">
+          <div
+            data-testid="echo-live-coordination-strip"
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-border/60 bg-popover/92 py-1.5 pl-3 pr-2.5 text-xs shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur-xl"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-foreground/90">
+              <RadioIcon
+                className="size-3.5 shrink-0 animate-pulse text-primary"
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                {runningLabels.length > 0
+                  ? copy.coordinating(runningLabels, runningDispatches.length)
+                  : copy.thinking}
+              </span>
+            </div>
+            {onOpenTeamRoster && (
+              <button
+                type="button"
+                onClick={onOpenTeamRoster}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium text-primary transition-colors hover:bg-primary/10"
+              >
+                <UsersIcon className="size-3" aria-hidden="true" />
+                <span>{copy.roster}</span>
+              </button>
+            )}
           </div>
-          {onOpenTeamRoster && (
-            <button
-              type="button"
-              onClick={onOpenTeamRoster}
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/10"
-            >
-              <UsersIcon className="size-3" aria-hidden="true" />
-              <span>{copy.roster}</span>
-            </button>
-          )}
         </div>
       )}
     </div>

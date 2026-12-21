@@ -18,7 +18,7 @@ import type { LiveToolEvent } from "./live-tool-timeline";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
-function hasExplicitTaskPlan(events: LiveToolEvent[]): boolean {
+export function hasExplicitTaskPlan(events: LiveToolEvent[]): boolean {
   return events.some((event) => {
     if (event.name !== "todo_write") return false;
     const items = event.input?.items ?? event.input?.todos;
@@ -118,10 +118,13 @@ export function ComposerStepProgress({
         aria-label={`${label} · ${phaseForDisplay.title}`}
         aria-expanded={expanded}
         title={phaseForDisplay.title}
-        className="group inline-flex h-9 max-w-full items-center gap-1.5 rounded-full border border-border-default bg-background/95 pl-3.5 pr-2.5 text-xs font-semibold text-muted-foreground shadow-[0_8px_24px_-16px_rgba(15,23,42,0.45)] backdrop-blur-xl transition-[border-color,background-color,color,transform] hover:-translate-y-0.5 hover:border-primary/30 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:translate-y-0"
+        className="group inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-border/60 bg-popover/92 pl-3 pr-2.5 text-xs font-medium text-foreground/85 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.22)] backdrop-blur-xl transition-[border-color,background-color,color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:bg-popover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:translate-y-0"
       >
         <PhaseStatusIcon phase={phaseForDisplay} className="size-3.5" />
-        <span className="truncate tabular-nums">{label}</span>
+        <span className="shrink-0 tabular-nums">{label}</span>
+        <span className="hidden max-w-[200px] truncate font-normal text-muted-foreground sm:inline">
+          · {agentPhaseDisplayTitle(phaseForDisplay, phaseLabels)}
+        </span>
         {expanded ? (
           <ChevronUpIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
@@ -130,11 +133,14 @@ export function ComposerStepProgress({
       </button>
 
       {expanded ? (
-        <ul className="mt-2.5 w-full max-w-sm space-y-0.5 rounded-lg border border-border-subtle bg-background/60 p-2.5 text-left">
+        <ul className="mt-2 w-full max-w-md space-y-1 rounded-2xl border border-border/55 bg-popover/92 p-3 text-left shadow-[0_14px_36px_-14px_rgba(15,23,42,0.22)] backdrop-blur-xl">
           {phases.map((phase) => (
             <li
               key={phase.id}
-              className="flex items-start gap-1.5 px-1 py-0.5 text-xs leading-5"
+              className={cn(
+                "flex items-start gap-2 rounded-xl px-2 py-1 text-xs leading-5 transition-colors",
+                phase.status === "running" && "bg-primary/[0.06]",
+              )}
             >
               <PhaseStatusIcon phase={phase} className="mt-0.5 size-3.5" />
               <span

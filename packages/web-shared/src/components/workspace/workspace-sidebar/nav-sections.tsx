@@ -54,7 +54,7 @@ import {
 export type NavItem = NavRoute & { label: string };
 
 export const primaryNavClassName =
-  "group/nav relative h-8 w-full text-ui text-foreground/85 transition-colors hover:bg-foreground/[0.035] hover:text-foreground data-[active=true]:bg-foreground/[0.065] data-[active=true]:font-medium data-[active=true]:text-foreground outline-none [&:focus:not(:focus-visible)]:ring-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/30";
+  "group/nav relative h-8 w-full rounded-xl text-ui text-foreground/85 transition-colors hover:bg-foreground/[0.045] hover:text-foreground data-[active=true]:bg-foreground/[0.075] data-[active=true]:font-medium data-[active=true]:text-foreground outline-none [&:focus:not(:focus-visible)]:ring-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/30";
 
 export function NavSection({
   items,

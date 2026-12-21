@@ -26,6 +26,9 @@ const mocks = vi.hoisted(() => ({
   disconnect: vi.fn(),
   bargeIn: vi.fn(),
   sendScreenFrame: vi.fn(() => true),
+  connected: false,
+  speaking: false,
+  audioLevel: 0,
   fetchStatus: vi.fn(),
   takeover: vi.fn(),
   clearAnnotations: vi.fn(),
@@ -50,12 +53,13 @@ vi.mock("@/core/ambient/use-realtime-voice-webrtc", async (importOriginal) => {
   return {
     ...actual,
     useRealtimeVoiceWebRtc: () => ({
-      phase: "idle",
-      connected: false,
-      speaking: false,
+      phase: mocks.speaking ? "speaking" : mocks.connected ? "connected" : "idle",
+      connected: mocks.connected,
+      speaking: mocks.speaking,
       connecting: false,
       error: null,
       liveTranscript: "",
+      audioLevel: mocks.audioLevel,
       connect: mocks.connect,
       disconnect: mocks.disconnect,
       bargeIn: mocks.bargeIn,
@@ -94,6 +98,9 @@ describe("SkydiveMiniPill", () => {
     mocks.disconnect.mockClear();
     mocks.bargeIn.mockClear();
     mocks.sendScreenFrame.mockClear();
+    mocks.connected = false;
+    mocks.speaking = false;
+    mocks.audioLevel = 0;
     mocks.startWatching.mockClear();
     mocks.captureScreen.mockReset();
     mocks.captureScreen.mockResolvedValue({
@@ -298,5 +305,17 @@ describe("SkydiveMiniPill", () => {
     expect(whisper).toHaveTextContent("排查当前报错或解释代码");
     fireEvent.click(screen.getByText("排查当前报错或解释代码"));
     expect(screen.queryByTestId("skydive-mini-whisper")).toBeNull();
+  });
+
+  it("drives the living waveform directly from real-time audioLevel", () => {
+    mocks.connected = true;
+    mocks.audioLevel = 0.65;
+
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+
+    const waveform = screen.getByTestId("skydive-waveform");
+    expect(waveform).toHaveAttribute("data-audio-reactive", "true");
+    expect(waveform.children).toHaveLength(5);
   });
 });

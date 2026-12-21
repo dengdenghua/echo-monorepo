@@ -126,7 +126,7 @@ function FocusViewToggleRow({
             : copy.simplify
         }
         className={cn(
-          "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-micro font-medium transition-colors group-data-[collapsible=icon]:hidden",
+          "inline-flex h-6 items-center gap-1 rounded-full px-2 text-micro font-medium transition-colors group-data-[collapsible=icon]:hidden",
           focusView
             ? "bg-primary/12 text-primary hover:bg-primary/20"
             : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
@@ -273,7 +273,7 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
           inFlow={framed}
           expandedWidth={framed ? "248px" : undefined}
           className={cn(
-            "border-r bg-sidebar",
+            "border-r border-border/55 bg-sidebar",
             !framed &&
               (controlsSide === "left" || controlsSide === "right") &&
               "top-[var(--window-content-top-inset)] h-[calc(100svh-var(--window-content-top-inset))]",
@@ -302,7 +302,7 @@ export function WorkspaceSidebar(props: React.ComponentProps<typeof Sidebar>) {
               }
             >
               {framed ? (
-                <span className="px-1 text-base font-semibold group-data-[collapsible=icon]:hidden">
+                <span className="px-1 text-[15px] font-semibold tracking-[-0.018em] text-foreground/92 group-data-[collapsible=icon]:hidden">
                   {typeof document !== "undefined" &&
                   document.documentElement.dataset.echoBrand === "ECHO OS"
                     ? "Echo OS"

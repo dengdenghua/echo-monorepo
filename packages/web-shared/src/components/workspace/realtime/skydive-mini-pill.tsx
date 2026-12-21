@@ -73,22 +73,45 @@ function computeDataUrlSignature(dataUrl: string): string {
   return `${dataUrl.length}:${dataUrl.slice(64, 96)}:${dataUrl.slice(-32)}`;
 }
 
-function BreathingWaveform({ speaking }: { speaking: boolean }) {
-  const heights = speaking
-    ? ["h-2.5", "h-4.5", "h-3.5", "h-2"]
-    : ["h-2", "h-3.5", "h-2.5", "h-3"];
+const WAVEFORM_WEIGHTS = [0.45, 0.82, 1.0, 0.74, 0.42] as const;
+
+function BreathingWaveform({
+  speaking,
+  audioLevel = 0,
+}: {
+  speaking: boolean;
+  audioLevel?: number;
+}) {
+  const level = Math.max(0, Math.min(1, audioLevel));
+  const reactive = level > 0.04;
+  const fallbackHeights = speaking
+    ? ["h-2", "h-3.5", "h-4.5", "h-3", "h-2"]
+    : ["h-1.5", "h-3", "h-3.5", "h-2.5", "h-1.5"];
   return (
-    <span className="flex items-center justify-center gap-[2px]" aria-hidden="true">
-      {heights.map((height, idx) => (
-        <span
-          key={idx}
-          style={{ animationDelay: `${idx * 120}ms` }}
-          className={cn(
-            "w-[2.5px] rounded-full bg-current motion-safe:animate-pulse",
-            height,
-          )}
-        />
-      ))}
+    <span
+      data-testid="skydive-waveform"
+      data-audio-reactive={reactive ? "true" : "false"}
+      className="flex h-5 items-center justify-center gap-[2.5px]"
+      aria-hidden="true"
+    >
+      {WAVEFORM_WEIGHTS.map((weight, idx) =>
+        reactive ? (
+          <span
+            key={idx}
+            style={{ height: `${Math.round(5 + level * weight * 15)}px` }}
+            className="w-[2.5px] rounded-full bg-current transition-[height] duration-75 ease-out"
+          />
+        ) : (
+          <span
+            key={idx}
+            style={{ animationDelay: `${idx * 100}ms` }}
+            className={cn(
+              "w-[2.5px] rounded-full bg-current motion-safe:animate-pulse",
+              fallbackHeights[idx],
+            )}
+          />
+        ),
+      )}
     </span>
   );
 }
@@ -546,7 +569,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
       aria-label={isZh ? "Echo 悬浮语音球" : "Echo Mini Voice Pill"}
       style={dragStyle}
       className={cn(
-        "flex flex-col gap-2 rounded-[28px] border border-border/80 bg-popover/95 px-3 py-2 text-popover-foreground shadow-[0_14px_42px_-12px_rgba(0,0,0,0.28)] backdrop-blur-xl",
+        "flex flex-col gap-2 rounded-[28px] border border-border/55 bg-popover/92 px-3 py-2 text-popover-foreground shadow-[0_18px_48px_-14px_rgba(15,23,42,0.28)] backdrop-blur-xl dark:shadow-[0_20px_52px_-12px_rgba(0,0,0,0.62)]",
         standalone
           ? "relative w-full max-w-[436px]"
           : "fixed bottom-6 left-1/2 z-[115] w-[min(92vw,420px)] -translate-x-1/2",
@@ -586,7 +609,20 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
             type="button"
             size="sm"
             data-testid="skydive-mini-voice-btn"
-            style={noDragStyle}
+            style={(() => {
+              const lvl = Math.max(0, Math.min(1, realtime.audioLevel ?? 0));
+              const haloStyle: CSSProperties | undefined = realtime.speaking
+                ? {
+                    boxShadow: `0 0 ${Math.round(10 + lvl * 18)}px ${Math.round(2 + lvl * 5)}px rgba(16, 185, 129, ${(0.22 + lvl * 0.28).toFixed(2)})`,
+                  }
+                : realtime.connected
+                  ? {
+                      boxShadow: `0 0 ${Math.round(8 + lvl * 16)}px ${Math.round(1 + lvl * 4)}px rgba(244, 63, 94, ${(0.14 + lvl * 0.24).toFixed(2)})`,
+                    }
+                  : undefined;
+              if (!noDragStyle && !haloStyle) return undefined;
+              return { ...noDragStyle, ...haloStyle };
+            })()}
             onClick={handleVoiceClick}
             className={cn(
               "size-10 shrink-0 rounded-full p-0 transition-all active:scale-95",
@@ -601,7 +637,10 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
             {realtime.connecting ? (
               <Loader2Icon className="size-4 animate-spin" />
             ) : realtime.connected || realtime.speaking ? (
-              <BreathingWaveform speaking={realtime.speaking} />
+              <BreathingWaveform
+                speaking={realtime.speaking}
+                audioLevel={realtime.audioLevel}
+              />
             ) : (
               <AudioLinesIcon className="size-4" aria-hidden="true" />
             )}

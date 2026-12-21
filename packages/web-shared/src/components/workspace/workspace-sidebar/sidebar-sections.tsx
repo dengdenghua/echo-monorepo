@@ -290,10 +290,10 @@ export function ChatsSection({
                       aria-current={active ? "page" : undefined}
                       title={t.title}
                       className={cn(
-                        "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg py-1 pl-2 pr-2 text-[13px] text-foreground/78 transition-colors duration-fast",
-                        "hover:bg-foreground/[0.035] hover:text-foreground",
+                        "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-xl py-1.5 pl-2.5 pr-2 text-[13px] text-foreground/78 transition-colors duration-fast",
+                        "hover:bg-foreground/[0.045] hover:text-foreground",
                         "outline-none focus-visible:ring-1 focus-visible:ring-ring/45 focus-visible:ring-inset",
-                        active && "text-foreground bg-foreground/[0.065]",
+                        active && "bg-foreground/[0.075] font-medium text-foreground",
                       )}
                     >
                       <ThreadRunStatusLight

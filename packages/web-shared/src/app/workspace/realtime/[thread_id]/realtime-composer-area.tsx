@@ -4,7 +4,10 @@ import { XIcon } from "lucide-react";
 import { AutomationControlDock } from "@/components/workspace/automation-control-dock";
 import { useComposerChannel } from "@/components/workspace/chat-input-box/composer-channel";
 import { CollaborationCoordination } from "@/components/workspace/collaboration-coordination";
-import { ComposerStepProgress } from "@/components/workspace/composer-step-progress";
+import {
+  ComposerStepProgress,
+  hasExplicitTaskPlan,
+} from "@/components/workspace/composer-step-progress";
 import { DesktopTakeoverBar } from "@/components/workspace/computer/desktop-takeover-bar";
 import { GroupQuickTemplates } from "@/components/workspace/collab";
 import { EchoComposerToolbar } from "@/components/workspace/realtime/echo-composer-toolbar";
@@ -287,6 +290,11 @@ export function RealtimeComposerArea({
                 ownerName={ownerName}
                 isLoading={thread.isLoading}
                 events={agentDisplayEvents}
+                suppressGenericThinking={
+                  !isNewThread &&
+                  hasExplicitTaskPlan(agentDisplayEvents) &&
+                  !(agentRunSettled && hasCompletedAgentOutput && !hasPausedOrPendingBackgroundTask)
+                }
                 latestAssistantText={latestAssistantText}
                 onVoiceAutoSend={handleSubmit}
                 onInsertMention={(text) => {
