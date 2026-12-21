@@ -30,6 +30,7 @@ import {
   ASSISTANT_TOGGLE_VOICE_EVENT,
   PENDING_AUTO_VOICE_KEY,
 } from "@/components/workspace/realtime/echo-live-companion-controls";
+import { OPEN_SKYDIVE_MINI_EVENT } from "@/components/workspace/realtime/skydive-mini-pill";
 import { OPEN_SPLIT_COMPARE_EVENT } from "@/components/workspace/realtime/split-compare-dialog";
 import { cn } from "@/lib/utils";
 
@@ -487,6 +488,24 @@ export function QuickAskOverlay() {
             >
               <MicIcon className="size-3.5" />
               {isZh ? "语音 (Ctrl+D)" : "Voice (Ctrl+D)"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="quick-ask-skydive-mini-btn"
+              className="h-7 gap-1 px-2 text-xs"
+              onClick={() => {
+                setOpen(false);
+                window.dispatchEvent(
+                  new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                    detail: { autoStart: true },
+                  }),
+                );
+              }}
+            >
+              <MicIcon className="size-3.5" />
+              {isZh ? "悬浮语音球" : "Voice Pill"}
             </Button>
             <Button
               type="button"

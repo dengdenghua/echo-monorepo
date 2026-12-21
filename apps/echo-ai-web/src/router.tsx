@@ -76,6 +76,11 @@ const QuickAskOverlay = lazy(() =>
     default: m.QuickAskOverlay,
   })),
 );
+const SkydiveMiniPill = lazy(() =>
+  import("@/components/workspace/realtime/skydive-mini-pill").then((m) => ({
+    default: m.SkydiveMiniPill,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 export function PageLoading() {
@@ -182,6 +187,7 @@ export function AppRouter() {
           pathname !== "/register" && (
             <Suspense fallback={null}>
               <QuickAskOverlay />
+              <SkydiveMiniPill />
             </Suspense>
           )}
       </ElectronTitleBarProvider>

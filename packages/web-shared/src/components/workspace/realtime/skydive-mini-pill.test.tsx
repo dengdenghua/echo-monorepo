@@ -1,0 +1,185 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { eventBus } from "@/core/events/event-bus";
+import { renderWithProviders } from "@/test/harness";
+
+import {
+  OPEN_SKYDIVE_MINI_EVENT,
+  SkydiveMiniPill,
+} from "./skydive-mini-pill";
+
+const mocks = vi.hoisted(() => ({
+  voiceStatus: undefined as
+    | undefined
+    | {
+        schema: string;
+        neural_tts_available: boolean;
+        neural_stt_available: boolean;
+        realtime_webrtc_available?: boolean;
+        realtime_live_available?: boolean;
+        provider: string;
+        default_voice: string;
+        voices: Array<{ id: string; label: string; language: string }>;
+      },
+  connect: vi.fn().mockResolvedValue(true),
+  disconnect: vi.fn(),
+  bargeIn: vi.fn(),
+  fetchStatus: vi.fn(),
+  takeover: vi.fn(),
+  clearAnnotations: vi.fn(),
+}));
+
+vi.mock("@/core/assistant/control", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/assistant/control")>();
+  return {
+    ...actual,
+    useAssistantVoiceStatus: () => ({ data: mocks.voiceStatus, isLoading: false }),
+  };
+});
+
+vi.mock("@/core/ambient/use-realtime-voice-webrtc", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/core/ambient/use-realtime-voice-webrtc")
+  >();
+  return {
+    ...actual,
+    useRealtimeVoiceWebRtc: () => ({
+      phase: "idle",
+      connected: false,
+      speaking: false,
+      connecting: false,
+      error: null,
+      liveTranscript: "",
+      connect: mocks.connect,
+      disconnect: mocks.disconnect,
+      bargeIn: mocks.bargeIn,
+      sendScreenFrame: vi.fn(() => true),
+    }),
+  };
+});
+
+vi.mock("@/core/ambient/use-screen-snapshot", () => ({
+  useLiveScreenWatch: () => ({
+    supported: true,
+    watching: false,
+    changeCount: 0,
+    error: null,
+    startWatching: vi.fn(),
+    stopWatching: vi.fn(),
+    clearError: vi.fn(),
+    grabRealtimeKeyframe: vi.fn(() => null),
+  }),
+}));
+
+vi.mock("@/core/computer/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/computer/api")>();
+  return {
+    ...actual,
+    fetchComputerCopilotStatus: (...args: unknown[]) => mocks.fetchStatus(...args),
+    triggerComputerCopilotTakeover: (...args: unknown[]) => mocks.takeover(...args),
+    clearComputerAnnotations: (...args: unknown[]) => mocks.clearAnnotations(...args),
+  };
+});
+
+describe("SkydiveMiniPill", () => {
+  beforeEach(() => {
+    mocks.connect.mockClear();
+    mocks.disconnect.mockClear();
+    mocks.bargeIn.mockClear();
+    mocks.fetchStatus.mockReset();
+    mocks.fetchStatus.mockResolvedValue({ ok: true, active_run: null, active_count: 0 });
+    mocks.takeover.mockReset();
+    mocks.clearAnnotations.mockReset();
+    mocks.clearAnnotations.mockResolvedValue({ ok: true, cleared: 2, active_count: 0 });
+    mocks.voiceStatus = {
+      schema: "echo.assistant_voice.v1",
+      neural_tts_available: true,
+      neural_stt_available: true,
+      realtime_webrtc_available: false,
+      realtime_live_available: true,
+      provider: "gemini",
+      default_voice: "nova",
+      voices: [{ id: "nova", label: "Nova", language: "multi" }],
+    };
+  });
+
+  it("opens on Alt+V, shows Gemini Live badge, and closes on Escape", () => {
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
+
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+    expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
+    expect(screen.getByText("Gemini Live 全双工")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
+  });
+
+  it("auto-connects Gemini Live when opened with autoStart", async () => {
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, { detail: { autoStart: true } }),
+      );
+    });
+    expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.connect).toHaveBeenCalledOnce());
+  });
+
+  it("surfaces a 1-step setup button when voice is unconfigured", () => {
+    mocks.voiceStatus = {
+      schema: "echo.assistant_voice.v1",
+      neural_tts_available: false,
+      neural_stt_available: false,
+      realtime_webrtc_available: false,
+      realtime_live_available: false,
+      provider: "browser",
+      default_voice: "nova",
+      voices: [],
+    };
+    const settingsListener = vi.fn();
+    const unsub = eventBus.on("ui:open-settings", settingsListener);
+
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+    fireEvent.click(screen.getByTestId("skydive-mini-setup-btn"));
+
+    expect(settingsListener).toHaveBeenCalledOnce();
+    expect(settingsListener).toHaveBeenCalledWith({ tab: "models" });
+    unsub();
+  });
+
+  it("supports instant Co-Pilot STOP takeover and Clear Marks", async () => {
+    mocks.fetchStatus.mockResolvedValue({
+      ok: true,
+      active_count: 1,
+      active_run: {
+        run_id: "run-99",
+        goal: "整理桌面文件",
+        guide_only: false,
+        iteration: 1,
+        uia_fast_steps: 1,
+        vision_steps: 0,
+        redacted_regions: 0,
+        last_intent: "scan",
+        queued_steering: 0,
+        takeover_requested: false,
+      },
+    });
+    mocks.takeover.mockResolvedValue({ ok: true, active: true, run_id: "run-99" });
+
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+
+    await waitFor(() => expect(screen.getByTestId("skydive-mini-active-run")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("skydive-mini-stop-btn"));
+    await waitFor(() =>
+      expect(mocks.takeover).toHaveBeenCalledWith("skydive_mini_stop", "run-99"),
+    );
+
+    fireEvent.click(screen.getByTestId("skydive-mini-clear-marks-btn"));
+    await waitFor(() => expect(mocks.clearAnnotations).toHaveBeenCalledOnce());
+  });
+});
