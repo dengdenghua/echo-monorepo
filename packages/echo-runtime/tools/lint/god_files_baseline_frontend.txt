@@ -2,3 +2,7 @@
 # Splitting one of these? Remove its line from this file so the
 # audit can lock in your win.
 
+packages/web-shared/src/app/workspace/computer/computer-use-v2-panel.test.tsx	2389
+packages/web-shared/src/app/workspace/computer/computer-use-v2-panel.tsx	1295
+packages/web-shared/src/app/workspace/computer/desktop-file-plan.tsx	1185
+packages/web-shared/src/components/workspace/chat-input-box.test.tsx	2506

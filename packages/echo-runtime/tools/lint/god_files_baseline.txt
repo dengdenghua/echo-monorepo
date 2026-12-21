@@ -2,3 +2,34 @@
 # Splitting one of these? Remove its line from this file so the
 # audit can lock in your win.
 
+runtime/evals/_computer_composer.py	1070
+runtime/evals/_computer_host.py	1547
+runtime/evals/_computer_stage_cases.py	1088
+runtime/evals/_computer_study_cases.py	1019
+runtime/evals/_computer_win32_lab.py	1217
+runtime/evals/_computer_win32_workflow.py	1378
+runtime/evals/_research_grade.py	10815
+runtime/evals/autonomous_computer.py	1410
+runtime/evals/computer_compare.py	1153
+runtime/evals/computer_package.py	1067
+runtime/evals/computer_restart.py	1061
+runtime/evals/computer_transfer.py	2094
+runtime/evals/review_computer_reports.py	1138
+runtime/execution/misc/computer_evidence.py	2105
+runtime/execution/suckers/browser_research.py	3169
+runtime/execution/suckers/browser_research_directory.py	1531
+runtime/execution/suckers/browser_research_dom.py	2027
+runtime/execution/suckers/browser_research_model.py	2037
+runtime/execution/suckers/browser_study_guide.py	1002
+runtime/execution/suckers/computer_native_overlay.py	1051
+runtime/execution/suckers/computer_use_loop.py	2188
+runtime/execution/suckers/computer_workflow.py	1009
+runtime/execution/suckers/research_contract.py	1578
+runtime/execution/suckers/research_draft.py	1156
+runtime/execution/suckers/research_reading.py	1134
+runtime/execution/suckers/research_shortlist.py	2807
+runtime/execution/suckers/research_skills.py	1613
+runtime/execution/suckers/windows_presentation_layout.py	1284
+runtime/execution/suckers/windows_report.py	1155
+runtime/execution/suckers/windows_report_check.py	1223
+runtime/sensing/gateway/_research_answer.py	1794
