@@ -81,6 +81,11 @@ const SkydiveMiniPill = lazy(() =>
     default: m.SkydiveMiniPill,
   })),
 );
+const SkydiveMiniWindowPage = lazy(() =>
+  import("@/components/workspace/realtime/skydive-mini-window-page").then((m) => ({
+    default: m.SkydiveMiniWindowPage,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 export function PageLoading() {
@@ -133,13 +138,32 @@ export function PageLoading() {
 
 export function AppRouter() {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const isVoicePillWindow = pathname === "/voice-pill";
+
+  useEffect(() => {
+    if (isVoicePillWindow) return;
+    const off = window.echo?.on?.("shell:focus-main-window", (payload) => {
+      const route =
+        payload && typeof payload === "object"
+          ? (payload as { route?: string }).route
+          : undefined;
+      if (typeof route === "string" && route.startsWith("/")) {
+        void navigate(route);
+      }
+    });
+    return () => {
+      off?.();
+    };
+  }, [isVoicePillWindow, navigate]);
+
   return (
     <ErrorBoundary>
       <RouteTitle />
       <ElectronTitleBarProvider
         sharedToolbar={sharesWorkspaceTitlebar(pathname, search)}
       >
-        <ElectronTitleBar />
+        {!isVoicePillWindow && <ElectronTitleBar />}
         <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<LoginPage />} />
@@ -148,6 +172,7 @@ export function AppRouter() {
             <Route path="/about" element={<AboutPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/voice-pill" element={<SkydiveMiniWindowPage />} />
             {/* Capability-token snapshots are intentionally outside the auth
               guard and workspace shell. The public endpoint already returns
               a bounded, sanitised, read-only projection. */}
@@ -180,8 +205,11 @@ export function AppRouter() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
-        {pathname !== "/receive-report" && <WebCompanionPet brand="Echo AI" />}
-        {pathname !== "/receive-report" &&
+        {!isVoicePillWindow && pathname !== "/receive-report" && (
+          <WebCompanionPet brand="Echo AI" />
+        )}
+        {!isVoicePillWindow &&
+          pathname !== "/receive-report" &&
           pathname !== "/" &&
           pathname !== "/login" &&
           pathname !== "/register" && (

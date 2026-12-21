@@ -1,7 +1,7 @@
 import { RetainedShellRoutes } from "@/components/retained-shell-routes";
 import { useAuth } from "@/providers/AuthProvider";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, useLocation } from "react-router-dom";
+import { Navigate, Route, useLocation, useNavigate } from "react-router-dom";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
@@ -56,6 +56,11 @@ const QuickAskOverlay = lazy(() =>
 const SkydiveMiniPill = lazy(() =>
   import("@/components/workspace/realtime/skydive-mini-pill").then((m) => ({
     default: m.SkydiveMiniPill,
+  })),
+);
+const SkydiveMiniWindowPage = lazy(() =>
+  import("@/components/workspace/realtime/skydive-mini-window-page").then((m) => ({
+    default: m.SkydiveMiniWindowPage,
   })),
 );
 const SLOW_PAGE_LOADING_MS = 8_000;
@@ -166,15 +171,34 @@ export function PageLoading() {
 
 export function AppRouter() {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
+  const isVoicePillWindow = pathname === "/voice-pill";
+
+  useEffect(() => {
+    if (isVoicePillWindow) return;
+    const off = window.echo?.on?.("shell:focus-main-window", (payload) => {
+      const route =
+        payload && typeof payload === "object"
+          ? (payload as { route?: string }).route
+          : undefined;
+      if (typeof route === "string" && route.startsWith("/")) {
+        void navigate(route);
+      }
+    });
+    return () => {
+      off?.();
+    };
+  }, [isVoicePillWindow, navigate]);
+
   return (
     <ErrorBoundary>
       <RouteTitle />
       <ElectronTitleBarProvider
         sharedToolbar={sharesWorkspaceTitlebar(pathname, search)}
       >
-        <ElectronTitleBar />
+        {!isVoicePillWindow && <ElectronTitleBar />}
         <Suspense fallback={<PageLoading />}>
           <RetainedShellRoutes key={sessionIdentity}>
             <Route
@@ -191,6 +215,7 @@ export function AppRouter() {
             <Route path="/about" element={<AboutPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/voice-pill" element={<SkydiveMiniWindowPage />} />
             {/* Capability-token snapshots are intentionally outside the auth
               guard and workspace shell. The public endpoint already returns
               a bounded, sanitised, read-only projection. */}
@@ -238,12 +263,15 @@ export function AppRouter() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </RetainedShellRoutes>
-          {!pathname.startsWith("/desktop") && pathname !== "/" ? (
+          {!isVoicePillWindow &&
+          !pathname.startsWith("/desktop") &&
+          pathname !== "/" ? (
             <Suspense fallback={null}>
               <WebCompanionPet brand="Echo OS" />
             </Suspense>
           ) : null}
-          {isAuthenticated &&
+          {!isVoicePillWindow &&
+            isAuthenticated &&
             pathname !== "/receive-report" &&
             pathname !== "/login" &&
             pathname !== "/register" && (

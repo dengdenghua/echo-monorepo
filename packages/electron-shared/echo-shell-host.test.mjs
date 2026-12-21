@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import {
   applyWindowsDwmStyling,
   buildShellCapabilityPosture,
+  buildVoicePillWindowOptions,
   collectLinuxCapabilityTelemetry,
   compareSemver,
   createClipboardManager,
@@ -744,4 +745,42 @@ test("createClipboardManager.clearHistory and buildShellCapabilityPosture report
   assert.equal(posture.trayActive, true);
   assert.equal(posture.browserPipeReady, true);
   assert.equal(posture.globalSpotlightReady, true);
+});
+
+test("buildVoicePillWindowOptions and echo-shell-host expose global always-on-top voice pill IPC & hotkey", () => {
+  const opts = buildVoicePillWindowOptions("Echo AI", {
+    x: 0,
+    y: 0,
+    width: 1920,
+    height: 1080,
+  });
+  assert.equal(opts.title, "Echo AI Live Voice");
+  assert.equal(opts.frame, false);
+  assert.equal(opts.transparent, true);
+  assert.equal(opts.skipTaskbar, true);
+  assert.equal(opts.alwaysOnTop, true);
+  assert.equal(opts.resizable, false);
+  assert.equal(opts.x, Math.round((1920 - opts.width) / 2));
+  assert.equal(opts.y, 1080 - opts.height - 32);
+
+  const src = fs.readFileSync(
+    path.join(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
+      "echo-shell-host.mjs",
+    ),
+    "utf8",
+  );
+  for (const token of [
+    '"shell:openVoicePill"',
+    '"shell:closeVoicePill"',
+    '"shell:toggleVoicePill"',
+    '"shell:getVoicePillState"',
+    '"shell:focusMainWindow"',
+    '"shell:open-voice-pill"',
+    '"shell:focus-main-window"',
+    '"Alt+V"',
+    '"#/voice-pill"',
+  ]) {
+    assert.ok(src.includes(token), `Missing voice pill wiring in echo-shell-host.mjs: ${token}`);
+  }
 });

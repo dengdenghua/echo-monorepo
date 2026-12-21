@@ -32,6 +32,8 @@ const EVENT_CHANNELS = [
   "window:fullscreen-changed",
   "notification:clicked",
   "shell:open-quick-ask",
+  "shell:open-voice-pill",
+  "shell:focus-main-window",
   "shell:open-spotlight",
 ] as const;
 
@@ -295,6 +297,11 @@ export async function installEchoShellBridge(): Promise<boolean> {
       openQuickAsk: "shell:openQuickAsk",
       getCapabilityPosture: "shell:getCapabilityPosture",
       windowControl: "shell:windowControl",
+      openVoicePill: "shell:openVoicePill",
+      closeVoicePill: "shell:closeVoicePill",
+      toggleVoicePill: "shell:toggleVoicePill",
+      getVoicePillState: "shell:getVoicePillState",
+      focusMainWindow: "shell:focusMainWindow",
     }),
     bridge: {
       setActiveTab: (webContentsId: unknown) =>

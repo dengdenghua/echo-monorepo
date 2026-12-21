@@ -10,7 +10,14 @@ import {
   Settings2Icon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -86,7 +93,7 @@ function BreathingWaveform({ speaking }: { speaking: boolean }) {
  * Features a breathing waveform orb, single-line live subtitle, zero-popup
  * native desktop screen watching, and on-demand Co-Pilot STOP / Clear Marks.
  */
-export function SkydiveMiniPill() {
+export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean } = {}) {
   const { locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith("zh");
   const navigate = useNavigate();
@@ -95,7 +102,8 @@ export function SkydiveMiniPill() {
   const voiceStatusQuery = useAssistantVoiceStatus(Boolean(qc));
   const voiceStatus = qc ? voiceStatusQuery.data : undefined;
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(standalone));
+  const autoStartedRef = useRef(false);
   const [activeRun, setActiveRun] = useState<ComputerCopilotActiveRun | null>(null);
   const [hadActiveRun, setHadActiveRun] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -225,8 +233,16 @@ export function SkydiveMiniPill() {
     setNativeWatching(false);
     setHadActiveRun(false);
     if (liveWatchingRef.current) liveWatch.stopWatching();
+    if (standalone) {
+      if (window.echo?.shell?.closeVoicePill) {
+        void window.echo.shell.closeVoicePill();
+      } else {
+        window.close();
+      }
+      return;
+    }
     setOpen(false);
-  }, [liveWatch, realtime]);
+  }, [liveWatch, realtime, standalone]);
 
   const handleVoiceClick = useCallback(() => {
     if (realtime.speaking) {
@@ -289,6 +305,29 @@ export function SkydiveMiniPill() {
   }, [liveWatch.changeCount, liveWatch.watching, pushKeyframe, realtime.connected]);
 
   useEffect(() => {
+    if (!standalone) return;
+    const autoStartParam =
+      new URLSearchParams(location.search).get("autoStart") === "1";
+    if (autoStartParam && !autoStartedRef.current) {
+      autoStartedRef.current = true;
+      window.setTimeout(() => handleVoiceClickRef.current(), 0);
+    }
+    const off = window.echo?.on?.("shell:open-voice-pill", (payload) => {
+      const shouldStart = Boolean(
+        payload &&
+          typeof payload === "object" &&
+          (payload as { autoStart?: boolean }).autoStart,
+      );
+      if (shouldStart) {
+        window.setTimeout(() => handleVoiceClickRef.current(), 0);
+      }
+    });
+    return () => {
+      off?.();
+    };
+  }, [location.search, standalone]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isAltV =
         event.altKey &&
@@ -305,6 +344,14 @@ export function SkydiveMiniPill() {
 
       if (isAltV || isModShiftV) {
         event.preventDefault();
+        if (standalone) {
+          closePill();
+          return;
+        }
+        if (window.echo?.shell?.toggleVoicePill) {
+          void window.echo.shell.toggleVoicePill({ autoStart: true });
+          return;
+        }
         setOpen((prev) => {
           if (prev) {
             realtime.disconnect();
@@ -324,6 +371,10 @@ export function SkydiveMiniPill() {
       const autoStart =
         event instanceof CustomEvent &&
         Boolean((event.detail as { autoStart?: boolean } | null)?.autoStart);
+      if (!standalone && window.echo?.shell?.openVoicePill) {
+        void window.echo.shell.openVoicePill({ autoStart });
+        return;
+      }
       setOpen(true);
       if (autoStart) {
         window.setTimeout(() => handleVoiceClickRef.current(), 0);
@@ -331,6 +382,10 @@ export function SkydiveMiniPill() {
     };
 
     const onToggleEvent = () => {
+      if (!standalone && window.echo?.shell?.toggleVoicePill) {
+        void window.echo.shell.toggleVoicePill({ autoStart: true });
+        return;
+      }
       setOpen((prev) => {
         if (prev) {
           realtime.disconnect();
@@ -352,7 +407,7 @@ export function SkydiveMiniPill() {
       window.removeEventListener(OPEN_SKYDIVE_MINI_EVENT, onOpenEvent);
       window.removeEventListener(TOGGLE_SKYDIVE_MINI_EVENT, onToggleEvent);
     };
-  }, [closePill, liveWatch, open, realtime]);
+  }, [closePill, liveWatch, open, realtime, standalone]);
 
   const handleStopRun = async () => {
     const runId = activeRun?.run_id;
@@ -407,6 +462,15 @@ export function SkydiveMiniPill() {
   };
 
   const handleExpandWorkspace = () => {
+    if (standalone) {
+      void window.echo?.shell?.focusMainWindow?.({
+        route: "/workspace/realtime/new",
+      });
+      if (window.echo?.shell?.closeVoicePill) {
+        void window.echo.shell.closeVoicePill();
+      }
+      return;
+    }
     setOpen(false);
     if (!location.pathname.startsWith("/workspace/realtime/")) {
       void navigate("/workspace/realtime/new");
@@ -415,8 +479,15 @@ export function SkydiveMiniPill() {
 
   if (!open) return null;
 
-  const isInRealtimeWorkspace = location.pathname.startsWith("/workspace/realtime/");
+  const isInRealtimeWorkspace =
+    !standalone && location.pathname.startsWith("/workspace/realtime/");
   const showClearMarks = activeRun !== null || hadActiveRun || isWatching;
+  const dragStyle = standalone
+    ? ({ WebkitAppRegion: "drag" } as CSSProperties)
+    : undefined;
+  const noDragStyle = standalone
+    ? ({ WebkitAppRegion: "no-drag" } as CSSProperties)
+    : undefined;
 
   const primaryLine = realtime.liveTranscript
     ? realtime.liveTranscript
@@ -449,11 +520,18 @@ export function SkydiveMiniPill() {
       data-testid="skydive-mini-pill"
       role="region"
       aria-label={isZh ? "Echo 悬浮语音球" : "Echo Mini Voice Pill"}
-      className="fixed bottom-6 left-1/2 z-[115] flex w-[min(92vw,420px)] -translate-x-1/2 flex-col gap-2 rounded-[28px] border border-border/80 bg-popover/95 px-3 py-2 text-popover-foreground shadow-[0_14px_42px_-12px_rgba(0,0,0,0.28)] backdrop-blur-xl"
+      style={dragStyle}
+      className={cn(
+        "flex flex-col gap-2 rounded-[28px] border border-border/80 bg-popover/95 px-3 py-2 text-popover-foreground shadow-[0_14px_42px_-12px_rgba(0,0,0,0.28)] backdrop-blur-xl",
+        standalone
+          ? "relative w-full max-w-[436px]"
+          : "fixed bottom-6 left-1/2 z-[115] w-[min(92vw,420px)] -translate-x-1/2",
+      )}
     >
       {activeRun ? (
         <div
           data-testid="skydive-mini-active-run"
+          style={noDragStyle}
           className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs"
         >
           <span className="min-w-0 truncate">
@@ -484,6 +562,7 @@ export function SkydiveMiniPill() {
             type="button"
             size="sm"
             data-testid="skydive-mini-voice-btn"
+            style={noDragStyle}
             onClick={handleVoiceClick}
             className={cn(
               "size-10 shrink-0 rounded-full p-0 transition-all active:scale-95",
@@ -515,7 +594,7 @@ export function SkydiveMiniPill() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5" style={noDragStyle}>
           {!voiceConfigured ? (
             <Button
               type="button"

@@ -567,6 +567,29 @@ export interface EchoElectronAPI {
       enabled?: boolean;
       bounds?: { x?: number; y?: number; width?: number; height?: number };
     }) => Promise<{ ok: boolean; error?: string; [key: string]: unknown }>;
+    openQuickAsk?: () => Promise<{ ok: boolean }>;
+    openVoicePill?: (opts?: { autoStart?: boolean }) => Promise<{
+      ok: boolean;
+      open?: boolean;
+      windowId?: number | null;
+      runtime?: string;
+    }>;
+    closeVoicePill?: () => Promise<{ ok: boolean; open?: boolean; runtime?: string }>;
+    toggleVoicePill?: (opts?: { autoStart?: boolean }) => Promise<{
+      ok: boolean;
+      open?: boolean;
+      windowId?: number | null;
+      runtime?: string;
+    }>;
+    getVoicePillState?: () => Promise<{
+      open: boolean;
+      windowId?: number | null;
+      runtime?: string;
+    }>;
+    focusMainWindow?: (opts?: { route?: string | null }) => Promise<{
+      ok: boolean;
+      runtime?: string;
+    }>;
   };
 
   app: {
@@ -904,6 +927,8 @@ export interface EchoElectronAPI {
       | "window:fullscreen-changed"
       | "notification:clicked"
       | "shell:open-quick-ask"
+      | "shell:open-voice-pill"
+      | "shell:focus-main-window"
       | "shell:open-spotlight",
     listener: (...args: unknown[]) => void,
   ) => () => void;

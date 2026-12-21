@@ -211,4 +211,48 @@ describe("SkydiveMiniPill", () => {
     expect(mocks.startWatching).not.toHaveBeenCalled();
     expect(screen.getByText(/原生看屏中/)).toBeInTheDocument();
   });
+
+  it("auto-starts and closes the standalone floating window via Echo Shell IPC", async () => {
+    const closeVoicePill = vi.fn().mockResolvedValue({ ok: true, open: false });
+    const prevEcho = window.echo;
+    window.echo = {
+      shell: { closeVoicePill },
+    } as unknown as typeof window.echo;
+    try {
+      renderWithProviders(<SkydiveMiniPill standalone />, {
+        initialRoute: "/voice-pill?autoStart=1",
+        locale: "zh-CN",
+      });
+      expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
+      await waitFor(() => expect(mocks.connect).toHaveBeenCalledOnce());
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(closeVoicePill).toHaveBeenCalledOnce());
+    } finally {
+      if (prevEcho === undefined) delete window.echo;
+      else window.echo = prevEcho;
+    }
+  });
+
+  it("delegates to Echo Shell native floating pill when running inside echo_shell", () => {
+    const openVoicePill = vi.fn().mockResolvedValue({ ok: true, open: true });
+    const prevEcho = window.echo;
+    window.echo = {
+      shell: { openVoicePill },
+    } as unknown as typeof window.echo;
+    try {
+      renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, { detail: { autoStart: true } }),
+        );
+      });
+      expect(openVoicePill).toHaveBeenCalledWith({ autoStart: true });
+      expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
+    } finally {
+      if (prevEcho === undefined) delete window.echo;
+      else window.echo = prevEcho;
+    }
+  });
 });

@@ -807,6 +807,29 @@ export function normalizeWindowControlAction(payload) {
   return { ok: true, action };
 }
 
+export function buildVoicePillWindowOptions(appName = "Echo", workArea = null) {
+  const width = 460;
+  const height = 148;
+  const opts = {
+    width,
+    height,
+    title: `${appName} Live Voice`,
+    frame: false,
+    transparent: true,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    resizable: false,
+    backgroundColor: "#00000000",
+  };
+  if (workArea && Number.isFinite(workArea.width) && Number.isFinite(workArea.height)) {
+    const baseX = Number.isFinite(workArea.x) ? workArea.x : 0;
+    const baseY = Number.isFinite(workArea.y) ? workArea.y : 0;
+    opts.x = Math.round(baseX + (workArea.width - width) / 2);
+    opts.y = Math.max(baseY, Math.round(baseY + workArea.height - height - 32));
+  }
+  return opts;
+}
+
 export function buildShellCapabilityPosture({
   platform = process.platform,
   arch = process.arch,
@@ -2884,6 +2907,7 @@ export async function launchEchoShellApp(options = {}) {
   let companionWin = null;
   let companionEnabled = false;
   let companionCovered = false;
+  let voicePillWin = null;
   let tvHomeRegion = null;
   let tray = null;
   let managedBackendChild = null;
@@ -2942,6 +2966,8 @@ export async function launchEchoShellApp(options = {}) {
 
   const entryURL = () => devUrl || (assets?.origin || "app://app") + "/index.html";
   const companionUrl = () => entryURL().replace(/#.*$/, "") + "#/companion";
+  const voicePillUrl = (autoStart = true) =>
+    entryURL().replace(/#.*$/, "") + "#/voice-pill" + (autoStart ? "?autoStart=1" : "");
   let quitting;
   const quitShell = () => (quitting ??= (async () => {
     try {
@@ -2985,6 +3011,53 @@ export async function launchEchoShellApp(options = {}) {
       await target.close().catch(() => {});
     }
     return companionEnabled;
+  };
+
+  const openVoicePillWindow = async (opts = {}) => {
+    const autoStart = opts?.autoStart !== false;
+    if (!voicePillWin) {
+      voicePillWin = new BrowserWindow(buildVoicePillWindowOptions(appName));
+      voicePillWin.on("closed", () => {
+        voicePillWin = null;
+      });
+      await voicePillWin.loadURL(voicePillUrl(autoStart));
+      await voicePillWin.show?.();
+    } else {
+      await voicePillWin.show?.();
+      voicePillWin.focus?.();
+      if (autoStart) {
+        voicePillWin.webContents?.send?.("shell:open-voice-pill", { autoStart: true });
+      }
+    }
+    return {
+      ok: true,
+      open: true,
+      windowId: voicePillWin?.id ?? null,
+      runtime: "echo-shell",
+    };
+  };
+
+  const closeVoicePillWindow = async () => {
+    if (voicePillWin) {
+      const target = voicePillWin;
+      voicePillWin = null;
+      await target.close().catch(() => {});
+    }
+    return { ok: true, open: false, runtime: "echo-shell" };
+  };
+
+  const toggleVoicePillWindow = async (opts = {}) =>
+    voicePillWin ? closeVoicePillWindow() : openVoicePillWindow(opts);
+
+  const focusMainWindow = (route = null) => {
+    try {
+      win?.show?.();
+      win?.focus?.();
+      if (route) {
+        win?.webContents?.send?.("shell:focus-main-window", { route });
+      }
+    } catch {}
+    return { ok: true, runtime: "echo-shell" };
   };
 
   ipcMain.handle("app:getVersion", async () => appVersion);
@@ -3078,6 +3151,21 @@ export async function launchEchoShellApp(options = {}) {
     return { ok: true };
   };
   ipcMain.handle("shell:openQuickAsk", async () => triggerQuickAsk());
+  ipcMain.handle("shell:openVoicePill", async (_evt, opts) =>
+    openVoicePillWindow(opts || {}),
+  );
+  ipcMain.handle("shell:closeVoicePill", async () => closeVoicePillWindow());
+  ipcMain.handle("shell:toggleVoicePill", async (_evt, opts) =>
+    toggleVoicePillWindow(opts || {}),
+  );
+  ipcMain.handle("shell:getVoicePillState", async () => ({
+    open: Boolean(voicePillWin),
+    windowId: voicePillWin?.id ?? null,
+    runtime: "echo-shell",
+  }));
+  ipcMain.handle("shell:focusMainWindow", async (_evt, opts) =>
+    focusMainWindow(opts?.route ?? null),
+  );
   ipcMain.handle("shell:getCapabilityPosture", async () =>
     buildShellCapabilityPosture({
       platform: process.platform,
@@ -3786,6 +3874,20 @@ export async function launchEchoShellApp(options = {}) {
         // Accelerator may be held by another app; try fallback.
       }
     }
+    for (const accelerator of ["Alt+V", "CommandOrControl+Shift+V"]) {
+      try {
+        if (
+          globalShortcut.register(accelerator, () => {
+            void toggleVoicePillWindow({ autoStart: true });
+          })
+        ) {
+          globalShortcutRegistered = true;
+          break;
+        }
+      } catch {
+        // Accelerator may be held by another app; try fallback.
+      }
+    }
   }
 
   try {
@@ -3795,6 +3897,12 @@ export async function launchEchoShellApp(options = {}) {
       {
         label: "Echo Quick-Ask (Alt+Space)",
         click: triggerQuickAsk,
+      },
+      {
+        label: "Echo 实时语音浮条 (Alt+V)",
+        click: () => {
+          void toggleVoicePillWindow({ autoStart: true });
+        },
       },
       {
         label: "唤起 Spotlight 聚焦搜索",
@@ -3835,6 +3943,7 @@ export async function launchEchoShellApp(options = {}) {
     Promise.allSettled([
       stopBackend(),
       companionWin ? companionWin.close() : Promise.resolve(),
+      voicePillWin ? voicePillWin.close() : Promise.resolve(),
       tray ? tray.destroy() : Promise.resolve(),
     ]).finally(() => quitShell());
   });

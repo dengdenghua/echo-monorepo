@@ -33,6 +33,9 @@ const EVENT_CHANNELS = [
   "browser:close-webcontents",
   "desktop:organize-now",
   "desktop:items-changed",
+  "shell:open-quick-ask",
+  "shell:open-voice-pill",
+  "shell:focus-main-window",
   "shell:open-spotlight",
   "backend:bootstrap-progress",
   "window:fullscreen-changed",
@@ -296,6 +299,16 @@ export async function installEchoShellBridge(): Promise<boolean> {
       disconnect: "kvm:disconnect",
       sendEvent: "kvm:sendEvent",
       pingPeer: "kvm:pingPeer",
+    }),
+    shell: createChannelMap(ipc, {
+      openQuickAsk: "shell:openQuickAsk",
+      getCapabilityPosture: "shell:getCapabilityPosture",
+      windowControl: "shell:windowControl",
+      openVoicePill: "shell:openVoicePill",
+      closeVoicePill: "shell:closeVoicePill",
+      toggleVoicePill: "shell:toggleVoicePill",
+      getVoicePillState: "shell:getVoicePillState",
+      focusMainWindow: "shell:focusMainWindow",
     }),
     bridge: {
       setActiveTab: (webContentsId: unknown) =>
