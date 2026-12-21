@@ -26,6 +26,9 @@ import { isCurrentPersonalFact } from "@/core/memory/personal";
 import { isApiErrorStatus } from "@/core/api/request";
 import { followUpCopy } from "@/core/i18n/locales/assistant-follow-up";
 import { useI18n } from "@/core/i18n/hooks";
+import { isNumber, objectOf } from "@/core/utils/guards";
+
+export const isPatrolCounts = objectOf({ pending: isNumber, goals: isNumber });
 
 const id = "echo_local_patrol";
 const instruction = "echo:local-patrol:v1";
@@ -111,8 +114,7 @@ function Patrol() {
         item.action_payload?.source === "duty_patrol",
     )
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
-  const counts = latest?.action_payload?.counts as
-    { pending: number; goals: number } | undefined;
+  const counts = latest?.action_payload?.counts;
   const perform = async (action: () => Promise<unknown>) => {
     setFailed(false);
     try {
@@ -238,7 +240,7 @@ function Patrol() {
                 })
               : t.noRuns}
           </span>
-          {counts && (
+          {isPatrolCounts(counts) && (
             <strong className="font-medium text-foreground">
               {latest?.action_payload?.catch_up === true
                 ? t.restore + " · "

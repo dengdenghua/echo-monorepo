@@ -29,6 +29,7 @@ import {
   ClaudeCodeIcon,
   HermesIcon,
   KimiCodeIcon,
+  MiniMaxCodeIcon,
   PiIcon,
   QwenCodeIcon,
   ZCodeIcon,
@@ -97,6 +98,7 @@ const ACP_NATIVE_STORE_IDS = new Set([
   "pi",
   "zcode",
   "hermes",
+  "minimax-code",
   "opencode-v2",
 ]);
 
@@ -113,6 +115,7 @@ function engineIcon(id: string) {
   if (id === "pi") return <PiIcon className="size-[18px]" />;
   if (id === "zcode") return <ZCodeIcon className="size-[18px]" />;
   if (id === "hermes") return <HermesIcon className="size-[18px]" />;
+  if (id === "minimax-code") return <MiniMaxCodeIcon className="size-[18px]" />;
   return <CodexIcon className="block size-[18px]" />;
 }
 
@@ -128,7 +131,8 @@ function engineDescriptionKey(id: string): ManagedEngineDescriptionKey {
     id === "kimi-code" ||
     id === "pi" ||
     id === "zcode" ||
-    id === "hermes"
+    id === "hermes" ||
+    id === "minimax-code"
   ) {
     return id;
   }

@@ -102,21 +102,17 @@ function triggerInspectAgentProcess({
   });
 }
 
-function precedingHumanPromptFor(
-  messages: readonly Message[],
-  msg: Message,
-): string | null {
-  if (msg.type !== "ai") return null;
-  const idx = messages.indexOf(msg);
-  if (idx <= 0) return null;
-  for (let i = idx - 1; i >= 0; i -= 1) {
-    const candidate = messages[i];
-    if (candidate?.type === "human") {
-      const text = extractTextFromMessage(candidate).trim();
-      if (text) return text;
+function indexBranchPrompts(messages: readonly Message[]) {
+  const prompts = new Map<Message, string>();
+  let latestPrompt = "";
+  for (const message of messages) {
+    if (message.type === "human") {
+      latestPrompt = extractTextFromMessage(message).trim() || latestPrompt;
+    } else if (message.type === "ai" && latestPrompt) {
+      prompts.set(message, latestPrompt);
     }
   }
-  return null;
+  return prompts;
 }
 
 export interface GroupRendererContext {
@@ -162,6 +158,22 @@ export function createGroupRenderers({
   showConversationActivity,
   settledRehypePlugins,
 }: GroupRendererContext) {
+  const recoveryFor = (message: Message) =>
+    message.type === "ai" &&
+    messages.at(-1) === message &&
+    !!threadId &&
+    threadId !== "new" &&
+    thread.threadId === threadId &&
+    !thread.isLoading &&
+    !thread.isThreadLoading
+      ? { threadId, messages }
+      : undefined;
+  let branchPrompts: Map<Message, string> | undefined;
+  const promptFor = (message: Message) => {
+    if (message.type !== "ai") return null;
+    branchPrompts ??= indexBranchPrompts(messages);
+    return branchPrompts.get(message) ?? null;
+  };
   const renderAssistantFrame = ({
     key,
     executionEngine,
@@ -368,7 +380,8 @@ export function createGroupRenderers({
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
           allowThreadFork={allowThreadFork}
-          branchPrompt={precedingHumanPromptFor(messages, msg)}
+          branchPrompt={promptFor(msg)}
+          recovery={recoveryFor(msg)}
         />
       </div>
     );
@@ -402,7 +415,8 @@ export function createGroupRenderers({
           afterContent={afterContent}
           projectMessageActions={projectMessageActions}
           allowThreadFork={allowThreadFork}
-          branchPrompt={precedingHumanPromptFor(messages, msg)}
+          branchPrompt={promptFor(msg)}
+          recovery={recoveryFor(msg)}
         />
       </>
     );

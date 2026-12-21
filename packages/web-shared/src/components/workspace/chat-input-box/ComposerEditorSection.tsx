@@ -1,6 +1,8 @@
 import {
   BookOpenIcon,
+  CrosshairIcon,
   FlagIcon,
+  LayersIcon,
   ListTodoIcon,
   MapIcon,
   Maximize2Icon,
@@ -88,7 +90,11 @@ export function ComposerEditorSection({
                   ? ref.id
                   : ref.id === "chrome"
                     ? "Chrome"
-                    : "Browser";
+                    : ref.id === "computer"
+                      ? "同屏共驾"
+                      : ref.id === "guide"
+                        ? "同屏指引"
+                        : "Browser";
               return (
                 <span
                   key={key}
@@ -99,6 +105,8 @@ export function ComposerEditorSection({
                     <PuzzleIcon className="size-3.5" />
                   ) : isSkill ? (
                     <BookOpenIcon className="size-3.5" />
+                  ) : ref.id === "guide" ? (
+                    <CrosshairIcon className="size-3.5" />
                   ) : (
                     <MonitorIcon className="size-3.5" />
                   )}
@@ -124,6 +132,8 @@ export function ComposerEditorSection({
             >
               {activeComposerMode === "project" ? (
                 <FlagIcon className="size-4" />
+              ) : activeComposerMode === "orchestrator" ? (
+                <LayersIcon className="size-4" />
               ) : activeComposerMode === "goal" ? (
                 <TargetIcon className="size-4" aria-hidden="true" />
               ) : activeComposerMode === "plan" ? (
@@ -133,11 +143,13 @@ export function ComposerEditorSection({
               )}
               {activeComposerMode === "project"
                 ? "Milestone"
-                : activeComposerMode === "goal"
-                  ? "Goal"
-                  : activeComposerMode === "plan"
-                    ? "Plan"
-                    : "Spec"}
+                : activeComposerMode === "orchestrator"
+                  ? "Orchestrator"
+                  : activeComposerMode === "goal"
+                    ? "Goal"
+                    : activeComposerMode === "plan"
+                      ? "Plan"
+                      : "Spec"}
             </span>
           ) : null}
           {showExpandToggle ? (
@@ -182,13 +194,15 @@ export function ComposerEditorSection({
             className={cn(
               "min-h-14 w-full resize-none overflow-y-auto bg-transparent pb-2 pt-3 text-ui-body leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60",
               editorExpanded ? "min-h-48 max-h-[45vh]" : "max-h-56",
-              activeComposerMode === "project"
-                ? "pl-[7.5rem]"
-                : activeComposerMode
-                  ? "pl-[5.25rem]"
-                  : composerRefs.length > 0
-                    ? "pl-1.5"
-                    : "pl-3",
+              activeComposerMode === "orchestrator"
+                ? "pl-[8.5rem]"
+                : activeComposerMode === "project"
+                  ? "pl-[7.5rem]"
+                  : activeComposerMode
+                    ? "pl-[5.25rem]"
+                    : composerRefs.length > 0
+                      ? "pl-1.5"
+                      : "pl-3",
               showExpandToggle ? "pr-9" : "pr-3",
             )}
           />

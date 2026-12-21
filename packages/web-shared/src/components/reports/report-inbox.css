@@ -63,7 +63,7 @@
 .tv-report-pair code {
   font-weight: 600;
   font-size: min(2em, 5vw);
-  letter-spacing: 0.07em;
+  letter-spacing: normal;
   color: #b2dcff;
 }
 

@@ -37,7 +37,7 @@ import {
   useBriefingWebNotifications,
 } from "./assistant-push-panel";
 import { BriefingDraftReview } from "./briefing-draft-review";
-import { PersonalFollowUp } from "./assistant-follow-up";
+import { isPatrolCounts, PersonalFollowUp } from "./assistant-follow-up";
 import { followUpCopy } from "@/core/i18n/locales/assistant-follow-up";
 import { useI18n } from "@/core/i18n/hooks";
 import { AssistantTeachRecorder } from "./assistant-teach-recorder";
@@ -131,9 +131,9 @@ function BriefingCard({
   const {locale}=useI18n();
   const t=followUpCopy(locale);
   if(item.kind==="briefing"&&item.source_duty_id==="echo_local_patrol"&&item.action_payload?.source==="duty_patrol"){
-    const counts=item.action_payload.counts as {pending:number;goals:number}|undefined;
+    const counts = item.action_payload.counts;
     return <li className="flex items-center justify-between rounded-lg border p-2 text-xs">
-      <span>{t.report} · {counts?t.count(counts.pending,counts.goals):item.summary}</span>
+      <span>{t.report} · {isPatrolCounts(counts) ? t.count(counts.pending, counts.goals) : item.summary}</span>
       <Button size="sm" variant="outline" disabled={pending} onClick={()=>onResolve("dismissed")}>{t.read}</Button>
     </li>;
   }

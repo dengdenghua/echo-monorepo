@@ -479,6 +479,23 @@ export function reduce(
       };
       return upsertItem(state, turnId, errorItem, "started");
     }
+    case "turn/orchestrator/phase": {
+      const { threadId, turnId, orchestrator } = evt.params;
+      if (threadId !== state.threadId) return unchanged(state);
+      const index = state.turns.findIndex((turn) => turn.id === turnId);
+      const turn = state.turns[index];
+      if (!turn) return unchanged(state);
+      const turns = [...state.turns];
+      turns[index] = {
+        ...turn,
+        orchestratorPhase: orchestrator,
+      };
+      return {
+        next: { ...state, turns },
+        changedTurnIds: [turnId],
+        changedItemIds: [],
+      };
+    }
     case "workflow/completed": {
       const n = evt.params;
       const notification = {

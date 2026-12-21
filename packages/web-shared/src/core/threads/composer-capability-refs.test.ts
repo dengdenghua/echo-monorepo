@@ -110,4 +110,14 @@ describe("composer capability references", () => {
       "draft with trailing  ",
     );
   });
+
+  it("supports /mode orchestrator draft parsing and serialization", () => {
+    const draft = setComposerDraftMode("fix all tests", "orchestrator");
+    expect(draft).toBe("/mode orchestrator\nfix all tests");
+    expect(parseComposerDraft("/mode orchestrator fix all tests")).toEqual({
+      mode: "orchestrator",
+      refs: [],
+      body: "fix all tests",
+    });
+  });
 });

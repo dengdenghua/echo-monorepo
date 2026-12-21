@@ -60,6 +60,7 @@ export const ECHO_GLASS_ICON_IDS = [
   "helix",
   "bolt",
   "people",
+  "organization",
   "mail",
   "downloads",
   "trash",
@@ -101,6 +102,7 @@ const DESKTOP_APP_ICONS: Record<string, EchoGlassIcon> = {
   "echo:/workspace/design": glass("pen", "coral"),
   "echo:/workspace/narrative": glass("quill", "amber"),
   "echo:/workspace/intelligence": glass("bolt", "amber"),
+  "echo:/workspace/organizations": glass("organization", "ocean"),
   "echo:/workspace/community": glass("people", "ocean"),
   "echo:/workspace/mail": glass("mail", "ocean"),
 };

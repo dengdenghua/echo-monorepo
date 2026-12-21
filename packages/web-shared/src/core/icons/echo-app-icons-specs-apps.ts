@@ -580,6 +580,23 @@ export const APP_ICON_SPECS = {
     ],
   },
 
+  organization: {
+    bg: ["#66C6E1", "#457FBD", "#293D81"],
+    ambient: "#A1DBEB",
+    shadow: "#172C67",
+    layers: [
+      { d: "M20 77V26L55 16V77Z", depth: "mid", kind: "frost" },
+      { d: "M55 77V39L80 45V77Z", depth: "mid", kind: "glass" },
+      {
+        d: "M32 37H42M32 49H42M32 61H42M64 53H69M64 63H69",
+        depth: "front",
+        kind: "flat",
+        colors: ["#264E82", "#18577B"],
+        stroke: 5,
+      },
+    ],
+  },
+
   people: {
     bg: ["#6CC6FF", "#2E88F8", "#1860D8"],
     ambient: "#A8F0FF",

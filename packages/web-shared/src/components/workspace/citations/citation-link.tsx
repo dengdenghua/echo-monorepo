@@ -17,42 +17,9 @@ import {
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
+import { citationCopy } from "@/core/i18n/locales/workspace-tools";
 import { swallow } from "@/core/utils/log";
 import { cn } from "@/lib/utils";
-
-const CITATION_COPY = {
-  "zh-CN": {
-    visitSource: "访问来源",
-    copyLink: "复制链接",
-    copied: "已复制",
-    verifiedHttps: "HTTPS 安全连接",
-  },
-  "en-US": {
-    visitSource: "Visit source",
-    copyLink: "Copy link",
-    copied: "Copied",
-    verifiedHttps: "HTTPS",
-  },
-  "ja-JP": {
-    visitSource: "ソースを開く",
-    copyLink: "リンクをコピー",
-    copied: "コピー済み",
-    verifiedHttps: "HTTPS",
-  },
-  "ko-KR": {
-    visitSource: "출처 열기",
-    copyLink: "링크 복사",
-    copied: "복사됨",
-    verifiedHttps: "HTTPS",
-  },
-} as const;
-
-function citationCopy(locale: string) {
-  if (locale.startsWith("zh")) return CITATION_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return CITATION_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return CITATION_COPY["ko-KR"];
-  return CITATION_COPY["en-US"];
-}
 
 function parseCitationMeta(url: string) {
   try {
@@ -161,7 +128,7 @@ export function CitationLink({
             </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-1.5">
-                <span className="text-muted-foreground truncate text-[11px] font-medium">
+                <span className="text-muted-foreground truncate text-micro font-medium">
                   {meta.domain}
                 </span>
                 {meta.isHttps ? (
@@ -186,7 +153,7 @@ export function CitationLink({
           ) : null}
 
           {href ? (
-            <p className="text-muted-foreground/85 bg-muted/40 truncate rounded-md px-2 py-1 font-mono text-[11px]">
+            <p className="text-muted-foreground/85 bg-muted/40 truncate rounded-md px-2 py-1 font-mono text-micro">
               {meta.domain}
               {meta.breadcrumb || ""}
             </p>

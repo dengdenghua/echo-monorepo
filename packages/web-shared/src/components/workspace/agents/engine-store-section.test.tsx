@@ -425,6 +425,13 @@ it("renders newly added store-managed ACP engines with brand icons, ACP badge, a
           state: "not_installed",
         }),
         engine({
+          id: "minimax-code",
+          name: "MiniMax Code",
+          version: "0.8.8",
+          download_size: null,
+          state: "not_installed",
+        }),
+        engine({
           id: "opencode-v2",
           name: "OpenCode v2",
           version: "2.5.1",
@@ -445,6 +452,7 @@ it("renders newly added store-managed ACP engines with brand icons, ACP badge, a
     ["pi", "pi-logo", "Pi"],
     ["zcode", "zcode-logo", "ZCode"],
     ["hermes", "hermes-logo", "Hermes Agent"],
+    ["minimax-code", "minimax-code-logo", "MiniMax Code"],
   ] as const) {
     const row = await screen.findByTestId(`engine-${id}`);
     expect(within(row).getByTestId(logoId)).toBeInTheDocument();
@@ -814,5 +822,56 @@ it("renders OpenCode v2 managed ACP auth panel in its detail dialog", async () =
   const dialog = await screen.findByTestId("hub-asset-detail-dialog");
   const panel = within(dialog).getByTestId("managed-acp-auth-panel");
   expect(panel).toHaveTextContent("Google AI Ultra");
+  expect(within(panel).getByTestId("managed-acp-login-btn")).toBeVisible();
+});
+
+it("renders MiniMax Code managed ACP auth panel in its detail dialog", async () => {
+  const user = userEvent.setup();
+  vi.mocked(apiGet).mockImplementation(async (path: string) => {
+    if (path === "/api/engines/acp") return { engines: [], presets: [] };
+    if (path === "/api/engines/acp/managed/auth") {
+      return {
+        engines: {
+          "minimax-code": {
+            engine_id: "minimax-code",
+            authenticated: false,
+            method: "none",
+            detail: null,
+            oauth_supported: true,
+            api_key_env: "MINIMAX_API_KEY",
+            api_key_configured: false,
+            api_key_masked: null,
+            api_key_placeholder: "sk-...",
+            hint_zh: "支持 MiniMax 官方账号登录或 MINIMAX_API_KEY",
+            login_supported: true,
+          },
+        },
+      };
+    }
+    return {
+      engines: [
+        engine({
+          id: "minimax-code",
+          name: "MiniMax Code",
+          version: "0.8.8",
+          tier: "acp_preset",
+          state: "ready",
+          source: "installed",
+          installed_version: "0.8.8",
+        }),
+      ],
+    };
+  });
+
+  renderWithProviders(<EngineStoreSection statusFilter="all" />);
+  await user.click(
+    await within(await screen.findByTestId("engine-minimax-code")).findByRole(
+      "button",
+      { name: /View MiniMax Code details/i },
+    ),
+  );
+  const dialog = await screen.findByTestId("hub-asset-detail-dialog");
+  const panel = within(dialog).getByTestId("managed-acp-auth-panel");
+  expect(panel).toHaveTextContent("MINIMAX_API_KEY");
   expect(within(panel).getByTestId("managed-acp-login-btn")).toBeVisible();
 });

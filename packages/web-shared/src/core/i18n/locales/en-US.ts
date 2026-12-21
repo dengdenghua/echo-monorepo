@@ -808,6 +808,11 @@ export const enUS: Translations = {
     factSummaryText: (value: string) => `Confirmed: ${value}`,
     factSummaryDuration: (value: string) => `Took ${value}`,
     factSummaryLines: (value: string) => `${value} lines`,
+    factSummaryDesktopFiles: (files: string) => `Verified ${files} files`,
+    factSummaryResearch: (rows: string, files: number) =>
+      files
+        ? `${rows} ${rows === "1" ? "row" : "rows"} · ${files} files`
+        : `${rows} ${rows === "1" ? "row" : "rows"}`,
     factSummaryMatches: (value: string) => `${value} matches`,
     factSummarySucceeded: "Execution succeeded",
     factSummaryFailed: "Execution failed",
@@ -831,6 +836,12 @@ export const enUS: Translations = {
       browserScreenshot: "Take screenshot",
       browserNavigate: "Navigate to",
       browserAction: "Use browser",
+      browserResearch: "Check web data",
+      browserOfficeReport: "Create office files",
+      resumeResearch: "Resume research",
+      resumeReport: "Resume file creation",
+      desktopTask: "Run desktop task",
+      resumeDesktop: "Resume desktop task",
       updatePlan: "Update plan",
       useCapability: "Use capability",
       delegateTask: "Delegate task",

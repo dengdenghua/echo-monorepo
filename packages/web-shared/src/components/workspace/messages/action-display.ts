@@ -68,6 +68,12 @@ export interface ActionDisplay {
     | "browser_screenshot"
     | "browser_navigate"
     | "browser_action"
+    | "browser_research"
+    | "browser_office_report"
+    | "resume_research"
+    | "resume_report"
+    | "desktop_task"
+    | "resume_desktop"
     | "update_plan"
     | "use_capability"
     | "delegate_task"
@@ -217,6 +223,25 @@ function extractUrl(input: Record<string, unknown>): string | null {
     }
   }
   return null;
+}
+
+/** Compact process rows must never print full addresses, form data or a resume key. */
+export function researchOrigin(input: Record<string, unknown>): string {
+  const url = effectiveToolInput(input).url;
+  if (typeof url !== "string" || url.length > 800) return "";
+  try {
+    const source = new URL(url);
+    if (
+      source.protocol !== "https:" ||
+      source.username ||
+      source.password ||
+      source.port
+    )
+      return "";
+    return truncate(source.hostname, MAX_OBJECT_LENGTH);
+  } catch {
+    return "";
+  }
 }
 
 function extractCapabilityName(input: Record<string, unknown>): string | null {
@@ -383,6 +408,46 @@ export function getActionDisplay(
 ): ActionDisplay {
   const name = canonicalToolName(toolName);
   const args = effectiveToolInput(input);
+
+  if (name === "computer_use_loop") {
+    const resume = args.resume === "last";
+    return {
+      labelKey: resume ? "resume_desktop" : "desktop_task",
+      verb: resume ? "继续桌面任务" : "执行桌面任务",
+      object: "",
+      iconName: "monitor",
+      workbenchTab: "agent",
+      aggregateKind: "other",
+    };
+  }
+
+  if (name === "browser_research" || name === "browser_office_report") {
+    const office = name === "browser_office_report";
+    const resume = args.resume === "last";
+    const suite =
+      args.engine === "wps" ? "WPS" : args.engine === "office" ? "Office" : "";
+    const label = [
+      researchOrigin(args),
+      office && suite,
+      office && args.slides === true && "PPTX",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      labelKey: resume ? (office ? "resume_report" : "resume_research") : name,
+      verb: office
+        ? resume
+          ? "恢复文件生成"
+          : "生成办公文件"
+        : resume
+          ? "恢复调研"
+          : "核对网页数据",
+      object: label,
+      iconName: office ? "file-text" : "globe",
+      workbenchTab: office ? "artifacts" : "browser",
+      aggregateKind: office ? "file_write" : "browser",
+    };
+  }
 
   if (WRITE_TOOL_NAMES.has(name) || name.includes("create_file")) {
     const path = extractPath(args);

@@ -1,4 +1,9 @@
+import type { EchoScene } from "../core/appearance/echo-scenes";
+
 export type DesktopWallpaperVariant =
+  | EchoScene
+  | "landscape"
+  | "daycycle"
   | "lakeshore"
   | "daylight"
   | "orbit"

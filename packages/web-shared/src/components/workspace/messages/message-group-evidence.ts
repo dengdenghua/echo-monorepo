@@ -14,6 +14,7 @@ import {
   isShellToolName,
   shellCommandFromInput,
 } from "../tool-name-groups";
+import { researchOrigin } from "./action-display";
 import { type FactSummary } from "./fact-summary";
 import { stripTraceLabelPrefixes } from "./trace-labels";
 
@@ -416,6 +417,10 @@ export function formatFactSummary(
       return t.messageGrouping.factSummaryDuration(fact.value);
     case "lines":
       return t.messageGrouping.factSummaryLines(fact.value);
+    case "research":
+      return t.messageGrouping.factSummaryResearch(fact.value, fact.files ?? 0);
+    case "desktop_files":
+      return t.messageGrouping.factSummaryDesktopFiles(fact.value);
     case "matches":
       return t.messageGrouping.factSummaryMatches(fact.value);
     case "succeeded":
@@ -432,6 +437,11 @@ export function compactToolTargets(step: {
   args: Record<string, unknown>;
 }): string[] {
   const toolName = canonicalToolName(step.name);
+  if (toolName === "computer_use_loop") return [];
+  if (toolName === "browser_research" || toolName === "browser_office_report") {
+    const host = researchOrigin(step.args);
+    return host && isPublicCompactEvidenceTarget(host) ? [host] : [];
+  }
   if (isShellToolName(toolName)) {
     const command = shellCommandFromInput(step.args, step.name);
     if (!command) return [];

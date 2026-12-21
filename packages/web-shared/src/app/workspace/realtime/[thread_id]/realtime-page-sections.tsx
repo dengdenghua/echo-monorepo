@@ -1,9 +1,10 @@
 import type { ComponentProps } from "react";
 
 import { requestAutomationPanelTab } from "@/components/workspace/automation/automation-subscription-panel";
+import { computerDraftKey } from "@/core/computer/task-composer";
 import type { useCollaborationQueries } from "./use-collaborator-selection";
 import {
-  RealtimeChatHeader,
+  type RealtimeChatHeader,
   RealtimeHeaderMemberControl,
 } from "./realtime-chat-header";
 import { RealtimeChatInput } from "./realtime-chat-input";
@@ -180,6 +181,9 @@ export function buildComposerSectionProps(args: {
       thread,
       t,
       composerSeed: workspace.composerSeed,
+      computerDraft: isNewThread
+        ? computerDraftKey(pageState.searchParams)
+        : undefined,
       isNewThread,
       welcomeTeamId,
       settings: pageState.settings,
@@ -331,7 +335,10 @@ export function buildChatHeaderSharedProps(args: {
   session: SessionState;
 }): Omit<
   ComponentProps<typeof RealtimeChatHeader>,
-  "headerMemberControl" | "headerProjectStatus" | "rightPanelMenu" | "allToolEvents"
+  | "headerMemberControl"
+  | "headerProjectStatus"
+  | "rightPanelMenu"
+  | "allToolEvents"
 > {
   const {
     threadId,

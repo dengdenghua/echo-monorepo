@@ -13,6 +13,8 @@ import type { Message } from "@/core/api/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { realtimeRoomCopy } from "@/core/i18n/locales/realtime-room";
 import { classifyModeIntent } from "@/core/modes/intent-classifier";
+import { requiresDirectApproval } from "@/core/messages/quick-reply";
+import { approvalNotice } from "@/core/messages/report-retry";
 import type { PermissionMode } from "@/core/permissions";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import type { ReasoningEffort } from "@/core/threads";
@@ -88,7 +90,8 @@ export function useRealtimeSubmit({
   setGroupTaskStrategy,
   setReplyTarget,
 }: RealtimeSubmitInput) {
-  const roomCopy = realtimeRoomCopy(useI18n().locale);
+  const { locale } = useI18n();
+  const roomCopy = realtimeRoomCopy(locale);
   return useCallback(
     (message: {
       text: string;
@@ -103,6 +106,11 @@ export function useRealtimeSubmit({
       if (!readyForMutations || !canWriteConversation) return false;
       // Scoped collaboration requests must never be handed off to another chat.
       if (message.clientMessageId && legacyOnDemandThreadOwnerId) return false;
+      const approval = requiresDirectApproval(message.text);
+      if (approval && legacyOnDemandThreadOwnerId) {
+        toast.info(approvalNotice(locale.startsWith("zh")));
+        return false;
+      }
       const images = message.images ?? [];
       const attachedFiles = message.files ?? [];
       const browserFiles = [...attachedFiles, ...images];
@@ -164,6 +172,7 @@ export function useRealtimeSubmit({
       const autoNewSessionHours = settings.session?.auto_new_session_hours ?? 0;
       if (
         isEchoAssistant &&
+        !approval &&
         !message.clientMessageId &&
         autoNewSessionHours > 0 &&
         message.text.trim().length > 0 &&
@@ -225,6 +234,7 @@ export function useRealtimeSubmit({
       projectAgentMode,
       sendMessage,
       t,
+      locale,
       roomCopy,
       messages,
       readyForMutations,

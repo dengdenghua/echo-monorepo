@@ -93,6 +93,29 @@ describe("voice-computer-bridge", () => {
     expect(result).toEqual({ handled: true, kind: "stop", runId: "run-1" });
   });
 
+  it("never reports stale or mismatched acknowledgements as voice control", async () => {
+    for (const reply of [
+      { ok: false, active: false, accepted: false, reason: "stale_run" },
+      { ok: true, active: true, accepted: true, run_id: "other" },
+      { ok: false, active: true, accepted: true, run_id: "run-1" },
+    ]) {
+      const deps = {
+        fetchStatus: vi.fn().mockResolvedValue({
+          ok: true, active_run: { run_id: "run-1", takeover_requested: false },
+        }),
+        steer: vi.fn().mockResolvedValue(reply),
+        takeover: vi.fn().mockResolvedValue(reply),
+      };
+      expect(await dispatchVoiceToCopilot("停下", "stop", "run-1", deps)).toBe(false);
+      expect(await dispatchVoiceToCopilot("向右", "steer", "run-1", deps)).toBe(false);
+      expect((await routeVoiceToComputerCopilot("停下", deps)).handled).toBe(false);
+      expect((await routeVoiceToComputerCopilot("向右", deps)).handled).toBe(false);
+    }
+    const takeover = vi.fn();
+    expect(await dispatchVoiceToCopilot("停下", "stop", "", { takeover })).toBe(false);
+    expect(takeover).not.toHaveBeenCalled();
+  });
+
   it("never throws when the backend is unreachable", async () => {
     const result = await routeVoiceToComputerCopilot("继续", {
       fetchStatus: async () => {

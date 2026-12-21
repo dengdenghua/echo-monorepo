@@ -1,7 +1,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
-import { EchoAppIcon } from "./echo-app-icons";
+import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import {
   ECHO_GLASS_TONE_PALETTES,
   EXACT_ENTITY_ICONS,

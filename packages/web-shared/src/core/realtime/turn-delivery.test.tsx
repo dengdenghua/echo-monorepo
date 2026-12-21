@@ -1,10 +1,37 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { createTurnDeliveryWatch, turnContainsUserItem } from "./turn-delivery";
+import { buildTurnStartParams, createTurnDeliveryWatch, turnContainsUserItem } from "./turn-delivery";
 import { useRealtimeThread } from "./use-realtime-thread";
 
 describe("queued turn delivery receipts", () => {
+  it("binds one visible request to the user item without changing its workspace policy", () => {
+    const input = {
+      input: "继续",
+      metadata: { context: { mode: "task" } },
+      executionEngine: "echo" as const,
+      attachments: [],
+      planningMode: false,
+      cwd: "E:/example",
+      model: "local",
+      sandboxPolicy: { type: "workspaceWrite" as const, networkAccess: false },
+    };
+    const watch = createTurnDeliveryWatch();
+    const args = buildTurnStartParams("thread-7", input, watch.clientItemId);
+    expect(args).toEqual({
+      threadId: "thread-7",
+      queueIfBusy: true,
+      input: [{ type: "text", text: "继续", metadata: input.metadata }],
+      userItemId: watch.clientItemId,
+      approvalPolicy: "on-request",
+      cwd: input.cwd,
+      sandboxPolicy: input.sandboxPolicy,
+      model: "local",
+      executionEngine: "echo",
+    });
+    expect(input).not.toHaveProperty("userItemId");
+  });
+
   it("mints a stable input coordinate when the caller omitted one", () => {
     const watch = createTurnDeliveryWatch();
     expect(watch.clientItemId).toMatch(/^itm_[A-Za-z0-9][A-Za-z0-9_-]{4,}$/);

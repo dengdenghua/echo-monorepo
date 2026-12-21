@@ -438,6 +438,21 @@ export function mergeExecutionSnapshot(
   return next;
 }
 
+export interface OrchestratorPhaseSnapshot {
+  phase: "planning" | "executing" | "reviewing" | "synthesizing";
+  previousPhase?: string | null;
+  model: string;
+  previousModel?: string | null;
+  plannerModel: string;
+  executorModel: string;
+  twoTierActive: boolean;
+  reason: string;
+  roundIndex: number;
+  plannerRounds: number;
+  executorRounds: number;
+  phaseSwitches: number;
+}
+
 export interface Turn {
   id: string;
   threadId: string;
@@ -453,6 +468,7 @@ export interface Turn {
    * ``additional_kwargs.grounding`` so the chat renders a grounding chip. */
   grounding?: GroundingSource[];
   phases?: AgentPhaseSnapshot[];
+  orchestratorPhase?: OrchestratorPhaseSnapshot | null;
   workspaceFocus?: WorkspaceFocus | null;
   workbenchSnapshot?: WorkbenchSnapshotV2 | null;
   /** Human-readable reason the turn was interrupted (null if not interrupted). */

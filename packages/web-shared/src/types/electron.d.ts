@@ -903,6 +903,7 @@ export interface EchoElectronAPI {
       | "backend:bootstrap-progress"
       | "window:fullscreen-changed"
       | "notification:clicked"
+      | "shell:open-quick-ask"
       | "shell:open-spotlight",
     listener: (...args: unknown[]) => void,
   ) => () => void;

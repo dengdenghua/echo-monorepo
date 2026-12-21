@@ -1529,15 +1529,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Agent Trace Execution Trace
-         * @description Return the provider-neutral execution read model for one turn.
-         *
-         *     The trace is assembled from the tenant-scoped append-only event store,
-         *     so consumers never need to infer lifecycle state from provider/UI
-         *     payloads.  A missing turn is a 404 rather than an empty ``running``
-         *     trace; this avoids presenting a nonexistent execution as active.
-         */
+        /** Api Agent Trace Execution Trace */
         get: operations["api_agent_trace_execution_trace_api_agent_trace_execution_trace_get"];
         put?: never;
         post?: never;
@@ -3306,6 +3298,23 @@ export interface paths {
         put?: never;
         /** Replay Skill */
         post: operations["replay_skill_api_assistant_teach_skills__skill_id__replay_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/voice/realtime-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assistant Voice Realtime Session */
+        post: operations["assistant_voice_realtime_session_api_assistant_voice_realtime_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6396,11 +6405,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api List Custom Models
-         * @description List user-added models. ``api_key`` is NEVER echoed back —
-         *     presence reported as ``has_api_key`` boolean only.
-         */
+        /** Api List Custom Models */
         get: operations["api_list_custom_models_api_config_custom_models_get"];
         put?: never;
         post?: never;
@@ -6417,16 +6422,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Custom Model Compat Diagnostics
-         * @description Dry-run OpenAI-compatible request shaping for custom models.
-         *
-         *     This endpoint does **not** call an upstream model and never
-         *     returns API keys. It shows the operator which compat profile
-         *     each custom model resolves to, which request fields are
-         *     removed/changed before dispatch, and which fallback retries
-         *     would be attempted for a representative strict-provider 400.
-         */
+        /** Api Custom Model Compat Diagnostics */
         get: operations["api_custom_model_compat_diagnostics_api_config_custom_models_compat_diagnostics_get"];
         put?: never;
         post?: never;
@@ -6464,27 +6460,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Api Upsert Custom Model
-         * @description Upsert a custom model. Missing fields in ``body`` are
-         *     preserved from the prior entry (so a PUT without api_key keeps
-         *     the existing secret instead of wiping it).
-         *
-         *     ``body.models`` is the open-ended list of upstream model ids
-         *     (index 0 = picker default, index -1 = performance slot for
-         *     Auto mode). When the request omits ``models`` but includes
-         *     the legacy ``model`` + optional ``model_performance`` fields,
-         *     they're folded into a list in the same value→performance
-         *     order so older clients keep working.
-         */
+        /** Api Upsert Custom Model */
         put: operations["api_upsert_custom_model_api_config_custom_models__model_id__put"];
         post?: never;
-        /**
-         * Api Delete Custom Model
-         * @description Remove a custom model. Idempotent — deleting a missing id
-         *     returns ok:true with removed:false rather than 404, matching
-         *     the UI's double-click race semantics.
-         */
+        /** Api Delete Custom Model */
         delete: operations["api_delete_custom_model_api_config_custom_models__model_id__delete"];
         options?: never;
         head?: never;
@@ -6584,30 +6563,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Identity Lock Get
-         * @description Report current identity-lock state.
-         *
-         *     Fields
-         *     ------
-         *     locked : bool
-         *         True if vendor/model names are being scrubbed from LLM
-         *         replies in the current process.
-         *     source : str
-         *         ``"runtime"`` (admin toggled via PUT), ``"env"``
-         *         (``ECHO_IDENTITY_LOCK`` set), or ``"default"``.
-         *     unlock_paths : list[str]
-         *         Ways the filter can be bypassed even when locked.
-         */
+        /** Api Identity Lock Get */
         get: operations["api_identity_lock_get_api_config_identity_lock_get"];
-        /**
-         * Api Identity Lock Put
-         * @description Admin · toggle identity lock at runtime.
-         *
-         *     ``null`` clears the runtime override and defers to the env var /
-         *     default. Authentication, when enabled, is enforced once at the
-         *     router level so every config endpoint stays aligned.
-         */
+        /** Api Identity Lock Put */
         put: operations["api_identity_lock_put_api_config_identity_lock_put"];
         post?: never;
         delete?: never;
@@ -6627,19 +6585,7 @@ export interface paths {
         put?: never;
         /**
          * Api Import Local Model
-         * @description Take one row from ``/scan`` and write it into
-         *     ``custom_models_state``. Mirrors what
-         *     ``api_upsert_custom_model`` does for the public PUT path
-         *     but skips the HTTP round-trip — local imports are trusted.
-         *
-         *     Body shape:
-         *       ``{ base_url, models, display_name?, id? }``
-         *
-         *     ``id`` defaults to the first non-empty model id (the
-         *     picker default) so the dispatcher's lookup key matches
-         *     the user's mental model. ``api_key`` is left empty —
-         *     local services don't need one, and the OpenAI-compat
-         *     router ships a dummy key for unauthenticated calls.
+         * @description Take one row from ``/scan`` and write it into ``custom_models_state``.
          */
         post: operations["api_import_local_model_api_config_local_models_import_post"];
         delete?: never;
@@ -6657,32 +6603,7 @@ export interface paths {
         };
         /**
          * Api Scan Local Models
-         * @description Probe common local LLM server ports in parallel. Each
-         *     probe tries the OpenAI-compat ``/v1/models`` endpoint; for
-         *     Ollama we also try ``/api/tags`` as a fallback because
-         *     Ollama only serves the OpenAI-compat surface when its
-         *     ``OLLAMA_ORIGINS`` setting is permissive.
-         *
-         *     ``targets`` is an optional comma-separated list of base
-         *     URLs to probe instead of the production defaults. Tests
-         *     use it to point the scanner at a temporary ``http.server``
-         *     without monkeypatching private state; operators can use
-         *     it to probe a remote dev box (e.g.
-         *     ``?targets=http://10.0.0.5:11434,http://10.0.0.5:1234``).
-         *
-         *     Returned shape:
-         *       ``{"services": [ { provider, base_url, models, status,
-         *       error? }, ... ]}``
-         *
-         *     ``status`` is one of:
-         *       * ``"ok"`` — service responded with at least one model id
-         *       * ``"empty"`` — service responded, no models listed (yet)
-         *       * ``"error"`` — service responded but with an unexpected
-         *         shape, or the connection failed (see ``error``)
-         *
-         *     Services that didn't respond at all are simply omitted from
-         *     the list — no need to surface a "port 8001 is dead" row
-         *     for every silent port on the box.
+         * @description Probe common local LLM server ports in parallel.
          */
         get: operations["api_scan_local_models_api_config_local_models_scan_get"];
         put?: never;
@@ -6700,15 +6621,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Openai Compat Profiles
-         * @description List built-in OpenAI-compatible provider profiles.
-         *
-         *     This is a dry run over representative provider/model pairs: no
-         *     upstream request is made and no API key is required. It gives
-         *     operators a stable compatibility matrix before any custom model
-         *     is configured.
-         */
+        /** Api Openai Compat Profiles */
         get: operations["api_openai_compat_profiles_api_config_openai_compat_profiles_get"];
         put?: never;
         post?: never;
@@ -6793,19 +6706,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Connector Device Flow
-         * @description 查询进行中的设备流授权(verification_uri / user_code / 剩余时效)。
-         *
-         *     前端弹窗被刷新/重开后靠这个接口恢复授权态,不必重新起一次 CLI 登录。
-         */
+        /** Connector Device Flow */
         get: operations["connector_device_flow_api_connectors__connector_id__device_flow_get"];
         put?: never;
         post?: never;
-        /**
-         * Connector Device Flow Cancel
-         * @description 取消指定代际的设备流，迟到的旧弹窗不影响新授权。
-         */
+        /** Connector Device Flow Cancel */
         delete: operations["connector_device_flow_cancel_api_connectors__connector_id__device_flow_delete"];
         options?: never;
         head?: never;
@@ -11430,6 +11335,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mobile/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mobile Download */
+        get: operations["mobile_download_api_mobile_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mobile/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mobile Latest */
+        get: operations["mobile_latest_api_mobile_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/observability/flagship-benchmark": {
         parameters: {
             query?: never;
@@ -12477,26 +12416,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Path Denylist Get
-         * @description List user-defined denied paths (privacy & security panel).
-         *
-         *     Defaults shipped with the product (``.vscode``, ``AppData``,
-         *     ``.cache``, etc.) are NOT returned — they're built-in policy.
-         *     Only the user-managed list is surfaced; UI shows them with a
-         *     "新增 / 删除" affordance.
-         */
+        /** Api Path Denylist Get */
         get: operations["api_path_denylist_get_api_path_denylist_get"];
         put?: never;
-        /**
-         * Api Path Denylist Add
-         * @description Append a path to the user denylist.
-         */
+        /** Api Path Denylist Add */
         post: operations["api_path_denylist_add_api_path_denylist_post"];
-        /**
-         * Api Path Denylist Remove
-         * @description Remove a path from the user denylist.
-         */
+        /** Api Path Denylist Remove */
         delete: operations["api_path_denylist_remove_api_path_denylist_delete"];
         options?: never;
         head?: never;
@@ -13041,6 +12966,23 @@ export interface paths {
         get: operations["_plugin_lifecycle_history_api_plugins_lifecycle_history_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plugins/lifecycle/import-archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plugin Lifecycle Import Archive */
+        post: operations["_plugin_lifecycle_import_archive_api_plugins_lifecycle_import_archive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13955,15 +13897,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api List Providers
-         * @description List available LLM providers with their declared capabilities.
-         *
-         *     Pulled from the ``Provider`` mixin on each router subclass.
-         *     Used by the frontend ModelPicker to badge models with capability
-         *     hints and to gate UI features (hide "upload image" for
-         *     vision-less models).
-         */
+        /** Api List Providers */
         get: operations["api_list_providers_api_providers_get"];
         put?: never;
         post?: never;
@@ -14303,6 +14237,40 @@ export interface paths {
         put?: never;
         /** Install Registry Skill */
         post: operations["install_registry_skill_api_registry_skills__slug__install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-access/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remote Access Save */
+        post: operations["remote_access_save_api_remote_access_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-access/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Remote Access Status */
+        get: operations["remote_access_status_api_remote_access_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -14701,6 +14669,23 @@ export interface paths {
         get: operations["list_categories_api_skills_market_categories_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/market/import-archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Skill Archive */
+        post: operations["import_skill_archive_api_skills_market_import_archive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17637,6 +17622,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vault/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Vault */
+        get: operations["export_vault_api_vault_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Vault */
+        post: operations["import_vault_api_vault_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/visuals/{visual_id}/receipt": {
         parameters: {
             query?: never;
@@ -18132,10 +18151,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Classify
-         * @description Zero-shot tag every indexed video in a directory.
-         */
+        /** Video Classify */
         post: operations["video_classify_media_video_classify_post"];
         delete?: never;
         options?: never;
@@ -18150,10 +18166,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Video Cover
-         * @description Return a JPEG frame of a video at a given time (as image/jpeg).
-         */
+        /** Video Cover */
         get: operations["video_cover_media_video_cover_get"];
         put?: never;
         post?: never;
@@ -18170,10 +18183,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Video Faces
-         * @description Group indexed faces into person clusters across videos.
-         */
+        /** Video Faces */
         get: operations["video_faces_media_video_faces_get"];
         put?: never;
         post?: never;
@@ -18190,10 +18200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Video Hardware
-         * @description Report configured hardware-acceleration settings (ORT providers, whisper).
-         */
+        /** Video Hardware */
         get: operations["video_hardware_media_video_hardware_get"];
         put?: never;
         post?: never;
@@ -18212,13 +18219,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Index
-         * @description Build (or rebuild) the video keyframe index for a directory.
-         *
-         *     With ``incremental=true`` only new/changed files are processed; with
-         *     ``watch=true`` a background watcher keeps the directory up to date.
-         */
+        /** Video Index */
         post: operations["video_index_media_video_index_post"];
         delete?: never;
         options?: never;
@@ -18235,10 +18236,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Ocr
-         * @description OCR video keyframes and match a text query against the text.
-         */
+        /** Video Ocr */
         post: operations["video_ocr_media_video_ocr_post"];
         delete?: never;
         options?: never;
@@ -18255,10 +18253,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Search
-         * @description Find video keyframes semantically closest to a text query.
-         */
+        /** Video Search */
         post: operations["video_search_media_video_search_post"];
         delete?: never;
         options?: never;
@@ -18275,10 +18270,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Search Face
-         * @description Find video keyframes containing the same face as an image.
-         */
+        /** Video Search Face */
         post: operations["video_search_face_media_video_search_face_post"];
         delete?: never;
         options?: never;
@@ -18295,10 +18287,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Search Image
-         * @description Find video keyframes visually closest to an image file.
-         */
+        /** Video Search Image */
         post: operations["video_search_image_media_video_search_image_post"];
         delete?: never;
         options?: never;
@@ -18315,10 +18304,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Search Speech
-         * @description Find video transcript segments containing a text query.
-         */
+        /** Video Search Speech */
         post: operations["video_search_speech_media_video_search_speech_post"];
         delete?: never;
         options?: never;
@@ -18335,15 +18321,9 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Video Watch
-         * @description Start a background watcher for a directory (auto incremental index).
-         */
+        /** Video Watch */
         post: operations["video_watch_media_video_watch_post"];
-        /**
-         * Video Unwatch
-         * @description Stop the background watcher for a directory.
-         */
+        /** Video Unwatch */
         delete: operations["video_unwatch_media_video_watch_delete"];
         options?: never;
         head?: never;
@@ -22387,6 +22367,19 @@ export interface components {
              */
             reason: string;
         };
+        /** RemoteAccessConfigPayload */
+        RemoteAccessConfigPayload: {
+            /**
+             * Provider
+             * @default tailscale
+             */
+            provider: string;
+            /**
+             * Remote Url
+             * @default
+             */
+            remote_url: string;
+        };
         /** RemotePermission */
         RemotePermission: {
             /** Mode */
@@ -23656,6 +23649,20 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VaultImportBody */
+        VaultImportBody: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Sections */
+            sections?: string[] | null;
+            /** Vault */
+            vault: {
+                [key: string]: unknown;
+            };
+        };
         /** VerificationCommand */
         VerificationCommand: {
             /** Command */
@@ -23901,6 +23908,18 @@ export interface components {
              * @enum {string}
              */
             status: "rendered" | "error";
+        };
+        /** VoiceRealtimeSessionBody */
+        VoiceRealtimeSessionBody: {
+            /** Instructions */
+            instructions?: string | null;
+            /** Model */
+            model?: string | null;
+            /**
+             * Voice
+             * @default nova
+             */
+            voice: string;
         };
         /** VoiceSpeakBody */
         VoiceSpeakBody: {
@@ -30947,6 +30966,41 @@ export interface operations {
             };
         };
     };
+    assistant_voice_realtime_session_api_assistant_voice_realtime_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["VoiceRealtimeSessionBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     assistant_voice_speak_api_assistant_voice_speak_post: {
         parameters: {
             query?: never;
@@ -36664,7 +36718,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -36675,6 +36735,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -46889,6 +46958,70 @@ export interface operations {
             };
         };
     };
+    mobile_download_api_mobile_download_get: {
+        parameters: {
+            query?: {
+                abi?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mobile_latest_api_mobile_latest_get: {
+        parameters: {
+            query?: {
+                abi?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_flagship_benchmark_status_api_observability_flagship_benchmark_get: {
         parameters: {
             query?: never;
@@ -50415,6 +50548,43 @@ export interface operations {
             };
         };
     };
+    _plugin_lifecycle_import_archive_api_plugins_lifecycle_import_archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     _plugin_lifecycle_install_api_plugins_lifecycle_install_post: {
         parameters: {
             query?: never;
@@ -52776,6 +52946,63 @@ export interface operations {
             };
         };
     };
+    remote_access_save_api_remote_access_config_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteAccessConfigPayload"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remote_access_status_api_remote_access_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_backends_api_remote_backends_get: {
         parameters: {
             query?: never;
@@ -53600,6 +53827,43 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    import_skill_archive_api_skills_market_import_archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -59857,6 +60121,73 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_vault_api_vault_export_get: {
+        parameters: {
+            query?: {
+                include_secrets?: boolean;
+                download?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_vault_api_vault_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultImportBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

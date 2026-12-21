@@ -113,3 +113,32 @@ export function HermesIcon({ className }: { className?: string }) {
     </span>
   );
 }
+
+/** MiniMax Coral-Magenta wave emblem for MiniMax Code (mcode). */
+export function MiniMaxCodeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      data-testid="minimax-code-logo"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="minimax-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FF5A5F" />
+          <stop offset="100%" stopColor="#E63973" />
+        </linearGradient>
+      </defs>
+      <rect width="24" height="24" rx="5.5" fill="url(#minimax-grad)" />
+      <path
+        d="M5.25 16.5V7.75a1.1 1.1 0 0 1 1.9-.75L12 12.15 16.85 7a1.1 1.1 0 0 1 1.9.75v8.75"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="2.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="16.4" r="1.3" fill="#FFFFFF" />
+    </svg>
+  );
+}

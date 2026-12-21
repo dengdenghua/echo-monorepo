@@ -170,5 +170,12 @@ describe("OnboardingGuide", () => {
       expect.any(Object),
     );
     expect(presetBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Verify new starter tasks panel & companion quick-open flow on Step 3 & Step 4
+    expect(screen.getByTestId("onboarding-starter-tasks")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByTestId("onboarding-companion-strip")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("onboarding-open-companion-qr"));
+    expect(openSettings).toHaveBeenCalledWith("appearance");
   });
 });

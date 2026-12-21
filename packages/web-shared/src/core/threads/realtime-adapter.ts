@@ -19,6 +19,7 @@ import {
 import { isObjectLike } from "@/core/utils/guards";
 import type { Todo } from "@/core/todos";
 import { itemStreamText } from "@/core/realtime/reducer";
+import { researchReceipt } from "@/core/messages/research-choices";
 import {
   isLegacyInternalAgentError,
   sanitizeLegacyGuardDiagnostic,
@@ -595,6 +596,17 @@ function turnToMessages(turn: Turn): Message[] {
         // the answer lane instead of being reclassified later by text length
         // or Markdown shape. The fallback above keeps old logs compatible.
         kwargs.message_kind = messageKind;
+        if (
+          messageKind === "answer" &&
+          am.status === "completed" &&
+          turn.status === "completed" &&
+          typeof am.text === "string"
+        ) {
+          // The tool's receipt establishes eligibility. The card checks the
+          // complete message against that receipt before enabling an action.
+          const menu = researchReceipt(turn, turnItems, am.id);
+          if (menu) kwargs.research_menu = menu;
+        }
         if (turn.execution) {
           kwargs.execution_engine = turn.execution.engine;
           kwargs.execution = turn.execution;

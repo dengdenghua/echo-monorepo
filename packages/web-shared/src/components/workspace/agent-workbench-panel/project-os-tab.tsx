@@ -26,15 +26,18 @@ import {
   FileBoxIcon,
   FlagIcon,
   FolderKanbanIcon,
+  InfinityIcon,
   LayoutDashboardIcon,
   ListTodoIcon,
   Loader2Icon,
   RefreshCwIcon,
+  ShieldCheckIcon,
   UserRoundIcon,
   UsersIcon,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
+import { subscribeProjectUpdates } from "@/components/workspace/projects/project-updates-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,13 +47,19 @@ import {
   untypedApi,
   type HttpMethod,
 } from "@/core/api/request";
-import { THREAD_MAP_QUERY_KEY, fetchThreadMap } from "@/core/projects/hooks";
+import {
+  THREAD_MAP_QUERY_KEY,
+  fetchThreadMap,
+  useInterveneProjectTask,
+  useUpdateProjectPolicy,
+} from "@/core/projects/hooks";
 import { ProjectIcon } from "@/core/projects/project-icons";
 import { cn } from "@/lib/utils";
 import { type WorkbenchRosterSeat } from "./helpers";
 import type {
   ProjectWorkbenchTabId,
   ProjectActionSpec,
+  ProjectTaskExecutionDepth,
   MilestonePM,
   ProjectFullState,
   MilestoneView,
@@ -121,7 +130,7 @@ async function threadHasProject(
 export function useBoundProjectState(threadId: string | undefined | null) {
   const queryClient = useQueryClient();
   const queryKey = ["project", "by-thread", threadId ?? ""];
-  return useQuery<ProjectFullState | null>({
+  const query = useQuery<ProjectFullState | null>({
     queryKey,
     queryFn: async () => {
       // Until the thread is known to be a project, ask the shared thread map
@@ -147,8 +156,16 @@ export function useBoundProjectState(threadId: string | undefined | null) {
     },
     enabled: !!threadId,
     retry: false,
-    refetchInterval: (query) => boundProjectRefetchInterval(query.state.data),
+    refetchInterval: (q) => boundProjectRefetchInterval(q.state.data),
   });
+  const projectId = query.data?.project?.id;
+  useEffect(() => {
+    if (!projectId) return;
+    return subscribeProjectUpdates(projectId, () => {
+      void queryClient.invalidateQueries({ queryKey });
+    });
+  }, [projectId, queryClient, threadId]);
+  return query;
 }
 
 export function ProjectOsTabLoading() {
@@ -235,6 +252,9 @@ export function ProjectOsTab({
     "all" | "active" | "done" | "attention"
   >("all");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const updatePolicy = useUpdateProjectPolicy();
+  const interveneTask = useInterveneProjectTask();
 
   useEffect(() => {
     setActiveTab("overview");
@@ -510,6 +530,59 @@ export function ProjectOsTab({
     [onRefetch, pendingAction, commandBusy, onProjectCommand],
   );
 
+  const runningTask = useMemo(
+    () => tasks.find((t) => t.status === "running") ?? null,
+    [tasks],
+  );
+  const currentAutonomy = project.autonomy_mode ?? "governed";
+
+  const handleConfigureTask = useCallback(
+    async (
+      taskId: string,
+      patch: { teamMode?: string; executionDepth?: ProjectTaskExecutionDepth },
+    ) => {
+      if (busyTaskId) return;
+      setBusyTaskId(taskId);
+      try {
+        await interveneTask.mutateAsync({
+          projectId: project.id,
+          taskId,
+          action: "configure",
+          ...patch,
+        });
+        toast.success("节点配置已更新");
+        await onRefetch?.();
+      } catch {
+        toast.error("节点配置更新失败");
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [busyTaskId, interveneTask, onRefetch, project.id],
+  );
+
+  const handleSteerTask = useCallback(
+    async (taskId: string, note: string) => {
+      if (busyTaskId) return;
+      setBusyTaskId(taskId);
+      try {
+        await interveneTask.mutateAsync({
+          projectId: project.id,
+          taskId,
+          action: "steer",
+          steeringNote: note,
+        });
+        toast.success("实时纠偏指令已注入");
+        await onRefetch?.();
+      } catch {
+        toast.error("纠偏指令注入失败");
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [busyTaskId, interveneTask, onRefetch, project.id],
+  );
+
   const tabs: Array<{
     id: ProjectWorkbenchTabId;
     label: string;
@@ -616,6 +689,67 @@ export function ProjectOsTab({
       </header>
 
       <div
+        data-testid="project-live-pulse-bar"
+        className="shrink-0 space-y-1.5 border-b border-border-subtle bg-muted/20 px-3 py-2 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <ShieldCheckIcon className="size-3 text-primary" />
+            推进模式
+          </span>
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: "autopilot" as const, label: "持续自动 ∞" },
+                { id: "milestone_gate" as const, label: "里程碑把关" },
+                { id: "governed" as const, label: "严格治理" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={currentAutonomy === opt.id}
+                disabled={
+                  updatePolicy.isPending ||
+                  project.status === "done" ||
+                  project.status === "failed"
+                }
+                onClick={() =>
+                  void updatePolicy
+                    .mutateAsync({ projectId: project.id, autonomyMode: opt.id })
+                    .then(() => {
+                      toast.success(`已切换为「${opt.label}」`);
+                      return onRefetch?.();
+                    })
+                    .catch(() => toast.error("切换推进模式失败"))
+                }
+                className={cn(
+                  "rounded-md border px-1.5 py-0.5 text-xs transition-colors",
+                  currentAutonomy === opt.id
+                    ? "border-primary/40 bg-primary/15 font-medium text-primary"
+                    : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {runningTask ? (
+          <div className="flex items-center gap-1.5 rounded-lg border border-core/25 bg-core/10 px-2 py-1 text-xs">
+            <Loader2Icon className="size-3 shrink-0 animate-spin text-core" />
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              正在执行：{runningTask.goal || runningTask.id}
+              {runningTask.assigned_agent ? `（${runningTask.assigned_agent}）` : ""}
+            </span>
+            {runningTask.execution_depth === "persistent" ? (
+              <InfinityIcon className="size-3 shrink-0 text-primary" />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div
         role="tablist"
         aria-label="项目工作台"
         className="shrink-0 overflow-x-auto border-b border-border-subtle bg-background/95 px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -678,7 +812,15 @@ export function ProjectOsTab({
             commandBusy={commandBusy}
           />
         ) : activeTab === "milestones" ? (
-          <MilestonesTab milestones={milestones} />
+          <MilestonesTab
+            milestones={milestones}
+            tasks={tasks}
+            onConfigureTask={(taskId, patch) =>
+              void handleConfigureTask(taskId, patch)
+            }
+            onSteerTask={(taskId, note) => void handleSteerTask(taskId, note)}
+            busyTaskId={busyTaskId}
+          />
         ) : activeTab === "tasks" ? (
           <TasksTab
             tasks={visibleTasks}
@@ -687,8 +829,12 @@ export function ProjectOsTab({
             filter={taskFilter}
             counts={taskCounts}
             pendingAction={pendingAction}
+            busyTaskId={busyTaskId}
             onFilter={setTaskFilter}
             onAction={(spec, key) => executeAction(spec, key, true)}
+            onConfigureTask={(taskId, patch) =>
+              void handleConfigureTask(taskId, patch)
+            }
           />
         ) : activeTab === "assets" ? (
           <AssetsTab assets={assets} onOpenArtifact={onOpenArtifact} />

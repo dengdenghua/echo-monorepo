@@ -72,6 +72,7 @@ export interface RealtimeChatInputProps extends ForwardedChatInputProps {
   thread: RealtimeThread;
   t: RealtimeTranslations;
   composerSeed: string;
+  computerDraft?: string;
   isNewThread: boolean;
   welcomeTeamId: string | null;
   settings: RealtimeSettings;
@@ -113,6 +114,7 @@ export function RealtimeChatInput({
   thread,
   t,
   composerSeed,
+  computerDraft,
   isNewThread,
   welcomeTeamId,
   settings,
@@ -212,14 +214,16 @@ export function RealtimeChatInput({
   const statusTrailing = useMemo<ChatInputBoxProps["statusTrailing"]>(() => {
     if (!embeddedDesignChat) return undefined;
     return (
-      <DesignCanvasContextStatus embeddedDesignContext={embeddedDesignContext} />
+      <DesignCanvasContextStatus
+        embeddedDesignContext={embeddedDesignContext}
+      />
     );
   }, [embeddedDesignChat, embeddedDesignContext]);
 
   return (
     <ChatInputBox
       {...forwarded}
-      key={composerSeed || "empty-composer"}
+      key={computerDraft ?? (composerSeed || "empty-composer")}
       status={
         thread.error && !hasCompletedAgentOutput
           ? "error"
@@ -245,7 +249,7 @@ export function RealtimeChatInput({
         isNewThread
           ? welcomeTeamId
             ? `team:${welcomeTeamId}`
-            : "__new__"
+            : (computerDraft ?? "__new__")
           : threadId
       }
       isGroupConversation={isGroupConversation}
@@ -282,7 +286,7 @@ export function RealtimeChatInput({
       }
       isStopping={isStopping}
       autoFocus={isNewThread}
-      defaultValue={composerSeed}
+      defaultValue={computerDraft ? "" : composerSeed}
       placeholder={
         !canWriteConversation
           ? t.teamMembers.viewerDesc

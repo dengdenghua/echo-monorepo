@@ -8,6 +8,7 @@ import {
   apiFetch,
   apiGet,
   apiPost,
+  untypedApi,
   type ApiFailure,
 } from "../api/request";
 import { isPrimaryPersonaAgentId } from "../agents/persona-policy";
@@ -18,6 +19,20 @@ import {
   replaceCoworkRoster,
 } from "../cowork/api";
 import type { CoworkMode } from "../cowork/types";
+
+export type ProjectAutonomyMode = "autopilot" | "milestone_gate" | "governed";
+export type ProjectModelTierPreset = "balanced" | "fast" | "frontier";
+export type ProjectTaskExecutionDepth = "fast" | "standard" | "persistent";
+
+export interface AcceptanceDeliverable {
+  task_id: string;
+  goal: string;
+  status: string;
+  review_mode?: string;
+  qa_approved?: boolean | null;
+  qa_reason?: string;
+  output_preview: string;
+}
 
 export interface Project {
   id: string;
@@ -31,6 +46,8 @@ export interface Project {
   icon?: string | null;
   /** Category picked at creation, e.g. "travel"; null when none was picked. */
   category?: string | null;
+  autonomy_mode?: ProjectAutonomyMode;
+  model_tier_preset?: ProjectModelTierPreset;
   created_at?: string;
   thread_ids?: string[];
 }
@@ -364,22 +381,35 @@ export function useCreateProject() {
       initialAgents?: ProjectInitialAgent[];
       /** Optional USD cap on AI spend across all phases; omitted = no cap. */
       aiBudgetUsd?: number;
+      autonomyMode?: ProjectAutonomyMode;
+      modelTierPreset?: ProjectModelTierPreset;
     }) => {
       const initialAgents =
         normalizedInitialAgents(data.initialAgents ?? []) ?? [];
-      const state = (await apiPost("/api/projects/group", {
-        body: {
-          name: data.name,
-          goal: data.goal?.trim() || data.name,
-          initial_agents: initialAgents.map(projectGroupAgent),
-          ...(data.aiBudgetUsd !== undefined
-            ? { ai_budget_usd: data.aiBudgetUsd }
-            : {}),
-          ...(data.icon?.trim() ? { icon: data.icon.trim() } : {}),
-          ...(data.category?.trim() ? { category: data.category.trim() } : {}),
-        },
-        errorMessage: failed("Failed to create project"),
-      })) as {
+      const payloadBody = {
+        name: data.name,
+        goal: data.goal?.trim() || data.name,
+        initial_agents: initialAgents.map(projectGroupAgent),
+        ...(data.aiBudgetUsd !== undefined
+          ? { ai_budget_usd: data.aiBudgetUsd }
+          : {}),
+        ...(data.icon?.trim() ? { icon: data.icon.trim() } : {}),
+        ...(data.category?.trim() ? { category: data.category.trim() } : {}),
+        ...(data.autonomyMode ? { autonomy_mode: data.autonomyMode } : {}),
+        ...(data.modelTierPreset ? { model_tier_preset: data.modelTierPreset } : {}),
+      };
+      const state = (
+        data.autonomyMode || data.modelTierPreset
+          ? await untypedApi.fetch("post", "/api/projects/group", {
+              reason: "Create project group with autonomy_mode and model_tier_preset",
+              body: payloadBody,
+              errorMessage: failed("Failed to create project"),
+            })
+          : await apiPost("/api/projects/group", {
+              body: payloadBody,
+              errorMessage: failed("Failed to create project"),
+            })
+      ) as {
         project: Project;
         thread_id: string;
       };
@@ -551,6 +581,7 @@ export interface ProjectGovernance {
     fingerprint: string;
     success_criteria: string[];
     has_content: boolean;
+    deliverables?: AcceptanceDeliverable[];
   }>;
   plan_fingerprint: string;
   blocked_reason:
@@ -562,14 +593,29 @@ export interface ProjectGovernance {
 }
 
 export type ProjectOwnerDecision =
-  | { kind: "initiation"; fingerprint: string; aiBudgetUsd?: number | null }
-  | { kind: "phase"; milestoneId: string; fingerprint: string }
-  | { kind: "acceptance"; milestoneId: string; fingerprint: string };
+  | {
+      kind: "initiation";
+      fingerprint: string;
+      aiBudgetUsd?: number | null;
+      autoRun?: boolean;
+    }
+  | {
+      kind: "phase";
+      milestoneId: string;
+      fingerprint: string;
+      autoRun?: boolean;
+    }
+  | {
+      kind: "acceptance";
+      milestoneId: string;
+      fingerprint: string;
+      autoRun?: boolean;
+    };
 
 /**
  * Record one owner decision — the project page's counterpart of the chat's
  * approval prompts. Each call carries the fingerprint of what the owner saw;
- * none of them starts execution.
+ * when ``autoRun`` is true, the server advances execution immediately.
  */
 export function useProjectOwnerDecision() {
   const qc = useQueryClient();
@@ -583,6 +629,26 @@ export function useProjectOwnerDecision() {
     }) => {
       const path = { project_id: projectId };
       const errorMessage = failed("Failed to record the owner decision");
+      if (decision.autoRun) {
+        const route =
+          decision.kind === "initiation"
+            ? `/api/projects/${encodeURIComponent(projectId)}/initiation/approve`
+            : decision.kind === "phase"
+              ? `/api/projects/${encodeURIComponent(projectId)}/phases/${encodeURIComponent(decision.milestoneId)}/authorize`
+              : `/api/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(decision.milestoneId)}/accept`;
+        await untypedApi.fetch("post", route, {
+          reason: "Owner decision with immediate auto_run execution",
+          body: {
+            expected_fingerprint: decision.fingerprint,
+            auto_run: true,
+            ...(decision.kind === "initiation" && decision.aiBudgetUsd !== undefined
+              ? { ai_budget_usd: decision.aiBudgetUsd }
+              : {}),
+          },
+          errorMessage,
+        });
+        return;
+      }
       if (decision.kind === "initiation") {
         await apiFetch(
           "post",
@@ -623,6 +689,94 @@ export function useProjectOwnerDecision() {
     onSuccess: (_data, { projectId }) => {
       void qc.invalidateQueries({ queryKey: projectsQueryKey() });
       void qc.invalidateQueries({ queryKey: projectQueryKey(projectId) });
+      void qc.invalidateQueries({ queryKey: ["project-execution", projectId] });
+    },
+  });
+}
+
+export function useUpdateProjectPolicy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      projectId,
+      autonomyMode,
+      modelTierPreset,
+    }: {
+      projectId: string;
+      autonomyMode?: ProjectAutonomyMode;
+      modelTierPreset?: ProjectModelTierPreset;
+    }) => {
+      await untypedApi.fetch(
+        "patch",
+        `/api/projects/${encodeURIComponent(projectId)}/policy`,
+        {
+          reason: "Update project autonomy_mode or model_tier_preset",
+          body: {
+            ...(autonomyMode ? { autonomy_mode: autonomyMode } : {}),
+            ...(modelTierPreset ? { model_tier_preset: modelTierPreset } : {}),
+          },
+          errorMessage: failed("Failed to update project policy"),
+        },
+      );
+    },
+    onSuccess: (_data, { projectId }) => {
+      void qc.invalidateQueries({ queryKey: projectsQueryKey() });
+      void qc.invalidateQueries({ queryKey: projectQueryKey(projectId) });
+      void qc.invalidateQueries({ queryKey: ["project", "by-thread"] });
+    },
+  });
+}
+
+export function useInterveneProjectTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      projectId,
+      taskId,
+      action,
+      teamMode,
+      executionDepth,
+      steeringNote,
+      assignedAgent,
+      run,
+      background,
+    }: {
+      projectId: string;
+      taskId: string;
+      action: string;
+      teamMode?: string;
+      executionDepth?: ProjectTaskExecutionDepth;
+      steeringNote?: string;
+      assignedAgent?: string;
+      run?: boolean;
+      background?: boolean;
+    }) => {
+      await untypedApi.fetch(
+        "post",
+        `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/intervene`,
+        {
+          reason: "Inline project task configuration, steering, or reset",
+          body: {
+            action,
+            ...(teamMode !== undefined ? { team_mode: teamMode } : {}),
+            ...(executionDepth !== undefined
+              ? { execution_depth: executionDepth }
+              : {}),
+            ...(steeringNote !== undefined ? { steering_note: steeringNote } : {}),
+            ...(assignedAgent !== undefined
+              ? { assigned_agent: assignedAgent }
+              : {}),
+            ...(run !== undefined ? { run } : {}),
+            ...(background !== undefined ? { background } : {}),
+          },
+          errorMessage: failed("Failed to update task"),
+        },
+      );
+    },
+    onSuccess: (_data, { projectId }) => {
+      void qc.invalidateQueries({ queryKey: projectQueryKey(projectId) });
+      void qc.invalidateQueries({ queryKey: ["project", "by-thread"] });
+      void qc.invalidateQueries({ queryKey: ["project-execution", projectId] });
     },
   });
 }

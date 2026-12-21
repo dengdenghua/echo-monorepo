@@ -21,6 +21,7 @@ import {
   ClaudeCodeIcon,
   HermesIcon,
   KimiCodeIcon,
+  MiniMaxCodeIcon,
   PiIcon,
   QwenCodeIcon,
   ZCodeIcon,
@@ -75,6 +76,7 @@ function detailEngineIcon(id: string) {
   if (id === "pi") return <PiIcon className="size-6" />;
   if (id === "zcode") return <ZCodeIcon className="size-6" />;
   if (id === "hermes") return <HermesIcon className="size-6" />;
+  if (id === "minimax-code") return <MiniMaxCodeIcon className="size-6" />;
   return <CodexIcon className="block size-6" />;
 }
 

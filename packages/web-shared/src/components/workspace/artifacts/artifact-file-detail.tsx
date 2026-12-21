@@ -63,7 +63,14 @@ import { useI18n } from "@/core/i18n/hooks";
 import { desktopDockCopy } from "@/core/i18n/locales/desktop-dock";
 import { dispatchQuickReply } from "@/core/messages/quick-reply";
 import { useStreamdownPlugins } from "@/core/streamdown";
-import { checkCodeFile, getFileName } from "@/core/utils/files";
+import {
+  checkCodeFile,
+  getFileExtension,
+  getFileName,
+  getMediaArtifactKind,
+  isKnownBinaryExtension,
+  isZipArtifact,
+} from "@/core/utils/files";
 import { workspaceFileTabRoute } from "@/core/workspace/desktop-tabs";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
@@ -74,9 +81,11 @@ import { Tooltip } from "../tooltip";
 import { ArtifactFilePreview } from "./artifact-file-preview";
 import { ArtifactReadError } from "./artifact-load-error";
 import { supportsLiveArtifactSandbox } from "./live-artifact-sandbox";
+import { MediaArtifactPreview } from "./media-artifact-preview";
 import { useArtifacts } from "./context";
 import { useInstallSkill } from "./use-install-skill";
 import { rawArtifactFrameSandbox } from "./raw-artifact-frame";
+import { ZipArtifactPreview } from "./zip-artifact-preview";
 import {
   buildOfficeEditPrompt,
   officeArtifactKind,
@@ -167,6 +176,16 @@ export function ArtifactFileDetail({
     return filepath.endsWith(".skill");
   }, [filepath]);
   const officeKind = useMemo(() => officeArtifactKind(filepath), [filepath]);
+  const mediaKind = useMemo(() => getMediaArtifactKind(filepath), [filepath]);
+  const isSvg = useMemo(
+    () => getFileExtension(filepath) === "svg",
+    [filepath],
+  );
+  const isZip = useMemo(() => isZipArtifact(filepath), [filepath]);
+  const isKnownBinary = useMemo(
+    () => isKnownBinaryExtension(filepath),
+    [filepath],
+  );
   const { isCodeFile, language } = useMemo(() => {
     if (isWriteFile) {
       let language = checkCodeFile(filepath).language;
@@ -183,13 +202,22 @@ export function ArtifactFileDetail({
       language === "html" ||
       language === "markdown" ||
       !!officeKind ||
+      !!mediaKind ||
+      isZip ||
       supportsLiveArtifactSandbox(filepath, language ?? undefined)
     );
-  }, [filepath, language, officeKind]);
+  }, [filepath, isZip, language, mediaKind, officeKind]);
+  const shouldFetchCode =
+    isCodeFile &&
+    !isWriteFile &&
+    !officeKind &&
+    !isZip &&
+    (!mediaKind || isSvg) &&
+    (!isKnownBinary || isSvg);
   const { content, url, error, isLoading, refetch } = useArtifactContent({
     threadId,
     filepath: filepathFromProps,
-    enabled: isCodeFile && !isWriteFile,
+    enabled: shouldFetchCode,
   });
 
   const {
@@ -203,7 +231,7 @@ export function ArtifactFileDetail({
     enabled: isWriteFile && isCodeFile,
   });
 
-  const readFailed = isCodeFile && !isWriteFile && !isLoading && Boolean(error);
+  const readFailed = shouldFetchCode && !isLoading && Boolean(error);
   const displayContent = readFailed ? "" : (content ?? "");
 
   const [viewMode, setViewMode] = useState<ViewMode>("code");
@@ -458,6 +486,23 @@ export function ArtifactFileDetail({
                 />
               </Suspense>
             )}
+            {mediaKind && viewMode === "preview" && (
+              <MediaArtifactPreview
+                displayPath={filepath}
+                filepath={filepathFromProps}
+                isMock={Boolean(isMock)}
+                kind={mediaKind}
+                threadId={threadId}
+              />
+            )}
+            {isZip && viewMode === "preview" && (
+              <ZipArtifactPreview
+                displayPath={filepath}
+                filepath={filepathFromProps}
+                isMock={Boolean(isMock)}
+                threadId={threadId}
+              />
+            )}
             {officeKind && viewMode === "preview" && (
               <OfficePreview
                 displayPath={filepath}
@@ -467,7 +512,7 @@ export function ArtifactFileDetail({
                 threadId={threadId}
               />
             )}
-            {!isCodeFile && !officeKind && (
+            {!isCodeFile && !officeKind && !mediaKind && !isZip && (
               <iframe
                 className="size-full"
                 title={t.common.preview}

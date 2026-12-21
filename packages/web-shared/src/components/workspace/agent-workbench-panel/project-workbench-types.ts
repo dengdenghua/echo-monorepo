@@ -6,6 +6,11 @@ export type ProjectWorkbenchTabId =
   | "assets"
   | "members";
 
+export type AutonomyMode = "autopilot" | "milestone_gate" | "governed";
+export type ModelTierPreset = "balanced" | "fast" | "frontier";
+export type ExecutionDepth = "fast" | "standard" | "persistent";
+export type ProjectTaskExecutionDepth = ExecutionDepth;
+
 export type Health =
   | "on_track"
   | "at_risk"
@@ -44,6 +49,8 @@ export interface ProjectTaskReadModel {
   qa_verdict?: Record<string, unknown> | null;
   review_mode?: "" | "ai_auto" | "operator" | "human_run";
   reviewed_by?: string;
+  execution_depth?: ExecutionDepth;
+  steering_notes?: string[];
   available_actions?: string[];
   action_specs?: ProjectActionSpec[];
 }
@@ -170,6 +177,8 @@ export interface ProjectFullState {
     finished_at: string;
     icon?: string | null;
     category?: string | null;
+    autonomy_mode?: AutonomyMode;
+    model_tier_preset?: ModelTierPreset;
   };
   milestones: Array<{
     id: string;

@@ -328,7 +328,7 @@ describe("useEchoLiveCompanion hands-free send", () => {
     expect(onVoiceTranscript).not.toHaveBeenCalled();
   });
 
-  it("falls back to the chat send when the run rejects steering", async () => {
+  it("keeps rejected steering in the composer without starting a chat turn", async () => {
     mocks.voiceListening = true;
     mocks.fetchCopilotStatus.mockResolvedValue({
       ok: true,
@@ -336,10 +336,11 @@ describe("useEchoLiveCompanion hands-free send", () => {
       active_run: { run_id: "run-8", goal: "x", takeover_requested: false },
     });
     mocks.sendCopilotSteer.mockResolvedValue({ ok: false, accepted: false, reason: "no_active_run" });
+    const onVoiceTranscript = vi.fn();
     const onVoiceAutoSend = vi.fn();
 
     renderHook(
-      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn(), onVoiceAutoSend }),
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript, onVoiceAutoSend }),
       { wrapper: Wrapper },
     );
     await waitFor(() => expect(mocks.fetchCopilotStatus).toHaveBeenCalled());
@@ -350,7 +351,8 @@ describe("useEchoLiveCompanion hands-free send", () => {
     await act(async () => {
       await mocks.dictationOptions?.onUtteranceComplete?.("打开邮件");
     });
-    await waitFor(() => expect(onVoiceAutoSend).toHaveBeenCalledWith({ text: "打开邮件" }));
+    await waitFor(() => expect(onVoiceTranscript).toHaveBeenCalledWith("打开邮件"));
+    expect(onVoiceAutoSend).not.toHaveBeenCalled();
   });
 
   it("triggers immediate takeover on interim stop phrase before end-of-speech", async () => {
@@ -362,8 +364,9 @@ describe("useEchoLiveCompanion hands-free send", () => {
     });
     mocks.triggerCopilotTakeover.mockResolvedValue({ ok: true, active: true, run_id: "run-9" });
 
+    const onVoiceTranscript = vi.fn();
     const { rerender } = renderHook(
-      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn() }),
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript }),
       { wrapper: Wrapper },
     );
     await waitFor(() => expect(mocks.fetchCopilotStatus).toHaveBeenCalled());
@@ -376,6 +379,11 @@ describe("useEchoLiveCompanion hands-free send", () => {
     await waitFor(() =>
       expect(mocks.triggerCopilotTakeover).toHaveBeenCalledWith("live_stop:voice", "run-9"),
     );
+    await act(async () => {
+      await mocks.dictationOptions?.onUtteranceComplete?.("停下。");
+    });
+    expect(mocks.triggerCopilotTakeover).toHaveBeenCalledTimes(1);
+    expect(onVoiceTranscript).not.toHaveBeenCalled();
   });
 
   it("handles window ASSISTANT_TOGGLE_VOICE_EVENT and PENDING_AUTO_VOICE_KEY seams", async () => {

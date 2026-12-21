@@ -485,7 +485,9 @@ describe("<MarkdownContent /> streaming state", () => {
 describe("<MarkdownContent /> code block streaming", () => {
   it("shows code block content immediately during streaming", () => {
     renderMarkdown("```python\nprint('hello')\n```", true);
-    expect(screen.getByText(/print\('hello'\)/)).toBeInTheDocument();
+    expect(screen.getByTestId("streaming-highlighted-code").textContent).toBe(
+      "print('hello')",
+    );
   });
 
   it("renders code language correctly", async () => {
@@ -530,8 +532,10 @@ describe("<MarkdownContent /> code block streaming", () => {
   it("preserves code block from streaming to completion without remount flicker", async () => {
     const content = "```python\ndef hello():\n    print('world')\n```";
     const view = renderMarkdown(content, true);
-    const firstCode = screen.getByText(/print\('world'\)/);
-    expect(firstCode).toBeInTheDocument();
+    const block = screen.getByTestId("code-block");
+    expect(screen.getByTestId("streaming-highlighted-code").textContent).toBe(
+      "def hello():\n    print('world')",
+    );
 
     view.rerender(
       <MarkdownContent
@@ -541,6 +545,7 @@ describe("<MarkdownContent /> code block streaming", () => {
         rehypePlugins={[]}
       />,
     );
+    expect(screen.getByTestId("code-block")).toBe(block);
     // After settling, the block re-renders through shiki; the content
     // reappears once the settled highlight resolves.
     expect(

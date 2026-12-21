@@ -36,7 +36,7 @@ import {
   seedVitalsFromResumedTurn,
   type VitalsMarks,
 } from "./stream-vitals";
-import { createTurnDeliveryWatch } from "./turn-delivery";
+import { buildTurnStartParams, createTurnDeliveryWatch } from "./turn-delivery";
 import { useStreamVitals } from "./use-stream-vitals";
 import {
   applyPreparedNotificationsToConversation,
@@ -341,31 +341,10 @@ export function useRealtimeThread(
       const watch = createTurnDeliveryWatch(input.clientItemId);
       turnDeliveryWatchesRef.current.add(watch);
       try {
-        await client.request("turn/start", {
-          threadId: args.threadId,
-          queueIfBusy: true,
-          input: [
-            {
-              type: "text",
-              text: input.input,
-              ...(input.attachments && input.attachments.length > 0
-                ? { attachments: input.attachments }
-                : {}),
-              ...(input.metadata ? { metadata: input.metadata } : {}),
-            },
-          ],
-          userItemId: watch.clientItemId,
-          ...(input.cwd ? { cwd: input.cwd } : {}),
-          approvalPolicy: input.approvalPolicy ?? "on-request",
-          ...(input.sandboxPolicy
-            ? { sandboxPolicy: input.sandboxPolicy }
-            : {}),
-          ...(input.planningMode ? { planningMode: input.planningMode } : {}),
-          ...(input.effort ? { effort: input.effort } : {}),
-          model: input.model,
-          executionEngine: input.executionEngine ?? "auto",
-          ...(input.topologyId ? { topologyId: input.topologyId } : {}),
-        });
+        await client.request(
+          "turn/start",
+          buildTurnStartParams(args.threadId, input, watch.clientItemId),
+        );
       } catch (err) {
         const persistedAfterStart = stateRef.current.turns.some((turn) =>
           turn.items.some((item) => item.id === watch.clientItemId),

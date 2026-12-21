@@ -5,7 +5,7 @@ export type ComposerCommandMode = ComposerMode | "project";
 export type ComposerCapabilityRef =
   | { type: "plugin"; id: string }
   | { type: "skill"; id: string }
-  | { type: "surface"; id: "browser" | "chrome" };
+  | { type: "surface"; id: "browser" | "chrome" | "computer" | "guide" };
 
 export interface ParsedComposerDraft {
   mode?: ComposerCommandMode;
@@ -14,9 +14,9 @@ export interface ParsedComposerDraft {
 }
 
 const REF_RE =
-  /^@(Browser|Chrome|plugin:([A-Za-z0-9][A-Za-z0-9._/-]*)|skill:([A-Za-z0-9][A-Za-z0-9._/-]*))(?:\s+|$)/i;
+  /^@(Browser|Chrome|Computer|Guide|plugin:([A-Za-z0-9][A-Za-z0-9._/-]*)|skill:([A-Za-z0-9][A-Za-z0-9._/-]*))(?:\s+|$)/i;
 const MODE_RE =
-  /^\s*\/(?:codex|mode)\s+(plan|spec|goal)(?:(?:[ \t]+)|(?:\r?\n)|$)/i;
+  /^\s*\/(?:codex|mode)\s+(plan|spec|goal|orchestrator)(?:(?:[ \t]+)|(?:\r?\n)|$)/i;
 const PROJECT_MODE_RE = /^\s*\/project\s+run(?:(?:[ \t]+)|(?:\r?\n)|$)/i;
 
 function refKey(ref: ComposerCapabilityRef): string {
@@ -25,7 +25,10 @@ function refKey(ref: ComposerCapabilityRef): string {
 
 export function composerCapabilityToken(ref: ComposerCapabilityRef): string {
   if (ref.type === "surface") {
-    return ref.id === "chrome" ? "@Chrome" : "@Browser";
+    if (ref.id === "chrome") return "@Chrome";
+    if (ref.id === "computer") return "@Computer";
+    if (ref.id === "guide") return "@Guide";
+    return "@Browser";
   }
   return `@${ref.type}:${ref.id}`;
 }
@@ -45,13 +48,21 @@ export function parseComposerDraft(raw: string): ParsedComposerDraft {
   while (remaining) {
     const match = REF_RE.exec(remaining);
     if (!match) break;
+    const surfaceId = match[1]?.toLowerCase();
     const ref: ComposerCapabilityRef = match[2]
       ? { type: "plugin", id: match[2] }
       : match[3]
         ? { type: "skill", id: match[3] }
         : {
             type: "surface",
-            id: match[1]?.toLowerCase() === "chrome" ? "chrome" : "browser",
+            id:
+              surfaceId === "chrome"
+                ? "chrome"
+                : surfaceId === "computer"
+                  ? "computer"
+                  : surfaceId === "guide"
+                    ? "guide"
+                    : "browser",
           };
     const key = refKey(ref);
     if (!seen.has(key)) {

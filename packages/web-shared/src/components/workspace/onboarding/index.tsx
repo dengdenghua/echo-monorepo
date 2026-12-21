@@ -49,6 +49,10 @@ import {
 } from "@/core/auth/scoped-storage";
 import { cn } from "@/lib/utils";
 import { OnboardingStep } from "./onboarding-step";
+import {
+  OnboardingCompanionStrip,
+  OnboardingStarterTasks,
+} from "./onboarding-companion-panel";
 
 const STORAGE_KEY = "echo:onboarding_completed";
 const onboardingStorageKey = () => actorScopedStorageKey(STORAGE_KEY);
@@ -190,9 +194,12 @@ export function OnboardingGuide({
               <WelcomeStep onOpenModelSettings={handleOpenModelSettings} />
             )}
             {step === 1 && <ChatModesStep />}
-            {step === 2 && <KeyFeaturesStep />}
+            {step === 2 && <KeyFeaturesStep onOpenCompanion={handleDismiss} />}
             {step === 3 && (
-              <QuickTipsStep onLaunchTask={handleLaunchHeroTask} />
+              <QuickTipsStep
+                onLaunchTask={handleLaunchHeroTask}
+                onOpenCompanion={handleDismiss}
+              />
             )}
           </div>
         </div>
@@ -464,7 +471,11 @@ function ChatModesStep() {
 }
 
 /* ---------- Step 3: Key Features ---------- */
-function KeyFeaturesStep() {
+function KeyFeaturesStep({
+  onOpenCompanion,
+}: {
+  onOpenCompanion?: () => void;
+}) {
   const { t } = useI18n();
   const features = [
     {
@@ -516,6 +527,7 @@ function KeyFeaturesStep() {
           </div>
         ))}
       </div>
+      <OnboardingCompanionStrip onOpenCompanion={onOpenCompanion} />
     </OnboardingStep>
   );
 }
@@ -530,8 +542,10 @@ function isMacPlatform(): boolean {
 /* ---------- Step 4: Quick Tips ---------- */
 function QuickTipsStep({
   onLaunchTask,
+  onOpenCompanion,
 }: {
   onLaunchTask: (prompt: string) => void;
+  onOpenCompanion?: () => void;
 }) {
   const { t, locale } = useI18n();
   const copy = FIRST_TASK_COPY[locale];
@@ -678,6 +692,11 @@ function QuickTipsStep({
             ))}
           </div>
         </div>
+
+        <OnboardingStarterTasks
+          onLaunchTask={onLaunchTask}
+          onOpenCompanion={onOpenCompanion}
+        />
       </div>
     </OnboardingStep>
   );

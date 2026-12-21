@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 import type { LiveToolEvent } from "../live-tool-timeline";
 import { PublicThinkingStatus } from "../public-thinking-status";
-import { ModelSetupActions } from "./model-setup-actions";
+import { extractAuthSetupEngine, ModelSetupActions } from "./model-setup-actions";
 import type { StructuredFailure } from "./message-list-failure";
 import {
   isSettledAssistantAnswer,
@@ -269,8 +269,14 @@ export function MessageListErrorBanner({
             <ModelSetupActions
               noModel={noModelFailure}
               quota={failureReceipt?.kind === "quota-exhausted"}
+              authEngine={
+                failureReceipt?.kind === "auth"
+                  ? extractAuthSetupEngine(failureReceipt)
+                  : null
+              }
             />
-            {failureReceipt?.kind === "rate-limit" &&
+            {(failureReceipt?.kind === "rate-limit" ||
+              failureReceipt?.kind === "auth") &&
               fallbackRetryPrompt &&
               onRetryTask &&
               !latestOutboundDeliveryFailed && (

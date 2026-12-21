@@ -9,9 +9,11 @@ import {
   FileBoxIcon,
   FileTextIcon,
   FlagIcon,
+  InfinityIcon,
   ListChecksIcon,
   ListTodoIcon,
   Loader2Icon,
+  MessageSquarePlusIcon,
   PackageOpenIcon,
   UserRoundIcon,
   UserPlusIcon,
@@ -27,11 +29,13 @@ import { cn } from "@/lib/utils";
 import { rosterSeatIdentityLabel } from "./helpers";
 import type {
   ProjectActionSpec,
+  ProjectTaskExecutionDepth,
   ProjectTaskReadModel,
   MilestoneView,
   ProjectAssetView,
   ProjectMemberView,
 } from "./project-workbench-types";
+import { MilestonePipelineGraph } from "./project-workbench-dag";
 import {
   STATUS_LABEL,
   STATUS_TONE,
@@ -50,7 +54,22 @@ import {
 } from "./project-workbench-model";
 import { SectionTitle, EmptyState } from "./project-workbench-ui";
 
-export function MilestonesTab({ milestones }: { milestones: MilestoneView[] }) {
+export function MilestonesTab({
+  milestones,
+  tasks = [],
+  onConfigureTask,
+  onSteerTask,
+  busyTaskId,
+}: {
+  milestones: MilestoneView[];
+  tasks?: ProjectTaskReadModel[];
+  onConfigureTask?: (
+    taskId: string,
+    patch: { teamMode?: string; executionDepth?: ProjectTaskExecutionDepth },
+  ) => void;
+  onSteerTask?: (taskId: string, note: string) => void;
+  busyTaskId?: string | null;
+}) {
   if (milestones.length === 0) {
     return (
       <EmptyState
@@ -63,6 +82,13 @@ export function MilestonesTab({ milestones }: { milestones: MilestoneView[] }) {
 
   return (
     <div className="space-y-2.5 p-3">
+      <MilestonePipelineGraph
+        milestones={milestones}
+        tasks={tasks}
+        onConfigureTask={onConfigureTask}
+        onSteerTask={onSteerTask}
+        busyTaskId={busyTaskId}
+      />
       <SectionTitle
         icon={<FlagIcon className="size-3.5" />}
         title="里程碑计划"
@@ -171,8 +197,10 @@ export function TasksTab({
   filter,
   counts,
   pendingAction,
+  busyTaskId,
   onFilter,
   onAction,
+  onConfigureTask,
 }: {
   tasks: ProjectTaskReadModel[];
   allTasks: ProjectTaskReadModel[];
@@ -180,8 +208,13 @@ export function TasksTab({
   filter: "all" | "active" | "done" | "attention";
   counts: Record<"all" | "active" | "done" | "attention", number>;
   pendingAction: string | null;
+  busyTaskId?: string | null;
   onFilter: (filter: "all" | "active" | "done" | "attention") => void;
   onAction: (spec: ProjectActionSpec, key: string) => void;
+  onConfigureTask?: (
+    taskId: string,
+    patch: { teamMode?: string; executionDepth?: ProjectTaskExecutionDepth },
+  ) => void;
 }) {
   const milestoneNames = new Map(
     milestones.map((milestone) => [milestone.id, milestone.name]),
@@ -311,6 +344,18 @@ export function TasksTab({
                           {TEAM_MODE_LABEL[task.team_mode] ?? task.team_mode}
                         </span>
                       ) : null}
+                      {task.execution_depth === "persistent" ? (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 py-px text-micro text-primary">
+                          <InfinityIcon className="size-2.5" />
+                          持久
+                        </span>
+                      ) : null}
+                      {(task.steering_notes?.length ?? 0) > 0 ? (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-warning/15 px-1 py-px text-micro text-warning">
+                          <MessageSquarePlusIcon className="size-2.5" />
+                          {task.steering_notes?.length}
+                        </span>
+                      ) : null}
                       {task.status === "done" && task.review_mode ? (
                         <span
                           className={cn(
@@ -335,8 +380,34 @@ export function TasksTab({
                         完成标准：{task.acceptance_criteria.join("；")}
                       </div>
                     ) : null}
-                    {availableActions.length > 0 ? (
+                    {(availableActions.length > 0 || (onConfigureTask && task.status !== "done" && task.status !== "running")) ? (
                       <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border-subtle pt-2">
+                        {onConfigureTask && task.status !== "done" && task.status !== "running" ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={
+                              task.execution_depth === "persistent"
+                                ? "default"
+                                : "outline"
+                            }
+                            className="h-6 rounded-md px-2 text-micro"
+                            disabled={!!pendingAction || busyTaskId === task.id}
+                            onClick={() =>
+                              onConfigureTask(task.id, {
+                                executionDepth:
+                                  task.execution_depth === "persistent"
+                                    ? "standard"
+                                    : "persistent",
+                              })
+                            }
+                          >
+                            <InfinityIcon className="size-3" />
+                            {task.execution_depth === "persistent"
+                              ? "关闭持久"
+                              : "持久迭代"}
+                          </Button>
+                        ) : null}
                         {availableActions
                           .slice(0, 3)
                           .map((spec, actionIndex) => {

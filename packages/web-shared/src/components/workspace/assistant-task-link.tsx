@@ -167,7 +167,7 @@ export function AssistantTaskLink({
             <span className="truncate">{display}</span>
             {deadline && !compact && (
               <time
-                className="shrink-0 text-[11px] tabular-nums"
+                className="shrink-0 text-micro tabular-nums"
                 dateTime={new Date(deadline).toISOString()}
               >
                 {focusDeadline(deadline, locale)}

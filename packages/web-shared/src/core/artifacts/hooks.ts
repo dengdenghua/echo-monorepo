@@ -78,6 +78,16 @@ export function useArtifactContent({
         ? undefined
         : data?.content,
     url: isWriteFile ? undefined : recheckingOriginal ? undefined : data?.url,
+    contentType: isWriteFile
+      ? undefined
+      : recheckingOriginal
+        ? undefined
+        : data?.contentType,
+    isBinary: isWriteFile
+      ? false
+      : recheckingOriginal
+        ? false
+        : Boolean(data?.isBinary),
     isLoading: isOriginalSource ? isLoading || isFetching : isLoading,
     error,
     refetch,

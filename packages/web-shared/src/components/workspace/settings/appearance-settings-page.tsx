@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { CompanionSettingsCard } from "@/components/companion/companion-settings-card";
+import { MobileCompanionCard } from "./mobile-companion-card";
+import { RemoteAccessWizard } from "./remote-access-wizard";
 import { SurfaceBackgroundPicker } from "@/components/workspace/appearance/surface-background-picker";
 import { ThemePalettePicker } from "@/components/workspace/appearance/theme-palette-picker";
 import { WallpaperGallery } from "@/components/workspace/appearance/wallpaper-gallery";
@@ -177,7 +179,11 @@ export default function AppearanceSettingsPage() {
         title={petCopy.settingsTitle}
         description={petCopy.settingsDesc}
       >
-        <CompanionSettingsCard hideHeader />
+        <div className="space-y-4">
+          <CompanionSettingsCard hideHeader />
+          <MobileCompanionCard />
+          <RemoteAccessWizard />
+        </div>
       </SettingsSection>
 
       <Separator className="my-1" />

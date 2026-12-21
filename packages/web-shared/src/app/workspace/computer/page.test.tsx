@@ -12,6 +12,30 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/core/computer/api", () => ({
   getComputerStatus: mocks.getComputerStatus,
+  fetchComputerCopilotStatus: vi.fn().mockResolvedValue({
+    ok: true,
+    active_run: null,
+    active_count: 0,
+    privacy_mask: {
+      enabled: true,
+      always_sensitive_count: 14,
+      context_sensitive_count: 18,
+    },
+    features: {
+      uia_fast_path: true,
+      privacy_blackout: true,
+      human_takeover: true,
+      guide_mode: true,
+      live_barge_in: true,
+    },
+  }),
+  fetchComputerUseV2Benchmark: vi.fn().mockResolvedValue({
+    scope: "scripted_local",
+    scenarios: [],
+    metrics: { negative_trials: 0, false_successes: 0, correct_rejections: 0 },
+    duration_ms: 0,
+    ran_at: 0,
+  }),
   captureComputerScreen: vi.fn(),
   executeComputerAction: vi.fn(),
   groundComputerActions: vi.fn(),

@@ -37,7 +37,7 @@ describe("assistant activity entry", () => {
     const trigger = screen.getByRole("button", { name: "助手活动" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     await user.click(trigger);
-    expect(screen.getByRole("dialog", { name: "助手活动" })).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "助手活动" })).toBeVisible();
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
@@ -51,7 +51,7 @@ describe("assistant activity entry", () => {
     });
     await user.click(screen.getByRole("button", { name: "助手活动" }));
     await user.type(
-      screen.getByRole("textbox", { name: "搜索活动" }),
+      await screen.findByRole("textbox", { name: "搜索活动" }),
       "private Alice task",
     );
     account.id = "bob";

@@ -3,11 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 
-import { isNoModelFailure, ModelSetupActions } from "./model-setup-actions";
+import {
+  extractAuthSetupEngine,
+  isNoModelFailure,
+  ModelSetupActions,
+} from "./model-setup-actions";
 
 const openSettings = vi.hoisted(() => vi.fn());
 const addModel = vi.hoisted(() => vi.fn());
 const connectOpencode = vi.hoisted(() => vi.fn());
+const openEngineSetup = vi.hoisted(() => vi.fn());
 
 vi.mock("@/core/events/event-bus", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -15,6 +20,7 @@ vi.mock("@/core/events/event-bus", async (importOriginal) => ({
 }));
 vi.mock("@/core/models/setup", () => ({
   openCustomModelSetup: addModel,
+  openEngineAccountSetup: openEngineSetup,
   openOpencodeSetup: connectOpencode,
 }));
 
@@ -23,6 +29,7 @@ describe("ModelSetupActions", () => {
     openSettings.mockReset();
     addModel.mockReset();
     connectOpencode.mockReset();
+    openEngineSetup.mockReset();
   });
 
   it("recognises the runtime's no-model failure", () => {
@@ -54,5 +61,27 @@ describe("ModelSetupActions", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button"));
     expect(openSettings).toHaveBeenLastCalledWith("models");
+  });
+
+  it("extracts auth engine and opens direct engine login when authEngine is provided", () => {
+    expect(extractAuthSetupEngine({ code: "constructor" })).toBeNull();
+    expect(
+      extractAuthSetupEngine({
+        code: "codebuddy_engine_error",
+        detail: "CodeBuddy 官方账号验证失败",
+      }),
+    ).toBe("codebuddy");
+    expect(extractAuthSetupEngine({ engine: "antigravity" })).toBe(
+      "antigravity",
+    );
+
+    renderWithProviders(
+      <ModelSetupActions noModel={false} authEngine="codebuddy" />,
+      { locale: "zh-CN" },
+    );
+    const loginBtn = screen.getByRole("button", { name: "去登录 / 重新授权" });
+    fireEvent.click(loginBtn);
+    expect(openEngineSetup).toHaveBeenCalledWith("codebuddy");
+    expect(openSettings).not.toHaveBeenCalled();
   });
 });

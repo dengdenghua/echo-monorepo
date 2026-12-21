@@ -16,11 +16,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   clearComputerAnnotations,
-  fetchComputerCopilotStatus,
   sendComputerCopilotSteer,
   triggerComputerCopilotTakeover,
   type ComputerCopilotActiveRun,
 } from "@/core/computer/api";
+import { acknowledgesRun, watchCopilotRun } from "@/core/computer/copilot-target";
 import { useI18n } from "@/core/i18n/hooks";
 import { quickAskCopy } from "@/core/i18n/locales/workspace-tools";
 import { dispatchQuickReply } from "@/core/messages/quick-reply";
@@ -57,7 +57,10 @@ export function QuickAskOverlay() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const [prompt, setPrompt] = useState("");
+  const [draft, setDraft] = useState<{ text: string; runId?: string }>({ text: "" });
+  const prompt = draft.text;
+  const [sending, setSending] = useState(false);
+  const request = useRef(0);
   const [attachedContext, setAttachedContext] = useState<string | null>(null);
   const [attachedLabel, setAttachedLabel] = useState<string | null>(null);
   const [activeRun, setActiveRun] = useState<ComputerCopilotActiveRun | null>(null);
@@ -90,22 +93,16 @@ export function QuickAskOverlay() {
     setOpen(true);
     window.setTimeout(() => inputRef.current?.focus(), 20);
   }, []);
-
   useEffect(() => {
     if (!open) {
       setActiveRun(null);
+      setSending(false);
       return;
     }
-    let cancelled = false;
-    void fetchComputerCopilotStatus()
-      .then((status) => {
-        if (!cancelled) setActiveRun(status?.active_run ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setActiveRun(null);
-      });
+    const dispose = watchCopilotRun(setActiveRun);
     return () => {
-      cancelled = true;
+      request.current++;
+      dispose();
     };
   }, [open]);
 
@@ -252,34 +249,37 @@ export function QuickAskOverlay() {
     return `${cleanPrompt}\n\n---\n[${attachedLabel || copy.contextLabel}]\n${attachedContext}`;
   };
 
-  const handleSubmit = () => {
-    const combined = buildCombinedPrompt();
-    if (!combined) return;
-    const currentRun = activeRun;
-    const rawPrompt = prompt.trim();
-    setOpen(false);
-    setPrompt("");
-    setAttachedContext(null);
-    setAttachedLabel(null);
+  const runId = activeRun?.run_id;
+  const review = Boolean(prompt.trim() && !attachedContext && draft.runId !== runId);
+  const busy = sending || Boolean(activeRun?.takeover_requested && !attachedContext);
 
-    if (currentRun && !currentRun.takeover_requested && rawPrompt && !attachedContext) {
-      void sendComputerCopilotSteer(rawPrompt, {
-        runId: currentRun.run_id,
-        source: "text",
-      })
-        .then((res) => {
-          if (res.accepted) {
-            toast.success(isZh ? "已向正在执行的任务发送改指令" : "Sent live steering to active task");
-          } else {
-            dispatchQuickReply({ text: combined });
-          }
-        })
-        .catch(() => {
-          dispatchQuickReply({ text: combined });
-        });
+  const handleSubmit = async () => {
+    const combined = buildCombinedPrompt();
+    if (!combined || review || busy) return;
+    if (runId && !attachedContext) {
+      const id = ++request.current;
+      setSending(true);
+      try {
+        const res = await sendComputerCopilotSteer(prompt.trim(), { runId, source: "text" });
+        if (id !== request.current) return;
+        if (!res.accepted || !acknowledgesRun(res, runId)) throw new Error("Unconfirmed run");
+        toast.success(isZh ? "任务已收到指令" : "Task received your instruction");
+        setOpen(false);
+        setDraft({ text: "" });
+      } catch {
+        if (id === request.current) {
+          toast.error(isZh ? "指令未确认，草稿已保留。请检查当前任务。" : "Delivery unconfirmed. Check the task before retrying.");
+        }
+      } finally {
+        if (id === request.current) setSending(false);
+      }
       return;
     }
 
+    setOpen(false);
+    setDraft({ text: "" });
+    setAttachedContext(null);
+    setAttachedLabel(null);
     if (location.pathname.startsWith("/workspace/realtime/")) {
       dispatchQuickReply({ text: combined });
       return;
@@ -289,15 +289,22 @@ export function QuickAskOverlay() {
   };
 
   const handleStopActiveRun = async () => {
-    if (!activeRun) return;
+    if (!runId) return;
+    const id = ++request.current;
+    setSending(true);
     try {
-      await triggerComputerCopilotTakeover("capsule_stop", activeRun.run_id);
-      setActiveRun(null);
-      toast.success(isZh ? "已停止电脑操作并交还控制权" : "Stopped computer task");
+      const res = await triggerComputerCopilotTakeover("capsule_stop", runId);
+      if (id !== request.current) return;
+      if (!res.active || !acknowledgesRun(res, runId)) throw new Error("Unconfirmed stop");
+      setActiveRun((run) => run?.run_id === runId ? null : run);
+      toast.success(isZh ? "已请求停止，正在交还控制权" : "Stop requested");
     } catch {
-      toast.error(isZh ? "停止任务失败" : "Failed to stop task");
+      if (id === request.current) toast.error(isZh ? "停止未确认，请移动鼠标或双击 Esc。" : "Stop unconfirmed. Move your mouse or double-press Esc.");
+    } finally {
+      if (id === request.current) setSending(false);
     }
   };
+
 
   const handleClearAnnotations = async () => {
     try {
@@ -420,7 +427,11 @@ export function QuickAskOverlay() {
             ref={inputRef}
             data-testid="quick-ask-input"
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            readOnly={sending}
+            onChange={(e) => setDraft({
+              text: e.target.value,
+              runId: prompt.trim() ? draft.runId : runId,
+            })}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -435,6 +446,15 @@ export function QuickAskOverlay() {
           />
         </div>
 
+        {review && (
+          <div role="status" className="flex items-center justify-between gap-2 text-xs">
+            <span>{isZh ? "任务已切换，请复核草稿。" : "The task changed. Review your draft."}</span>
+            <Button type="button" size="sm" variant="outline" disabled={busy}
+              onClick={() => setDraft({ text: prompt, runId })}>
+              {runId ? (isZh ? "保留给当前任务" : "Use for this task") : (isZh ? "改为聊天草稿" : "Use as chat draft")}
+            </Button>
+          </div>
+        )}
         {/* Bottom action pills */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-3.5 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -498,7 +518,7 @@ export function QuickAskOverlay() {
               type="button"
               size="sm"
               className={cn("h-8 gap-1.5 px-3 text-xs")}
-              disabled={!prompt.trim() && !attachedContext}
+              disabled={busy || review || (!prompt.trim() && !attachedContext)}
               onClick={handleSubmit}
             >
               <span>{copy.send}</span>

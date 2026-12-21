@@ -17,6 +17,56 @@ export class ArtifactLoadError extends Error {
   }
 }
 
+export function isTextContentType(contentType?: string): boolean {
+  const essence = (contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (!essence) return false;
+  if (essence.startsWith("text/")) return true;
+  return (
+    essence.includes("json") ||
+    essence.includes("xml") ||
+    essence.includes("javascript") ||
+    essence.includes("yaml") ||
+    essence.includes("toml") ||
+    essence.includes("csv") ||
+    essence.includes("ndjson") ||
+    essence.includes("x-sh") ||
+    essence.includes("sql")
+  );
+}
+
+export function isLikelyBinaryBuffer(
+  bytes: Uint8Array,
+  contentType = "",
+): boolean {
+  const essence = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (
+    essence.startsWith("image/") ||
+    essence.startsWith("video/") ||
+    essence.startsWith("audio/") ||
+    essence.startsWith("font/") ||
+    essence === "application/pdf" ||
+    essence === "application/zip" ||
+    essence === "application/gzip" ||
+    essence === "application/x-7z-compressed"
+  ) {
+    return true;
+  }
+  const textHeader = isTextContentType(essence);
+  const sampleLen = Math.min(bytes.length, 8192);
+  let controlCount = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i]!;
+    if (b === 0) return true;
+    if (!textHeader && (b < 0x09 || (b > 0x0d && b < 0x20))) {
+      controlCount++;
+    }
+  }
+  if (!textHeader && sampleLen > 0 && controlCount / sampleLen > 0.1) {
+    return true;
+  }
+  return false;
+}
+
 export async function loadArtifactContent({
   filepath,
   threadId,
@@ -45,18 +95,25 @@ export async function loadArtifactContent({
       if (contentType.includes("application/json")) {
         const parsed: unknown = JSON.parse(text);
         if (isRecord(parsed)) {
+          const rawContent =
+            typeof parsed.content === "string" ? parsed.content : "";
+          const isBinary =
+            parsed.binary === true || rawContent.includes("\0");
           return {
-            content:
-              parsed.binary === true
-                ? ""
-                : typeof parsed.content === "string"
-                  ? parsed.content
-                  : "",
+            content: isBinary ? "" : rawContent,
             url: "",
+            contentType: isBinary ? "application/octet-stream" : "text/plain",
+            isBinary,
           };
         }
       }
-      return { content: text, url: "" };
+      const isBinary = text.includes("\0");
+      return {
+        content: isBinary ? "" : text,
+        url: "",
+        contentType,
+        isBinary,
+      };
     } catch (error) {
       if (error instanceof EchoAPIError) {
         throw new ArtifactLoadError(error.status, error.message);
@@ -79,7 +136,25 @@ export async function loadArtifactContent({
     }
     throw error;
   }
-  return { content: await response.text(), url };
+  const contentType = response.headers.get("content-type") ?? "";
+  if (typeof response.arrayBuffer === "function") {
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const isBinary = isLikelyBinaryBuffer(bytes, contentType);
+    const content = isBinary
+      ? ""
+      : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    return { content, url, contentType, isBinary };
+  }
+  const text = await response.text();
+  const isBinary =
+    isLikelyBinaryBuffer(new Uint8Array(0), contentType) || text.includes("\0");
+  return {
+    content: isBinary ? "" : text,
+    url,
+    contentType,
+    isBinary,
+  };
 }
 
 export function loadArtifactContentFromToolCall({

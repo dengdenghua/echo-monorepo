@@ -38,6 +38,18 @@ export function localizedActionVerb(
       return labels.browserNavigate;
     case "browser_action":
       return labels.browserAction;
+    case "browser_research":
+      return labels.browserResearch;
+    case "browser_office_report":
+      return labels.browserOfficeReport;
+    case "resume_research":
+      return labels.resumeResearch;
+    case "resume_report":
+      return labels.resumeReport;
+    case "desktop_task":
+      return labels.desktopTask;
+    case "resume_desktop":
+      return labels.resumeDesktop;
     case "update_plan":
       return labels.updatePlan;
     case "use_capability":

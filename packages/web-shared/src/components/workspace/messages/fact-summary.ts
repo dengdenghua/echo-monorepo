@@ -9,6 +9,9 @@
  * 由渲染层用 i18n 模板拼成最终句子。
  */
 
+import { isObjectLike, isRecord } from "@/core/utils/guards";
+import { canonicalToolName } from "../tool-name-groups";
+
 export type FactSummaryKind =
   | "path"
   | "count"
@@ -17,6 +20,8 @@ export type FactSummaryKind =
   | "text"
   | "duration"
   | "lines"
+  | "research"
+  | "desktop_files"
   | "matches"
   | "succeeded"
   | "failed"
@@ -25,6 +30,7 @@ export type FactSummaryKind =
 export interface FactSummary {
   kind: FactSummaryKind;
   value: string;
+  files?: number;
 }
 
 const MAX_VALUE_LENGTH = 80;
@@ -152,8 +158,8 @@ export function isToolResultError(result: unknown): boolean {
       )
     );
   }
-  if (typeof result === "object" && result !== null && !Array.isArray(result)) {
-    const record = result as Record<string, unknown>;
+  if (isRecord(result)) {
+    const record = result;
     if (record.error != null || record.exception != null) return true;
     const status = firstNonEmptyString(record, ["status", "state"]);
     if (status === "error" || status === "failed" || status === "failure")
@@ -192,8 +198,8 @@ function extractFromShellResult(
       ? { kind: "text", value: truncateValue(text) }
       : null;
   }
-  if (typeof result === "object" && result !== null && !Array.isArray(result)) {
-    const record = result as Record<string, unknown>;
+  if (isRecord(result)) {
+    const record = result;
     const exitCode = extractExitCode(record);
     if (exitCode !== null) {
       if (exitCode !== 0) {
@@ -246,8 +252,8 @@ function extractFromReadResult(
       return { kind: "text", value: snippet };
     }
   }
-  if (typeof result === "object" && result !== null && !Array.isArray(result)) {
-    const record = result as Record<string, unknown>;
+  if (isRecord(result)) {
+    const record = result;
     const content = firstNonEmptyString(record, [
       "content",
       "file_content",
@@ -287,8 +293,8 @@ function extractFromSearchResult(
   if (Array.isArray(result)) {
     return { kind: "matches", value: String(result.length) };
   }
-  if (typeof result === "object" && result !== null) {
-    const record = result as Record<string, unknown>;
+  if (isObjectLike(result)) {
+    const record = result;
     const matches = firstFiniteNumber(record, [
       "matches",
       "count",
@@ -335,8 +341,8 @@ function extractFromListResult(
   if (Array.isArray(result)) {
     return { kind: "count", value: String(result.length) };
   }
-  if (typeof result === "object" && result !== null) {
-    const record = result as Record<string, unknown>;
+  if (isObjectLike(result)) {
+    const record = result;
     const count = firstFiniteNumber(record, [
       "count",
       "total",
@@ -356,6 +362,109 @@ function extractFromListResult(
   return null;
 }
 
+function receiptObject(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+/** Display only bounded counts from a complete receipt. The runtime verifies the files.
+ * A short JSON error, a partial stream or page text must not become a public snippet. */
+function computerSummary(tool: string, result: unknown): FactSummary | null {
+  let data: unknown = result;
+  if (typeof data === "string") {
+    if (data.length > 100000) return null;
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  const answer = receiptObject(data);
+  const receipt = receiptObject(answer.verification);
+  const details = receiptObject(receipt.details);
+  const { rows, topics } = details;
+  const digest = (v: unknown) =>
+    typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+  if (
+    answer.ok !== true ||
+    answer.status !== "success" ||
+    answer.error != null ||
+    answer.exception != null ||
+    receipt.verified !== true
+  )
+    return null;
+
+  if (tool === "computer_use_loop") {
+    const { files, count, checks } = details;
+    if (
+      receipt.kind !== "files" ||
+      receipt.code !== "files_verified" ||
+      !Array.isArray(files) ||
+      count !== files.length ||
+      count < 2 ||
+      count > 6 ||
+      typeof checks !== "number" ||
+      !Number.isInteger(checks) ||
+      checks < 2 ||
+      (details.planning !== "declared" && details.planning !== "model")
+    )
+      return null;
+    const ids = new Set<number>();
+    const targets = new Set<unknown>();
+    for (const item of files) {
+      const { id, bytes, sha256, target } = receiptObject(item);
+      if (
+        typeof id !== "number" ||
+        !Number.isInteger(id) ||
+        id < 1 ||
+        id > count ||
+        typeof bytes !== "number" ||
+        !Number.isSafeInteger(bytes) ||
+        bytes <= 0 ||
+        !digest(sha256) ||
+        !digest(target)
+      )
+        return null;
+      ids.add(id);
+      targets.add(target);
+    }
+    return ids.size === count && targets.size === count
+      ? { kind: "desktop_files", value: String(count) }
+      : null;
+  }
+  const office = tool === "browser_office_report";
+  if (
+    receipt.kind !== (office ? "office_report" : "public_listing") ||
+    receipt.code !== (office ? "report_verified" : "listing_verified") ||
+    !digest(details.sha256) ||
+    !digest(details.index_sha256) ||
+    typeof rows !== "number" ||
+    !Number.isInteger(rows) ||
+    rows < 1 ||
+    rows > 30 ||
+    typeof topics !== "number" ||
+    !Number.isInteger(topics) ||
+    topics < 1 ||
+    topics > 6 ||
+    rows % topics !== 0 ||
+    rows / topics > 10
+  )
+    return null;
+  if (!office) {
+    return details.files === undefined
+      ? { kind: "research", value: String(rows) }
+      : null;
+  }
+  const files = receiptObject(details.files);
+  const expected = ["data.xlsx", "brief.docx", "brief.pdf"];
+  if (details.delivery !== undefined) expected.push("brief.pptx");
+  if (
+    Object.keys(files).length !== expected.length ||
+    expected.some((k) => !digest(files[k]))
+  )
+    return null;
+  return { kind: "research", value: String(rows), files: expected.length };
+}
+
 export function extractFactSummary(
   toolName: string,
   result: unknown,
@@ -363,6 +472,14 @@ export function extractFactSummary(
   if (result === null || result === undefined) return null;
 
   const name = toolName.toLowerCase();
+  const tool = canonicalToolName(name);
+  if (
+    tool === "browser_research" ||
+    tool === "browser_office_report" ||
+    tool === "computer_use_loop"
+  ) {
+    return computerSummary(tool, result);
+  }
   const isShellTool =
     COMMON_SHELL_TOOLS.has(name) ||
     name.includes("command") ||
@@ -417,8 +534,8 @@ export function extractFactSummary(
     return { kind: "count", value: String(result.length) };
   }
 
-  if (typeof result === "object") {
-    const record = result as Record<string, unknown>;
+  if (isRecord(result)) {
+    const record = result;
     const success = firstBoolean(record, ["success", "ok"]);
     if (success === true) {
       return { kind: "succeeded", value: "" };

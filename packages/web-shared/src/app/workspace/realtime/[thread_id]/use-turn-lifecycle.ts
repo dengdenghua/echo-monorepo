@@ -7,17 +7,22 @@ import { toast } from "sonner";
 
 import type { useThreadChat } from "@/components/workspace/chats";
 import { useThreadStopController } from "@/components/workspace/use-thread-stop-controller";
-import { useRegenerateHandler } from "@/components/workspace/use-thread-page";
+import {
+  useAdoptCompareWinnerHandler,
+  useRegenerateHandler,
+} from "@/components/workspace/use-thread-page";
+import { useHydrateMessageBranches } from "@/core/threads/message-branches";
 import { eventBus } from "@/core/events";
 import {
   QUICK_REPLY_EVENT,
-  quickReplyTextForThread,
-  type QuickReplyDetail,
+  requiresDirectApproval,
+  acceptQuickReply,
 } from "@/core/messages/quick-reply";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-route";
 import { usePauseTask, type useTasks } from "@/core/tasks/hooks";
 import { consumePendingNewSession } from "@/core/threads/pending-new-session";
+import { approvalNotice } from "@/core/messages/report-retry";
 
 import type {
   RealtimeSendMessage,
@@ -278,6 +283,7 @@ export function usePendingNewSessionSend({
   sendMessage,
   markSidebarThreadRunning,
 }: Omit<TurnSenderInput, "isLoading"> & { isNewThread: boolean }) {
+  const { locale } = useI18n();
   const pendingNewSessionSentRef = useRef(false);
   useEffect(() => {
     if (!isNewThread) {
@@ -295,7 +301,9 @@ export function usePendingNewSessionSend({
       // Consumption happens inside the cancellable ready-state window. If the
       // connection drops during this short hand-off window, effect cleanup
       // leaves the prompt durable for the next successful resume.
-      const pendingText = consumePendingNewSession();
+      const pendingText = consumePendingNewSession(() =>
+        toast.info(approvalNotice(locale.startsWith("zh"))),
+      );
       if (!pendingText || pendingNewSessionSentRef.current) return;
       pendingNewSessionSentRef.current = true;
       markSidebarThreadRunning(threadId);
@@ -308,6 +316,7 @@ export function usePendingNewSessionSend({
     sendMessage,
     markSidebarThreadRunning,
     readyForMutations,
+    locale,
   ]);
 }
 
@@ -326,25 +335,18 @@ export function useDirectTurnSenders({
   const { locale } = useI18n();
   useEffect(() => {
     const handleQuickReply = (event: Event) => {
-      const detail = (event as CustomEvent<QuickReplyDetail>).detail;
-      const text = quickReplyTextForThread(detail, threadId);
-      if (!text || isLoading || !readyForMutations) return;
-      event.preventDefault();
+      if (isLoading || !readyForMutations) return;
+      const reply = acceptQuickReply(event, threadId, messages.at(-1));
+      if (!reply) return;
       markSidebarThreadRunning(threadId);
-      void sendMessage(threadId, {
-        text,
-        files: [],
-        clientMessageId:
-          typeof detail?.clientMessageId === "string"
-            ? detail.clientMessageId
-            : undefined,
-      });
+      void sendMessage(threadId, { ...reply, files: [] });
     };
     window.addEventListener(QUICK_REPLY_EVENT, handleQuickReply);
     return () => {
       window.removeEventListener(QUICK_REPLY_EVENT, handleQuickReply);
     };
   }, [
+    messages,
     markSidebarThreadRunning,
     sendMessage,
     isLoading,
@@ -356,7 +358,7 @@ export function useDirectTurnSenders({
   const handleSendFollowUp = useCallback(
     (prompt: string) => {
       const text = prompt.trim();
-      if (!text || isLoading || !readyForMutations) return;
+      if (!text || isLoading || !readyForMutations || requiresDirectApproval(text)) return;
       markSidebarThreadRunning(threadId);
       void sendMessage(threadId, { text, files: [] });
     },
@@ -426,6 +428,8 @@ export function useConversationTurnSenders(
   // The hidden continuation prompt is reserved for recovering a failed task.
   const recoverable =
     !stopped && (Boolean(thread.error) || thread.lastTurnStatus === "failed");
+  useHydrateMessageBranches(threadId, thread.messages);
+  useAdoptCompareWinnerHandler(thread, threadId);
   useRegenerateHandler(
     thread,
     sendMessage,

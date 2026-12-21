@@ -42,6 +42,22 @@ describe("pending-new-session hand-off", () => {
     window.sessionStorage.clear();
   });
 
+  it.each([
+    "确认生成文件 #0123456789abcdef",
+    "create the files",
+    "继续并切回原窗口",
+    "Reimport the paused source tables and pause again.",
+  ])("drops a previous grant even for a legacy consumer", (text) => {
+    writePendingNewSession(text);
+    expect(consumePendingNewSession()).toBeNull();
+    expect(window.sessionStorage.getItem("echo:pending-new-session")).toBeNull();
+    let notices = 0;
+    writePendingNewSession(text);
+    expect(consumePendingNewSession(() => notices++)).toBeNull();
+    expect(consumePendingNewSession(() => notices++)).toBeNull();
+    expect(notices).toBe(1);
+  });
+
   it("round-trips a written hand-off and clears it on consume", () => {
     writePendingNewSession("hello world");
     expect(window.sessionStorage.getItem("echo:pending-new-session")).not.toBeNull();

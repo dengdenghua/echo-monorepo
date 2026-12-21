@@ -11,7 +11,12 @@ import type { Message } from "@/core/api/types";
 import { emitOpenSettings } from "@/core/events/event-bus";
 import { useI18n } from "@/core/i18n/hooks";
 import { turnFailureCopy } from "@/core/i18n/locales/turn-failure";
-import { openCustomModelSetup, openOpencodeSetup } from "@/core/models/setup";
+import {
+  openCustomModelSetup,
+  openEngineAccountSetup,
+  openOpencodeSetup,
+  type AccountSetupEngine,
+} from "@/core/models/setup";
 import { isNoModelConfigured } from "@/core/threads/errors";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +46,7 @@ const KNOWN_PREPARATION_ENGINES = new Set([
   "pi",
   "zcode",
   "hermes",
+  "minimax-code",
 ]);
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -76,6 +82,45 @@ export function isNoModelFailure(
   failure: { detail?: string } | null | undefined,
 ): boolean {
   return isNoModelConfigured(failure?.detail ?? "");
+}
+
+const AUTH_ENGINE_CODE_MAP: Record<string, AccountSetupEngine> = {
+  codebuddy_engine_error: "codebuddy",
+  antigravity_engine_error: "antigravity",
+  dsh_engine_error: "dsh",
+  opencode_engine_error: "opencode",
+};
+
+const VALID_ACCOUNT_SETUP_ENGINES = new Set<AccountSetupEngine>([
+  "opencode",
+  "codex",
+  "codebuddy",
+  "antigravity",
+  "dsh",
+]);
+
+export function extractAuthSetupEngine(
+  failure?: { engine?: string; code?: string; detail?: string } | null,
+): AccountSetupEngine | null {
+  if (!failure) return null;
+  const rawEngine = (failure.engine ?? "").trim().toLowerCase();
+  for (const engine of VALID_ACCOUNT_SETUP_ENGINES) {
+    if (engine === rawEngine) return engine;
+  }
+  const rawCode = (failure.code ?? "").trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(AUTH_ENGINE_CODE_MAP, rawCode)) {
+    return AUTH_ENGINE_CODE_MAP[rawCode] ?? null;
+  }
+  if (rawCode.startsWith("codex_")) {
+    return "codex";
+  }
+  const detail = (failure.detail ?? "").toLowerCase();
+  if (detail.includes("codebuddy")) return "codebuddy";
+  if (detail.includes("antigravity")) return "antigravity";
+  if (detail.includes("chatgpt") || detail.includes("codex")) return "codex";
+  if (detail.includes("opencode")) return "opencode";
+  if (/\bdsh\b|deepseek harness/.test(detail)) return "dsh";
+  return null;
 }
 
 const BUTTON =
@@ -126,28 +171,42 @@ export function ModelSetupButtons({
 export function ModelSetupActions({
   noModel,
   quota = false,
+  authEngine = null,
   indent = false,
 }: {
   noModel: boolean;
   quota?: boolean;
+  authEngine?: AccountSetupEngine | null;
   /** Line the row up with the message text after the card's status icon. */
   indent?: boolean;
 }) {
   const { t, locale } = useI18n();
   const setupCopy = turnFailureCopy(locale).setup;
   if (!noModel) {
+    const isDirectAuth = !quota && authEngine !== null;
+    const label = isDirectAuth
+      ? locale.startsWith("zh")
+        ? "去登录 / 重新授权"
+        : "Sign in / Reauthorize"
+      : quota
+        ? setupCopy.switchEngine
+        : t.streaming.openModelSettings;
     return (
       <button
         type="button"
-        onClick={() => emitOpenSettings("models")}
-        title={quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
+        onClick={() =>
+          isDirectAuth
+            ? openEngineAccountSetup(authEngine)
+            : emitOpenSettings("models")
+        }
+        title={label}
         className={cn(
           BUTTON,
           "border-warning/35 bg-warning/[0.08] text-warning hover:border-warning/55 hover:bg-warning/15",
         )}
       >
         <Settings2Icon className="size-3" />
-        {quota ? setupCopy.switchEngine : t.streaming.openModelSettings}
+        {label}
       </button>
     );
   }

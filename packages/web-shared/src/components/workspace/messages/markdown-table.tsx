@@ -1,4 +1,10 @@
-import { useRef, useState, useEffect, type HTMLAttributes } from "react";
+import {
+  useContext,
+  useRef,
+  useState,
+  useEffect,
+  type HTMLAttributes,
+} from "react";
 import type { Element, ElementContent } from "hast";
 import { CheckIcon, CopyIcon, DownloadIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +18,7 @@ import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 import { horizontalScrollKey } from "@/components/ui/horizontal-scroll-region";
+import { ReviewLocale, ReviewTableControls } from "./review-table-controls";
 
 export function serializeTable(rows: string[][], format: "markdown" | "csv") {
   if (format === "csv")
@@ -73,6 +80,7 @@ export function MarkdownTable({
 }) {
   const { t } = useI18n();
   const tableLabel = t.common.tableContents;
+  const reviewLocale = useContext(ReviewLocale);
   const widths = columnWidths(node);
   const totalWidth = widths.reduce((total, width) => total + width, 0);
   const ref = useRef<HTMLTableElement>(null);
@@ -142,6 +150,9 @@ export function MarkdownTable({
       className="flex min-w-0 max-w-full flex-col gap-1"
     >
       <div className="flex min-h-8 items-center justify-end gap-1">
+        {reviewLocale && (
+          <ReviewTableControls table={ref} language={reviewLocale} />
+        )}
         <Button
           type="button"
           size="icon"

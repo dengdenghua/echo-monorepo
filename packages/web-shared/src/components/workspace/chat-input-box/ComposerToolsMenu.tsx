@@ -1,11 +1,16 @@
 import {
   BookOpenIcon,
+  CrosshairIcon,
   FileDiffIcon,
   ExternalLinkIcon,
   FileIcon,
   FlagIcon,
   FolderKanbanIcon,
+  GlobeIcon,
   ImageIcon,
+  LayersIcon,
+  ListChecksIcon,
+  ListTreeIcon,
   ListTodoIcon,
   Loader2Icon,
   MapIcon,
@@ -44,6 +49,7 @@ import type {
 import { AutomationTargetControl } from "./AutomationTargetControl";
 import { FileTree } from "../file-tree";
 import type { WorkspaceFileInjectionDetail } from "./helpers";
+import type { ComputerPlanKind } from "./useComposerComputerPlan";
 
 export interface ComposerToolsMenuProps {
   open: boolean;
@@ -65,6 +71,9 @@ export interface ComposerToolsMenuProps {
   onInsertCommandMode: (mode: ComposerCommandMode) => void;
   onInsertBrowserSurface: () => void;
   onInsertChromeSurface: () => void;
+  onInsertComputerSurface?: () => void;
+  onComputerPlan?: (kind: ComputerPlanKind) => void;
+  onInsertGuideSurface?: () => void;
   pluginsLoading: boolean;
   pluginsError: unknown;
   enabledPlugins: PluginInfo[];
@@ -108,6 +117,9 @@ export function ComposerToolsMenu({
   onInsertCommandMode,
   onInsertBrowserSurface,
   onInsertChromeSurface,
+  onInsertComputerSurface,
+  onComputerPlan,
+  onInsertGuideSurface,
   pluginsLoading,
   pluginsError,
   enabledPlugins,
@@ -222,6 +234,34 @@ export function ComposerToolsMenu({
             )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {onComputerPlan && (
+          <>
+            <DropdownMenuItem
+              data-testid="chat-plan-web-research"
+              onSelect={() => onComputerPlan("research")}
+              className="gap-2 rounded-lg text-sm"
+            >
+              <GlobeIcon className="size-4" aria-hidden="true" />
+              {locale === "zh-CN" ? "拟调研计划" : "Plan web research"}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid="chat-plan-desktop"
+              onSelect={() => onComputerPlan("desktop")}
+              className="gap-2 rounded-lg text-sm"
+            >
+              <ListTreeIcon className="size-4" aria-hidden="true" />
+              {locale === "zh-CN" ? "拟文件计划" : "Plan desktop files"}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-testid="chat-plan-form"
+              onSelect={() => onComputerPlan("form")}
+              className="gap-2 rounded-lg text-sm"
+            >
+              <ListChecksIcon className="size-4" aria-hidden="true" />
+              {locale === "zh-CN" ? "联动填表" : "Plan form entry"}
+            </DropdownMenuItem>
+          </>
+        )}
         {onAutomationTargetChange ? (
           <AutomationTargetControl
             placement="submenu"
@@ -291,6 +331,14 @@ export function ComposerToolsMenu({
               Milestone
             </DropdownMenuItem>
             <DropdownMenuItem
+              data-testid="chat-insert-orchestrator-mode"
+              onSelect={() => onInsertCommandMode("orchestrator")}
+              className="gap-2 rounded-lg text-sm"
+            >
+              <LayersIcon className="size-4" />
+              Orchestrator
+            </DropdownMenuItem>
+            <DropdownMenuItem
               data-testid="chat-insert-browser-surface"
               onSelect={onInsertBrowserSurface}
               className="gap-2 rounded-lg text-sm"
@@ -306,6 +354,26 @@ export function ComposerToolsMenu({
               <MonitorIcon className="size-4" />
               Chrome
             </DropdownMenuItem>
+            {onInsertComputerSurface && (
+              <DropdownMenuItem
+                data-testid="chat-insert-computer-surface"
+                onSelect={onInsertComputerSurface}
+                className="gap-2 rounded-lg text-sm"
+              >
+                <MonitorIcon className="size-4" />
+                同屏共驾
+              </DropdownMenuItem>
+            )}
+            {onInsertGuideSurface && (
+              <DropdownMenuItem
+                data-testid="chat-insert-guide-surface"
+                onSelect={onInsertGuideSurface}
+                className="gap-2 rounded-lg text-sm"
+              >
+                <CrosshairIcon className="size-4" />
+                同屏指引（仅画框）
+              </DropdownMenuItem>
+            )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub>

@@ -67,4 +67,24 @@ describe("visible-content XML tool call stripping", () => {
       "<tool_calls:6124c78e>mcp__echo__exec_command</tool_call>",
     );
   });
+
+  it("strips fullwidth/ASCII DSML calls and bare invoke blocks outside code fences", () => {
+    const leaked =
+      '正在核实：\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="exec_shell">\n' +
+      '<｜｜DSML｜｜ parameter name="argv">["ls"]</｜｜DSML｜｜ parameter>\n' +
+      "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>\n\n" +
+      '<｜｜DSML｜｜ invoke name="exec_shell">\n' +
+      '<｜｜DSML｜｜ parameter name="argv">["pwd"]</｜｜DSML｜｜ parameter>\n' +
+      "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
+    expect(stripInternalToolProtocol(leaked)).toBe("正在核实：");
+
+    const withFence = [
+      "协议样例：",
+      "```xml",
+      '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="demo"/></｜｜DSML｜｜ calls>',
+      "```",
+    ].join("\n");
+    const kept = stripInternalToolProtocol(withFence);
+    expect(kept).toContain('<｜｜DSML｜｜ invoke name="demo"/>');
+  });
 });

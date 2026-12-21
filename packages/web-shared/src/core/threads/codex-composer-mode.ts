@@ -1,6 +1,6 @@
-export type ComposerMode = "plan" | "spec" | "goal";
+export type ComposerMode = "plan" | "spec" | "goal" | "orchestrator";
 
-const MODE_RE = /^\/(codex|mode)\s+(plan|spec|goal)(?:\s+|$)/i;
+const MODE_RE = /^\/(codex|mode)\s+(plan|spec|goal|orchestrator)(?:\s+|$)/i;
 
 export interface ComposerModeParseResult {
   text: string;
@@ -32,6 +32,7 @@ export function applyComposerModeContext(
     workflow_mode: mode,
     completion_policy: mode,
     ...(mode === "goal" ? { goal_mode: true } : {}),
+    ...(mode === "orchestrator" ? { orchestrator_mode: true } : {}),
     mode_preset: `${mode}.mode`,
     workflow_preset: `${mode}.mode`,
   };

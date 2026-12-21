@@ -1017,7 +1017,7 @@ export async function sendComputerCopilotSteer(
       credentials: "include",
       body: {
         instruction,
-        ...(options?.runId ? { run_id: options.runId } : {}),
+        ...(options?.runId !== undefined ? { run_id: options.runId } : {}),
         ...(options?.source ? { source: options.source } : {}),
       },
     },
@@ -1035,7 +1035,7 @@ export async function triggerComputerCopilotTakeover(
       credentials: "include",
       body: {
         reason,
-        ...(runId ? { run_id: runId } : {}),
+        ...(runId !== undefined ? { run_id: runId } : {}),
       },
     },
   );

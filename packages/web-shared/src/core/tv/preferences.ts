@@ -1,6 +1,15 @@
 import { currentActorId } from "@/core/auth/api";
+import { ECHO_SCENES, type EchoScene } from "../appearance/echo-scenes";
+
+const sceneImage = (id: EchoScene) => `/echo/wallpaper-${id}-2560.webp`;
+
 export const TV_WALLPAPERS = [
   { id: "shared", label: "跟随办公模式壁纸", image: null, thumb: null },
+  ...ECHO_SCENES.filter(({ id }) => id !== "origin").map(({ id, label }) => ({
+    id, label,
+    image: sceneImage(id),
+    thumb: `/echo/thumbs/wallpaper-${id}-thumb.webp`,
+  })),
   {
     id: "beach",
     label: "晴海沙岸",
@@ -170,7 +179,10 @@ export function buildTVPictureTint(
   const alpha = Math.min(0.12, (Math.abs(p.warmth) / 30) * 0.12).toFixed(3);
   return `rgba(110, 185, 255, ${alpha})`;
 }
-export const DEFAULT_TV_WALLPAPER: TVWallpaper = "shared";
+// Only missing or invalid TV choices use this default. An explicit "shared"
+// selection keeps following the desktop, even after the desktop theme changes.
+export const DEFAULT_TV_WALLPAPER = "universe" satisfies TVWallpaper;
+export const DEFAULT_TV_WALLPAPER_URL = sceneImage(DEFAULT_TV_WALLPAPER);
 export type TVPreferences = {
   largeText: boolean;
   reduceMotion: boolean;

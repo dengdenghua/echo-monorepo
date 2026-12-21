@@ -776,4 +776,48 @@ describe("reducer · out-of-order event matrix", () => {
     expect(many.workflowNotifications).toHaveLength(20);
     expect(many.workflowNotifications[19]!.workflowName).toBe("wf-20");
   });
+
+  it("turn/orchestrator/phase updates turn.orchestratorPhase without disturbing items", () => {
+    const startEvt: ConversationEvent = {
+      method: "turn/started",
+      params: {
+        threadId: "th",
+        turn: {
+          id: "t1",
+          threadId: "th",
+          status: "inProgress",
+          startedAt: "2026-12-15T00:00:00Z",
+          completedAt: null,
+          items: [],
+          error: null,
+        },
+      },
+    };
+    const phaseEvt: ConversationEvent = {
+      method: "turn/orchestrator/phase",
+      params: {
+        threadId: "th",
+        turnId: "t1",
+        orchestrator: {
+          phase: "executing",
+          previousPhase: "planning",
+          model: "exec-fast",
+          previousModel: "planner-pro",
+          plannerModel: "planner-pro",
+          executorModel: "exec-fast",
+          twoTierActive: true,
+          reason: "plan_to_execute",
+          roundIndex: 1,
+          plannerRounds: 1,
+          executorRounds: 1,
+          phaseSwitches: 1,
+        },
+      },
+    };
+    const state = apply(emptyConversation("th"), startEvt, phaseEvt);
+    expect(state.turns[0]?.orchestratorPhase?.phase).toBe("executing");
+    expect(state.turns[0]?.orchestratorPhase?.model).toBe("exec-fast");
+    expect(state.turns[0]?.orchestratorPhase?.twoTierActive).toBe(true);
+    expect(state.turns[0]?.orchestratorPhase?.phaseSwitches).toBe(1);
+  });
 });

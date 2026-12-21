@@ -695,6 +695,8 @@ export interface Translations {
     factSummaryText: (value: string) => string;
     factSummaryDuration: (value: string) => string;
     factSummaryLines: (value: string) => string;
+    factSummaryResearch: (rows: string, files: number) => string;
+    factSummaryDesktopFiles: (files: string) => string;
     factSummaryMatches: (value: string) => string;
     factSummarySucceeded: string;
     factSummaryFailed: string;
@@ -717,6 +719,12 @@ export interface Translations {
       browserScreenshot: string;
       browserNavigate: string;
       browserAction: string;
+      browserResearch: string;
+      browserOfficeReport: string;
+      resumeResearch: string;
+      resumeReport: string;
+      desktopTask: string;
+      resumeDesktop: string;
       updatePlan: string;
       useCapability: string;
       delegateTask: string;

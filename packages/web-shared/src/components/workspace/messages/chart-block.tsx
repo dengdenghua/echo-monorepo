@@ -13,6 +13,8 @@ import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
+import { chartCopy } from "@/core/i18n/locales/workspace-tools";
+import { isRecord } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 
 export type ChartKind = "bar" | "line" | "area" | "pie" | "donut";
@@ -42,76 +44,6 @@ const DEFAULT_PALETTE = [
   "#EF4444", // Coral red
 ];
 
-const CHART_COPY = {
-  "zh-CN": {
-    chart: "图表",
-    source: "源码",
-    viewChart: "图表",
-    copyJson: "复制 JSON",
-    copied: "已复制",
-    exportCsv: "导出 CSV",
-    exportPng: "导出 PNG",
-    bar: "柱状图",
-    line: "折线图",
-    area: "面积图",
-    streaming: "图表生成中…",
-    parseError: "图表 JSON 格式暂无法解析，可切换源码查看。",
-    total: "合计",
-  },
-  "en-US": {
-    chart: "Chart",
-    source: "Source",
-    viewChart: "Chart",
-    copyJson: "Copy JSON",
-    copied: "Copied",
-    exportCsv: "Export CSV",
-    exportPng: "Export PNG",
-    bar: "Bar",
-    line: "Line",
-    area: "Area",
-    streaming: "Rendering chart…",
-    parseError: "Unable to parse chart JSON. Switch to Source to inspect.",
-    total: "Total",
-  },
-  "ja-JP": {
-    chart: "チャート",
-    source: "ソース",
-    viewChart: "チャート",
-    copyJson: "JSONをコピー",
-    copied: "コピー済み",
-    exportCsv: "CSV出力",
-    exportPng: "PNG出力",
-    bar: "棒グラフ",
-    line: "折れ線",
-    area: "面グラフ",
-    streaming: "チャート生成中…",
-    parseError: "チャートJSONを解析できません。ソース表示を確認してください。",
-    total: "合計",
-  },
-  "ko-KR": {
-    chart: "차트",
-    source: "소스",
-    viewChart: "차트",
-    copyJson: "JSON 복사",
-    copied: "복사됨",
-    exportCsv: "CSV 내보내기",
-    exportPng: "PNG 내보내기",
-    bar: "막대",
-    line: "선형",
-    area: "영역",
-    streaming: "차트 생성 중…",
-    parseError: "차트 JSON을 구문 분석할 수 없습니다. 소스 보기로 확인하세요.",
-    total: "합계",
-  },
-} as const;
-
-function copyFor(locale: string) {
-  if (locale.startsWith("zh")) return CHART_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return CHART_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return CHART_COPY["ko-KR"];
-  return CHART_COPY["en-US"];
-}
-
 function normalizeChartType(raw: unknown): ChartKind {
   const s = String(raw || "bar").trim().toLowerCase();
   if (s === "line") return "line";
@@ -129,7 +61,7 @@ function toFiniteNumber(v: unknown): number {
     if (Number.isFinite(n)) return n;
   }
   if (v && typeof v === "object" && "value" in v) {
-    return toFiniteNumber((v as { value?: unknown }).value);
+    return toFiniteNumber(v.value);
   }
   return 0;
 }
@@ -152,20 +84,20 @@ export function parseChartSpec(rawCode: string): ParsedChartSpec | null {
       return null;
     }
   }
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-  const rec = obj as Record<string, unknown>;
+  if (!isRecord(obj)) return null;
+  const rec = obj;
 
   const title =
     typeof rec.title === "string"
       ? rec.title
       : rec.title && typeof rec.title === "object" && "text" in rec.title
-        ? String((rec.title as { text?: unknown }).text ?? "")
+        ? String(rec.title.text ?? "")
         : undefined;
   const subtitle =
     typeof rec.subtitle === "string"
       ? rec.subtitle
       : rec.title && typeof rec.title === "object" && "subtext" in rec.title
-        ? String((rec.title as { subtext?: unknown }).subtext ?? "")
+        ? String(rec.title.subtext ?? "")
         : undefined;
   const unit = typeof rec.unit === "string" ? rec.unit : undefined;
 
@@ -174,11 +106,11 @@ export function parseChartSpec(rawCode: string): ParsedChartSpec | null {
     rec.labels ??
     rec.categories ??
     (rec.xAxis && typeof rec.xAxis === "object" && "data" in rec.xAxis
-      ? (rec.xAxis as { data?: unknown }).data
+      ? rec.xAxis.data
       : undefined);
 
   if (Array.isArray(rec.series) && rec.series.length > 0) {
-    const firstSeries = rec.series[0] as Record<string, unknown> | undefined;
+    const firstSeries = rec.series.find(isRecord);
     const rawType = rec.type ?? rec.chartType ?? firstSeries?.type;
     const type = normalizeChartType(rawType);
 
@@ -191,7 +123,8 @@ export function parseChartSpec(rawCode: string): ParsedChartSpec | null {
       typeof firstSeries.data[0] === "object" &&
       firstSeries.data[0] !== null
     ) {
-      const items = firstSeries.data as Array<Record<string, unknown>>;
+      const items = firstSeries.data.filter(isRecord);
+      if (!items.length) return null;
       const labels = items.map((item, idx) =>
         String(item.name ?? item.label ?? `#${idx + 1}`),
       );
@@ -212,7 +145,7 @@ export function parseChartSpec(rawCode: string): ParsedChartSpec | null {
     }
 
     const series: ChartSeries[] = rec.series
-      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .filter(isRecord)
       .map((s, idx) => ({
         name: String(s.name ?? s.label ?? `Series ${idx + 1}`),
         data: Array.isArray(s.data) ? s.data.map(toFiniteNumber) : [],
@@ -232,9 +165,7 @@ export function parseChartSpec(rawCode: string): ParsedChartSpec | null {
 
   // Format 2: `{ data: [{ label/name/x, value/y, ... }] }`
   if (Array.isArray(rec.data) && rec.data.length > 0) {
-    const rows = rec.data.filter(
-      (r): r is Record<string, unknown> => Boolean(r && typeof r === "object"),
-    );
+    const rows = rec.data.filter(isRecord);
     if (rows.length === 0) return null;
     const type = normalizeChartType(rec.type ?? rec.chartType);
     const xKey =
@@ -293,7 +224,7 @@ export function ChartBlock({
   className?: string;
 }) {
   const { locale } = useI18n();
-  const copy = copyFor(locale);
+  const copy = chartCopy(locale);
   const spec = useMemo(() => parseChartSpec(code), [code]);
   const [viewMode, setViewMode] = useState<"chart" | "source">("chart");
   const [typeOverride, setTypeOverride] = useState<ChartKind | null>(null);
@@ -388,12 +319,12 @@ export function ChartBlock({
             {spec?.title || copy.chart}
           </span>
           {spec?.unit ? (
-            <span className="text-muted-foreground text-[11px]">
+            <span className="text-muted-foreground text-micro">
               ({spec.unit})
             </span>
           ) : null}
           {isStreaming ? (
-            <span className="text-muted-foreground animate-pulse text-[11px]">
+            <span className="text-muted-foreground animate-pulse text-micro">
               · {copy.streaming}
             </span>
           ) : null}

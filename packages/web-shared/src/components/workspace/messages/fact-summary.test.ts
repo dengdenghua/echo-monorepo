@@ -2,6 +2,143 @@ import { describe, expect, test } from "vitest";
 
 import { extractFactSummary } from "./fact-summary";
 
+describe("desktop file receipts", () => {
+  const files = [2, 1].map((id) => ({
+    id,
+    target: String(id).repeat(64),
+    sha256: "a".repeat(64),
+    bytes: 45,
+  }));
+  const details = { files, count: 2, checks: 2, planning: "model" };
+  const verification = {
+    verified: true,
+    code: "files_verified",
+    kind: "files",
+    details,
+  };
+  const result = {
+    ok: true,
+    status: "success",
+    goal: "private",
+    resumed_files: 1,
+    verification,
+  };
+
+  test("reports only a count for a checked multi-file task", () => {
+    expect(extractFactSummary("echo__computer_use_loop", JSON.stringify(result))).toEqual({
+      kind: "desktop_files",
+      value: "2",
+    });
+    for (const bad of [
+      { count: 1 },
+      { files: [files[0], files[0]] },
+      { files: [files[0], { ...files[1], target: files[0]?.target }] },
+      { files: [files[0], { ...files[1], bytes: 0 }] },
+      { files: [files[0], { ...files[1], sha256: "bad" }] },
+      { checks: 1 },
+      { planning: "assumed" },
+    ]) {
+      expect(
+        extractFactSummary("computer_use_loop", {
+          ...result,
+          verification: { ...verification, details: { ...details, ...bad } },
+        }),
+      ).toBeNull();
+    }
+    for (const bad of [
+      { ...result, status: "cancelled" },
+      { ...result, error: "private" },
+      { verified_files: 1, resume: "last" },
+      "Done private.csv",
+    ]) {
+      expect(extractFactSummary("computer_use_loop", bad)).toBeNull();
+    }
+  });
+});
+
+describe("public research receipts", () => {
+  const digest = "0".repeat(64);
+  const details = { sha256: digest, index_sha256: digest, rows: 30, topics: 6 };
+  const receipt = {
+    kind: "public_listing",
+    code: "listing_verified",
+    verified: true,
+    details,
+  };
+  const listing = { ok: true, status: "success", verification: receipt };
+  const files = {
+    "data.xlsx": digest,
+    "brief.docx": digest,
+    "brief.pdf": digest,
+  };
+  const report = {
+    ...receipt,
+    kind: "office_report",
+    code: "report_verified",
+    details: { ...details, files },
+  };
+  test("displays only the row and file counts for the exact delivery", () => {
+    expect(
+      extractFactSummary("browser_research", JSON.stringify(listing)),
+    ).toEqual({ kind: "research", value: "30" });
+    expect(
+      extractFactSummary("browser_office_report", {
+        ...listing,
+        verification: report,
+      }),
+    ).toEqual({ kind: "research", value: "30", files: 3 });
+    const slides = {
+      ...report,
+      details: {
+        ...details,
+        files: { ...files, "brief.pptx": digest },
+        delivery: { focus: "total" },
+      },
+    };
+    expect(
+      extractFactSummary(
+        "echo__browser_office_report",
+        JSON.stringify({ ...listing, verification: slides }),
+      ),
+    ).toEqual({ kind: "research", value: "30", files: 4 });
+    expect(
+      extractFactSummary("browser_office_report", {
+        ...listing,
+        verification: {
+          ...report,
+          details: { ...report.details, delivery: { focus: "total" } },
+        },
+      }),
+    ).toBeNull();
+  });
+  test("rejects partial, mismatched, cancelled or unverified receipts without exposing content", () => {
+    for (const candidate of [
+      "private content",
+      JSON.stringify(listing).slice(0, -2),
+      { ok: true },
+      { ok: false, status: "cancelled", resume: "private" },
+      { ...listing, verification: report },
+      { ...listing, verification: { ...receipt, verified: false } },
+      {
+        ...listing,
+        verification: {
+          ...receipt,
+          details: { ...details, topics: 5, rows: 31 },
+        },
+      },
+      {
+        ...listing,
+        verification: {
+          ...receipt,
+          details: { ...details, sha256: "partial" },
+        },
+      },
+    ])
+      expect(extractFactSummary("browser_research", candidate)).toBeNull();
+    expect(extractFactSummary("browser_office_report", listing)).toBeNull();
+  });
+});
+
 describe("extractFactSummary 结构化分支", () => {
   test("path 字段：取路径末段", () => {
     expect(

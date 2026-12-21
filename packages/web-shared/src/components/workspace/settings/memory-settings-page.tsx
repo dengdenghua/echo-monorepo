@@ -71,6 +71,7 @@ import {
 } from "./memory-settings/memory-import";
 import { SettingsSection } from "./settings-section";
 import { PersonalWorkRulesSettings } from "./personal-space-settings-page";
+import { SovereignVaultCard } from "./sovereign-vault-card";
 import { getMemoryLoadErrorCopy } from "./settings-resilience";
 
 export {
@@ -451,6 +452,8 @@ export default function MemorySettingsPage() {
         </header>
 
         <PersonalWorkRulesSettings headingLevel="compact" />
+
+        <SovereignVaultCard onImported={() => void refetch()} />
 
         <Separator />
 

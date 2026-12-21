@@ -4,6 +4,7 @@ import {
   CopyIcon,
   PlayIcon,
   PlusIcon,
+  RotateCwIcon,
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
@@ -21,17 +22,25 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { externalFetch } from "@/core/api/request";
 import { getToken } from "@/core/auth/api";
 import { copyTextToClipboard } from "@/core/clipboard";
 import { getBackendBaseURL } from "@/core/config";
 import { useI18n } from "@/core/i18n/hooks";
+import { compareCopy } from "@/core/i18n/locales/workspace-tools";
 import { useModels } from "@/core/models/hooks";
+import { isRecord, isUnknownArray, objectLike, stringAt } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 
 import { MarkdownContent } from "../messages/markdown-content";
 
 export const OPEN_SPLIT_COMPARE_EVENT = "echo:open-split-compare";
 export const ADOPT_COMPARE_WINNER_EVENT = "echo:adopt-compare-winner";
+
+export interface CompareContextMessage {
+  role: "user" | "assistant";
+  content: string;
+}
 
 export interface CompareTargetOption {
   id: string;
@@ -43,6 +52,8 @@ export interface CompareTargetOption {
 interface CompareColumnState {
   id: string;
   targetId: string;
+  submittedPrompt?: string;
+  submittedLabel?: string;
   status: "idle" | "streaming" | "done" | "error";
   content: string;
   reasoning: string;
@@ -52,103 +63,9 @@ interface CompareColumnState {
   elapsedMs: number;
 }
 
-const COMPARE_COPY = {
-  "zh-CN": {
-    title: "多模型 / 多引擎同屏对比",
-    subtitle: "一问多答 · 并发流式对比首字延迟、速度与回答质量，一键采纳最佳答案",
-    promptPlaceholder: "输入一个问题或指令，同时发给下方所有模型/引擎对比…",
-    runAll: "同时运行",
-    stopAll: "全部停止",
-    addColumn: "添加对比列",
-    streaming: "生成中",
-    done: "完成",
-    error: "失败",
-    idle: "待运行",
-    ttft: "首字",
-    elapsed: "用时",
-    chars: "字",
-    copy: "复制",
-    copied: "已复制",
-    adopt: "采纳为胜出答案",
-    adoptedToast: "已采纳该回答，可直接继续追问",
-    thinking: "思考过程",
-    emptyColumnHint: "点击「同时运行」后将在此实时流式输出",
-    removeColumn: "移除该列",
-  },
-  "en-US": {
-    title: "Multi-Model / Engine Split Compare",
-    subtitle:
-      "Send one prompt to 2–4 models or engines concurrently, compare latency & quality side-by-side, and adopt the winner.",
-    promptPlaceholder: "Enter a prompt to run across all selected models/engines…",
-    runAll: "Run All",
-    stopAll: "Stop All",
-    addColumn: "Add Column",
-    streaming: "Streaming",
-    done: "Done",
-    error: "Error",
-    idle: "Ready",
-    ttft: "TTFT",
-    elapsed: "Time",
-    chars: "ch",
-    copy: "Copy",
-    copied: "Copied",
-    adopt: "Adopt Winner",
-    adoptedToast: "Winner adopted — ready to continue in chat",
-    thinking: "Reasoning",
-    emptyColumnHint: 'Click "Run All" to stream output here',
-    removeColumn: "Remove column",
-  },
-  "ja-JP": {
-    title: "マルチモデル / エンジン並列比較",
-    subtitle: "1つのプロンプトを複数モデルに同時送信し、応答速度と品質を比較してベスト回答を採用",
-    promptPlaceholder: "全モデルで比較するプロンプトを入力…",
-    runAll: "一括実行",
-    stopAll: "すべて停止",
-    addColumn: "列を追加",
-    streaming: "生成中",
-    done: "完了",
-    error: "エラー",
-    idle: "待機中",
-    ttft: "初回",
-    elapsed: "時間",
-    chars: "文字",
-    copy: "コピー",
-    copied: "コピー済み",
-    adopt: "ベスト回答を採用",
-    adoptedToast: "ベスト回答を採用しました",
-    thinking: "思考プロセス",
-    emptyColumnHint: "「一括実行」でリアルタイム比較が始まります",
-    removeColumn: "列を削除",
-  },
-  "ko-KR": {
-    title: "멀티 모델 / 엔진 분할 비교",
-    subtitle: "하나의 프롬프트를 2~4개 모델/엔진에 동시 스트리밍하여 품질과 속도를 비교합니다",
-    promptPlaceholder: "선택된 모든 모델/엔진에서 비교할 프롬프트를 입력하세요…",
-    runAll: "모두 실행",
-    stopAll: "모두 중지",
-    addColumn: "열 추가",
-    streaming: "생성 중",
-    done: "완료",
-    error: "오류",
-    idle: "대기",
-    ttft: "첫 토큰",
-    elapsed: "시간",
-    chars: "자",
-    copy: "복사",
-    copied: "복사됨",
-    adopt: "우승 답변 채택",
-    adoptedToast: "우승 답변이 채택되었습니다",
-    thinking: "추론 과정",
-    emptyColumnHint: '"모두 실행"을 누르면 실시간으로 스트리밍됩니다',
-    removeColumn: "열 제거",
-  },
-} as const;
-
-function compareCopy(locale: string) {
-  if (locale.startsWith("zh")) return COMPARE_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return COMPARE_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return COMPARE_COPY["ko-KR"];
-  return COMPARE_COPY["en-US"];
+function firstChoice(value: unknown) {
+  if (!isRecord(value) || !isUnknownArray(value.choices)) return;
+  return objectLike(value.choices[0]);
 }
 
 /** Parse one OpenAI-compatible SSE `data:` line into content & reasoning deltas. */
@@ -163,27 +80,15 @@ export function parseOpenAiSseDelta(line: string): {
   if (!payload) return null;
   if (payload === "[DONE]") return { done: true };
   try {
-    const json = JSON.parse(payload) as {
-      choices?: Array<{
-        delta?: {
-          content?: string;
-          reasoning_content?: string;
-          reasoning?: string;
-        };
-        message?: {
-          content?: string;
-          reasoning_content?: string;
-        };
-      }>;
-    };
-    const choice = json.choices?.[0];
+    const choice = firstChoice(JSON.parse(payload));
     if (!choice) return null;
-    const content = choice.delta?.content ?? choice.message?.content ?? "";
+    const delta = objectLike(choice.delta) ?? {};
+    const message = objectLike(choice.message) ?? {};
+    const content = stringAt(delta, "content") ?? stringAt(message, "content");
     const reasoning =
-      choice.delta?.reasoning_content ??
-      choice.delta?.reasoning ??
-      choice.message?.reasoning_content ??
-      "";
+      stringAt(delta, "reasoning_content") ??
+      stringAt(delta, "reasoning") ??
+      stringAt(message, "reasoning_content");
     if (!content && !reasoning) return null;
     return { content: content || undefined, reasoning: reasoning || undefined };
   } catch {
@@ -202,16 +107,23 @@ export function SplitCompareDialog({
   open,
   onOpenChange,
   initialPrompt = "",
+  sourceMessageId,
   threadId,
+  contextMessages = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialPrompt?: string;
+  sourceMessageId?: string | null;
   threadId?: string | null;
+  contextMessages?: readonly CompareContextMessage[];
 }) {
   const { locale } = useI18n();
   const copy = compareCopy(locale);
   const { models } = useModels({ enabled: open });
+  const [includeContext, setIncludeContext] = useState(
+    contextMessages.length > 0,
+  );
 
   const modelsSignature = models
     .map((m) => `${m.name}:${m.display_name ?? ""}`)
@@ -321,6 +233,8 @@ export function SplitCompareDialog({
             ? {
                 ...c,
                 status: "streaming",
+                submittedPrompt: text,
+                submittedLabel: target.label,
                 content: "",
                 reasoning: "",
                 error: null,
@@ -340,10 +254,19 @@ export function SplitCompareDialog({
         };
         if (token) headers.Authorization = `Bearer ${token}`;
 
+        const recentContext =
+          includeContext && contextMessages.length > 0
+            ? contextMessages.slice(-8).filter((m) => Boolean(m.content.trim()))
+            : [];
+        const tail = recentContext.at(-1);
+        const dedupedContext =
+          tail && tail.role === "user" && tail.content.trim() === text.trim()
+            ? recentContext.slice(0, -1)
+            : recentContext;
         const base = getBackendBaseURL().replace(/\/+$/, "");
         const body: Record<string, unknown> = {
           model: target.model,
-          messages: [{ role: "user", content: text }],
+          messages: [...dedupedContext, { role: "user", content: text }],
           stream: true,
         };
         if (target.engine) {
@@ -354,7 +277,7 @@ export function SplitCompareDialog({
           };
         }
 
-        const response = await fetch(`${base}/v1/chat/completions`, {
+        const response = await externalFetch(`${base}/v1/chat/completions`, {
           method: "POST",
           headers,
           body: JSON.stringify(body),
@@ -367,14 +290,9 @@ export function SplitCompareDialog({
 
         const contentType = response.headers.get("content-type") ?? "";
         if (!contentType.includes("text/event-stream") || !response.body) {
-          const json = (await response.json()) as {
-            choices?: Array<{
-              message?: { content?: string; reasoning_content?: string };
-            }>;
-          };
-          const fullContent = json.choices?.[0]?.message?.content ?? "";
-          const fullReasoning =
-            json.choices?.[0]?.message?.reasoning_content ?? "";
+          const message = objectLike(firstChoice(await response.json())?.message) ?? {};
+          const fullContent = stringAt(message, "content") ?? "";
+          const fullReasoning = stringAt(message, "reasoning_content") ?? "";
           const now = Date.now();
           setColumns((prev) =>
             prev.map((c) =>
@@ -455,7 +373,7 @@ export function SplitCompareDialog({
           ),
         );
       } catch (err) {
-        if ((err as { name?: string })?.name === "AbortError") {
+        if (objectLike(err)?.name === "AbortError") {
           setColumns((prev) =>
             prev.map((c) =>
               c.id === colId
@@ -482,7 +400,7 @@ export function SplitCompareDialog({
         abortRefs.current.delete(colId);
       }
     },
-    [],
+    [contextMessages, includeContext],
   );
 
   const handleRunAll = () => {
@@ -518,27 +436,37 @@ export function SplitCompareDialog({
   };
 
   const handleAdopt = (col: CompareColumnState) => {
-    const target = targetOptions.find((o) => o.id === col.targetId);
+    const question = col.submittedPrompt?.trim();
+    if (!question || !col.content.trim()) return;
+    const modelLabel = col.submittedLabel ?? col.targetId;
+    const adoptEvent = new CustomEvent(ADOPT_COMPARE_WINNER_EVENT, {
+      cancelable: true,
+      detail: {
+        threadId,
+        sourceMessageId,
+        prompt: question,
+        answer: col.content,
+        modelLabel,
+      },
+    });
+    const adoptedInThread = !window.dispatchEvent(adoptEvent);
+    if (!adoptedInThread) {
+      const unhandled = window.dispatchEvent(
+        new CustomEvent("echo:quote-message", {
+          cancelable: true,
+          detail: {
+            threadId,
+            text: `${question}\n\n[${modelLabel}]\n${col.content}`,
+          },
+        }),
+      );
+      if (unhandled) {
+        toast.error(copy.quoteUnavailable);
+        return;
+      }
+    }
     setWinnerId(col.id);
-    window.dispatchEvent(
-      new CustomEvent(ADOPT_COMPARE_WINNER_EVENT, {
-        detail: {
-          threadId,
-          prompt: prompt.trim(),
-          answer: col.content,
-          modelLabel: target?.label ?? col.targetId,
-        },
-      }),
-    );
-    window.dispatchEvent(
-      new CustomEvent("echo:quote-message", {
-        detail: {
-          threadId,
-          text: `[${target?.label ?? col.targetId}]\n${col.content}`,
-        },
-      }),
-    );
-    toast.success(copy.adoptedToast);
+    toast.success(adoptedInThread ? copy.adoptedToast : copy.quotedToast);
     onOpenChange(false);
   };
 
@@ -573,44 +501,63 @@ export function SplitCompareDialog({
         </DialogHeader>
 
         {/* Shared prompt bar */}
-        <div className="flex shrink-0 items-end gap-2 rounded-xl border bg-muted/25 p-2.5">
-          <textarea
-            data-testid="split-compare-prompt"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                handleRunAll();
-              }
-            }}
-            rows={2}
-            placeholder={copy.promptPlaceholder}
-            className="min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          />
-          {anyStreaming ? (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              className="h-9 shrink-0 gap-1.5"
-              onClick={stopAll}
+        <div className="flex shrink-0 flex-col gap-1.5 rounded-xl border bg-muted/25 p-2.5">
+          <div className="flex items-end gap-2">
+            <textarea
+              data-testid="split-compare-prompt"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  handleRunAll();
+                }
+              }}
+              rows={2}
+              placeholder={copy.promptPlaceholder}
+              className="min-h-[44px] flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            />
+            {anyStreaming ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5"
+                onClick={stopAll}
+              >
+                <SquareIcon className="size-3.5" />
+                {copy.stopAll}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5"
+                disabled={!prompt.trim()}
+                onClick={handleRunAll}
+              >
+                <PlayIcon className="size-3.5" />
+                {copy.runAll}
+              </Button>
+            )}
+          </div>
+          {contextMessages.length > 0 ? (
+            <label
+              data-testid="split-compare-context-toggle"
+              className="text-muted-foreground inline-flex w-fit cursor-pointer items-center gap-1.5 text-micro select-none"
             >
-              <SquareIcon className="size-3.5" />
-              {copy.stopAll}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              className="h-9 shrink-0 gap-1.5"
-              disabled={!prompt.trim()}
-              onClick={handleRunAll}
-            >
-              <PlayIcon className="size-3.5" />
-              {copy.runAll}
-            </Button>
-          )}
+              <input
+                type="checkbox"
+                checked={includeContext}
+                onChange={(e) => setIncludeContext(e.target.checked)}
+                className="accent-primary size-3.5 rounded"
+              />
+              <span>
+                {copy.includeContext} ({Math.min(8, contextMessages.length)}{" "}
+                {copy.contextTurns})
+              </span>
+            </label>
+          ) : null}
         </div>
 
         {/* Concurrent side-by-side columns */}
@@ -656,6 +603,23 @@ export function SplitCompareDialog({
                       </option>
                     ))}
                   </select>
+                  {col.status !== "streaming" && prompt.trim() ? (
+                    <button
+                      type="button"
+                      data-testid="split-compare-retry-col"
+                      title={copy.retryColumn}
+                      aria-label={copy.retryColumn}
+                      onClick={() => {
+                        const target =
+                          targetOptions.find((o) => o.id === col.targetId) ??
+                          targetOptions[0]!;
+                        void runColumn(col.id, target, prompt.trim());
+                      }}
+                      className="text-muted-foreground hover:text-foreground inline-flex size-6 shrink-0 items-center justify-center rounded hover:bg-muted"
+                    >
+                      <RotateCwIcon className="size-3.5" />
+                    </button>
+                  ) : null}
                   {columns.length > 2 ? (
                     <button
                       type="button"
@@ -673,7 +637,7 @@ export function SplitCompareDialog({
                 </div>
 
                 {/* Live telemetry bar */}
-                <div className="text-muted-foreground flex shrink-0 items-center justify-between border-b px-2.5 py-1 font-mono text-[11px]">
+                <div className="text-muted-foreground flex shrink-0 items-center justify-between border-b px-2.5 py-1 font-mono text-micro">
                   <span className="inline-flex items-center gap-1.5">
                     <span
                       className={cn(
@@ -702,6 +666,9 @@ export function SplitCompareDialog({
                       <span>
                         {col.content.length}
                         {copy.chars}
+                        {col.elapsedMs >= 200
+                          ? ` · ${Math.round((col.content.length * 1000) / col.elapsedMs)} ${copy.chars}/s`
+                          : ""}
                       </span>
                     ) : null}
                   </span>
@@ -733,7 +700,7 @@ export function SplitCompareDialog({
                       chatFontSize="small"
                     />
                   ) : (
-                    <div className="text-muted-foreground/70 flex h-full items-center justify-center text-center text-xs">
+                    <div className="text-muted-foreground flex h-full items-center justify-center text-center text-xs">
                       {copy.emptyColumnHint}
                     </div>
                   )}

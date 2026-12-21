@@ -14,6 +14,8 @@
  * scoped to the tab, which matches the "this specific send" semantics.
  */
 
+import { requiresDirectApproval } from "@/core/messages/quick-reply";
+
 const PENDING_NEW_SESSION_KEY = "echo:pending-new-session";
 
 /** Clear any pending hand-off when an authentication session ends. */
@@ -62,7 +64,7 @@ export function writePendingNewSession(text: string): void {
  * or `null` when there is nothing valid to send (missing, malformed, or too
  * old). Clearing-on-read is what makes the hand-off refresh-safe.
  */
-export function consumePendingNewSession(): string | null {
+export function consumePendingNewSession(onBlocked?: () => void): string | null {
   if (typeof window === "undefined") return null;
   let raw: string | null = null;
   try {
@@ -80,6 +82,12 @@ export function consumePendingNewSession(): string | null {
       typeof parsed.ts === "number" &&
       Date.now() - parsed.ts <= PENDING_MAX_AGE_MS
     ) {
+      // An acknowledgement is tied to the originating request. A hand-off
+      // cannot carry it to another thread, even via an older client.
+      if (requiresDirectApproval(parsed.text)) {
+        onBlocked?.();
+        return null;
+      }
       return parsed.text;
     }
   } catch {

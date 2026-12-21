@@ -36,6 +36,7 @@ export const MANAGED_ACP_AUTH_IDS = new Set([
   "pi",
   "zcode",
   "hermes",
+  "minimax-code",
   "opencode-v2",
 ]);
 

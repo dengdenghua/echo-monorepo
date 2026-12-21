@@ -13,6 +13,63 @@ import {
 } from "lucide-react";
 
 describe("getActionDisplay", () => {
+  it("distinguishes a desktop continuation without leaking input or window names", () => {
+    const args = {
+      goal: "private title",
+      screenshot_dir: "/secret",
+      expected: { kind: "files", files: [{ path: "private.csv" }] },
+    };
+    expect(getActionDisplay("computer_use_loop", args)).toMatchObject({
+      labelKey: "desktop_task",
+      object: "",
+      iconName: "monitor",
+    });
+    const resume = getActionDisplay("echo__computer_use_loop", {
+      input: { ...args, resume: "last" },
+    });
+    expect(resume.labelKey).toBe("resume_desktop");
+    expect(JSON.stringify(resume)).not.toMatch(/private|secret/);
+  });
+
+  it("shows the public host, suite and requested presentation, never a path or handle", () => {
+    const input = {
+      arguments: {
+        input: {
+          url: "https://books.example.org/category/secret?query=private",
+          goal: "internal task text",
+          folder: "private",
+          engine: "wps",
+          slides: true,
+          resume: "last",
+        },
+      },
+    };
+    expect(
+      getActionDisplay("dynamic__browser_office_report", input),
+    ).toMatchObject({
+      labelKey: "resume_report",
+      workbenchTab: "artifacts",
+      object: "books.example.org · WPS · PPTX",
+      aggregateKind: "file_write",
+    });
+    expect(getActionDisplay("browser_research", input)).toMatchObject({
+      labelKey: "resume_research",
+      object: "books.example.org",
+      workbenchTab: "browser",
+    });
+    expect(
+      getActionDisplay("browser_research", {
+        url: "https://user:pwd@sample.test",
+      }).object,
+    ).toBe("");
+    expect(
+      getActionDisplay("browser_research", { url: "broken/secret" }).object,
+    ).toBe("");
+    expect(
+      getActionDisplay("browser_office_report", { engine: "office" }).object,
+    ).toBe("Office");
+  });
+
   it("maps edit_file to edit_file label + 文件名", () => {
     const d = getActionDisplay("edit_file", { file_path: "src/auth.ts" });
     expect(d.labelKey).toBe("edit_file");

@@ -73,6 +73,27 @@ describe("QuickAskOverlay", () => {
     window.removeEventListener("echo:open-split-compare", compareListener);
   });
 
+  it("keeps a rejected live correction in the editor instead of sending it to chat", async () => {
+    copilotMocks.fetchStatus.mockResolvedValue({
+      ok: true, active_run: { run_id: "retired", goal: "Export table" },
+    });
+    copilotMocks.steer.mockResolvedValue({ ok: false, accepted: false, reason: "stale_run" });
+    renderWithProviders(<QuickAskOverlay />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Space" });
+    await screen.findByTestId("quick-ask-active-run");
+    const editor = screen.getByTestId("quick-ask-input");
+    fireEvent.change(editor, { target: { value: "导出之前先停下" } });
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: "Enter" });
+    });
+    expect(copilotMocks.steer).toHaveBeenCalledWith("导出之前先停下", {
+      runId: "retired", source: "text",
+    });
+    expect(screen.getByTestId("quick-ask-input")).toHaveValue("导出之前先停下");
+    expect(editor).not.toHaveAttribute("readonly");
+    expect(screen.getByTestId("quick-ask-active-run")).toBeInTheDocument();
+  });
+
   it("opens on Ctrl+Space, toggles voice on Ctrl+D, and steers or stops an active Co-Pilot run", async () => {
     copilotMocks.fetchStatus.mockResolvedValue({
       ok: true,

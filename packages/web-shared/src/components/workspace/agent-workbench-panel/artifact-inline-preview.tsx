@@ -5,9 +5,12 @@
 import { isRecord } from "@/core/utils/guards";
 import {
   ArrowLeftIcon,
+  Code2Icon,
   DownloadIcon,
+  EyeIcon,
   PackageIcon,
   SparklesIcon,
+  SquareArrowOutUpRightIcon,
 } from "lucide-react";
 import {
   Suspense,
@@ -23,12 +26,29 @@ import {
   normalizeWorkspaceArtifactRef,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
+import { authHeaders } from "@/core/auth/api";
 import {
   HtmlPreview,
   OfficePreview,
 } from "@/components/workspace/artifacts/artifact-file-detail";
 import { ArtifactReadError } from "@/components/workspace/artifacts/artifact-load-error";
-import { checkCodeFile, getFileIcon, getFileName } from "@/core/utils/files";
+import {
+  MediaArtifactPreview,
+  resolveArtifactMediaUrl,
+} from "@/components/workspace/artifacts/media-artifact-preview";
+import { ZipArtifactPreview } from "@/components/workspace/artifacts/zip-artifact-preview";
+import { Button } from "@/components/ui/button";
+import {
+  checkCodeFile,
+  getFileExtension,
+  getFileExtensionDisplayName,
+  getFileIcon,
+  getFileName,
+  getMediaArtifactKind,
+  isKnownBinaryExtension,
+  isZipArtifact,
+} from "@/core/utils/files";
+import { isTextContentType } from "@/core/artifacts/loader";
 import { useI18n } from "@/core/i18n/hooks";
 import { workbenchUxCopy } from "@/core/i18n/locales/workbench-ux";
 import { workbenchArtifactsCopy } from "@/core/i18n/locales/workbench-artifacts";
@@ -374,6 +394,15 @@ function FileListRow({
 
 /* ─────────────────────── Preview pane (full-screen) ─────────────────────── */
 
+function saveBlobToBrowser(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+}
+
 export function PreviewPane({
   filepath,
   threadId,
@@ -390,6 +419,7 @@ export function PreviewPane({
   onBack: () => void;
 }) {
   const { t, locale } = useI18n();
+  const copy = workbenchArtifactsCopy(locale);
   const displayPath = artifactDisplayPath(filepath);
   const isWriteFile = filepath.startsWith("write-file:");
   const localAbs = isLocalFilesystemPath(filepath);
@@ -397,13 +427,34 @@ export function PreviewPane({
   // /api/fs/read; reuse the tool-written snapshot directly when available.
   const preferInlineFallback =
     fallbackContent !== undefined && localAbs && !isPathInsideDir(filepath, workDir);
-  const { content, error, url, isLoading, refetch } = useArtifactContent({
-    filepath,
-    threadId,
-    enabled: !isWriteFile && !preferInlineFallback,
-  });
-  const loadFailed =
-    !isWriteFile && !preferInlineFallback && !isLoading && Boolean(error);
+
+  const { isCodeFile, language: lang } = checkCodeFile(displayPath);
+  const mediaKind = getMediaArtifactKind(displayPath);
+  const isSvg = getFileExtension(displayPath) === "svg";
+  const isZip = isZipArtifact(displayPath);
+  const isKnownBinary = isKnownBinaryExtension(displayPath);
+  const officeKind = officeArtifactKind(displayPath);
+  const [svgMode, setSvgMode] = useState<"preview" | "code">("preview");
+
+  useEffect(() => {
+    setSvgMode("preview");
+  }, [filepath]);
+
+  const shouldFetchText =
+    !isWriteFile &&
+    !preferInlineFallback &&
+    !officeKind &&
+    (!mediaKind || (isSvg && svgMode === "code")) &&
+    !isZip &&
+    (!isKnownBinary || isSvg);
+
+  const { content, contentType, isBinary, error, url, isLoading, refetch } =
+    useArtifactContent({
+      filepath,
+      threadId,
+      enabled: shouldFetchText,
+    });
+  const loadFailed = shouldFetchText && !isLoading && Boolean(error);
   const effectiveContent = isWriteFile
     ? ""
     : loadFailed
@@ -412,14 +463,60 @@ export function PreviewPane({
         ? (fallbackContent ?? "")
         : (content ?? fallbackContent ?? "");
 
-  const { isCodeFile, language: lang } = checkCodeFile(displayPath);
   const isHtml = lang === "html";
   const isMarkdown = lang === "markdown";
-  const officeKind = officeArtifactKind(displayPath);
+  const canPreviewAsText =
+    (isCodeFile && (!isSvg || svgMode === "code")) ||
+    (!officeKind &&
+      !mediaKind &&
+      !isZip &&
+      !isKnownBinary &&
+      !isBinary &&
+      (Boolean(effectiveContent) || isTextContentType(contentType)));
   const codeTruncated = effectiveContent.length > CODE_PREVIEW_LIMIT;
   const codeText = codeTruncated
     ? effectiveContent.slice(0, CODE_PREVIEW_LIMIT)
     : effectiveContent;
+
+  const downloadUrl = resolveArtifactMediaUrl({
+    filepath,
+    threadId,
+    download: true,
+  });
+  const openUrl = resolveArtifactMediaUrl({
+    filepath,
+    threadId,
+    download: false,
+  });
+
+  const handleDownload = useCallback(() => {
+    const filename = getFileName(displayPath) || "download";
+    if (preferInlineFallback) {
+      saveBlobToBrowser(
+        new Blob([effectiveContent], { type: "text/plain;charset=utf-8" }),
+        filename,
+      );
+      return;
+    }
+    const headers = authHeaders();
+    if (Object.keys(headers).length > 0) {
+      void fetch(downloadUrl, { headers, credentials: "include" })
+        .then((res) => (res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (blob) saveBlobToBrowser(blob, filename);
+        });
+      return;
+    }
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = filename;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+  }, [displayPath, downloadUrl, effectiveContent, preferInlineFallback]);
+
+  const extensionLabel =
+    getFileExtensionDisplayName(displayPath) || (lang ? lang.toUpperCase() : "");
 
   return (
     <div className="flex min-h-0 size-full flex-col">
@@ -442,27 +539,50 @@ export function PreviewPane({
         >
           {getFileName(displayPath)}
         </span>
-        {lang && (
+        {isSvg && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={() =>
+              setSvgMode((mode) => (mode === "preview" ? "code" : "preview"))
+            }
+          >
+            {svgMode === "preview" ? (
+              <>
+                <Code2Icon className="size-3" aria-hidden="true" />
+                {copy.previewModeSource}
+              </>
+            ) : (
+              <>
+                <EyeIcon className="size-3" aria-hidden="true" />
+                {copy.previewModeVisual}
+              </>
+            )}
+          </Button>
+        )}
+        {lang && !isSvg && (
           <span className="shrink-0 text-xs text-muted-foreground uppercase">
             {lang}
           </span>
         )}
-        {localAbs ? (
+        {preferInlineFallback ? (
           <button
             type="button"
             disabled={!effectiveContent}
-            onClick={() => {
-              const blob = new Blob([effectiveContent], {
-                type: "text/plain;charset=utf-8",
-              });
-              const objectUrl = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = objectUrl;
-              link.download = getFileName(displayPath) || "download.txt";
-              link.click();
-              URL.revokeObjectURL(objectUrl);
-            }}
+            onClick={handleDownload}
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t.common.download}
+            title={t.common.download}
+          >
+            <DownloadIcon className="size-3" aria-hidden="true" />
+          </button>
+        ) : localAbs ? (
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={t.common.download}
             title={t.common.download}
           >
@@ -484,7 +604,7 @@ export function PreviewPane({
 
       {/* Content */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {isLoading && (
+        {isLoading && shouldFetchText && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60 text-xs text-muted-foreground">
             {t.common.loading}…
           </div>
@@ -497,6 +617,21 @@ export function PreviewPane({
             filepath={filepath}
             isMock={false}
             kind={officeKind}
+            threadId={threadId}
+          />
+        ) : mediaKind && !(isSvg && svgMode === "code") ? (
+          <MediaArtifactPreview
+            displayPath={displayPath}
+            filepath={filepath}
+            kind={mediaKind}
+            onDownload={handleDownload}
+            threadId={threadId}
+          />
+        ) : isZip ? (
+          <ZipArtifactPreview
+            displayPath={displayPath}
+            filepath={filepath}
+            onDownload={handleDownload}
             threadId={threadId}
           />
         ) : isMarkdown ? (
@@ -526,11 +661,11 @@ export function PreviewPane({
             threadId={threadId}
             url={url}
           />
-        ) : isCodeFile ? (
+        ) : canPreviewAsText ? (
           <div className="flex size-full min-h-0 flex-col">
             {codeTruncated && (
               <p className="shrink-0 border-b border-border-subtle bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                {workbenchArtifactsCopy(locale).previewTruncated}
+                {copy.previewTruncated}
               </p>
             )}
             <Suspense
@@ -550,8 +685,62 @@ export function PreviewPane({
             </Suspense>
           </div>
         ) : (
-          <div className="flex size-full items-center justify-center p-4 text-xs text-muted-foreground">
-            {workbenchArtifactsCopy(locale).previewUnsupported}
+          <div className="flex size-full items-center justify-center p-6">
+            <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border-subtle bg-muted/25 p-6 text-center">
+              <div className="flex size-10 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
+                {getFileIcon(displayPath, "size-5")}
+              </div>
+              <div className="flex max-w-full items-center gap-2">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {getFileName(displayPath)}
+                </p>
+                {extensionLabel && (
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground uppercase">
+                    {extensionLabel}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {copy.previewUnsupported}
+              </p>
+              <p className="text-xs text-muted-foreground/80">
+                {copy.downloadToOpenHint}
+              </p>
+              <div className="mt-1 flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleDownload}
+                  className="gap-1.5"
+                >
+                  <DownloadIcon className="size-3.5" aria-hidden="true" />
+                  {t.common.download}
+                </Button>
+                {!preferInlineFallback && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    onClick={() => {
+                      const opened = window.open(
+                        openUrl,
+                        "_blank",
+                        "noopener,noreferrer",
+                      );
+                      if (opened) opened.opener = null;
+                    }}
+                  >
+                    <SquareArrowOutUpRightIcon
+                      className="size-3.5"
+                      aria-hidden="true"
+                    />
+                    {copy.openInNewTab}
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

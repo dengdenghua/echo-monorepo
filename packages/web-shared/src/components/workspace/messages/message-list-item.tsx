@@ -1,8 +1,6 @@
 import type { Message } from "@/core/api/types";
 import type { CoworkRoomMessage } from "@/core/cowork";
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   CopyIcon,
   GitForkIcon,
   MessageSquareQuoteIcon,
@@ -57,7 +55,6 @@ import { cn } from "@/lib/utils";
 import {
   CoworkRoomMessageActions,
   useOptionalCollab,
-  type CoworkRoomMessageActionsProps,
 } from "../collab";
 import { MessageReactionCounts, MessageReactionPicker } from "../collab/message-reactions";
 import {
@@ -79,6 +76,10 @@ import {
   useStreamingTextBuffer,
 } from "@/hooks/use-streaming-text-buffer";
 import { ClarificationChoiceCard } from "./clarification-choice-card";
+import { ResearchChoiceCard } from "./research-choice-card";
+import { requiresDirectApproval } from "@/core/messages/quick-reply";
+import { reportRestartDraft } from "@/core/messages/report-retry";
+import { InterruptedApproval } from "./interrupted-approval";
 import {
   CompactedSummaryCard,
   isCompactedSummaryMessage,
@@ -118,36 +119,15 @@ export {
 } from "./message-list-item-text";
 export { RoutedMessageLink } from "./routed-message-link";
 
-export interface MessageListProjectActions extends Omit<
-  CoworkRoomMessageActionsProps,
-  "message"
-> {
-  /** Metadata from the hidden room mirror, keyed by source_message_id. */
-  messageMetadataBySourceId?: Record<string, CoworkRoomMessage["metadata"]>;
-}
-
-/** Build the hidden Team Room copy that gives a canonical thread message a
- * stable Project OS action anchor without rendering the text twice. */
-export function threadMessageToCoworkRoomMessage(
-  message: Message,
-  threadId: string | null,
-  messageIndex: number | undefined,
-  metadataBySourceId: MessageListProjectActions["messageMetadataBySourceId"],
-): CoworkRoomMessage {
-  const stableMessageId = message.id
-    ? String(message.id)
-    : `${threadId ?? "thread"}:${messageIndex ?? "message"}`;
-  const sourceMessageId = `thread:${stableMessageId}`;
-  return {
-    seq: -1,
-    participant_id: "human",
-    display_name: "我",
-    text: extractTextFromMessage(message),
-    metadata: metadataBySourceId?.[sourceMessageId] ?? {
-      source_message_id: sourceMessageId,
-    },
-  };
-}
+import {
+  MessageBranchSwitcher,
+  threadMessageToCoworkRoomMessage,
+  type MessageListProjectActions,
+} from "./message-branch-switcher";
+export {
+  threadMessageToCoworkRoomMessage,
+  type MessageListProjectActions,
+};
 
 // Wrapped in React.memo with chatFontSize as an explicit prop.
 // Previously, MarkdownContent called useLocalSettings() internally to
@@ -171,6 +151,7 @@ export const MessageListItem = memo(function MessageListItem({
   threadId: explicitThreadId,
   allowConversationActions = true,
   branchPrompt = null,
+  recovery,
 }: {
   className?: string;
   message: Message;
@@ -191,6 +172,7 @@ export const MessageListItem = memo(function MessageListItem({
   allowConversationActions?: boolean;
   /** Preceding human prompt text used as a stable anchor for in-place branch switching. */
   branchPrompt?: string | null;
+  recovery?: { threadId: string; messages: readonly Message[] };
 }) {
   const { locale, t } = useI18n();
   const humanTimestamp = useMemo(
@@ -439,7 +421,8 @@ export const MessageListItem = memo(function MessageListItem({
               },
             ]
           : []),
-        ...(allowConversationActions && (isHuman ? !isOtherHuman : isLastMessage) ? [{
+        ...(allowConversationActions &&
+        (isHuman ? !isOtherHuman : isLastMessage && !requiresDirectApproval(branchPrompt ?? "")) ? [{
           id: "edit-or-regenerate",
           label: isHuman
             ? t.conversation.editResend
@@ -515,14 +498,34 @@ export const MessageListItem = memo(function MessageListItem({
           isLastMessage &&
           (messageMetadata?.response_state === "interrupted" ||
             messageMetadata?.response_state === "cancelled") && (
-            <button
-              type="button"
-              onClick={editOrRegenerate}
-              className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-            >
-              <RefreshCwIcon className="size-3.5" />
-              {t.conversation.regenerateResponse}
-            </button>
+            requiresDirectApproval(branchPrompt ?? "") ? (
+              <InterruptedApproval
+                key={message.id}
+                zh={locale.startsWith("zh")}
+                thread={threadIdForFeedback}
+                draft={
+                  recovery &&
+                  recovery.threadId === threadIdForFeedback &&
+                  recovery.messages.at(-1) === message &&
+                  branchPrompt &&
+                  !branchState.viewingHistorical
+                    ? reportRestartDraft(recovery.messages, branchPrompt, {
+                        actor: selfActorId,
+                        participant: selfParticipantId,
+                      })
+                    : null
+                }
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={editOrRegenerate}
+                className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+              >
+                <RefreshCwIcon className="size-3.5" />
+                {t.conversation.regenerateResponse}
+              </button>
+            )
           )}
         {(showMessageActions || (!isHuman && branchState.hasBranches && !isLoading)) && (
           <div
@@ -539,30 +542,12 @@ export const MessageListItem = memo(function MessageListItem({
             )}
           >
             {!isHuman && branchState.hasBranches && !isLoading ? (
-              <div
-                data-testid="message-branch-switcher"
-                className="mr-1 inline-flex items-center gap-0.5 rounded-md border border-border-subtle/80 bg-muted/35 px-1 py-0.5 font-mono text-[11px] tabular-nums"
-              >
-                <button
-                  type="button"
-                  aria-label="Previous version"
-                  onClick={branchState.goPrev}
-                  className="hover:text-foreground inline-flex size-5 items-center justify-center rounded transition-colors hover:bg-muted"
-                >
-                  <ChevronLeftIcon className="size-3" />
-                </button>
-                <span className="px-1 select-none">
-                  {branchState.activeIndex + 1} / {branchState.total}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Next version"
-                  onClick={branchState.goNext}
-                  className="hover:text-foreground inline-flex size-5 items-center justify-center rounded transition-colors hover:bg-muted"
-                >
-                  <ChevronRightIcon className="size-3" />
-                </button>
-              </div>
+              <MessageBranchSwitcher
+                activeIndex={branchState.activeIndex}
+                total={branchState.total}
+                goPrev={branchState.goPrev}
+                goNext={branchState.goNext}
+              />
             ) : null}
             {menuActions
               .filter((action) =>
@@ -945,21 +930,34 @@ function MessageContent_({
       <GroundingChip message={message} />
       {segmentedReasoningPanel}
       {visibleContentToDisplay.trim() && (
-        <div className="relative">
-          <ProjectResultContent content={renderedBody} isLoading={isLoading} renderBody={(body) => (
-          <MarkdownContent
-            content={body}
-            isLoading={isLoading}
-            rehypePlugins={allRehypePlugins}
-            className={cn(
-              "mt-1 mb-2",
-              isCurrentlyStreaming && "kimi-streaming-tail",
-            )}
-            components={components}
-            chatFontSize={chatFontSize}
-          />
-          )} />
-        </div>
+        <ResearchChoiceCard
+          thread={typeof thread_id === "string" ? thread_id : ""}
+          answer={message.id ?? ""}
+          content={contentToDisplay}
+          receipt={
+            enableClarificationActions && !isCurrentlyStreaming &&
+            branchOverrideContent === null && !structuredClarification &&
+            renderedBody === contentToDisplay && message.content === contentToDisplay
+              ? message.additional_kwargs?.research_menu
+              : null
+          }
+        >
+          <div className="relative">
+            <ProjectResultContent content={renderedBody} isLoading={isLoading} renderBody={(body) => (
+            <MarkdownContent
+              content={body}
+              isLoading={isLoading}
+              rehypePlugins={allRehypePlugins}
+              className={cn(
+                "mt-1 mb-2",
+                isCurrentlyStreaming && "kimi-streaming-tail",
+              )}
+              components={components}
+              chatFontSize={chatFontSize}
+            />
+            )} />
+          </div>
+        </ResearchChoiceCard>
       )}
       <ClarificationChoiceCard
         content={contentToDisplay}

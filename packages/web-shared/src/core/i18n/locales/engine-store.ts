@@ -30,7 +30,8 @@ export type ManagedEngineDescriptionKey =
   | "kimi-code"
   | "pi"
   | "zcode"
-  | "hermes";
+  | "hermes"
+  | "minimax-code";
 
 export interface EngineStoreCopy {
   sectionTitle: string;
@@ -125,6 +126,8 @@ const zhCN: EngineStoreCopy = {
     pi: "极简开源编程 Agent (Pi) · 内置 pi-acp，支持 Google AI Ultra 独立额度",
     zcode: "ZCode 编程智能体 · 标准 ACP 服务端桥接",
     hermes: "Nous Research Hermes Agent · 自主进化技能，支持 Google AI Ultra 独立额度",
+    "minimax-code":
+      "MiniMax 官方开源编码智能体 (mcode) · 原生 ACP 协议，支持 Coding Plan 与 MINIMAX_API_KEY",
   },
   install: "安装",
   update: "更新",
@@ -213,6 +216,8 @@ const enUS: EngineStoreCopy = {
     pi: "Minimal open-source coding agent (Pi) with pi-acp and Google AI Ultra quota support",
     zcode: "ZCode coding agent via standard ACP server bridge",
     hermes: "Nous Research Hermes Agent · self-improving skills with Google AI Ultra quota support",
+    "minimax-code":
+      "Official MiniMax open-source coding agent (mcode) · native ACP with Coding Plan & MINIMAX_API_KEY",
   },
   install: "Install",
   update: "Update",
@@ -304,6 +309,8 @@ const jaJP: EngineStoreCopy = {
     pi: "ミニマルな OSS コーディングエージェント (Pi) · pi-acp 同梱",
     zcode: "ZCode コーディングエージェント · 標準 ACP サーバーブリッジ",
     hermes: "Nous Research Hermes Agent · 自己進化スキル＆ACP 対応",
+    "minimax-code":
+      "MiniMax 公式オープンソース・コーディングエージェント (mcode) · ネイティブ ACP 対応",
   },
   install: "インストール",
   update: "更新",
@@ -395,6 +402,8 @@ const koKR: EngineStoreCopy = {
     pi: "미니멀 오픈 소스 코딩 에이전트 (Pi) · pi-acp 어댑터 내장",
     zcode: "ZCode 코딩 에이전트 · 표준 ACP 서버 브리지",
     hermes: "Nous Research Hermes Agent · 자가 발전 스킬 및 ACP 지원",
+    "minimax-code":
+      "MiniMax 공식 오픈 소스 코딩 에이전트 (mcode) · 네이티브 ACP 및 MINIMAX_API_KEY 지원",
   },
   install: "설치",
   update: "업데이트",

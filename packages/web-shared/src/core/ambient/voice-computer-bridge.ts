@@ -10,6 +10,7 @@ import {
   type ComputerRoutePreviewResponse,
   type ComputerScreenAnnotationKind,
 } from "@/core/computer/api";
+import { acknowledgesRun } from "@/core/computer/copilot-target";
 import { isRecord } from "@/core/utils/guards";
 
 /**
@@ -73,17 +74,18 @@ export async function dispatchVoiceToCopilot(
   runId: string,
   deps: VoiceComputerBridgeDeps = {},
 ): Promise<boolean> {
+  if (!runId?.trim()) return false;
   try {
     if (decision === "stop") {
-      await (deps.takeover ?? triggerComputerCopilotTakeover)("live_stop:voice", runId);
-      return true;
+      const resp = await (deps.takeover ?? triggerComputerCopilotTakeover)("live_stop:voice", runId);
+      return acknowledgesRun(resp, runId) && resp.active === true;
     }
     const clean = text.replace(/\s+/g, " ").trim().slice(0, MAX_STEER_CHARS);
     const resp = await (deps.steer ?? sendComputerCopilotSteer)(clean, {
       runId,
       source: "voice",
     });
-    return Boolean(resp.accepted);
+    return acknowledgesRun(resp, runId) && resp.accepted === true;
   } catch {
     return false;
   }
@@ -111,20 +113,23 @@ export async function routeVoiceToComputerCopilot(
     return { handled: false, reason: "status_unavailable" };
   }
   const run = status?.active_run;
-  if (!run || run.takeover_requested) {
+  if (!status.ok || !run?.run_id?.trim() || run.takeover_requested) {
     return { handled: false, reason: "no_active_run" };
   }
 
   try {
     if (isVoiceStopPhrase(clean)) {
       const resp = await takeover("live_stop:voice", run.run_id);
-      return { handled: true, kind: "stop", runId: resp.run_id ?? run.run_id };
+      if (!acknowledgesRun(resp, run.run_id) || !resp.active) {
+        return { handled: false, reason: resp.reason || "takeover_rejected" };
+      }
+      return { handled: true, kind: "stop", runId: run.run_id };
     }
     const resp = await steer(clean.slice(0, MAX_STEER_CHARS), {
       runId: run.run_id,
       source: "voice",
     });
-    if (!resp.accepted) {
+    if (!acknowledgesRun(resp, run.run_id) || !resp.accepted) {
       return { handled: false, reason: resp.reason || "steer_rejected" };
     }
     if (resp.takeover_triggered) {
@@ -271,7 +276,7 @@ export async function executeRealtimeComputerTool(
           ? `voice:${args.reason.trim().slice(0, 60)}`
           : "voice:user_requested";
       const resp = await (deps.takeover ?? triggerComputerCopilotTakeover)(reason);
-      return { ok: true, stopped: Boolean(resp.active), run_id: resp.run_id ?? null };
+      return { ok: resp.ok, stopped: Boolean(resp.ok && resp.active), run_id: resp.run_id ?? null };
     }
     if (name === "computer_annotate") {
       const kind = ANNOTATION_KINDS.find((candidate) => candidate === args.kind);

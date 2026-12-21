@@ -1,7 +1,9 @@
 import {
   ArrowUpIcon,
+  CrosshairIcon,
   FlagIcon,
   Loader2Icon,
+  MonitorIcon,
   PaperclipIcon,
   PlayIcon,
   SquareIcon,
@@ -23,6 +25,7 @@ import { type PickerModel } from "../model-picker";
 import { PermissionIndicator } from "../permission-indicator";
 import { PreviewRefreshIndicator } from "../preview-refresh-indicator";
 import { ComposerModelControl } from "./ComposerModelControl";
+import type { ComputerPlanKind } from "./useComposerComputerPlan";
 import { ComposerToolsMenu } from "./ComposerToolsMenu";
 import { StreamingSendActions } from "./StreamingSendActions";
 import type {
@@ -61,6 +64,11 @@ export interface ComposerFooterProps {
   insertCommandModeMarker: (mode: ComposerCommandMode) => void;
   insertBrowserSurface: () => void;
   insertChromeSurface: () => void;
+  insertComputerSurface?: () => void;
+  onComputerPlan?: (kind: ComputerPlanKind) => void;
+  insertGuideSurface?: () => void;
+  activeDesktopSurface?: "computer" | "guide" | null;
+  onToggleDesktopCopilotMode?: () => void;
   pluginsLoading: boolean;
   pluginsError: unknown;
   enabledPlugins: ComponentProps<typeof ComposerToolsMenu>["enabledPlugins"];
@@ -142,6 +150,11 @@ export function ComposerFooter({
   insertCommandModeMarker,
   insertBrowserSurface,
   insertChromeSurface,
+  insertComputerSurface,
+  onComputerPlan,
+  insertGuideSurface,
+  activeDesktopSurface,
+  onToggleDesktopCopilotMode,
   pluginsLoading,
   pluginsError,
   enabledPlugins,
@@ -263,6 +276,9 @@ export function ComposerFooter({
             onInsertCommandMode={insertCommandModeMarker}
             onInsertBrowserSurface={insertBrowserSurface}
             onInsertChromeSurface={insertChromeSurface}
+            onInsertComputerSurface={insertComputerSurface}
+            onComputerPlan={onComputerPlan}
+            onInsertGuideSurface={insertGuideSurface}
             pluginsLoading={pluginsLoading}
             pluginsError={pluginsError}
             enabledPlugins={enabledPlugins}
@@ -302,6 +318,43 @@ export function ComposerFooter({
           <div className="composer-footer__secondary contents">
             <PreviewRefreshIndicator />
           </div>
+          {!isGroupConversation && onToggleDesktopCopilotMode && (
+            <div className="composer-footer__secondary contents">
+              <button
+                type="button"
+                data-testid="composer-copilot-toggle"
+                disabled={Boolean(disabled) || status === "streaming"}
+                onClick={onToggleDesktopCopilotMode}
+                aria-pressed={activeDesktopSurface !== null && activeDesktopSurface !== undefined}
+                title={
+                  activeDesktopSurface === "guide"
+                    ? "同屏指引（仅画框）· 点击切换同屏共驾"
+                    : activeDesktopSurface === "computer"
+                      ? "同屏共驾已开启 · 点击关闭"
+                      : "开启同屏指引 / 共驾"
+                }
+                aria-label={
+                  activeDesktopSurface === "guide"
+                    ? "同屏指引（仅画框）"
+                    : activeDesktopSurface === "computer"
+                      ? "同屏共驾"
+                      : "开启同屏指引 / 共驾"
+                }
+                className={cn(
+                  "flex size-[42px] shrink-0 items-center justify-center rounded-lg outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40 sm:size-7",
+                  activeDesktopSurface
+                    ? "bg-primary/12 text-primary hover:bg-primary/20"
+                    : "text-muted-foreground opacity-70 hover:bg-muted/60 hover:text-foreground hover:opacity-100",
+                )}
+              >
+                {activeDesktopSurface === "guide" ? (
+                  <CrosshairIcon className="size-4" aria-hidden="true" />
+                ) : (
+                  <MonitorIcon className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          )}
           {(!isGroupConversation || resolvedPermissionMode !== "default") && (
             <div className="composer-footer__secondary contents">
               <span

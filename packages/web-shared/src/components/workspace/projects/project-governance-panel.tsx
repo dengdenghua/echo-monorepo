@@ -10,6 +10,7 @@ import { useState } from "react";
 import { ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
@@ -84,19 +85,39 @@ export function ProjectGovernancePanel({
     }
   };
 
-  const approveInitiation = () => {
+  const submitFast = async (
+    decision: ProjectOwnerDecision,
+    success: string,
+  ) => {
+    try {
+      await decide.mutateAsync({ projectId, decision });
+      toast.success(success);
+      onChanged();
+    } catch (error) {
+      const code = projectConflict(error)?.code ?? "";
+      toast.error(DECISION_ERRORS[code] ?? "操作失败，请稍后重试。");
+    }
+  };
+
+  const approveInitiation = (autoRun = false) => {
     const raw = budget.trim();
     const cap = raw === "" ? undefined : Number(raw);
     if (cap !== undefined && (!Number.isFinite(cap) || cap < 0)) {
       toast.error("AI 预算上限需为不小于 0 的美元金额。");
       return;
     }
+    const payload: ProjectOwnerDecision = {
+      kind: "initiation",
+      fingerprint: initiation.fingerprint,
+      aiBudgetUsd: cap,
+      ...(autoRun ? { autoRun: true } : {}),
+    };
+    if (autoRun) {
+      void submitFast(payload, "立项已批准，正在启动执行");
+      return;
+    }
     void submit(
-      {
-        kind: "initiation",
-        fingerprint: initiation.fingerprint,
-        aiBudgetUsd: cap,
-      },
+      payload,
       {
         title: "批准立项",
         description:
@@ -155,7 +176,16 @@ export function ProjectGovernancePanel({
               size="sm"
               className="text-xs"
               disabled={decide.isPending || !initiation.staffing_available}
-              onClick={approveInitiation}
+              onClick={() => approveInitiation(true)}
+            >
+              批准并开始运行
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs"
+              disabled={decide.isPending || !initiation.staffing_available}
+              onClick={() => approveInitiation(false)}
             >
               批准立项
             </Button>
@@ -169,35 +199,56 @@ export function ProjectGovernancePanel({
             阶段：{phase.name}；成员：{phase.phase_agents.join("、") || "无"}
             ；AI 预算上限：{budgetText(phase.ai_budget_usd)}
           </p>
-          <Button
-            size="sm"
-            className="text-xs"
-            disabled={decide.isPending || phase.phase_agents.length === 0}
-            onClick={() =>
-              void submit(
-                {
-                  kind: "phase",
-                  milestoneId: phase.milestone_id,
-                  fingerprint: phase.fingerprint,
-                },
-                {
-                  title: "授权本阶段",
-                  description: `授权「${phase.name}」由 ${phase.phase_agents.join("、")} 执行。仅授权本阶段；验收后下一阶段另行授权。`,
-                  confirmLabel: "授权本阶段",
-                },
-                "本阶段已授权，可以运行",
-              )
-            }
-          >
-            授权本阶段
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="text-xs"
+              disabled={decide.isPending || phase.phase_agents.length === 0}
+              onClick={() =>
+                void submitFast(
+                  {
+                    kind: "phase",
+                    milestoneId: phase.milestone_id,
+                    fingerprint: phase.fingerprint,
+                    autoRun: true,
+                  },
+                  "本阶段已授权，正在推进执行",
+                )
+              }
+            >
+              授权并推进
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs"
+              disabled={decide.isPending || phase.phase_agents.length === 0}
+              onClick={() =>
+                void submit(
+                  {
+                    kind: "phase",
+                    milestoneId: phase.milestone_id,
+                    fingerprint: phase.fingerprint,
+                  },
+                  {
+                    title: "授权本阶段",
+                    description: `授权「${phase.name}」由 ${phase.phase_agents.join("、")} 执行。仅授权本阶段；验收后下一阶段另行授权。`,
+                    confirmLabel: "授权本阶段",
+                  },
+                  "本阶段已授权，可以运行",
+                )
+              }
+            >
+              授权本阶段
+            </Button>
+          </div>
         </div>
       )}
 
       {blocked_reason === "owner_acceptance" &&
         acceptance.map((item) => (
-          <div key={item.milestone_id} className="space-y-1.5 text-xs">
-            <p>阶段：{item.name}</p>
+          <div key={item.milestone_id} className="space-y-2 text-xs">
+            <p className="font-medium">阶段：{item.name}</p>
             {item.success_criteria.length > 0 && (
               <ul className="list-disc pl-4 text-muted-foreground">
                 {item.success_criteria.map((criterion) => (
@@ -205,33 +256,79 @@ export function ProjectGovernancePanel({
                 ))}
               </ul>
             )}
+            {(item.deliverables?.length ?? 0) > 0 && (
+              <div className="space-y-1.5 rounded-md border border-border-default bg-background/80 p-2">
+                <div className="text-xs font-medium text-muted-foreground">
+                  内联交付预览（{item.deliverables?.length} 项）
+                </div>
+                {item.deliverables?.slice(0, 4).map((deliv) => (
+                  <div
+                    key={deliv.task_id}
+                    className="rounded border border-border-subtle bg-card/60 px-2 py-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium">{deliv.goal}</span>
+                      <Badge variant="outline" className="min-h-5 px-1 py-0">
+                        {deliv.qa_approved === false ? "待核查" : "已通过 QA"}
+                      </Badge>
+                    </div>
+                    {deliv.output_preview ? (
+                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                        {deliv.output_preview}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
             {!item.has_content && (
               <p className="text-destructive">
                 有任务没有交付内容，需补充后再验收。
               </p>
             )}
-            <Button
-              size="sm"
-              className="text-xs"
-              disabled={decide.isPending || !item.has_content}
-              onClick={() =>
-                void submit(
-                  {
-                    kind: "acceptance",
-                    milestoneId: item.milestone_id,
-                    fingerprint: item.fingerprint,
-                  },
-                  {
-                    title: "验收本阶段交付",
-                    description: `请对照验收标准审阅「${item.name}」的任务交付。通过仅记录验收，不自动启动下一阶段。`,
-                    confirmLabel: "验收通过",
-                  },
-                  "阶段验收已记录",
-                )
-              }
-            >
-              验收通过
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                className="text-xs"
+                disabled={decide.isPending || !item.has_content}
+                onClick={() =>
+                  void submitFast(
+                    {
+                      kind: "acceptance",
+                      milestoneId: item.milestone_id,
+                      fingerprint: item.fingerprint,
+                      autoRun: true,
+                    },
+                    "阶段验收已通过，正在推进后续阶段",
+                  )
+                }
+              >
+                验收通过并推进
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs"
+                disabled={decide.isPending || !item.has_content}
+                onClick={() =>
+                  void submit(
+                    {
+                      kind: "acceptance",
+                      milestoneId: item.milestone_id,
+                      fingerprint: item.fingerprint,
+                    },
+                    {
+                      title: "验收本阶段交付",
+                      description: `请对照验收标准审阅「${item.name}」的任务交付。通过仅记录验收，不自动启动下一阶段。`,
+                      confirmLabel: "验收通过",
+                    },
+                    "阶段验收已记录",
+                  )
+                }
+              >
+                验收通过
+              </Button>
+            </div>
           </div>
         ))}
       {confirmDialog}

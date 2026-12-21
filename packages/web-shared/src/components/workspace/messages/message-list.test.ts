@@ -378,6 +378,15 @@ describe("message-list: failureKind classification", () => {
       failureKind("journal unavailable", "react_structural_event_apply_failed"),
     ).toBe("lifecycle");
   });
+
+  test("classifies localized CodeBuddy engine authentication errors as auth", () => {
+    expect(
+      failureKind(
+        "CodeBuddy 官方账号验证失败，请在 设置 → 模型 → 账号与本地 中点击「登录 / 重新授权」后重试。",
+        "codebuddy_engine_error",
+      ),
+    ).toBe("auth");
+  });
 });
 
 describe("message-list: clarification card activity", () => {

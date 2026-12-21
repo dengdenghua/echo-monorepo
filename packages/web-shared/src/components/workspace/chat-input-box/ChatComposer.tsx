@@ -33,6 +33,7 @@ import type { ChatInputBoxProps } from "../chat-input-box";
 import { useMentionAutocomplete } from "../mention-autocomplete";
 import { type PickerModel } from "../model-picker";
 import { useSlashTypeahead } from "../use-slash-typeahead";
+import { ChatCopilotStrip } from "./ChatCopilotStrip";
 import { ComposerEditorSection } from "./ComposerEditorSection";
 import { ComposerFooter } from "./ComposerFooter";
 import { FileAttachment } from "./FileAttachment";
@@ -46,6 +47,8 @@ import { useComposerDraft } from "./useComposerDraft";
 import { useComposerDragDrop } from "./useComposerDragDrop";
 import { useComposerEvents } from "./useComposerEvents";
 import { useComposerHistory } from "./useComposerHistory";
+import { registerHeadingEditor } from "@/core/messages/heading-editor";
+import { useComposerComputerPlan } from "./useComposerComputerPlan";
 import { useComposerSubmit } from "./useComposerSubmit";
 import { useDeepResearchComposer } from "./useDeepResearchComposer";
 
@@ -75,6 +78,7 @@ export function ChatComposer({
   groupTaskStrategy = "auto",
   onGroupTaskStrategyChange,
   projectCapabilityEnabled = false,
+  projectAgentMode = "develop",
   onProjectCapabilityAction,
   onSwitchPanel,
   workDir,
@@ -364,6 +368,63 @@ export function ChatComposer({
     isUploading ||
     attachmentUploads.isUploading;
   const isBusy = disabled || isPending || attachmentUploads.hasFailed;
+  const computerPlan = useComposerComputerPlan({
+    enabled:
+      executionEngine === "echo" &&
+      allowAgentModes &&
+      projectAgentMode === "develop" &&
+      (mode === "react" || mode === "code") &&
+      !isGroupConversation &&
+      !draftStorageKey?.startsWith("team:") &&
+      !isBusy &&
+      status !== "streaming" &&
+      !activeComposerMode &&
+      !automationTarget &&
+      !composerRefs.length &&
+      !pendingImages.length &&
+      !pendingFiles.length &&
+      !pastedClips.length &&
+      !quoteText,
+    scope: JSON.stringify([comparisonScope, draftStorageKey]),
+    draft,
+    setDraft,
+    textareaRef,
+  });
+  const canEditHeadings =
+    !!computerPlan.open &&
+    !computerPlan.content &&
+    readyForMutations &&
+    executionEngineReady !== false &&
+    !draft &&
+    !editorExpanded;
+  useLayoutEffect(() => {
+    if (!threadId || threadId === "new") return;
+    return registerHeadingEditor(threadId, (text) => {
+      const target = textareaRef.current;
+      const scope = composerThreadScopeRef.current;
+      if (
+        submitLockRef.current ||
+        !target?.isConnected ||
+        scope.threadId !== threadId ||
+        scope.actorScope !== currentActorScope()
+      )
+        return false;
+      if (target.value !== "") return "draft";
+      if (executionEngine !== "echo") return "engine";
+      if (!canEditHeadings || target.disabled || target.readOnly) return false;
+      resetHistoryCursor();
+      setDraft((previous) => (previous === "" ? text : previous));
+      target.focus();
+      return true;
+    });
+  }, [
+    threadId,
+    executionEngine,
+    canEditHeadings,
+    composerThreadScopeRef,
+    setDraft,
+    resetHistoryCursor,
+  ]);
   const submissionBlocked = !readyForMutations;
   const [connectionWaitVisible, setConnectionWaitVisible] = useState(false);
   useEffect(() => {
@@ -520,6 +581,26 @@ export function ChatComposer({
     insertCapabilityRef({ type: "surface", id: "chrome" });
   }, [insertCapabilityRef]);
 
+  const insertComputerSurface = useCallback(() => {
+    insertCapabilityRef({ type: "surface", id: "computer" });
+  }, [insertCapabilityRef]);
+
+  const insertGuideSurface = useCallback(() => {
+    insertCapabilityRef({ type: "surface", id: "guide" });
+  }, [insertCapabilityRef]);
+
+  const activeDesktopSurface = useMemo<"computer" | "guide" | null>(() => {
+    const found = composerRefs.find(
+      (ref) =>
+        ref.type === "surface" &&
+        (ref.id === "computer" || ref.id === "guide"),
+    );
+    return found?.type === "surface" &&
+      (found.id === "computer" || found.id === "guide")
+      ? found.id
+      : null;
+  }, [composerRefs]);
+
   const removeCapabilityRef = useCallback(
     (ref: ComposerCapabilityRef) => {
       setDraft((current) => removeComposerCapabilityRef(current, ref));
@@ -527,6 +608,25 @@ export function ChatComposer({
     },
     [setDraft],
   );
+
+  const selectDesktopSurface = useCallback(
+    (next: "computer" | "guide" | null) => {
+      if (next === null) {
+        if (activeDesktopSurface) {
+          removeCapabilityRef({ type: "surface", id: activeDesktopSurface });
+        }
+        return;
+      }
+      insertCapabilityRef({ type: "surface", id: next });
+    },
+    [activeDesktopSurface, insertCapabilityRef, removeCapabilityRef],
+  );
+
+  const toggleDesktopCopilotMode = useCallback(() => {
+    if (!activeDesktopSurface) selectDesktopSurface("guide");
+    else if (activeDesktopSurface === "guide") selectDesktopSurface("computer");
+    else selectDesktopSurface(null);
+  }, [activeDesktopSurface, selectDesktopSurface]);
 
   const showExpandToggle =
     editorExpanded || visibleDraft.length > 140 || visibleDraft.includes("\n");
@@ -613,6 +713,7 @@ export function ChatComposer({
 
   return (
     <>
+      {computerPlan.content}
       {showProjectIntentSuggestion ? (
         <div
           data-testid="project-intent-suggestion"
@@ -687,6 +788,18 @@ export function ChatComposer({
             onSelect={selectMentionItem}
           />
         </div>
+        <ChatCopilotStrip
+          activeSurface={activeDesktopSurface}
+          isStreaming={status === "streaming"}
+          onSelectSurface={selectDesktopSurface}
+          onVoiceDraft={(text) => {
+            resetHistoryCursor();
+            setVisibleDraft(
+              visibleDraft.trim() ? `${visibleDraft.trimEnd()} ${text}` : text,
+            );
+            window.setTimeout(() => textareaRef.current?.focus(), 0);
+          }}
+        />
         <FileAttachment
           pendingFiles={pendingFiles}
           pendingImages={pendingImages}
@@ -796,6 +909,7 @@ export function ChatComposer({
         )}
         <ComposerFooter
           onCompareFiles={compareFiles}
+          onComputerPlan={computerPlan.open}
           fileInputRef={fileInputRef}
           contextFileInputRef={contextFileInputRef}
           imageInputRef={imageInputRef}
@@ -822,6 +936,10 @@ export function ChatComposer({
           insertCommandModeMarker={insertCommandModeMarker}
           insertBrowserSurface={insertBrowserSurface}
           insertChromeSurface={insertChromeSurface}
+          insertComputerSurface={insertComputerSurface}
+          insertGuideSurface={insertGuideSurface}
+          activeDesktopSurface={activeDesktopSurface}
+          onToggleDesktopCopilotMode={toggleDesktopCopilotMode}
           pluginsLoading={pluginsLoading}
           pluginsError={pluginsError}
           enabledPlugins={enabledPlugins}

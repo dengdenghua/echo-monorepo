@@ -71,7 +71,12 @@ describe("loadArtifactContent", () => {
       filepath: "E:\\proj\\app.py",
       threadId: "thread-1",
     });
-    expect(okResult).toEqual({ content: "print(1)\n", url: "" });
+    expect(okResult).toEqual({
+      content: "print(1)\n",
+      url: "",
+      contentType: "text/plain",
+      isBinary: false,
+    });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/fs/read");
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("thread_id=thread-1");
 

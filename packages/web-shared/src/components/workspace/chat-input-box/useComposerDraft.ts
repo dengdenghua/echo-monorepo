@@ -153,6 +153,7 @@ export function useComposerDraft({
         return;
       }
       setQuoteText(request.text.trim());
+      event.preventDefault();
       clearTimeout(focusTimer);
       focusTimer = setTimeout(() => textareaRef.current?.focus(), 0);
     };

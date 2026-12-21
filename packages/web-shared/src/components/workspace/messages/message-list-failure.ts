@@ -140,7 +140,7 @@ export function failureKind(
     return "capability";
   }
   if (
-    /http_401|http_403|unauthorized|invalid api.?key|invalid credential|credential refresh|codex account credentials|credentials?.*(?:expired|invalid)|(?:not|未).*logged in.*chatgpt|尚未登录\s*chatgpt|登录.*chatgpt/i.test(
+    /http_401|http_403|unauthorized|invalid api.?key|invalid credential|credential refresh|codex account credentials|credentials?.*(?:expired|invalid)|(?:not|未).*logged in.*chatgpt|尚未登录\s*chatgpt|登录.*chatgpt|官方账号验证失败|账号验证失败|登录\s*\/\s*重新授权|请.*重新授权/i.test(
       signal,
     )
   ) {

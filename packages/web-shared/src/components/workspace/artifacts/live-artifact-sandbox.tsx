@@ -11,6 +11,8 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { sandboxCopy } from "@/core/i18n/locales/workspace-tools";
+import { isRecord } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 
 import { parseChartSpec } from "../messages/chart-block";
@@ -23,56 +25,6 @@ const ChartBlock = lazy(() =>
 );
 
 export type SandboxViewport = "desktop" | "tablet" | "mobile";
-
-const SANDBOX_COPY = {
-  "zh-CN": {
-    desktop: "桌面视图",
-    tablet: "平板视图",
-    mobile: "手机视图",
-    reload: "刷新沙箱",
-    console: "控制台",
-    noErrors: "运行正常 · 无控制台错误",
-    sandboxTitle: "Echo 交互式安全沙箱",
-    jsxFallbackNote: "离线轻量沙箱模式（支持纯 HTML/JS/基础 JSX 组件与样式预览）",
-  },
-  "en-US": {
-    desktop: "Desktop",
-    tablet: "Tablet",
-    mobile: "Mobile",
-    reload: "Reload sandbox",
-    console: "Console",
-    noErrors: "Healthy · No console errors",
-    sandboxTitle: "Echo Interactive Sandbox",
-    jsxFallbackNote: "Offline sandbox runtime (supports HTML, JS, CSS & lightweight JSX components)",
-  },
-  "ja-JP": {
-    desktop: "デスクトップ",
-    tablet: "タブレット",
-    mobile: "モバイル",
-    reload: "再読み込み",
-    console: "コンソール",
-    noErrors: "正常 · エラーなし",
-    sandboxTitle: "Echo インタラクティブサンドボックス",
-    jsxFallbackNote: "オフラインサンドボックス（HTML/JS/軽量JSXプレビュー対応）",
-  },
-  "ko-KR": {
-    desktop: "데스크톱",
-    tablet: "태블릿",
-    mobile: "모바일",
-    reload: "샌드박스 새로고침",
-    console: "콘솔",
-    noErrors: "정상 · 콘솔 오류 없음",
-    sandboxTitle: "Echo 인터랙티브 샌드박스",
-    jsxFallbackNote: "오프라인 샌드박스 런타임 (HTML/JS/경량 JSX 미리보기 지원)",
-  },
-} as const;
-
-function sandboxCopy(locale: string) {
-  if (locale.startsWith("zh")) return SANDBOX_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return SANDBOX_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return SANDBOX_COPY["ko-KR"];
-  return SANDBOX_COPY["en-US"];
-}
 
 export function supportsLiveArtifactSandbox(
   filepath: string,
@@ -235,16 +187,17 @@ export function LiveArtifactSandbox({
   const lowerPath = filepath.toLowerCase();
 
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      const data = event.data as
-        | { type?: string; sandboxId?: string; level?: string; text?: string }
-        | undefined;
-      if (data?.type !== "echo:sandbox-log" || data.sandboxId !== sandboxId) {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const data = event.data;
+      if (!isRecord(data) || data.type !== "echo:sandbox-log" || data.sandboxId !== sandboxId) {
         return;
       }
       setLogs((prev) => [
         ...prev.slice(-24),
-        { level: data.level || "info", text: data.text || "" },
+        {
+          level: typeof data.level === "string" ? data.level : "info",
+          text: typeof data.text === "string" ? data.text : "",
+        },
       ]);
     };
     window.addEventListener("message", onMessage);
@@ -353,7 +306,7 @@ export function LiveArtifactSandbox({
           ))}
         </div>
 
-        <span className="text-muted-foreground hidden truncate text-[11px] sm:inline">
+        <span className="text-muted-foreground hidden truncate text-micro sm:inline">
           {copy.jsxFallbackNote}
         </span>
 
@@ -405,7 +358,7 @@ export function LiveArtifactSandbox({
 
       {/* Collapsible console drawer */}
       {consoleOpen ? (
-        <div className="bg-background max-h-32 shrink-0 overflow-auto border-t px-3 py-2 font-mono text-[11px]">
+        <div className="bg-background max-h-32 shrink-0 overflow-auto border-t px-3 py-2 font-mono text-micro">
           {logs.length === 0 ? (
             <div className="text-muted-foreground">{copy.noErrors}</div>
           ) : (

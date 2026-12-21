@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   CrosshairIcon,
   EraserIcon,
@@ -12,14 +12,8 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  type ComputerCopilotStatus,
-  clearComputerAnnotations,
-  fetchComputerCopilotStatus,
-  sendComputerCopilotSteer,
-  triggerComputerCopilotTakeover,
-} from "@/core/computer/api";
-import { useCopilotVoiceSteer } from "@/core/computer/use-copilot-voice-steer";
+import { clearComputerAnnotations } from "@/core/computer/api";
+import { useCopilotRun } from "@/core/computer/use-copilot-run";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
@@ -42,112 +36,32 @@ export function ChatCopilotStrip({
   onVoiceDraft,
 }: ChatCopilotStripProps) {
   const { locale } = useI18n();
-  const [status, setStatus] = useState<ComputerCopilotStatus | null>(null);
-  const [steerText, setSteerText] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"steer" | "takeover" | "clear" | null>(null);
-
-  const shouldPoll = isStreaming || activeSurface !== null;
-  useEffect(() => {
-    if (!shouldPoll || typeof fetchComputerCopilotStatus !== "function") {
-      setStatus(null);
-      return;
-    }
-    let mounted = true;
-    const poll = () => {
-      void fetchComputerCopilotStatus()
-        .then((next) => {
-          if (mounted) setStatus(next);
-        })
-        .catch(() => undefined);
-    };
-    poll();
-    const timer = window.setInterval(poll, 2500);
-    return () => {
-      mounted = false;
-      window.clearInterval(timer);
-    };
-  }, [shouldPoll]);
-
-  const activeRun = status?.active_run ?? null;
-
-  const voice = useCopilotVoiceSteer({
-    runId: activeRun?.run_id,
-    active: activeRun !== null,
+  const {
+    activeRun,
+    voice,
+    notice,
+    setNotice,
+    text,
+    edit,
+    needsReview,
+    review,
+    canSend,
+    stopping,
+    handleSteer,
+    handleTakeover,
+  } = useCopilotRun({
     lang: locale,
-    onSteerResult: (res, transcript) => {
-      if (res.takeover_triggered) {
-        setNotice(`已收到语音停止指令（${transcript}），正在交还控制权。`);
-      } else if (res.accepted) {
-        setNotice(`已语音纠偏：「${transcript}」`);
-      } else {
-        setNotice(`语音识别：「${transcript}」`);
-      }
-    },
-    onDraftTranscript: (transcript) => {
-      onVoiceDraft(transcript);
-      setNotice(`已听写输入：「${transcript}」`);
-    },
-    onSteerError: () => {
-      setNotice("语音纠偏发送失败，请检查后端连接。");
-    },
+    reason: "chat_strip",
+    enabled: isStreaming || activeSurface !== null,
+    onVoiceDraft,
   });
+  const [clearing, setClearing] = useState(false);
 
-  if (!activeRun && activeSurface === null) {
-    return null;
-  }
-
-  async function handleSteer(event: FormEvent) {
-    event.preventDefault();
-    const text = steerText.trim();
-    if (!text || busy) return;
-    setBusy("steer");
-    setNotice(null);
-    try {
-      const res = await sendComputerCopilotSteer(text, {
-        runId: activeRun?.run_id,
-        source: "text",
-      });
-      if (res.takeover_triggered) {
-        setNotice("已触发停止并交还控制权。");
-        setSteerText("");
-      } else if (res.accepted) {
-        setNotice(`已注入纠偏指令（排队 ${res.queued ?? 1} 条）`);
-        setSteerText("");
-      } else {
-        setNotice("当前没有运行中的共驾循环。");
-      }
-    } catch {
-      setNotice("发送纠偏失败，请确认本地后端在线。");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function handleTakeover() {
-    if (busy) return;
-    setBusy("takeover");
-    setNotice(null);
-    try {
-      const res = await triggerComputerCopilotTakeover(
-        "chat_strip",
-        activeRun?.run_id,
-      );
-      setNotice(
-        res.active
-          ? "已触发立即接管，后续动作已暂停。"
-          : "当前无运行中循环，可随时动鼠标或双击 Esc 刹停。",
-      );
-    } catch {
-      setNotice("触发接管失败，请直接物理动鼠标或双击 Esc。");
-    } finally {
-      setBusy(null);
-    }
-  }
+  if (!activeRun && activeSurface === null) return null;
 
   async function handleClearAnnotations() {
-    if (busy) return;
-    setBusy("clear");
+    if (clearing) return;
+    setClearing(true);
     setNotice(null);
     try {
       const res = await clearComputerAnnotations();
@@ -159,7 +73,7 @@ export function ChatCopilotStrip({
     } catch {
       setNotice("清除屏幕标注失败，请确认本地后端在线。");
     } finally {
-      setBusy(null);
+      setClearing(false);
     }
   }
 
@@ -216,7 +130,7 @@ export function ChatCopilotStrip({
             type="button"
             size="sm"
             variant={voice.listening ? "default" : "outline"}
-            disabled={!voice.supported || busy !== null}
+            disabled={!voice.supported || stopping}
             onClick={() => voice.toggle()}
             title={!voice.supported ? "当前浏览器不支持语音识别" : "语音插话"}
             aria-label={voice.listening ? "停止语音插话" : "语音插话"}
@@ -238,7 +152,7 @@ export function ChatCopilotStrip({
               size="sm"
               variant="ghost"
               data-testid="chat-copilot-clear-marks"
-              disabled={busy !== null}
+              disabled={clearing}
               onClick={() => void handleClearAnnotations()}
               className="h-6 gap-1 px-2 text-xs"
             >
@@ -251,7 +165,7 @@ export function ChatCopilotStrip({
               type="button"
               size="sm"
               variant="destructive"
-              disabled={busy !== null}
+              disabled={!activeRun || stopping}
               onClick={() => void handleTakeover()}
               className="h-6 gap-1 px-2 text-xs"
             >
@@ -273,10 +187,11 @@ export function ChatCopilotStrip({
       </div>
 
       {activeRun && (
-        <form onSubmit={(e) => void handleSteer(e)} className="flex gap-1.5">
+        <form onSubmit={handleSteer} className="flex gap-1.5">
           <Input
-            value={steerText}
-            onChange={(e) => setSteerText(e.target.value)}
+            value={text}
+            maxLength={500}
+            onChange={(e) => edit(e.target.value)}
             placeholder="运行中随时插话纠偏或说“停下”…"
             aria-label="对话页实时插话纠偏"
             className="h-7 text-xs"
@@ -285,13 +200,27 @@ export function ChatCopilotStrip({
             type="submit"
             size="sm"
             variant="outline"
-            disabled={busy !== null || !steerText.trim()}
+            disabled={!canSend}
             className="h-7 shrink-0 gap-1 px-2 text-xs"
           >
             <SendIcon className="size-3" aria-hidden="true" />
             纠偏
           </Button>
         </form>
+      )}
+
+      {activeRun && needsReview && !stopping && (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-2 text-xs"
+          role="status"
+        >
+          <span className="min-w-0 flex-1 break-words">
+            任务已切换，请复核草稿。当前目标为「{activeRun.goal}」
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={review}>
+            保留给当前任务
+          </Button>
+        </div>
       )}
 
       {(voice.listening || voice.error || notice) && (

@@ -250,9 +250,11 @@ export function useVoiceDictation({
     instance.interimResults = true;
 
     instance.onstart = () => {
+      if (recognitionRef.current !== instance) return;
       setListening(true);
     };
     instance.onresult = (event) => {
+      if (recognitionRef.current !== instance) return;
       // Any user speech immediately interrupts ongoing TTS output (barge-in).
       cancelSpeechSynthesis();
       clearAutoSubmitTimer();
@@ -303,6 +305,7 @@ export function useVoiceDictation({
       }
     };
     instance.onerror = (event) => {
+      if (recognitionRef.current !== instance) return;
       clearAutoSubmitTimer();
       const msg = mapSpeechError(lang, event.error);
       if (msg) setError(msg);
@@ -310,6 +313,7 @@ export function useVoiceDictation({
       setInterimTranscript("");
     };
     instance.onend = () => {
+      if (recognitionRef.current !== instance) return;
       clearAutoSubmitTimer();
       recognitionRef.current = null;
       setListening(false);

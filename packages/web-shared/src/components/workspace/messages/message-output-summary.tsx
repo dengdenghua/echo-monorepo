@@ -35,7 +35,12 @@ import { emitOpenAgentWorkbench } from "../agent-workbench-events";
 import { isInternalWorkingFilePath } from "../agent-workbench-utils";
 import { RoutedWebLink } from "@/components/ui/routed-web-link";
 import { TaskConnectionRecovery, taskConnectionIssue } from "./task-connection-recovery";
-import { hasModelPreparationIssue, isNoModelFailure, ModelSetupActions } from "./model-setup-actions";
+import {
+  extractAuthSetupEngine,
+  extractPreparationEngine,
+  isNoModelFailure,
+  ModelSetupActions,
+} from "./model-setup-actions";
 import {
   changeDisplayPath,
   extractResultUrl,
@@ -94,7 +99,19 @@ export function MessageOutputSummary({
   const { select, setOpen } = useArtifacts();
   const scanMessages = turnMessages ?? messages;
   const connectionIssue = useMemo(() => taskConnectionIssue(scanMessages), [scanMessages]);
-  const modelPreparationIssue = useMemo(() => hasModelPreparationIssue(scanMessages), [scanMessages]);
+  const preparationEngine = useMemo(() => extractPreparationEngine(scanMessages), [scanMessages]);
+  const modelPreparationIssue = preparationEngine !== null;
+  const authEngine = useMemo(
+    () =>
+      failure?.kind === "auth"
+        ? extractAuthSetupEngine({
+            engine: preparationEngine ?? undefined,
+            code: failure.code,
+            detail: failure.detail,
+          })
+        : null,
+    [failure?.code, failure?.detail, failure?.kind, preparationEngine],
+  );
   const noModel = isNoModelFailure(failure);
   const summary = useMemo(() => summarizeOutputs(scanMessages), [scanMessages]);
   // Error details frequently contain failed proxy endpoints. They are
@@ -319,7 +336,12 @@ export function MessageOutputSummary({
           {isFailure &&
             !isResolvedFailure &&
             (failure?.kind === "auth" || failure?.kind === "quota-exhausted" || failure?.kind === "rate-limit" || modelPreparationIssue || noModel) && (
-              <ModelSetupActions noModel={noModel} quota={failure?.kind === "quota-exhausted"} indent />
+              <ModelSetupActions
+                noModel={noModel}
+                quota={failure?.kind === "quota-exhausted"}
+                authEngine={authEngine}
+                indent
+              />
             )}
           {isFailure &&
             !isResolvedFailure &&
@@ -360,7 +382,9 @@ export function MessageOutputSummary({
             )}
           {isFailure &&
             !isResolvedFailure &&
-            failure?.kind !== "auth" && failure?.kind !== "quota-exhausted" && !noModel &&
+            ((failure?.kind !== "auth" || authEngine !== null) &&
+              failure?.kind !== "quota-exhausted" &&
+              !noModel) &&
             !connectionIssue &&
             (failure?.kind !== "environment" || !onAuthorizeNetwork) &&
             originalPrompt && (

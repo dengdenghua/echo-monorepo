@@ -10,6 +10,7 @@ import type {
   Item,
   ItemStatus,
   McpToolProgress,
+  OrchestratorPhaseSnapshot,
   Turn,
   TurnStatus,
   WorkbenchSnapshotV2,
@@ -98,6 +99,14 @@ export type ConversationEvent =
         phases?: AgentPhaseSnapshot[];
         workspaceFocus?: WorkspaceFocus | null;
         workbenchSnapshot?: WorkbenchSnapshotV2 | null;
+      };
+    }
+  | {
+      method: "turn/orchestrator/phase";
+      params: {
+        threadId: string;
+        turnId: string;
+        orchestrator: OrchestratorPhaseSnapshot;
       };
     }
   | {

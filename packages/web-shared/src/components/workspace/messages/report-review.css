@@ -1,0 +1,143 @@
+/* A checked preview must keep names, measures and sources on the same row.
+   Preserve the keyboard-accessible scroller and other chat tables' sizing. */
+.echo-report-preview [data-testid="markdown-table-scroll"] {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  scrollbar-width: thin;
+  /* An inherited stable vertical gutter misreports the last horizontal
+     stop in Chromium when the OS reserves space for a scrollbar. */
+  scrollbar-gutter: auto;
+  overflow-y: hidden;
+}
+
+.echo-report-preview [data-streamdown="table"] {
+  table-layout: auto;
+  width: max-content;
+  min-width: 100% !important;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .echo-report-preview
+    [data-streamdown="table-wrapper"]:has([data-review-column="next"]:enabled)
+    [data-testid="markdown-table-scroll"]:not(:focus-visible) {
+    mask-image: linear-gradient(
+      to right,
+      #000 calc(100% - 0.875rem),
+      transparent
+    );
+  }
+}
+
+.echo-report-preview [data-streamdown="table"] colgroup {
+  display: none;
+}
+
+.echo-report-preview [data-streamdown="table"] :is(td, th) {
+  max-width: 22rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.echo-report-preview [data-streamdown="table"] :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: 11rem;
+  background: var(--background);
+  box-shadow: 1px 0 var(--border);
+}
+
+.echo-report-preview [data-streamdown="table"] th {
+  background: var(--muted);
+  text-align: left;
+}
+
+.echo-report-preview [data-streamdown="table"] th:first-child {
+  background: var(--muted);
+}
+
+/* Keep both the index and the item visible on wide, numbered previews. */
+.echo-report-preview [data-review-ordinal] :is(td, th):nth-child(2) {
+  position: sticky;
+  left: var(--review-rank-width);
+  z-index: 1;
+  background: var(--background);
+  box-shadow: 1px 0 var(--border);
+}
+
+.echo-report-preview [data-review-ordinal] th:nth-child(2) {
+  background: var(--muted);
+}
+
+/* Keep the row and column geometry, clipboard text and screen-reader
+   content intact. A focused link must remain visible. */
+.echo-report-preview [data-review-fragment]:not(:focus-within) {
+  color: transparent;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.echo-report-preview [data-review-fragment]:not(:focus-within) > * {
+  opacity: 0;
+}
+
+/* Keep both the frozen name and the first measure on the initial screen.
+   Other fields remain reachable with the column controls and keyboard. */
+@supports (width: 1cqi) {
+  /* Preserve the full range even at the last pair of two-digit columns. */
+  .echo-report-preview [data-streamdown="table-wrapper"] {
+    container: review-table / inline-size;
+  }
+
+  @container review-table (width < 21rem) {
+    [data-review-pinned] [data-review-wide] {
+      display: none;
+    }
+  }
+
+  @container review-table (width < 18rem) {
+    [data-review-pinned] > span {
+      display: none;
+    }
+  }
+
+  .echo-report-preview [data-testid="markdown-table-scroll"] {
+    container-type: inline-size;
+  }
+
+  .echo-report-preview
+    [data-streamdown="table"]
+    :is(td, th):is(:first-child, :nth-child(2)) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .echo-report-preview [data-streamdown="table"] :is(td, th):first-child {
+    max-width: min(11rem, 42cqi);
+  }
+
+  .echo-report-preview [data-streamdown="table"] :is(td, th):nth-child(2) {
+    max-width: min(22rem, 58cqi);
+  }
+
+  .echo-report-preview [data-review-ordinal] :is(td, th):nth-child(-n + 3) {
+    padding-inline: 0.5rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .echo-report-preview [data-review-ordinal] :is(td, th):first-child {
+    max-width: min(6rem, 21cqi);
+    box-shadow: none;
+  }
+
+  .echo-report-preview [data-review-ordinal] :is(td, th):nth-child(2) {
+    max-width: min(11rem, 34cqi);
+  }
+
+  .echo-report-preview [data-review-ordinal] :is(td, th):nth-child(3) {
+    max-width: min(22rem, 45cqi);
+  }
+}

@@ -79,6 +79,11 @@ const XML_GENERIC_FUNCTION_CALL_RE =
   /<function(?:=[^>\s]+|\b[^>]*)>[\s\S]*?(?:<\/function>|$)/gi;
 const XML_FUNCTION_CALL_RE =
   /<function=(?:fs_writer|fs_writen|fs_written|write_file|write_text_file|edit_text_file|str_replace|apply_patch|deep_research|web_search|search)>[\s\S]*?(?:<\/function>|$)/gi;
+const DSML_CONTAINER_BLOCK_RE =
+  /<[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}(function_calls|tool_calls|calls)\b[^>]*>[\s\S]*?(?:<\/[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}\1\s*>|$)/gi;
+const DSML_INVOKE_BLOCK_RE =
+  /<[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}invoke\b[^>]*>[\s\S]*?(?:<\/[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}invoke\s*>|$)/gi;
+const DSML_ORPHAN_TAG_RE = /<\/?[|｜][^<>\n]{0,16}DSML[^<>\n]*>/gi;
 const INTERNAL_PROMPT_ENVELOPE_NAMES = [
   "original-user-request",
   "just-completed-evidence",
@@ -310,6 +315,9 @@ export function stripInternalToolProtocol(content: string): string {
     .replace(JSON_TOOL_ARRAY_FENCE_RE, "");
   const cleaned = stripOutsideCodeFences(withoutFences, (segment) =>
     segment
+      .replace(DSML_CONTAINER_BLOCK_RE, "")
+      .replace(DSML_INVOKE_BLOCK_RE, "")
+      .replace(DSML_ORPHAN_TAG_RE, "")
       .replace(SEED_TOOL_CALL_RE, "")
       .replace(XML_TOOL_CALL_RE, "")
       .replace(XML_TOOL_CALLS_VARIANT_RE, "")

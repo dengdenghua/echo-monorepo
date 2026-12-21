@@ -5,6 +5,7 @@ import { copyTextToClipboard } from "@/core/clipboard";
 import { hasOwnKey } from "@/core/utils/guards";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { codeBlockCopy } from "@/core/i18n/locales/workspace-tools";
 import { horizontalScrollKey } from "@/components/ui/horizontal-scroll-region";
 import {
   ArrowLeftRight,
@@ -136,76 +137,6 @@ const PRE_CLASS_OVERRIDES =
 const WRAP_PRE_CLASS =
   "[&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]";
 const SCROLL_PRE_CLASS = "[&>pre]:whitespace-pre";
-
-const CODE_BLOCK_COPY = {
-  "zh-CN": {
-    lines: (n: number) => `${n} 行`,
-    viewSource: "查看源码",
-    sandboxPreview: "沙箱预览",
-    source: "源码",
-    preview: "预览",
-    expandCode: "展开代码",
-    foldCode: "折叠代码",
-    expandWithLines: (n: number) => `展开 (${n} 行)`,
-    fold: "折叠",
-    hideLineNumbers: "隐藏行号",
-    showLineNumbers: "显示行号",
-    safePreviewTitle: "代码安全预览",
-    expandAll: (n: number) => `展开全部 (${n} 行)`,
-  },
-  "en-US": {
-    lines: (n: number) => `${n} lines`,
-    viewSource: "View source",
-    sandboxPreview: "Sandbox preview",
-    source: "Source",
-    preview: "Preview",
-    expandCode: "Expand code",
-    foldCode: "Collapse code",
-    expandWithLines: (n: number) => `Expand (${n} lines)`,
-    fold: "Collapse",
-    hideLineNumbers: "Hide line numbers",
-    showLineNumbers: "Show line numbers",
-    safePreviewTitle: "Safe code preview",
-    expandAll: (n: number) => `Expand all (${n} lines)`,
-  },
-  "ja-JP": {
-    lines: (n: number) => `${n} 行`,
-    viewSource: "ソースを表示",
-    sandboxPreview: "サンドボックスプレビュー",
-    source: "ソース",
-    preview: "プレビュー",
-    expandCode: "コードを展開",
-    foldCode: "コードを折りたたむ",
-    expandWithLines: (n: number) => `展開 (${n} 行)`,
-    fold: "折りたたむ",
-    hideLineNumbers: "行番号を隠す",
-    showLineNumbers: "行番号を表示",
-    safePreviewTitle: "安全なコードプレビュー",
-    expandAll: (n: number) => `すべて展開 (${n} 行)`,
-  },
-  "ko-KR": {
-    lines: (n: number) => `${n}줄`,
-    viewSource: "소스 보기",
-    sandboxPreview: "샌드박스 미리보기",
-    source: "소스",
-    preview: "미리보기",
-    expandCode: "코드 펼치기",
-    foldCode: "코드 접기",
-    expandWithLines: (n: number) => `펼치기 (${n}줄)`,
-    fold: "접기",
-    hideLineNumbers: "줄 번호 숨기기",
-    showLineNumbers: "줄 번호 표시",
-    safePreviewTitle: "안전 코드 미리보기",
-    expandAll: (n: number) => `모두 펼치기 (${n}줄)`,
-  },
-} as const;
-
-function codeBlockCopy(locale: string) {
-  if (locale.startsWith("zh")) return CODE_BLOCK_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return CODE_BLOCK_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return CODE_BLOCK_COPY["ko-KR"];
-  return CODE_BLOCK_COPY["en-US"];
-}
 
 function LightweightCodeBlock({
   code,

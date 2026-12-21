@@ -47,6 +47,7 @@ import {
   type AssistantPulseCitation,
 } from "@/core/assistant/control";
 import { useAssistantScope } from "@/core/assistant/scope";
+import { isRecord } from "@/core/utils/guards";
 import { listAutomations } from "@/core/automation/agent-automations-api";
 import { useI18n } from "@/core/i18n/hooks";
 import { briefingCopy } from "@/core/i18n/locales/proactive-briefing";
@@ -93,8 +94,8 @@ function readDismissedCardIds(storageKey: string): Set<string> {
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return new Set();
-    const parsed = JSON.parse(raw) as { date?: string; ids?: unknown };
-    if (parsed?.date !== todayDateKey() || !Array.isArray(parsed.ids)) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || parsed.date !== todayDateKey() || !Array.isArray(parsed.ids)) {
       return new Set();
     }
     return new Set(

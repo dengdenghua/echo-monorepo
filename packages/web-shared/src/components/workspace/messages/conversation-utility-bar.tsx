@@ -11,13 +11,18 @@ import { toast } from "sonner";
 
 import type { Message } from "@/core/api/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { compareCopy } from "@/core/i18n/locales/workspace-tools";
 import {
   downloadMarkdownFile,
   exportMessagesToMarkdown,
 } from "@/core/messages/export-markdown";
 import { extractTextFromMessage, type MessageGroup } from "@/core/messages/utils";
 import type { StreamVitals } from "@/core/realtime/stream-vitals";
-import { OPEN_SPLIT_COMPARE_EVENT } from "@/components/workspace/realtime/split-compare-dialog";
+import { objectLike, stringAt } from "@/core/utils/guards";
+import {
+  OPEN_SPLIT_COMPARE_EVENT,
+  type CompareContextMessage,
+} from "@/components/workspace/realtime/split-compare-dialog";
 import { cn } from "@/lib/utils";
 import type { MessageTurnSlice } from "./message-list-turns";
 
@@ -77,9 +82,11 @@ export function ConversationUtilityBar({
   onSelectTurn: (key: string) => void;
 }) {
   const { locale } = useI18n();
+  const compare = compareCopy(locale);
   const [searchOpen, setSearchOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareSeedPrompt, setCompareSeedPrompt] = useState("");
+  const [compareSource, setCompareSource] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -95,16 +102,35 @@ export function ConversationUtilityBar({
     return "";
   }, [messages]);
 
+  const recentContextMessages = useMemo<CompareContextMessage[]>(() => {
+    if (!compareOpen) return [];
+    const context: CompareContextMessage[] = [];
+    for (let i = messages.length - 1; i >= 0 && context.length < 8; i -= 1) {
+      const m = messages[i];
+      if (m?.type !== "human" && m?.type !== "ai") continue;
+      const content = extractTextFromMessage(m).trim();
+      if (!content) continue;
+      context.push({
+        role: m.type === "human" ? "user" : "assistant",
+        content,
+      });
+    }
+    return context.reverse();
+  }, [compareOpen, messages]);
+
+  const latestAnswerId = messages.at(-1)?.type === "ai" ? messages.at(-1)?.id ?? null : null;
+
   useEffect(() => {
     const onOpenCompare = (event: Event) => {
-      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
-      setCompareSeedPrompt(detail?.prompt?.trim() || latestHumanPrompt);
+      const detail = event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+      setCompareSource(latestAnswerId);
+      setCompareSeedPrompt((detail && stringAt(detail, "prompt")?.trim()) || latestHumanPrompt);
       setCompareOpen(true);
     };
     window.addEventListener(OPEN_SPLIT_COMPARE_EVENT, onOpenCompare);
     return () =>
       window.removeEventListener(OPEN_SPLIT_COMPARE_EVENT, onOpenCompare);
-  }, [latestHumanPrompt]);
+  }, [latestHumanPrompt, latestAnswerId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -200,9 +226,10 @@ export function ConversationUtilityBar({
         {messages.length > 0 && (
           <button
             type="button"
-            aria-label={locale.startsWith("zh") ? "多模型同屏对比" : "Split-compare models"}
-            title={locale.startsWith("zh") ? "多模型同屏对比 (Arena)" : "Multi-model split compare"}
+            aria-label={compare.buttonLabel}
+            title={compare.buttonTitle}
             onClick={() => {
+              setCompareSource(latestAnswerId);
               setCompareSeedPrompt(latestHumanPrompt);
               setCompareOpen(true);
             }}
@@ -290,7 +317,9 @@ export function ConversationUtilityBar({
             open={compareOpen}
             onOpenChange={setCompareOpen}
             initialPrompt={compareSeedPrompt}
+            sourceMessageId={compareSource}
             threadId={threadId}
+            contextMessages={recentContextMessages}
           />
         </Suspense>
       ) : null}

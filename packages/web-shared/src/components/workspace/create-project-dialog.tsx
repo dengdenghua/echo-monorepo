@@ -30,7 +30,9 @@ import {
 } from "@/core/agents/persona-policy";
 import {
   DEFAULT_PROJECT_AGENT_ID,
+  type ProjectAutonomyMode,
   type ProjectInitialAgent,
+  type ProjectModelTierPreset,
   useCreateProject,
 } from "@/core/projects/hooks";
 import { useI18n } from "@/core/i18n/hooks";
@@ -71,6 +73,10 @@ export function CreateProjectDialog({
   );
   const [invitePeopleAfterCreate, setInvitePeopleAfterCreate] = useState(false);
   const [aiBudget, setAiBudget] = useState("");
+  const [autonomyMode, setAutonomyMode] =
+    useState<ProjectAutonomyMode>("governed");
+  const [modelTierPreset, setModelTierPreset] =
+    useState<ProjectModelTierPreset>("balanced");
   const [advanced, setAdvanced] = useState(false);
   const [agentSearch, setAgentSearch] = useState("");
   const { agents, isLoading: agentsLoading } = useAgents();
@@ -120,6 +126,8 @@ export function CreateProjectDialog({
     setSelectedAgentIds(null);
     setInvitePeopleAfterCreate(false);
     setAiBudget("");
+    setAutonomyMode("governed");
+    setModelTierPreset("balanced");
     setAdvanced(false);
     setAgentSearch("");
   };
@@ -172,6 +180,8 @@ export function CreateProjectDialog({
         category: selectedCategory ?? undefined,
         initialAgents,
         aiBudgetUsd,
+        ...(autonomyMode !== "governed" ? { autonomyMode } : {}),
+        ...(modelTierPreset !== "balanced" ? { modelTierPreset } : {}),
       },
       {
         onSuccess: ({ threadId }) => {
@@ -246,6 +256,50 @@ export function CreateProjectDialog({
                   <ProjectIcon icon={preset.icon} />
                   {preset.label}
                 </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="text-muted-foreground text-sm">推进模式</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    id: "autopilot" as const,
+                    label: "持续自动 ∞",
+                    hint: "自动立项与推进阶段，仅遇预算/真人卡点提醒",
+                  },
+                  {
+                    id: "milestone_gate" as const,
+                    label: "里程碑把关",
+                    hint: "自动运行阶段任务，仅在阶段验收时由你拍板",
+                  },
+                  {
+                    id: "governed" as const,
+                    label: "严格治理",
+                    hint: "立项、逐阶段授权与交付验收全程人工确认",
+                  },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={autonomyMode === option.id}
+                  disabled={isPending}
+                  onClick={() => setAutonomyMode(option.id)}
+                  className={cn(
+                    "rounded-xl border px-2.5 py-2 text-left transition-colors",
+                    autonomyMode === option.id
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border-default bg-background/70 text-muted-foreground hover:border-border-strong hover:text-foreground",
+                  )}
+                >
+                  <div className="text-xs font-medium">{option.label}</div>
+                  <div className="mt-0.5 text-xs leading-4 opacity-80">
+                    {option.hint}
+                  </div>
+                </button>
               ))}
             </div>
           </div>
@@ -408,7 +462,39 @@ export function CreateProjectDialog({
           </div>
 
           {advanced && (
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  模型分层策略
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: "balanced" as const, label: "省钱均衡", hint: "强规划+稳执行" },
+                      { id: "fast" as const, label: "极速冲刺", hint: "关闭周期审视" },
+                      { id: "frontier" as const, label: "顶配攻坚", hint: "高频审视+深试错" },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={modelTierPreset === preset.id}
+                      disabled={isPending}
+                      onClick={() => setModelTierPreset(preset.id)}
+                      className={cn(
+                        "rounded-lg border px-2.5 py-1.5 text-left transition-colors",
+                        modelTierPreset === preset.id
+                          ? "border-primary/40 bg-primary/10 text-foreground"
+                          : "border-border-default bg-background/70 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <div className="text-xs font-medium">{preset.label}</div>
+                      <div className="text-xs opacity-75">{preset.hint}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
               <div className="flex items-start gap-2.5 rounded-xl border border-border-default px-3 py-2.5">
                 <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
                   <UsersRoundIcon className="size-4" />
@@ -451,6 +537,7 @@ export function CreateProjectDialog({
                   </p>
                 </div>
               </div>
+            </div>
             </div>
           )}
         </div>
