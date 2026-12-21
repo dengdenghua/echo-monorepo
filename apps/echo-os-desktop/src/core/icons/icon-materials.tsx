@@ -6,7 +6,7 @@ export type Swatch = readonly [string, string, string];
 // The body of each app is one continuous field of colour. Reserve pale
 // surfaces for marks whose chroma carries the identity (Photos, Browser).
 export const plates: Record<EchoGlassIconId, Swatch> = {
-  "echo-brand": ["#27dbcc", "#058eac", "#055aa4"],
+  "echo-brand": ["#2c313c", "#181b23", "#0c0e14"],
   play: ["#ff9451", "#ff515b", "#ef255f"],
   book: ["#ffcb40", "#ff9f1d", "#ff7216"],
   grid: ["#9981ff", "#755af7", "#5436de"],

@@ -13,7 +13,9 @@
   height: 100%;
   border-radius: var(--echo-icon-radius, 22%);
   corner-shape: round;
-  box-shadow: var(--echo-glass-plate-shadow, 0 1px 2px rgb(10 32 58 / 0.16));
+  box-shadow:
+    0 2px 4px rgb(0 0 0 / 0.24),
+    0 14px 32px -6px rgb(0 0 0 / 0.42);
 }
 
 .mac-owner-setup .echo-os-brand {

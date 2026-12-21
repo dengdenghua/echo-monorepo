@@ -74,6 +74,8 @@ export const EchoAppIcon = memo(function EchoAppIcon({
     icon === "flower" ||
     icon === "checklist" ||
     icon === "drive";
+  const darkMetal =
+    icon === "echo-brand" || icon === "terminal" || icon === "pulse";
   const width = tv ? 160 : 100;
   const height = tv ? 96 : 100;
   const stops = tone
@@ -120,23 +122,23 @@ export const EchoAppIcon = memo(function EchoAppIcon({
               <stop
                 offset="0%"
                 stopColor="#ffffff"
-                stopOpacity={lightCanvas ? 0.42 : 0.28}
+                stopOpacity={darkMetal ? 0.18 : lightCanvas ? 0.42 : 0.28}
               />
               <stop
                 offset="26%"
                 stopColor="#ffffff"
-                stopOpacity={lightCanvas ? 0.12 : 0.08}
+                stopOpacity={darkMetal ? 0.05 : lightCanvas ? 0.12 : 0.08}
               />
               <stop offset="54%" stopColor="#ffffff" stopOpacity="0" />
               <stop
                 offset="84%"
-                stopColor="#041022"
-                stopOpacity={lightCanvas ? 0.03 : 0.04}
+                stopColor={darkMetal ? "#000000" : "#041022"}
+                stopOpacity={darkMetal ? 0.06 : lightCanvas ? 0.03 : 0.04}
               />
               <stop
                 offset="100%"
-                stopColor="#041022"
-                stopOpacity={lightCanvas ? 0.09 : 0.16}
+                stopColor={darkMetal ? "#000000" : "#041022"}
+                stopOpacity={darkMetal ? 0.18 : lightCanvas ? 0.09 : 0.16}
               />
             </linearGradient>
             {!tv && (
@@ -144,13 +146,13 @@ export const EchoAppIcon = memo(function EchoAppIcon({
                 <stop
                   offset="0%"
                   stopColor="#ffffff"
-                  stopOpacity={lightCanvas ? 0.85 : 0.56}
+                  stopOpacity={darkMetal ? 0.42 : lightCanvas ? 0.85 : 0.56}
                 />
                 <stop offset="45%" stopColor="#ffffff" stopOpacity="0.1" />
                 <stop
                   offset="100%"
-                  stopColor="#091326"
-                  stopOpacity={lightCanvas ? 0.14 : 0.22}
+                  stopColor={darkMetal ? "#000000" : "#091326"}
+                  stopOpacity={darkMetal ? 0.48 : lightCanvas ? 0.14 : 0.22}
                 />
               </linearGradient>
             )}

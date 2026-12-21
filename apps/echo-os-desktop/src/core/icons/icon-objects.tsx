@@ -4,7 +4,7 @@ import type { Artwork, Paint } from "./icon-materials";
 export function core(p: Paint): Artwork {
   return {
     back: (
-      <g transform="translate(0 2.2)" fill="#033b6c" fillOpacity="0.22">
+      <g transform="translate(0 2.4)" fill="#000000" fillOpacity="0.45">
         <path d="M76 17H47a33 33 0 0 0 0 66H76a8.5 8.5 0 0 0 0-17H47a16 16 0 0 1 0-32H76a8.5 8.5 0 0 0 0-17Z" />
         <circle cx="65" cy="50" r="10.5" />
       </g>
@@ -12,7 +12,7 @@ export function core(p: Paint): Artwork {
     middle: (
       <path
         d="M76 17H47a33 33 0 0 0 0 66H76a8.5 8.5 0 0 0 0-17H47a16 16 0 0 1 0-32H76a8.5 8.5 0 0 0 0-17Z"
-        fill={p.gradient("#ffffff", "#dff6ff")}
+        fill={p.gradient("#ffffff", "#cfd6e4")}
       />
     ),
     front: (
@@ -21,15 +21,15 @@ export function core(p: Paint): Artwork {
           cx="65"
           cy="50"
           r="10.5"
-          fill={p.gradient("#e2fff9", "#65efd9")}
+          fill={p.gradient("#f7faff", "#9cb8df")}
         />
         <ellipse
           cx="62"
           cy="46.2"
-          rx="3.5"
-          ry="2.1"
+          rx="3.4"
+          ry="2.0"
           fill="#ffffff"
-          fillOpacity="0.68"
+          fillOpacity="0.82"
         />
       </g>
     ),

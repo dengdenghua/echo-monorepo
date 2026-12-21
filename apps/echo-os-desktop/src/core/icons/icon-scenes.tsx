@@ -4,7 +4,7 @@ import type { Swatch } from "./icon-materials";
 // On a large display use a little less peak brightness, particularly for
 // the two light tiles. Keep the horizontal margins clear on both sides.
 export const tvPlates: Partial<Record<EchoGlassIconId, Swatch>> = {
-  "echo-brand": ["#1bcabb", "#0289a3", "#085384"],
+  "echo-brand": ["#262b35", "#151820", "#0a0c11"],
   play: ["#fc8151", "#f64856", "#d91d58"],
   flower: ["#fff1e4", "#ffe5de", "#fcd3d8"],
   grid: ["#977cf5", "#7659ec", "#512ed3"],
