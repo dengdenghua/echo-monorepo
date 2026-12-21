@@ -48,6 +48,16 @@ const AssistantMobileCompanionPage = lazy(() =>
     default: m.AssistantMobileCompanion,
   })),
 );
+const QuickAskOverlay = lazy(() =>
+  import("@/components/workspace/quick-ask-overlay").then((m) => ({
+    default: m.QuickAskOverlay,
+  })),
+);
+const SkydiveMiniPill = lazy(() =>
+  import("@/components/workspace/realtime/skydive-mini-pill").then((m) => ({
+    default: m.SkydiveMiniPill,
+  })),
+);
 const SLOW_PAGE_LOADING_MS = 8_000;
 
 function LegacyAccountRouteRedirect() {
@@ -156,7 +166,7 @@ export function PageLoading() {
 
 export function AppRouter() {
   const { pathname, search } = useLocation();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const sessionIdentity = user?.actor_id || user?.user_id || "signed-out";
   return (
     <ErrorBoundary>
@@ -233,6 +243,15 @@ export function AppRouter() {
               <WebCompanionPet brand="Echo OS" />
             </Suspense>
           ) : null}
+          {isAuthenticated &&
+            pathname !== "/receive-report" &&
+            pathname !== "/login" &&
+            pathname !== "/register" && (
+              <Suspense fallback={null}>
+                <QuickAskOverlay />
+                <SkydiveMiniPill />
+              </Suspense>
+            )}
         </Suspense>
       </ElectronTitleBarProvider>
     </ErrorBoundary>

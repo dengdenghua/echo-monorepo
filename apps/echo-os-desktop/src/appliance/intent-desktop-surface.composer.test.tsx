@@ -608,5 +608,30 @@ describe("IntentDesktopSurface · composer, HMAF route & pure-mode pulse", () =>
       ).not.toBeInTheDocument();
     });
 
+    it("dispatches autoStart Skydive Mini event from the live voice orb and swaps focus on input", () => {
+      const events: CustomEvent[] = [];
+      const listener = (event: Event) => {
+        events.push(event as CustomEvent);
+      };
+      window.addEventListener("echo:open-skydive-mini", listener);
+      try {
+        renderSurface({ tasks: [] });
+        const orb = screen.getByTestId("intent-live-voice-orb");
+        expect(orb.className).toContain("bg-foreground");
+
+        fireEvent.click(orb);
+        expect(events).toHaveLength(1);
+        expect(events[0]?.detail).toEqual({ autoStart: true });
+
+        fireEvent.change(screen.getByTestId("desktop-intent-input"), {
+          target: { value: "整理今天的文件" },
+        });
+        expect(orb.className).not.toContain("bg-foreground");
+        expect(screen.getByRole("button", { name: "提交意图" })).toBeEnabled();
+      } finally {
+        window.removeEventListener("echo:open-skydive-mini", listener);
+      }
+    });
+
   });
 });

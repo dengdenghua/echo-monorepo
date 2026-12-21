@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { Route, useLocation } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +13,10 @@ const auth = vi.hoisted(() => ({
   user: { actor_id: "same-user" },
 }));
 const opened = vi.hoisted(() => vi.fn());
-vi.mock("@/providers/AuthProvider", () => ({ useAuth: () => auth }));
+vi.mock("@/providers/AuthProvider", () => ({
+  useAuth: () => auth,
+  useOptionalAuth: () => auth,
+}));
 vi.mock("@/components/electron-title-bar", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/components/electron-title-bar")>();
@@ -104,3 +107,17 @@ it.each([
     expect(opened).not.toHaveBeenCalled();
   },
 );
+
+it("mounts SkydiveMiniPill on Echo OS /desktop when authenticated and opens on Alt+V", async () => {
+  renderWithProviders(<AppRouter />, { initialRoute: "/desktop" });
+  expect(await screen.findByText("/desktop")).toBeInTheDocument();
+
+  await waitFor(() => {
+    window.dispatchEvent(new CustomEvent("echo:open-skydive-mini"));
+    expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
+  });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
+  fireEvent.keyDown(window, { altKey: true, key: "v" });
+  expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
+});

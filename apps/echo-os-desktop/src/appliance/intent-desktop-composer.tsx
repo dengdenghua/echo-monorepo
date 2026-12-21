@@ -30,6 +30,7 @@ import {
   type PermissionMode,
 } from "@/core/permissions";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
+import { OPEN_SKYDIVE_MINI_EVENT } from "@/components/workspace/realtime/skydive-mini-pill";
 import type { ContextGraphNode } from "./context-graph";
 import type { DesktopAutomationBinding } from "./desktop-automation-target-picker";
 import type {
@@ -251,7 +252,7 @@ export function IntentDesktopComposer({
       data-listening={voice.listening || undefined}
       data-desktop-interactive
       className={cn(
-        "group/composer echo-intent-composer-hero mt-6 w-full rounded-[22px] border p-4 backdrop-blur-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:-translate-y-0.5 focus-within:ring-2 focus-within:ring-core/30",
+        "group/composer echo-intent-composer-hero mt-6 w-full rounded-[24px] border p-4 backdrop-blur-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:-translate-y-0.5 focus-within:ring-2 focus-within:ring-core/30",
         mode === "workspace" && "mt-0",
         theme === "theme-white"
           ? "border-white/75 bg-white/74 text-foreground shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.06),0_24px_54px_-16px_rgba(12,28,52,0.22)] focus-within:border-white focus-within:bg-white/84"
@@ -423,13 +424,34 @@ export function IntentDesktopComposer({
         </button>
         <button
           type="button"
+          data-testid="intent-live-voice-orb"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                detail: { autoStart: true },
+              }),
+            )
+          }
+          aria-label="实时语音与看屏 (Alt+V)"
+          title="实时语音与原生看屏 (Alt+V)"
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+            !canSubmitIntent
+              ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105"
+              : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+          )}
+        >
+          <AudioLinesIcon className="size-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
           onClick={() => onSubmitIntent()}
           disabled={!canSubmitIntent}
           className={cn(
-            "intent-send ml-auto flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200 lg:ml-0",
+            "intent-send ml-auto flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 lg:ml-0",
             canSubmitIntent
-              ? "bg-primary text-primary-foreground shadow-md shadow-black/20 hover:scale-105 active:scale-95"
-              : "cursor-not-allowed bg-foreground/10 text-muted-foreground opacity-40",
+              ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105 active:scale-95"
+              : "cursor-not-allowed bg-transparent text-muted-foreground/45",
           )}
           aria-label="提交意图"
           title={

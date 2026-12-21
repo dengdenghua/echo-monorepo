@@ -161,7 +161,7 @@ export function IntentComposerFooter({
   onPermissionModeChange,
 }: IntentComposerFooterProps) {
   return (
-    <div className="relative mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 opacity-80 transition-opacity duration-200 group-hover/composer:opacity-100 group-focus-within/composer:opacity-100 dark:border-white/[0.08]">
+    <div className="relative mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 opacity-60 transition-opacity duration-200 group-hover/composer:opacity-100 group-focus-within/composer:opacity-100 dark:border-white/[0.08]">
       <div
         className="relative flex flex-wrap items-center gap-2"
         ref={agentMenuRef}
