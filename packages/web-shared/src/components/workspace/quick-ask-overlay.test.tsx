@@ -1,11 +1,36 @@
-import { act, fireEvent, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@/test/harness";
 
 import { OPEN_QUICK_ASK_EVENT, QuickAskOverlay } from "./quick-ask-overlay";
 
+const copilotMocks = vi.hoisted(() => ({
+  fetchStatus: vi.fn(),
+  steer: vi.fn(),
+  takeover: vi.fn(),
+  clearAnnotations: vi.fn(),
+}));
+
+vi.mock("@/core/computer/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/computer/api")>();
+  return {
+    ...actual,
+    fetchComputerCopilotStatus: (...args: unknown[]) => copilotMocks.fetchStatus(...args),
+    sendComputerCopilotSteer: (...args: unknown[]) => copilotMocks.steer(...args),
+    triggerComputerCopilotTakeover: (...args: unknown[]) => copilotMocks.takeover(...args),
+    clearComputerAnnotations: (...args: unknown[]) => copilotMocks.clearAnnotations(...args),
+  };
+});
+
 describe("QuickAskOverlay", () => {
+  beforeEach(() => {
+    copilotMocks.fetchStatus.mockReset();
+    copilotMocks.fetchStatus.mockResolvedValue({ ok: true, active_run: null, active_count: 0 });
+    copilotMocks.steer.mockReset();
+    copilotMocks.takeover.mockReset();
+    copilotMocks.clearAnnotations.mockReset();
+  });
   it("opens via Alt+Space or custom event and closes on Escape", () => {
     renderWithProviders(<QuickAskOverlay />, { locale: "en-US" });
     expect(screen.queryByTestId("quick-ask-overlay")).toBeNull();
@@ -46,5 +71,59 @@ describe("QuickAskOverlay", () => {
     }>;
     expect(evt.detail?.prompt).toBe("Compare Rust vs Go");
     window.removeEventListener("echo:open-split-compare", compareListener);
+  });
+
+  it("opens on Ctrl+Space, toggles voice on Ctrl+D, and steers or stops an active Co-Pilot run", async () => {
+    copilotMocks.fetchStatus.mockResolvedValue({
+      ok: true,
+      active_count: 1,
+      active_run: {
+        run_id: "run-42",
+        goal: "把图表改成柱状图",
+        guide_only: false,
+        iteration: 2,
+        uia_fast_steps: 2,
+        vision_steps: 0,
+        redacted_regions: 0,
+        last_intent: "点击图表",
+        queued_steering: 0,
+        takeover_requested: false,
+      },
+    });
+    copilotMocks.steer.mockResolvedValue({ ok: true, accepted: true, run_id: "run-42" });
+    copilotMocks.takeover.mockResolvedValue({ ok: true, active: true, run_id: "run-42" });
+
+    const voiceListener = vi.fn();
+    window.addEventListener("echo:assistant-toggle-voice", voiceListener);
+
+    renderWithProviders(<QuickAskOverlay />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Space" });
+    expect(screen.getByTestId("quick-ask-overlay")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("quick-ask-active-run")).toBeInTheDocument());
+
+    // Enter steers the active run directly.
+    fireEvent.change(screen.getByTestId("quick-ask-input"), {
+      target: { value: "图例放右边" },
+    });
+    fireEvent.keyDown(screen.getByTestId("quick-ask-input"), { key: "Enter" });
+    await waitFor(() =>
+      expect(copilotMocks.steer).toHaveBeenCalledWith("图例放右边", {
+        runId: "run-42",
+        source: "text",
+      }),
+    );
+
+    // Reopen and click Stop to trigger takeover.
+    fireEvent.keyDown(window, { ctrlKey: true, code: "Space" });
+    await waitFor(() => expect(screen.getByTestId("quick-ask-active-run")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /停止/i }));
+    await waitFor(() =>
+      expect(copilotMocks.takeover).toHaveBeenCalledWith("capsule_stop", "run-42"),
+    );
+
+    // Ctrl+D toggles voice mode.
+    fireEvent.keyDown(window, { ctrlKey: true, key: "d" });
+    expect(voiceListener).toHaveBeenCalledOnce();
+    window.removeEventListener("echo:assistant-toggle-voice", voiceListener);
   });
 });

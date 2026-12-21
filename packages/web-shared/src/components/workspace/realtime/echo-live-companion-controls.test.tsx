@@ -7,7 +7,11 @@ import {
   useNewComposerChannel,
 } from "@/components/workspace/chat-input-box/composer-channel";
 import { AllProviders } from "@/test/harness";
-import { useEchoLiveCompanion } from "./echo-live-companion-controls";
+import {
+  ASSISTANT_TOGGLE_VOICE_EVENT,
+  PENDING_AUTO_VOICE_KEY,
+  useEchoLiveCompanion,
+} from "./echo-live-companion-controls";
 
 const mocks = vi.hoisted(() => ({
   dictationOptions: null as null | {
@@ -31,22 +35,39 @@ const mocks = vi.hoisted(() => ({
   watching: false,
   grabCurrentFrameFile: vi.fn(),
   askWithCurrentFrame: vi.fn(),
+  voiceListening: false,
+  voiceInterim: "",
+  fetchCopilotStatus: vi.fn(),
+  sendCopilotSteer: vi.fn(),
+  triggerCopilotTakeover: vi.fn(),
+  voiceToggle: vi.fn(() => true),
 }));
+
+vi.mock("@/core/computer/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/computer/api")>();
+  return {
+    ...actual,
+    fetchComputerCopilotStatus: (...args: unknown[]) => mocks.fetchCopilotStatus(...args),
+    sendComputerCopilotSteer: (...args: unknown[]) => mocks.sendCopilotSteer(...args),
+    triggerComputerCopilotTakeover: (...args: unknown[]) =>
+      mocks.triggerCopilotTakeover(...args),
+  };
+});
 
 vi.mock("@/core/ambient/use-voice-dictation", () => ({
   useVoiceDictation: (options: typeof mocks.dictationOptions) => {
     mocks.dictationOptions = options;
     return {
       supported: mocks.voiceSupported,
-      listening: false,
-      interimTranscript: "",
+      listening: mocks.voiceListening,
+      interimTranscript: mocks.voiceInterim,
       error: mocks.voiceError,
       duplex: mocks.voiceDuplex,
       setDuplex: vi.fn(),
       speaking: false,
       speak: vi.fn(() => true),
       interrupt: vi.fn(),
-      toggle: vi.fn(() => true),
+      toggle: mocks.voiceToggle,
       stop: vi.fn(),
     };
   },
@@ -117,6 +138,12 @@ describe("useEchoLiveCompanion hands-free send", () => {
     mocks.watching = false;
     mocks.grabCurrentFrameFile.mockReset();
     mocks.askWithCurrentFrame.mockReset();
+    mocks.voiceListening = false;
+    mocks.voiceInterim = "";
+    mocks.fetchCopilotStatus.mockReset();
+    mocks.fetchCopilotStatus.mockResolvedValue({ ok: true, active_run: null, active_count: 0 });
+    mocks.sendCopilotSteer.mockReset();
+    mocks.triggerCopilotTakeover.mockReset();
   });
 
   afterEach(() => {
@@ -262,5 +289,110 @@ describe("useEchoLiveCompanion hands-free send", () => {
     await waitFor(() => expect(mocks.requestNeuralTranscription).toHaveBeenCalledOnce());
     await waitFor(() => expect(onVoiceTranscript).toHaveBeenCalledWith("打开今天的工作简报"));
     expect(trackStop).toHaveBeenCalledOnce();
+  });
+
+  it("routes spoken corrections to the active Computer Co-Pilot run instead of a new chat turn", async () => {
+    mocks.voiceListening = true;
+    mocks.fetchCopilotStatus.mockResolvedValue({
+      ok: true,
+      active_count: 1,
+      active_run: { run_id: "run-7", goal: "改图表", takeover_requested: false },
+    });
+    mocks.sendCopilotSteer.mockResolvedValue({ ok: true, accepted: true, run_id: "run-7" });
+    mocks.triggerCopilotTakeover.mockResolvedValue({ ok: true, active: true, run_id: "run-7" });
+    const onVoiceAutoSend = vi.fn();
+    const onVoiceTranscript = vi.fn();
+
+    renderHook(
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript, onVoiceAutoSend }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mocks.fetchCopilotStatus).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await mocks.dictationOptions?.onUtteranceComplete?.("图例放右边");
+    });
+    expect(mocks.sendCopilotSteer).toHaveBeenCalledWith("图例放右边", {
+      runId: "run-7",
+      source: "voice",
+    });
+
+    await act(async () => {
+      await mocks.dictationOptions?.onUtteranceComplete?.("停下");
+    });
+    expect(mocks.triggerCopilotTakeover).toHaveBeenCalledWith("live_stop:voice", "run-7");
+    expect(onVoiceAutoSend).not.toHaveBeenCalled();
+    expect(onVoiceTranscript).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the chat send when the run rejects steering", async () => {
+    mocks.voiceListening = true;
+    mocks.fetchCopilotStatus.mockResolvedValue({
+      ok: true,
+      active_count: 1,
+      active_run: { run_id: "run-8", goal: "x", takeover_requested: false },
+    });
+    mocks.sendCopilotSteer.mockResolvedValue({ ok: false, accepted: false, reason: "no_active_run" });
+    const onVoiceAutoSend = vi.fn();
+
+    renderHook(
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn(), onVoiceAutoSend }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mocks.fetchCopilotStatus).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await mocks.dictationOptions?.onUtteranceComplete?.("打开邮件");
+    });
+    await waitFor(() => expect(onVoiceAutoSend).toHaveBeenCalledWith({ text: "打开邮件" }));
+  });
+
+  it("triggers immediate takeover on interim stop phrase before end-of-speech", async () => {
+    mocks.voiceListening = true;
+    mocks.fetchCopilotStatus.mockResolvedValue({
+      ok: true,
+      active_count: 1,
+      active_run: { run_id: "run-9", goal: "导出表格", takeover_requested: false },
+    });
+    mocks.triggerCopilotTakeover.mockResolvedValue({ ok: true, active: true, run_id: "run-9" });
+
+    const { rerender } = renderHook(
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn() }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mocks.fetchCopilotStatus).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    mocks.voiceInterim = "停下";
+    rerender();
+    await waitFor(() =>
+      expect(mocks.triggerCopilotTakeover).toHaveBeenCalledWith("live_stop:voice", "run-9"),
+    );
+  });
+
+  it("handles window ASSISTANT_TOGGLE_VOICE_EVENT and PENDING_AUTO_VOICE_KEY seams", async () => {
+    mocks.voiceToggle.mockClear();
+    window.sessionStorage.setItem(PENDING_AUTO_VOICE_KEY, "1");
+
+    renderHook(
+      () => useEchoLiveCompanion({ isLoading: false, onVoiceTranscript: vi.fn() }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mocks.voiceToggle).toHaveBeenCalledTimes(1));
+    expect(window.sessionStorage.getItem(PENDING_AUTO_VOICE_KEY)).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ASSISTANT_TOGGLE_VOICE_EVENT));
+    });
+    expect(mocks.voiceToggle).toHaveBeenCalledTimes(2);
   });
 });

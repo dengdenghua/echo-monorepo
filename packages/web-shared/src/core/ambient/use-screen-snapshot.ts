@@ -34,7 +34,7 @@ function isUserCancelledCapture(err: unknown): boolean {
   if (typeof err !== "object" || err === null || !("name" in err)) {
     return false;
   }
-  const name = (err as { name?: unknown }).name;
+  const name = err.name;
   return name === "NotAllowedError" || name === "AbortError";
 }
 
@@ -112,7 +112,11 @@ function drawVideoFrameToPng(
   });
 }
 
-function drawThumbnailDataUrl(video: HTMLVideoElement, maxWidth = 320): string | null {
+function drawThumbnailDataUrl(
+  video: HTMLVideoElement,
+  maxWidth = 320,
+  quality = 0.72,
+): string | null {
   try {
     const sourceWidth = video.videoWidth || 1280;
     const sourceHeight = video.videoHeight || 720;
@@ -126,7 +130,7 @@ function drawThumbnailDataUrl(video: HTMLVideoElement, maxWidth = 320): string |
     if (!ctx) return null;
     ctx.drawImage(video, 0, 0, targetWidth, targetHeight);
     if (typeof canvas.toDataURL !== "function") return null;
-    return canvas.toDataURL("image/jpeg", 0.72);
+    return canvas.toDataURL("image/jpeg", quality);
   } catch {
     return null;
   }
@@ -282,6 +286,11 @@ export interface UseLiveScreenWatchOptions {
   sampleIntervalMs?: number;
 }
 
+export interface RealtimeScreenKeyframe {
+  dataUrl: string;
+  signature: string | null;
+}
+
 export interface UseLiveScreenWatchResult {
   supported: boolean;
   watching: boolean;
@@ -292,6 +301,11 @@ export interface UseLiveScreenWatchResult {
   startWatching: () => Promise<boolean>;
   stopWatching: () => void;
   grabCurrentFrameFile: (filenamePrefix?: string) => Promise<File | null>;
+  /** Synchronously grabs a compact JPEG keyframe + perceptual hash for Realtime voice context. */
+  grabRealtimeKeyframe: (options?: {
+    maxWidth?: number;
+    quality?: number;
+  }) => RealtimeScreenKeyframe | null;
   askWithCurrentFrame: (promptOverride?: string) => Promise<File | null>;
   clearError: () => void;
 }
@@ -424,6 +438,26 @@ export function useLiveScreenWatch(
     [],
   );
 
+  const grabRealtimeKeyframe = useCallback(
+    (frameOptions?: {
+      maxWidth?: number;
+      quality?: number;
+    }): RealtimeScreenKeyframe | null => {
+      const video = videoRef.current;
+      if (!video || !streamRef.current) return null;
+      const dataUrl = drawThumbnailDataUrl(
+        video,
+        frameOptions?.maxWidth ?? 768,
+        frameOptions?.quality ?? 0.68,
+      );
+      if (!dataUrl) return null;
+      const signature = computeFrameSignature(video) ?? lastSigRef.current;
+      if (signature) lastSigRef.current = signature;
+      return { dataUrl, signature };
+    },
+    [],
+  );
+
   const askWithCurrentFrame = useCallback(
     async (promptOverride?: string): Promise<File | null> => {
       const file = await grabCurrentFrameFile("live-screen");
@@ -449,6 +483,7 @@ export function useLiveScreenWatch(
     startWatching,
     stopWatching,
     grabCurrentFrameFile,
+    grabRealtimeKeyframe,
     askWithCurrentFrame,
     clearError,
   };

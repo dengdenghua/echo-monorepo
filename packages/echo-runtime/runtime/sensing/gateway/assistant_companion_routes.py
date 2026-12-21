@@ -131,7 +131,8 @@ def register_companion_routes(
             raise HTTPException(502, "neural TTS request failed") from None
         except Exception:  # Transport exceptions can include private provider URLs.
             raise HTTPException(502, "neural TTS request failed") from None
-        return Response(content=audio_bytes, media_type="audio/mpeg")
+        media_type = "audio/wav" if audio_bytes[:4] == b"RIFF" else "audio/mpeg"
+        return Response(content=audio_bytes, media_type=media_type)
 
     @router.post("/voice/transcribe")
     def assistant_voice_transcribe(
@@ -161,7 +162,6 @@ def register_companion_routes(
             raise HTTPException(502, "neural STT request failed") from None
         except Exception:  # Transport exceptions can include private provider URLs.
             raise HTTPException(502, "neural STT request failed") from None
-
 
     @router.post("/voice/realtime-session")
     def assistant_voice_realtime_session(

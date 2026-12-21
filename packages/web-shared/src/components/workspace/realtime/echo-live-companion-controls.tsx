@@ -1,25 +1,7 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import {
-  CameraIcon,
-  EyeIcon,
-  Loader2Icon,
-  MicIcon,
-  MonitorUpIcon,
-  RadioIcon,
-  SquareIcon,
-  Volume2Icon,
-  VolumeXIcon,
-  XIcon,
-} from "lucide-react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useComposerChannel } from "@/components/workspace/chat-input-box/composer-channel";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   useLiveScreenWatch,
   useScreenSnapshot,
@@ -27,19 +9,44 @@ import {
 import { useRealtimeVoiceWebRtc } from "@/core/ambient/use-realtime-voice-webrtc";
 import { useVoiceDictation } from "@/core/ambient/use-voice-dictation";
 import {
+  REALTIME_COMPUTER_INSTRUCTIONS,
+  REALTIME_COMPUTER_TOOLS,
+  decideVoiceRoute,
+  dispatchVoiceToCopilot,
+  executeRealtimeComputerTool,
+  isVoiceStopPhrase,
+  shouldSpeculativelyPrewarm,
+  speculativePrewarmSpeech,
+} from "@/core/ambient/voice-computer-bridge";
+import {
+  fetchComputerCopilotStatus,
+  type ComputerRoutePreviewResponse,
+} from "@/core/computer/api";
+import {
   requestNeuralSpeechAudio,
   requestNeuralTranscription,
   useAssistantVoiceStatus,
 } from "@/core/assistant/control";
 import { useI18n } from "@/core/i18n/hooks";
 import { liveCompanionCopy } from "@/core/i18n/locales/live-companion";
-import { cn } from "@/lib/utils";
+
+export {
+  EchoLiveCompanionPills,
+  EchoLiveCompanionStatusStrip,
+} from "./echo-live-companion-ui";
 
 export const ASSISTANT_TOGGLE_VOICE_EVENT = "echo:assistant-toggle-voice";
 export const ASSISTANT_CAPTURE_SCREEN_EVENT = "echo:assistant-capture-screen";
 export const ASSISTANT_TOGGLE_WATCH_EVENT = "echo:assistant-toggle-watch";
+export const PENDING_AUTO_VOICE_KEY = "echo:pending-auto-voice:v1";
 
 const NEURAL_VOICE_STORAGE_KEY = "echo:assistant-neural-voice:v1";
+const COPILOT_STATUS_POLL_MS = 1500;
+const SPECULATIVE_PREWARM_DEBOUNCE_MS = 350;
+
+function runRealtimeComputerTool(name: string, rawArguments: string) {
+  return executeRealtimeComputerTool(name, rawArguments);
+}
 
 function readSavedNeuralVoice(): string | null {
   if (typeof window === "undefined") return null;
@@ -60,7 +67,7 @@ function writeSavedNeuralVoice(voiceId: string): void {
   }
 }
 
-function supportsMediaRecorderCapture(): boolean {
+export function supportsMediaRecorderCapture(): boolean {
   return (
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
@@ -109,6 +116,9 @@ export function useEchoLiveCompanion({
   const [neuralTranscribing, setNeuralTranscribing] = useState(false);
   const [neuralSttError, setNeuralSttError] = useState<string | null>(null);
   const [preferredVoice, setPreferredVoice] = useState<string | null>(readSavedNeuralVoice);
+  const [speculativeRoute, setSpeculativeRoute] =
+    useState<ComputerRoutePreviewResponse | null>(null);
+  const lastSpeculativeTextRef = useRef("");
 
   useEffect(() => {
     const syncVoice = () => setPreferredVoice(readSavedNeuralVoice());
@@ -135,8 +145,7 @@ export function useEchoLiveCompanion({
   const neuralAvailable = Boolean(voiceStatus?.neural_tts_available);
   const neuralSttAvailable = Boolean(voiceStatus?.neural_stt_available);
   const realtimeVoiceAvailable = Boolean(
-    (voiceStatus as { realtime_webrtc_available?: boolean } | undefined)
-      ?.realtime_webrtc_available ?? neuralAvailable,
+    voiceStatus?.realtime_webrtc_available ?? neuralAvailable,
   );
   const availableVoices = voiceStatus?.voices ?? [];
   const selectedVoice =
@@ -241,22 +250,53 @@ export function useEchoLiveCompanion({
     await liveWatch.askWithCurrentFrame("");
   }, [liveWatch]);
 
+  // Last known active Computer Co-Pilot run (polled while voice is live). When
+  // set, final utterances steer that run instead of starting a new chat turn.
+  const copilotRunRef = useRef<{ run_id: string; takeover_requested: boolean } | null>(
+    null,
+  );
+  const routeToCopilot = useCallback((text: string, fallback: () => void): boolean => {
+    const run = copilotRunRef.current;
+    const decision = decideVoiceRoute(text, run);
+    if (decision === "chat" || !run) return false;
+    void dispatchVoiceToCopilot(text, decision, run.run_id).then((accepted) => {
+      if (!accepted) fallback();
+    });
+    return true;
+  }, []);
+
   const handleTranscript = useCallback(
     (finalText: string) => {
       if (!channel || activeChannel.current !== channel) return;
       if (duplexEnabledRef.current && onVoiceAutoSend) {
         return;
       }
+      if (
+        routeToCopilot(finalText, () => {
+          if (activeChannel.current === channel) onVoiceTranscript(finalText);
+        })
+      ) {
+        return;
+      }
       void attachLiveFrameIfWatching();
       onVoiceTranscript(finalText);
     },
-    [attachLiveFrameIfWatching, channel, onVoiceAutoSend, onVoiceTranscript],
+    [attachLiveFrameIfWatching, channel, onVoiceAutoSend, onVoiceTranscript, routeToCopilot],
   );
 
   const handleUtteranceComplete = useCallback(
     async (readyText: string) => {
       const clean = readyText.trim();
       if (!clean || !channel || activeChannel.current !== channel) return;
+      if (
+        routeToCopilot(clean, () => {
+          if (activeChannel.current !== channel) return;
+          if (onVoiceAutoSend) onVoiceAutoSend({ text: clean });
+          else onVoiceTranscript(clean);
+        })
+      ) {
+        return;
+      }
       if (onVoiceAutoSend) {
         // Hands-free sends bypass the composer, so the live frame must travel
         // with the message itself. Injecting it into the composer instead would
@@ -272,7 +312,7 @@ export function useEchoLiveCompanion({
       if (activeChannel.current !== channel) return;
       onVoiceTranscript(clean);
     },
-    [attachLiveFrameIfWatching, channel, liveWatch, onVoiceAutoSend, onVoiceTranscript],
+    [attachLiveFrameIfWatching, channel, liveWatch, onVoiceAutoSend, onVoiceTranscript, routeToCopilot],
   );
 
   const voice = useVoiceDictation({
@@ -395,7 +435,7 @@ export function useEchoLiveCompanion({
       setNeuralRecording(false);
       const name =
         typeof err === "object" && err !== null && "name" in err
-          ? String((err as { name: unknown }).name)
+          ? String(err.name)
           : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         setNeuralSttError(copy.micPermission);
@@ -424,7 +464,11 @@ export function useEchoLiveCompanion({
     voice,
   ]);
 
+  const realtimeBargeInRef = useRef<() => void>(() => {});
+  const toggleBestVoiceRef = useRef<() => void>(() => {});
+
   const interruptAll = useCallback(() => {
+    realtimeBargeInRef.current();
     stopNeuralAudio();
     stopNeuralRecording({ cancel: true });
     voice.interrupt();
@@ -476,9 +520,8 @@ export function useEchoLiveCompanion({
 
   useLayoutEffect(() => {
     const commands = channel?.commands;
-    if (!commands) return;
     const onToggleVoiceEvent = () => {
-      toggleVoice();
+      toggleBestVoiceRef.current();
     };
     const onCaptureScreenEvent = () => {
       void screen.captureScreen();
@@ -490,18 +533,32 @@ export function useEchoLiveCompanion({
         void liveWatch.startWatching();
       }
     };
-    commands.addEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
-    commands.addEventListener(ASSISTANT_CAPTURE_SCREEN_EVENT, onCaptureScreenEvent);
-    commands.addEventListener(ASSISTANT_TOGGLE_WATCH_EVENT, onToggleWatchEvent);
+    commands?.addEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
+    commands?.addEventListener(ASSISTANT_CAPTURE_SCREEN_EVENT, onCaptureScreenEvent);
+    commands?.addEventListener(ASSISTANT_TOGGLE_WATCH_EVENT, onToggleWatchEvent);
+    window.addEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
     return () => {
-      commands.removeEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
-      commands.removeEventListener(
+      commands?.removeEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
+      commands?.removeEventListener(
         ASSISTANT_CAPTURE_SCREEN_EVENT,
         onCaptureScreenEvent,
       );
-      commands.removeEventListener(ASSISTANT_TOGGLE_WATCH_EVENT, onToggleWatchEvent);
+      commands?.removeEventListener(ASSISTANT_TOGGLE_WATCH_EVENT, onToggleWatchEvent);
+      window.removeEventListener(ASSISTANT_TOGGLE_VOICE_EVENT, onToggleVoiceEvent);
     };
-  }, [channel, liveWatch, screen, toggleVoice]);
+  }, [channel, liveWatch, screen]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (window.sessionStorage.getItem(PENDING_AUTO_VOICE_KEY) === "1") {
+        window.sessionStorage.removeItem(PENDING_AUTO_VOICE_KEY);
+        toggleBestVoiceRef.current();
+      }
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }, []);
 
   const speakReply = useCallback(
     async (clean: string) => {
@@ -559,12 +616,53 @@ export function useEchoLiveCompanion({
     void speakReply(clean);
   }, [autoSpeak, isLoading, latestAssistantText, speakReply, voice.duplex, voice.listening, voiceModeEngaged]);
 
+  const sendScreenFrameRef = useRef<
+    (
+      imageUrl: string,
+      options?: { signature?: string | null; minIntervalMs?: number; force?: boolean },
+    ) => boolean
+  >(() => false);
+
+  const pushLiveScreenKeyframe = useCallback(
+    (minIntervalMs = 2000) => {
+      if (!liveWatchingRef.current) return;
+      const frame = liveWatch.grabRealtimeKeyframe?.();
+      if (!frame) return;
+      sendScreenFrameRef.current(frame.dataUrl, {
+        signature: frame.signature,
+        minIntervalMs,
+      });
+    },
+    [liveWatch],
+  );
+
   const realtimeWebRtc = useRealtimeVoiceWebRtc({
     voice: selectedVoice,
+    instructions: REALTIME_COMPUTER_INSTRUCTIONS,
+    tools: REALTIME_COMPUTER_TOOLS,
+    onToolCall: runRealtimeComputerTool,
+    onSpeechStarted: () => pushLiveScreenKeyframe(1000),
+    maxRetainedImages: 1,
     onUserTranscript: (text) => {
-      if (text.trim()) onVoiceTranscript(text);
+      if (!text.trim()) return;
+      if (routeToCopilot(text, () => onVoiceTranscript(text))) return;
+      onVoiceTranscript(text);
     },
   });
+  sendScreenFrameRef.current = realtimeWebRtc.sendScreenFrame;
+  realtimeBargeInRef.current = realtimeWebRtc.bargeIn;
+
+  // Push an initial keyframe when both Realtime voice and screen watch are
+  // active, and refresh only when the local change detector sees a new frame.
+  useEffect(() => {
+    if (!realtimeWebRtc.connected || !liveWatch.watching) return;
+    pushLiveScreenKeyframe(3000);
+  }, [
+    liveWatch.changeCount,
+    liveWatch.watching,
+    pushLiveScreenKeyframe,
+    realtimeWebRtc.connected,
+  ]);
 
   const toggleRealtimeWebRtc = useCallback(() => {
     if (realtimeWebRtc.connected || realtimeWebRtc.connecting) {
@@ -579,10 +677,100 @@ export function useEchoLiveCompanion({
     });
   }, [realtimeWebRtc, toggleVoice]);
 
+  const toggleBestVoice = useCallback(() => {
+    if (realtimeWebRtc.connected || realtimeWebRtc.connecting) {
+      realtimeWebRtc.disconnect();
+      return;
+    }
+    if (
+      realtimeVoiceAvailable &&
+      !voice.listening &&
+      !neuralRecording &&
+      !neuralTranscribing
+    ) {
+      toggleRealtimeWebRtc();
+      return;
+    }
+    toggleVoice();
+  }, [
+    neuralRecording,
+    neuralTranscribing,
+    realtimeVoiceAvailable,
+    realtimeWebRtc,
+    toggleRealtimeWebRtc,
+    toggleVoice,
+    voice.listening,
+  ]);
+  toggleBestVoiceRef.current = toggleBestVoice;
+
   const isListening =
     voice.listening || neuralRecording || realtimeWebRtc.connected;
   const isSpeaking =
     voice.speaking || neuralSpeaking || realtimeWebRtc.speaking;
+
+  useEffect(() => {
+    if (!isListening || typeof window === "undefined") {
+      copilotRunRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const status = await fetchComputerCopilotStatus();
+        if (!cancelled) copilotRunRef.current = status?.active_run ?? null;
+      } catch {
+        if (!cancelled) copilotRunRef.current = null;
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), COPILOT_STATUS_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isListening]);
+
+  // Mid-speech responsiveness ("act as you speak"):
+  // 1. If a Computer Co-Pilot run is active and interim speech already matches
+  //    a stop phrase, trigger takeover immediately without waiting for silence.
+  // 2. Otherwise, speculatively pre-route & warm UIA in read-only mode once
+  //    the interim utterance is substantive, trimming first-action latency.
+  useEffect(() => {
+    const interim = voice.interimTranscript.trim();
+    if (!interim) {
+      lastSpeculativeTextRef.current = "";
+      setSpeculativeRoute(null);
+      return;
+    }
+
+    const activeRun = copilotRunRef.current;
+    if (activeRun && !activeRun.takeover_requested && isVoiceStopPhrase(interim)) {
+      activeRun.takeover_requested = true;
+      void dispatchVoiceToCopilot(interim, "stop", activeRun.run_id);
+      return;
+    }
+
+    if (
+      activeRun ||
+      !shouldSpeculativelyPrewarm(interim) ||
+      interim === lastSpeculativeTextRef.current ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      lastSpeculativeTextRef.current = interim;
+      void speculativePrewarmSpeech(interim).then((route) => {
+        if (!cancelled && route) setSpeculativeRoute(route);
+      });
+    }, SPECULATIVE_PREWARM_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [voice.interimTranscript]);
   const showLiveStrip =
     isListening ||
     neuralTranscribing ||
@@ -622,395 +810,8 @@ export function useEchoLiveCompanion({
     toggleVoice,
     interruptAll,
     showLiveStrip,
+    speculativeRoute,
   };
 }
 
 export type EchoLiveCompanionState = ReturnType<typeof useEchoLiveCompanion>;
-
-export function EchoLiveCompanionPills({
-  companion,
-  compact = false,
-}: {
-  companion: EchoLiveCompanionState;
-  compact?: boolean;
-}) {
-  const {
-    copy,
-    screen,
-    liveWatch,
-    isListening,
-    neuralTranscribing,
-    isSpeaking,
-    toggleVoice,
-    realtimeVoiceAvailable,
-    realtimeWebRtc,
-    toggleRealtimeWebRtc,
-  } = companion;
-
-  return (
-    <div
-      data-testid="echo-live-companion-pills"
-      className="flex shrink-0 items-center gap-1"
-    >
-      <button
-        type="button"
-        onClick={toggleVoice}
-        aria-pressed={isListening || neuralTranscribing || isSpeaking}
-        title={
-          isListening
-            ? copy.stopListening
-            : isSpeaking
-              ? copy.interruptReply
-              : copy.talk
-        }
-        className={cn(
-          "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium transition-colors",
-          compact ? "min-h-8 px-2.5 text-xs" : "h-6 px-2.5 text-micro",
-          isListening
-            ? "border-rose-500/45 bg-rose-500/12 text-rose-600 dark:text-rose-300"
-            : neuralTranscribing || isSpeaking
-              ? "border-primary/45 bg-primary/12 text-primary"
-              : "border-border-subtle bg-card/80 text-muted-foreground hover:border-primary/40 hover:bg-muted/70 hover:text-foreground",
-        )}
-      >
-        {neuralTranscribing ? (
-          <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
-        ) : (
-          <MicIcon
-            className={cn("size-3", isListening && "animate-pulse")}
-            aria-hidden="true"
-          />
-        )}
-        <span>
-          {neuralTranscribing
-            ? copy.transcribing
-            : isListening
-              ? copy.listening
-              : isSpeaking
-                ? copy.interrupt
-                : copy.voice}
-        </span>
-      </button>
-
-      {realtimeVoiceAvailable ? (
-        <button
-          type="button"
-          onClick={toggleRealtimeWebRtc}
-          aria-pressed={realtimeWebRtc.connected || realtimeWebRtc.connecting}
-          title="WebRTC Full-Duplex Live Voice"
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium transition-colors",
-            compact ? "min-h-8 px-2.5 text-xs" : "h-6 px-2 text-micro",
-            realtimeWebRtc.connected
-              ? "border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-              : realtimeWebRtc.connecting
-                ? "border-primary/45 bg-primary/12 text-primary"
-                : "border-border-subtle bg-card/80 text-muted-foreground hover:border-primary/40 hover:bg-muted/70 hover:text-foreground",
-          )}
-        >
-          <RadioIcon
-            className={cn(
-              "size-3",
-              (realtimeWebRtc.connected || realtimeWebRtc.connecting) &&
-                "animate-pulse",
-            )}
-            aria-hidden="true"
-          />
-          <span>{realtimeWebRtc.connected ? "Live" : "RTC"}</span>
-        </button>
-      ) : null}
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            disabled={screen.capturing || liveWatch.starting}
-            aria-pressed={liveWatch.watching}
-            title={copy.screenOptions}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium transition-colors disabled:opacity-60",
-              compact ? "min-h-8 px-2.5 text-xs" : "h-6 px-2.5 text-micro",
-              liveWatch.watching
-                ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                : "border-border-subtle bg-card/80 text-muted-foreground hover:border-primary/40 hover:bg-muted/70 hover:text-foreground",
-            )}
-          >
-            {screen.capturing || liveWatch.starting ? (
-              <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
-            ) : liveWatch.watching ? (
-              <EyeIcon className="size-3 animate-pulse" aria-hidden="true" />
-            ) : (
-              <MonitorUpIcon className="size-3" aria-hidden="true" />
-            )}
-            <span>
-              {liveWatch.watching ? copy.watching : copy.screen}
-            </span>
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" side="top">
-          {liveWatch.watching ? (
-            <>
-              <DropdownMenuItem onSelect={() => void liveWatch.askWithCurrentFrame()}>
-                <CameraIcon className="size-3.5" aria-hidden="true" />
-                <span>{copy.askLive}</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={liveWatch.stopWatching}>
-                <SquareIcon className="size-3.5" aria-hidden="true" />
-                <span>{copy.stopLive}</span>
-              </DropdownMenuItem>
-            </>
-          ) : (
-            <>
-              <DropdownMenuItem onSelect={() => void screen.captureScreen()}>
-                <CameraIcon className="size-3.5" aria-hidden="true" />
-                <span>{copy.askSnapshot}</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void liveWatch.startWatching()}>
-                <EyeIcon className="size-3.5" aria-hidden="true" />
-                <span>{copy.startLive}</span>
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  );
-}
-
-export function EchoLiveCompanionStatusStrip({
-  companion,
-}: {
-  companion: EchoLiveCompanionState;
-}) {
-  const {
-    copy,
-    voice,
-    screen,
-    liveWatch,
-    neuralAvailable,
-    neuralSttAvailable,
-    availableVoices,
-    selectedVoice,
-    selectNeuralVoice,
-    neuralRecording,
-    neuralTranscribing,
-    neuralSttError,
-    clearNeuralSttError,
-    startNeuralRecording,
-    stopNeuralRecording,
-    isListening,
-    isSpeaking,
-    autoSpeak,
-    setAutoSpeak,
-    interruptAll,
-    showLiveStrip,
-  } = companion;
-
-  if (!showLiveStrip) return null;
-
-  const activeError = neuralSttError || voice.error || screen.error || liveWatch.error;
-  const canOfferWhisperFallback =
-    neuralSttAvailable &&
-    supportsMediaRecorderCapture() &&
-    !neuralRecording &&
-    !neuralTranscribing &&
-    voice.error === copy.network;
-
-  return (
-    <div
-      data-testid="echo-live-companion-strip"
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs",
-        activeError
-          ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
-          : isListening
-            ? "border-rose-500/30 bg-rose-500/8 text-foreground"
-            : liveWatch.watching
-              ? "border-emerald-500/30 bg-emerald-500/8 text-foreground"
-              : "border-primary/25 bg-primary/8 text-foreground",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {liveWatch.thumbnailUrl ? (
-          <img
-            src={liveWatch.thumbnailUrl}
-            alt={copy.preview}
-            className="h-6 w-10 shrink-0 rounded border border-border/60 object-cover"
-          />
-        ) : null}
-
-        {neuralTranscribing ? (
-          <Loader2Icon
-            className="size-3.5 shrink-0 animate-spin text-primary"
-            aria-hidden="true"
-          />
-        ) : isListening ? (
-          <RadioIcon
-            className="size-3.5 shrink-0 animate-pulse text-rose-500"
-            aria-hidden="true"
-          />
-        ) : isSpeaking ? (
-          <Volume2Icon
-            className="size-3.5 shrink-0 animate-pulse text-primary"
-            aria-hidden="true"
-          />
-        ) : liveWatch.watching ? (
-          <EyeIcon
-            className="size-3.5 shrink-0 animate-pulse text-emerald-500"
-            aria-hidden="true"
-          />
-        ) : (
-          <MicIcon className="size-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-        )}
-
-        <span className="truncate">
-          {activeError
-            ? activeError
-            : neuralTranscribing
-              ? copy.transcribingNeural
-              : neuralRecording
-                ? copy.recordingNeural
-                : voice.interimTranscript
-                  ? voice.interimTranscript
-                  : isSpeaking
-                    ? copy.speaking
-                    : voice.listening
-                      ? liveWatch.watching ? copy.listeningLive : copy.listeningVoice
-                      : copy.liveHint}
-        </span>
-
-        {neuralAvailable ? (
-          <span className="hidden shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-micro font-medium text-primary sm:inline-flex">
-            {copy.neural}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        {canOfferWhisperFallback ? (
-          <button
-            type="button"
-            data-testid="echo-whisper-fallback-btn"
-            onClick={() => void startNeuralRecording()}
-            className="rounded bg-primary/15 px-1.5 py-0.5 text-micro font-medium text-primary hover:bg-primary/25"
-          >
-            {copy.switchToWhisper}
-          </button>
-        ) : null}
-
-        {liveWatch.watching ? (
-          <>
-            <button
-              type="button"
-              onClick={() => void liveWatch.askWithCurrentFrame()}
-              className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-micro font-medium text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
-            >
-              {copy.askFrame}
-            </button>
-            <button
-              type="button"
-              onClick={liveWatch.stopWatching}
-              className="rounded bg-background/80 px-1.5 py-0.5 text-micro font-medium text-muted-foreground hover:text-foreground"
-            >
-              {copy.stopWatch}
-            </button>
-          </>
-        ) : null}
-
-        {(isListening || neuralTranscribing || isSpeaking) && (
-          <>
-            {neuralAvailable && availableVoices.length > 0 ? (
-              <select
-                aria-label={copy.voiceLabel}
-                data-testid="echo-neural-voice-select"
-                value={selectedVoice}
-                onChange={(e) => selectNeuralVoice(e.target.value)}
-                className="h-5 rounded border border-border/60 bg-background/85 px-1 text-micro font-medium text-foreground focus:border-primary/50 focus:outline-none"
-              >
-                {availableVoices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={() => voice.setDuplex(!voice.duplex)}
-              aria-pressed={voice.duplex}
-              className={cn(
-                "rounded px-1.5 py-0.5 text-micro font-medium transition",
-                voice.duplex
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
-              )}
-            >
-              {copy.duplex}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (autoSpeak && isSpeaking) {
-                  interruptAll();
-                }
-                setAutoSpeak((v) => !v);
-              }}
-              aria-pressed={autoSpeak}
-              className={cn(
-                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro font-medium transition",
-                autoSpeak
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-background/70 hover:text-foreground",
-              )}
-            >
-              {autoSpeak ? (
-                <Volume2Icon className="size-3" aria-hidden="true" />
-              ) : (
-                <VolumeXIcon className="size-3" aria-hidden="true" />
-              )}
-              <span>{copy.readReplies}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (neuralRecording) {
-                  stopNeuralRecording({ cancel: false });
-                } else {
-                  interruptAll();
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded bg-background/80 px-1.5 py-0.5 text-micro font-medium text-foreground hover:bg-background"
-            >
-              <SquareIcon className="size-2.5 fill-current" aria-hidden="true" />
-              <span>
-                {neuralRecording
-                  ? copy.stopRecording
-                  : isSpeaking
-                    ? copy.interrupt
-                    : copy.end}
-              </span>
-            </button>
-          </>
-        )}
-
-        {(neuralSttError || screen.error || liveWatch.error) && (
-          <button
-            type="button"
-            onClick={() => {
-              clearNeuralSttError();
-              screen.clearError();
-              liveWatch.clearError();
-            }}
-            aria-label={copy.dismiss}
-            className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-          >
-            <XIcon className="size-3" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}

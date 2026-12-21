@@ -1,4 +1,9 @@
-import { apiGet, apiPost, untypedApi, type ApiFailure } from "@/core/api/request";
+import {
+  apiGet,
+  apiPost,
+  untypedApi,
+  type ApiFailure,
+} from "@/core/api/request";
 import { looseBody } from "@/core/api/response";
 import {
   hasOk,
@@ -600,7 +605,8 @@ export async function getComputerUiaTree(
 }
 
 export type ComputerExecutionTierDecision = {
-  tier: "cli_api" | "browser_cdp" | "uia_structured" | "vision_zoom_gui" | string;
+  tier:
+    "cli_api" | "browser_cdp" | "uia_structured" | "vision_zoom_gui" | string;
   tier_rank: number;
   label: string;
   rationale: string;
@@ -619,31 +625,163 @@ export type ComputerRoutePreviewResponse = ComputerExecutionTierDecision & {
   ok: boolean;
   goal: string;
   capabilities: ComputerV2Capability[];
+  desktop_outputs?: number;
+  desktop_table_dialogs?: boolean;
+  desktop_encrypted_review?: boolean;
+  desktop_inspection_windows?: string[];
+  desktop_pause_after?: number[];
+  desktop_import_after?: number;
+  desktop_row_checks?: {
+    target: string;
+    sources: string[];
+    columns: string[];
+  }[];
+  reading_list?: {
+    topics: string[];
+    sections: number;
+    steps?: number;
+    numbers?: boolean;
+    discover?: number;
+  };
+  recommendation_question?: {
+    text: string;
+    area: "page" | "site" | "cards" | "model_tables";
+    count: number;
+    pages?: number;
+    section?: string;
+    criteria?: string;
+  };
+  shortlist?: {
+    purpose: string;
+    criteria?: string;
+    entity: string;
+    count: number;
+    pages?: number;
+    area: "page" | "site" | "pair" | "cards" | "model_tables";
+    section?: string;
+    hosts?: string[];
+    sections?: string[];
+    explore_sites?: boolean;
+    peer_lookup?: boolean;
+    rank_gap?: boolean;
+  };
+  metric_request?: {
+    scope: "page" | "site" | "pair" | "search" | "catalog";
+    terms?: string[];
+    pages?: number;
+    criteria?: string;
+    hosts?: [string, string];
+    rank_gap?: boolean;
+    profiles?: boolean;
+    detail_fields?: string[];
+    reduction?: "sum" | "mean";
+    section?: string;
+    entity: string;
+    measure: string;
+    count: number;
+    order: "highest" | "lowest";
+  };
+};
+
+export type DesktopPlanPreviewResponse = {
+  ok: true;
+  executed: false;
+  duration_ms: number;
+  model_calls: number;
+  reordered: boolean;
+  dependency_mode?: "relations" | "order" | "draft";
+  adjusted_counts?: boolean;
+  adjusted_dependencies?: boolean;
+  adjusted_titles?: boolean;
+  retried_batches?: boolean;
+  batch_changes?: {
+    first: number;
+    count: number;
+    proposed_count?: number;
+    changed_inputs?: true;
+    explicit_export?: true;
+  }[];
+  format_changes?: {
+    index: number;
+    proposed: string;
+    suggested: string;
+  }[];
+  item_order?: number[];
+  sentence_groups?: number[][];
+  adjusted_sentences?: number[];
+  revised_inputs?: number[];
+  inferred_inputs?: number[];
+  suggested_formats?: string[];
+  generic_names?: boolean;
+  desktop_inspection_windows?: string[];
+  desktop_pause_after?: number[];
+  desktop_import_after?: number;
+  desktop_encrypted_review?: boolean;
+  steps: { file: string; requires: number[] }[];
+};
+
+export type ComputerModelPreviewResponse = {
+  ok: true;
+  executed: false;
+  tool: string | null;
+  initial_tool: string | null;
+  model_calls: number;
+  candidates: number;
+  duration_ms: number;
 };
 
 export type ComputerUseBenchmarkScenario = {
   id: string;
   title: string;
-  codex_pillar: string;
-  v1_baseline: string;
-  v2_result: string;
-  v1_score: number;
-  v2_score: number;
+  scope: "component" | "host" | "browser";
+  status: "passed" | "failed" | "skipped";
+  duration_ms: number;
   passed: boolean;
   detail: string;
 };
 
+export type ComputerDiagnosticMode = "component" | "desktop" | "browser";
+
+export type ComputerBrowserTrialReport = {
+  version: string;
+  trials: number;
+  passed: number;
+  positive_trials: number;
+  completed: number;
+  false_successes: number;
+  extra_submissions: number;
+  takeovers: number;
+  recovered_targets: number;
+  median_ms: number;
+  rows: Array<{
+    case: string;
+    status: string;
+    code: string;
+    duration_ms: number;
+    passed: boolean;
+    expected_status: string;
+    submissions: number;
+    expected_submissions: number;
+  }>;
+};
+
 export type ComputerUseBenchmarkReport = {
   schema: string;
-  grade: string;
+  grade: "complete" | "incomplete" | "failed";
+  scope: "scripted_local";
   passed: number;
   total: number;
-  v1_score: number;
+  skipped: number;
+  failed: number;
   v2_score: number;
-  delta: number;
   duration_ms: number;
   ran_at: number;
-  codex_parity_pillars: string[];
+  metrics: {
+    negative_trials: number;
+    false_successes: number;
+    correct_rejections: number;
+  };
+  browser: ComputerBrowserTrialReport | null;
   scenarios: ComputerUseBenchmarkScenario[];
 };
 
@@ -657,13 +795,143 @@ export async function fetchComputerUseV2Benchmark(): Promise<ComputerUseBenchmar
   );
 }
 
-export async function runComputerUseV2Benchmark(): Promise<ComputerUseBenchmarkReport> {
+export async function runComputerUseV2Benchmark(
+  mode: ComputerDiagnosticMode = "component",
+): Promise<ComputerUseBenchmarkReport> {
   return untypedApi.post<ComputerUseBenchmarkReport>(
     "/api/computer/v2/benchmark/run",
     {
       reason: "Run Computer Use V2 benchmark",
       credentials: "include",
-      body: {},
+      body: { mode },
+    },
+  );
+}
+
+export async function previewComputerModelChoice(
+  goal: string,
+): Promise<ComputerModelPreviewResponse> {
+  return untypedApi.post<ComputerModelPreviewResponse>(
+    "/api/computer/v2/model-preview",
+    {
+      reason:
+        "Explicitly preview one automation tool choice with the configured model",
+      credentials: "include",
+      body: { goal, allow_model: true },
+    },
+  );
+}
+
+export type ResearchBounds = [string, "=" | ">" | "<" | ">=" | "<=", string][];
+
+type ResearchDraftDetails =
+  | {
+      scope: "table_rows";
+      area: "site" | "page";
+      heading: string;
+      other_heading?: string;
+      across_sections?: boolean;
+      order: "first";
+    }
+  | { scope: "reading"; topics: string[] }
+  | {
+      scope: "study";
+      objective: string;
+      topics: string[];
+      focus_section?: boolean;
+    }
+  | { scope: "parameters"; objective: string; topics: string[] }
+  | {
+      scope: "shortlist";
+      pages?: number;
+      inferred_purpose?: boolean;
+      bounds?: ResearchBounds;
+      section?: string;
+      area: "page" | "site" | "pair" | "cards" | "model_tables";
+      sections?: string[];
+      rank_gap?: boolean;
+      explore_sites?: boolean;
+      can_peer_lookup?: boolean;
+      peer_lookup?: boolean;
+      objective: string;
+      entity: string;
+      measure: string;
+      order: "highest" | "lowest";
+    }
+  | { scope: "numbers"; topics: string[] }
+  | {
+      scope: "site" | "page" | "pair" | "catalog";
+      pages?: number;
+      entity: string;
+      measure: string;
+      reduction: "" | "sum" | "mean";
+      order: "highest" | "lowest";
+      rank_gap: boolean;
+      detail_fields?: string[];
+      bounds?: ResearchBounds;
+    };
+
+export type ResearchDraftPreview = ResearchDraftDetails & {
+  ok: true;
+  executed: false;
+  count: number;
+  hosts: string[];
+  can_report: boolean;
+  task: string;
+  duration_ms: number;
+  model_calls: number;
+};
+
+export async function previewResearchDraft(goal: string, inferPurpose = false) {
+  return untypedApi.post<
+    ResearchDraftPreview | { ok: false; executed: false; reason: string }
+  >("/api/computer/v2/research-draft-preview", {
+    credentials: "include",
+    reason:
+      "Draft a public research task with the configured model, without visiting any pages",
+    body: {
+      goal,
+      allow_model: true,
+      ...(inferPurpose ? { infer_purpose: true } : {}),
+    },
+  });
+}
+
+export type DesktopSourceQuestion = Omit<
+  DesktopPlanPreviewResponse,
+  "ok" | "steps" | "inferred_inputs"
+> & {
+  ok: false;
+  reason: "source_selection_required";
+  target: number;
+  sources: number[];
+  items: { file: string; requires: number[] | null }[];
+};
+type DesktopDraftResult = DesktopPlanPreviewResponse | DesktopSourceQuestion;
+
+export async function previewDesktopFileDraft(
+  goal: string,
+): Promise<DesktopDraftResult> {
+  return untypedApi.post<DesktopDraftResult>(
+    "/api/computer/v2/desktop-draft-preview",
+    {
+      reason:
+        "Explicitly draft desktop file names and dependencies without execution",
+      credentials: "include",
+      body: { goal, allow_model: true },
+    },
+  );
+}
+
+export async function previewDesktopFilePlan(
+  goal: string,
+): Promise<DesktopPlanPreviewResponse> {
+  return untypedApi.post<DesktopPlanPreviewResponse>(
+    "/api/computer/v2/desktop-plan-preview",
+    {
+      reason: "Explicitly preview desktop file dependencies without execution",
+      credentials: "include",
+      body: { goal, allow_model: true },
     },
   );
 }
@@ -674,9 +942,162 @@ export async function previewComputerUseRoute(
   return untypedApi.post<ComputerRoutePreviewResponse>(
     "/api/computer/v2/route-preview",
     {
-      reason: "Preview 3-tier execution route",
+      reason: "Preview computer execution route",
       credentials: "include",
       body: { goal },
+    },
+  );
+}
+
+export type ComputerCopilotActiveRun = {
+  run_id: string;
+  goal: string;
+  guide_only: boolean;
+  iteration: number;
+  uia_fast_steps: number;
+  vision_steps: number;
+  redacted_regions: number;
+  last_intent: string;
+  queued_steering: number;
+  takeover_requested: boolean;
+};
+
+export type ComputerCopilotStatus = {
+  ok: boolean;
+  active_run: ComputerCopilotActiveRun | null;
+  active_count: number;
+  privacy_mask: {
+    enabled: boolean;
+    always_sensitive_count: number;
+    context_sensitive_count: number;
+  };
+  features: {
+    uia_fast_path: boolean;
+    privacy_blackout: boolean;
+    human_takeover: boolean;
+    guide_mode: boolean;
+    live_barge_in: boolean;
+  };
+};
+
+export type ComputerCopilotSteerResponse = {
+  ok: boolean;
+  accepted: boolean;
+  run_id?: string;
+  queued?: number;
+  takeover_triggered?: boolean;
+  reason?: string;
+};
+
+export type ComputerCopilotTakeoverResponse = {
+  ok: boolean;
+  active?: boolean;
+  run_id?: string;
+  reason?: string;
+};
+
+export async function fetchComputerCopilotStatus(): Promise<ComputerCopilotStatus> {
+  return untypedApi.get<ComputerCopilotStatus>(
+    "/api/computer/v2/copilot/status",
+    {
+      reason: "Fetch Computer Co-Pilot status",
+      credentials: "include",
+    },
+  );
+}
+
+export async function sendComputerCopilotSteer(
+  instruction: string,
+  options?: { runId?: string; source?: "text" | "voice" },
+): Promise<ComputerCopilotSteerResponse> {
+  return untypedApi.post<ComputerCopilotSteerResponse>(
+    "/api/computer/v2/copilot/steer",
+    {
+      reason: "Send mid-run Computer Co-Pilot steering instruction",
+      credentials: "include",
+      body: {
+        instruction,
+        ...(options?.runId ? { run_id: options.runId } : {}),
+        ...(options?.source ? { source: options.source } : {}),
+      },
+    },
+  );
+}
+
+export async function triggerComputerCopilotTakeover(
+  reason = "user_requested",
+  runId?: string,
+): Promise<ComputerCopilotTakeoverResponse> {
+  return untypedApi.post<ComputerCopilotTakeoverResponse>(
+    "/api/computer/v2/copilot/takeover",
+    {
+      reason: "Trigger immediate Computer Co-Pilot takeover",
+      credentials: "include",
+      body: {
+        reason,
+        ...(runId ? { run_id: runId } : {}),
+      },
+    },
+  );
+}
+
+export type ComputerScreenAnnotationKind = "pointer" | "box" | "arrow" | "note";
+
+export type ComputerScreenAnnotationRequest = {
+  kind: ComputerScreenAnnotationKind;
+  x: number;
+  y: number;
+  text?: string;
+  width?: number;
+  height?: number;
+  from_x?: number;
+  from_y?: number;
+  ttl_ms?: number;
+};
+
+export type ComputerScreenAnnotationResponse = {
+  ok: boolean;
+  displayed: boolean;
+  active_count: number;
+  annotation?: {
+    id: string;
+    kind: ComputerScreenAnnotationKind;
+    x: number;
+    y: number;
+    text: string;
+    ttl_ms: number;
+  };
+};
+
+export type ComputerClearAnnotationsResponse = {
+  ok: boolean;
+  cleared: number;
+  overlay_hidden?: boolean;
+  active_count: number;
+};
+
+export async function annotateComputerScreen(
+  request: ComputerScreenAnnotationRequest,
+): Promise<ComputerScreenAnnotationResponse> {
+  return untypedApi.post<ComputerScreenAnnotationResponse>(
+    "/api/computer/v2/copilot/annotate",
+    {
+      reason: "Draw on-screen pointer, box, arrow, or sticky note",
+      credentials: "include",
+      body: request,
+    },
+  );
+}
+
+export async function clearComputerAnnotations(
+  annotationId?: string,
+): Promise<ComputerClearAnnotationsResponse> {
+  return untypedApi.post<ComputerClearAnnotationsResponse>(
+    "/api/computer/v2/copilot/annotations/clear",
+    {
+      reason: "Clear on-screen annotations",
+      credentials: "include",
+      body: annotationId ? { annotation_id: annotationId } : {},
     },
   );
 }

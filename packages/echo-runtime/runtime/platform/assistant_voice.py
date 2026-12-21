@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
+import struct
 from typing import Any
 from urllib.parse import urlparse
 
@@ -29,6 +31,40 @@ _PLACEHOLDER_KEYS = frozenset(
 )
 _AUDIO_MODEL_HINTS = ("tts-1", "gpt-4o-mini-tts", "whisper-1", "gpt-4o-transcribe")
 DEFAULT_REALTIME_VOICE_MODEL = "gpt-4o-realtime-preview"
+DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+DEFAULT_GEMINI_STT_MODEL = "gemini-3.5-transcribe"
+_GEMINI_VOICE_MAP: dict[str, str] = {
+    "nova": "Aoede",
+    "alloy": "Puck",
+    "shimmer": "Leda",
+    "echo": "Charon",
+    "fable": "Fenrir",
+    "onyx": "Orus",
+}
+
+
+def _pcm16_to_wav(pcm: bytes, *, sample_rate: int = 24000, channels: int = 1) -> bytes:
+    """Wrap raw 16-bit little-endian PCM bytes in a standard RIFF WAV container."""
+    byte_rate = sample_rate * channels * 2
+    block_align = channels * 2
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + len(pcm),
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        sample_rate,
+        byte_rate,
+        block_align,
+        16,
+        b"data",
+        len(pcm),
+    )
+    return header + pcm
 
 
 def _normalize_openai_base_url(raw: str) -> str:
@@ -109,32 +145,114 @@ def resolve_neural_voice_config() -> tuple[str, str, str, str]:
     return "https://api.openai.com/v1", "", tts_model, stt_model
 
 
+def _resolve_custom_models_gemini_entry() -> tuple[str, str] | None:
+    """Inspect Echo's persisted custom_models.json for an enabled Gemini entry."""
+    with contextlib.suppress(Exception):
+        path = app_paths().custom_models_path
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        for entry in data.values():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("enabled") is False:
+                continue
+            provider = str(entry.get("provider") or "").strip().lower()
+            if provider != "gemini":
+                continue
+            api_key = str(entry.get("api_key") or "").strip()
+            if not api_key or api_key.lower() in _PLACEHOLDER_KEYS:
+                continue
+            base_url = (
+                str(entry.get("base_url") or DEFAULT_GEMINI_API_BASE).strip().rstrip("/")
+                or DEFAULT_GEMINI_API_BASE
+            )
+            return base_url, api_key
+    return None
+
+
+def resolve_gemini_voice_config() -> tuple[str, str, str, str, str]:
+    """Return ``(base_url, api_key, tts_model, stt_model, source)`` for Gemini voice."""
+    tts_model = (os.environ.get("ECHO_GEMINI_TTS_MODEL") or DEFAULT_GEMINI_TTS_MODEL).strip()
+    stt_model = (os.environ.get("ECHO_GEMINI_STT_MODEL") or DEFAULT_GEMINI_STT_MODEL).strip()
+    env_key = (
+        os.environ.get("ECHO_GEMINI_VOICE_API_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or ""
+    ).strip()
+    if env_key:
+        base_url = (
+            os.environ.get("ECHO_GEMINI_VOICE_BASE_URL")
+            or os.environ.get("GEMINI_BASE_URL")
+            or DEFAULT_GEMINI_API_BASE
+        ).strip().rstrip("/") or DEFAULT_GEMINI_API_BASE
+        return base_url, env_key, tts_model, stt_model, "env"
+
+    saved = _resolve_custom_models_gemini_entry()
+    if saved is not None:
+        saved_base, saved_key = saved
+        return saved_base, saved_key, tts_model, stt_model, "custom_models"
+
+    return DEFAULT_GEMINI_API_BASE, "", tts_model, stt_model, ""
+
+
 def get_voice_status() -> dict[str, Any]:
     """Report whether neural speech synthesis / transcription is configured."""
     _, api_key, tts_model, stt_model = resolve_neural_voice_config()
-    configured = bool(api_key)
-    env_configured = bool(
-        (
-            os.environ.get("ECHO_VOICE_API_KEY")
-            or os.environ.get("OPENAI_MEDIA_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
-            or ""
-        ).strip()
-    )
+    if api_key:
+        env_configured = bool(
+            (
+                os.environ.get("ECHO_VOICE_API_KEY")
+                or os.environ.get("OPENAI_MEDIA_API_KEY")
+                or os.environ.get("OPENAI_API_KEY")
+                or ""
+            ).strip()
+        )
+        return {
+            "schema": VOICE_STATUS_SCHEMA,
+            "neural_tts_available": True,
+            "neural_stt_available": True,
+            "realtime_webrtc_available": True,
+            "realtime_model": (
+                os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL
+            ).strip(),
+            "provider": "openai-compatible",
+            "config_source": "env" if env_configured else "custom_models",
+            "tts_model": tts_model,
+            "stt_model": stt_model,
+            "default_voice": "nova",
+            "voices": [dict(v) for v in ALLOWED_VOICES],
+        }
+
+    _, g_key, g_tts_model, g_stt_model, g_source = resolve_gemini_voice_config()
+    if g_key:
+        return {
+            "schema": VOICE_STATUS_SCHEMA,
+            "neural_tts_available": True,
+            "neural_stt_available": True,
+            "realtime_webrtc_available": False,
+            "realtime_model": None,
+            "provider": "gemini",
+            "config_source": g_source,
+            "tts_model": g_tts_model,
+            "stt_model": g_stt_model,
+            "default_voice": "nova",
+            "voices": [dict(v) for v in ALLOWED_VOICES],
+        }
+
     return {
         "schema": VOICE_STATUS_SCHEMA,
-        "neural_tts_available": configured,
-        "neural_stt_available": configured,
-        "realtime_webrtc_available": configured,
-        "realtime_model": (
-            (os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL).strip()
-            if configured
-            else None
-        ),
-        "provider": "openai-compatible" if configured else "browser",
-        "config_source": "env" if env_configured else ("custom_models" if configured else None),
-        "tts_model": tts_model if configured else None,
-        "stt_model": stt_model if configured else None,
+        "neural_tts_available": False,
+        "neural_stt_available": False,
+        "realtime_webrtc_available": False,
+        "realtime_model": None,
+        "provider": "browser",
+        "config_source": None,
+        "tts_model": None,
+        "stt_model": None,
         "default_voice": "nova",
         "voices": [dict(v) for v in ALLOWED_VOICES],
     }
@@ -151,13 +269,58 @@ def synthesize_speech(
     clean_text = (text or "").strip()[:_MAX_TTS_CHARS]
     if not clean_text:
         raise ValueError("speech text must not be empty")
-    base_url, api_key, tts_model, _ = resolve_neural_voice_config()
-    if not api_key:
-        raise RuntimeError("neural_tts_unavailable")
-
     safe_voice = (voice or "nova").strip().lower()
     if safe_voice not in _ALLOWED_VOICE_IDS:
         safe_voice = "nova"
+    base_url, api_key, tts_model, _ = resolve_neural_voice_config()
+    if not api_key:
+        g_base, g_key, g_tts_model, _, _ = resolve_gemini_voice_config()
+        if not g_key:
+            raise RuntimeError("neural_tts_unavailable")
+        import httpx  # type: ignore[import-untyped]
+
+        gemini_voice = _GEMINI_VOICE_MAP.get(safe_voice, "Aoede")
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gemini_voice}}
+                },
+            },
+        }
+        url = f"{g_base}/models/{g_tts_model}:generateContent"
+        if client is not None:
+            resp = client.post(url, params={"key": g_key}, json=payload)
+            resp.raise_for_status()
+            parsed = resp.json()
+        else:
+            with httpx.Client(timeout=20.0) as http_client:
+                resp = http_client.post(url, params={"key": g_key}, json=payload)
+                resp.raise_for_status()
+                parsed = resp.json()
+        candidates = parsed.get("candidates") if isinstance(parsed, dict) else None
+        parts = (
+            candidates[0].get("content", {}).get("parts", [])
+            if isinstance(candidates, list) and candidates
+            else []
+        )
+        inline = parts[0].get("inlineData") if isinstance(parts, list) and parts else None
+        raw_b64 = str(inline.get("data") or "") if isinstance(inline, dict) else ""
+        if not raw_b64:
+            raise RuntimeError("gemini_tts_empty_audio")
+        audio_bytes = base64.b64decode(raw_b64)
+        mime_type = str(inline.get("mimeType") or "").lower()
+        if (mime_type.startswith("audio/l16") or mime_type.startswith("audio/pcm")) and (
+            audio_bytes[:4] != b"RIFF"
+        ):
+            rate = 24000
+            if "rate=" in mime_type:
+                with contextlib.suppress(ValueError):
+                    rate = int(mime_type.split("rate=", 1)[1].split(";", 1)[0].strip())
+            audio_bytes = _pcm16_to_wav(audio_bytes, sample_rate=rate)
+        return audio_bytes
+
     safe_speed = max(0.5, min(2.0, float(speed)))
 
     import httpx  # type: ignore[import-untyped]
@@ -199,7 +362,51 @@ def transcribe_audio(
         raise ValueError("audio payload exceeds 12MB limit")
     base_url, api_key, _, stt_model = resolve_neural_voice_config()
     if not api_key:
-        raise RuntimeError("neural_stt_unavailable")
+        g_base, g_key, _, g_stt_model, _ = resolve_gemini_voice_config()
+        if not g_key:
+            raise RuntimeError("neural_stt_unavailable")
+        import httpx  # type: ignore[import-untyped]
+
+        lang_hint = f" (expected language: {language.strip()})" if (language or "").strip() else ""
+        prompt = (
+            "Transcribe this audio verbatim in its original language"
+            f"{lang_hint}. Output ONLY the transcript text, nothing else."
+        )
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt},
+                        {
+                            "inlineData": {
+                                "mimeType": content_type or "audio/webm",
+                                "data": base64.b64encode(audio_bytes).decode("ascii"),
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
+        }
+        url = f"{g_base}/models/{g_stt_model}:generateContent"
+        if client is not None:
+            resp = client.post(url, params={"key": g_key}, json=payload)
+            resp.raise_for_status()
+            parsed = resp.json()
+        else:
+            with httpx.Client(timeout=25.0) as http_client:
+                resp = http_client.post(url, params={"key": g_key}, json=payload)
+                resp.raise_for_status()
+                parsed = resp.json()
+        candidates = parsed.get("candidates") if isinstance(parsed, dict) else None
+        parts = (
+            candidates[0].get("content", {}).get("parts", [])
+            if isinstance(candidates, list) and candidates
+            else []
+        )
+        text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+        return {"text": text}
 
     import httpx  # type: ignore[import-untyped]
 
@@ -258,9 +465,8 @@ def create_realtime_voice_session(
     if safe_voice not in _ALLOWED_VOICE_IDS:
         safe_voice = "nova"
     realtime_model = (
-        (model or os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL)
-        .strip()
-    )
+        model or os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL
+    ).strip()
     payload: dict[str, Any] = {
         "model": realtime_model,
         "voice": safe_voice,
@@ -315,6 +521,7 @@ __all__ = [
     "VOICE_STATUS_SCHEMA",
     "create_realtime_voice_session",
     "get_voice_status",
+    "resolve_gemini_voice_config",
     "resolve_neural_voice_config",
     "synthesize_speech",
     "transcribe_audio",

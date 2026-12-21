@@ -47,7 +47,14 @@ class _FakeHttpxClient:
 
 def test_voice_status_and_unconfigured_503(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
-    for var in ("ECHO_VOICE_API_KEY", "OPENAI_MEDIA_API_KEY", "OPENAI_API_KEY"):
+    for var in (
+        "ECHO_VOICE_API_KEY",
+        "OPENAI_MEDIA_API_KEY",
+        "OPENAI_API_KEY",
+        "ECHO_GEMINI_VOICE_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
         monkeypatch.delenv(var, raising=False)
 
     client = _build_client()
@@ -218,9 +225,7 @@ def test_realtime_voice_session_fallback_and_ephemeral_token(monkeypatch) -> Non
     monkeypatch.setenv("ECHO_VOICE_BASE_URL", "https://voice.example.com/v1")
     fake_rt = _FakeHttpxClient(
         _FakeResponse(
-            json_data={
-                "client_secret": {"value": "ek_ephemeral_123", "expires_at": 1999999999}
-            }
+            json_data={"client_secret": {"value": "ek_ephemeral_123", "expires_at": 1999999999}}
         )
     )
     session = create_realtime_voice_session(voice="echo", client=fake_rt)
@@ -230,3 +235,120 @@ def test_realtime_voice_session_fallback_and_ephemeral_token(monkeypatch) -> Non
     assert session["voice"] == "echo"
     assert fake_rt.calls[0][0] == "https://voice.example.com/v1/realtime/sessions"
     assert "sk-test-rt-key" not in str(session)
+
+
+def test_gemini_neural_voice_from_custom_models_and_wav_route(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import base64
+
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+    for var in (
+        "ECHO_VOICE_API_KEY",
+        "OPENAI_MEDIA_API_KEY",
+        "OPENAI_API_KEY",
+        "ECHO_GEMINI_VOICE_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    (tmp_path / "custom_models.json").write_text(
+        json.dumps(
+            {
+                "gemini-google": {
+                    "id": "gemini-google",
+                    "provider": "gemini",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "api_key": "AQ.saved-gemini-secret",
+                    "enabled": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = _build_client()
+    status_resp = client.get("/api/assistant/voice/status")
+    assert status_resp.status_code == 200
+    body = status_resp.json()
+    assert body["provider"] == "gemini"
+    assert body["neural_tts_available"] is True
+    assert body["neural_stt_available"] is True
+    assert body["realtime_webrtc_available"] is False
+    assert body["config_source"] == "custom_models"
+    assert "AQ.saved-gemini-secret" not in status_resp.text
+
+    # 1. Gemini TTS returning WAV bytes
+    wav_payload = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 24
+    fake_tts_wav = _FakeHttpxClient(
+        _FakeResponse(
+            json_data={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/wav",
+                                        "data": base64.b64encode(wav_payload).decode("ascii"),
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+    )
+    out_wav = synthesize_speech("测试 Gemini 语音", voice="nova", client=fake_tts_wav)
+    assert out_wav == wav_payload
+    assert fake_tts_wav.calls[0][0].endswith("/models/gemini-3.8-flash-lite-tts:generateContent")
+
+    # 2. Gemini TTS returning raw PCM (audio/L16) gets wrapped in RIFF WAV
+    fake_tts_pcm = _FakeHttpxClient(
+        _FakeResponse(
+            json_data={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/L16;rate=24000",
+                                        "data": base64.b64encode(b"\x01\x00\x02\x00").decode("ascii"),
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+    )
+    wrapped = synthesize_speech("PCM 封装测试", voice="echo", client=fake_tts_pcm)
+    assert wrapped[:4] == b"RIFF"
+    assert wrapped[8:12] == b"WAVE"
+
+    # 3. /voice/speak returns audio/wav for RIFF bytes
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.assistant_companion_routes.synthesize_speech",
+        lambda text, voice="nova", speed=1.0: wav_payload,
+    )
+    route_resp = client.post("/api/assistant/voice/speak", json={"text": "播报"})
+    assert route_resp.status_code == 200
+    assert route_resp.headers["content-type"] == "audio/wav"
+
+    # 4. Gemini STT returns exact transcript
+    fake_stt = _FakeHttpxClient(
+        _FakeResponse(
+            json_data={
+                "candidates": [
+                    {"content": {"parts": [{"text": "打开设置并开启深色模式"}]}}
+                ]
+            }
+        )
+    )
+    transcript = transcribe_audio(wav_payload, content_type="audio/wav", language="zh", client=fake_stt)
+    assert transcript == {"text": "打开设置并开启深色模式"}
+    assert fake_stt.calls[0][0].endswith("/models/gemini-3.5-transcribe:generateContent")

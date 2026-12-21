@@ -3,6 +3,9 @@ import {
   ClipboardIcon,
   Columns2Icon,
   CornerDownLeftIcon,
+  EraserIcon,
+  MicIcon,
+  OctagonXIcon,
   SparklesIcon,
   XIcon,
 } from "lucide-react";
@@ -11,87 +14,26 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  clearComputerAnnotations,
+  fetchComputerCopilotStatus,
+  sendComputerCopilotSteer,
+  triggerComputerCopilotTakeover,
+  type ComputerCopilotActiveRun,
+} from "@/core/computer/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { quickAskCopy } from "@/core/i18n/locales/workspace-tools";
 import { dispatchQuickReply } from "@/core/messages/quick-reply";
 import { writePendingNewSession } from "@/core/threads/pending-new-session";
+import { isString, objectLike } from "@/core/utils/guards";
+import {
+  ASSISTANT_TOGGLE_VOICE_EVENT,
+  PENDING_AUTO_VOICE_KEY,
+} from "@/components/workspace/realtime/echo-live-companion-controls";
 import { OPEN_SPLIT_COMPARE_EVENT } from "@/components/workspace/realtime/split-compare-dialog";
 import { cn } from "@/lib/utils";
 
 export const OPEN_QUICK_ASK_EVENT = "echo:open-quick-ask";
-
-const QUICK_ASK_COPY = {
-  "zh-CN": {
-    title: "Echo 极速浮窗",
-    shortcut: "Alt+Space",
-    placeholder: "随手问 Echo、派发后台任务，或基于剪贴板/屏幕内容提问…",
-    send: "发送",
-    attachClipboard: "附剪贴板",
-    captureScreen: "附屏幕上下文",
-    compareModels: "多模型对比",
-    clipboardAttached: "已附加剪贴板内容",
-    clipboardEmpty: "剪贴板为空或未授权读取",
-    screenAttached: "已截取屏幕上下文",
-    screenUnavailable: "当前环境暂不支持桌面截屏",
-    contextLabel: "附加上下文",
-    clearContext: "清除",
-    hint: "Enter 发送 · Shift+Enter 换行 · Esc 关闭",
-  },
-  "en-US": {
-    title: "Echo Quick-Ask",
-    shortcut: "Alt+Space",
-    placeholder: "Ask Echo anything, dispatch a task, or attach clipboard / screen context…",
-    send: "Send",
-    attachClipboard: "Clipboard",
-    captureScreen: "Screen Context",
-    compareModels: "Split Compare",
-    clipboardAttached: "Clipboard attached",
-    clipboardEmpty: "Clipboard is empty or inaccessible",
-    screenAttached: "Screen context captured",
-    screenUnavailable: "Desktop screen capture unavailable here",
-    contextLabel: "Attached context",
-    clearContext: "Clear",
-    hint: "Enter to send · Shift+Enter for newline · Esc to dismiss",
-  },
-  "ja-JP": {
-    title: "Echo クイック入力",
-    shortcut: "Alt+Space",
-    placeholder: "Echo に質問、タスク実行、クリップボードや画面文脈を添付…",
-    send: "送信",
-    attachClipboard: "クリップボード",
-    captureScreen: "画面コンテキスト",
-    compareModels: "モデル比較",
-    clipboardAttached: "クリップボードを添付しました",
-    clipboardEmpty: "クリップボードが空です",
-    screenAttached: "画面コンテキストを取得しました",
-    screenUnavailable: "この環境では画面キャプチャを利用できません",
-    contextLabel: "添付コンテキスト",
-    clearContext: "クリア",
-    hint: "Enter で送信 · Shift+Enter で改行 · Esc で閉じる",
-  },
-  "ko-KR": {
-    title: "Echo 퀵 애스크",
-    shortcut: "Alt+Space",
-    placeholder: "Echo에게 질문하거나 클립보드/화면 컨텍스트를 첨부해 작업을 지시하세요…",
-    send: "전송",
-    attachClipboard: "클립보드",
-    captureScreen: "화면 컨텍스트",
-    compareModels: "모델 비교",
-    clipboardAttached: "클립보드가 첨부되었습니다",
-    clipboardEmpty: "클립보드가 비어 있습니다",
-    screenAttached: "화면 컨텍스트가 캡처되었습니다",
-    screenUnavailable: "이 환경에서는 화면 캡처를 사용할 수 없습니다",
-    contextLabel: "첨부 컨텍스트",
-    clearContext: "지우기",
-    hint: "Enter 전송 · Shift+Enter 줄바꿈 · Esc 닫기",
-  },
-} as const;
-
-function quickAskCopy(locale: string) {
-  if (locale.startsWith("zh")) return QUICK_ASK_COPY["zh-CN"];
-  if (locale.startsWith("ja")) return QUICK_ASK_COPY["ja-JP"];
-  if (locale.startsWith("ko")) return QUICK_ASK_COPY["ko-KR"];
-  return QUICK_ASK_COPY["en-US"];
-}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -118,7 +60,22 @@ export function QuickAskOverlay() {
   const [prompt, setPrompt] = useState("");
   const [attachedContext, setAttachedContext] = useState<string | null>(null);
   const [attachedLabel, setAttachedLabel] = useState<string | null>(null);
+  const [activeRun, setActiveRun] = useState<ComputerCopilotActiveRun | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const isZh = locale.toLowerCase().startsWith("zh");
+
+  const triggerVoiceMode = useCallback(() => {
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent(ASSISTANT_TOGGLE_VOICE_EVENT));
+    if (!location.pathname.startsWith("/workspace/realtime/")) {
+      try {
+        window.sessionStorage.setItem(PENDING_AUTO_VOICE_KEY, "1");
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+      void navigate("/workspace/realtime/new");
+    }
+  }, [location.pathname, navigate]);
 
   const openWithSelection = useCallback((initialText?: string) => {
     const sel =
@@ -135,6 +92,24 @@ export function QuickAskOverlay() {
   }, []);
 
   useEffect(() => {
+    if (!open) {
+      setActiveRun(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchComputerCopilotStatus()
+      .then((status) => {
+        if (!cancelled) setActiveRun(status?.active_run ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveRun(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isAltSpace =
         event.altKey &&
@@ -142,11 +117,31 @@ export function QuickAskOverlay() {
         !event.metaKey &&
         event.code === "Space" &&
         !isEditableTarget(event.target);
+      const isCtrlSpace =
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.code === "Space" &&
+        !isEditableTarget(event.target);
       const isModShiftSpace =
         (event.metaKey || event.ctrlKey) &&
         event.shiftKey &&
         event.code === "Space";
-      if (isAltSpace || isModShiftSpace) {
+      const isToggleVoiceShortcut =
+        open &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "d";
+
+      if (isToggleVoiceShortcut) {
+        event.preventDefault();
+        triggerVoiceMode();
+        return;
+      }
+
+      if (isAltSpace || isCtrlSpace || isModShiftSpace) {
         event.preventDefault();
         setOpen((prev) => {
           if (prev) return false;
@@ -159,21 +154,15 @@ export function QuickAskOverlay() {
     };
 
     const onCustomOpen = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: string }>).detail;
-      openWithSelection(detail?.text);
+      const detail = event instanceof CustomEvent ? objectLike(event.detail) : undefined;
+      openWithSelection(isString(detail?.text) ? detail.text : undefined);
     };
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener(OPEN_QUICK_ASK_EVENT, onCustomOpen);
 
     // Subscribe to Echo-Shell native global hotkey / Tray IPC events when present.
-    const echoBridge = (
-      window as unknown as {
-        echo?: {
-          on?: (channel: string, listener: (...args: unknown[]) => void) => () => void;
-        };
-      }
-    ).echo;
+    const echoBridge = window.echo;
     const unsubs: Array<() => void> = [];
     if (typeof echoBridge?.on === "function") {
       try {
@@ -197,15 +186,11 @@ export function QuickAskOverlay() {
         } catch {}
       }
     };
-  }, [open, openWithSelection]);
+  }, [open, openWithSelection, triggerVoiceMode]);
 
   const handleAttachClipboard = async () => {
     try {
-      const echoBridge = (
-        window as unknown as {
-          echo?: { clipboard?: { readText?: () => Promise<string> } };
-        }
-      ).echo;
+      const echoBridge = window.echo;
       let text = "";
       if (typeof echoBridge?.clipboard?.readText === "function") {
         text = String((await echoBridge.clipboard.readText()) ?? "");
@@ -226,31 +211,13 @@ export function QuickAskOverlay() {
 
   const handleCaptureScreen = async () => {
     try {
-      const echoBridge = (
-        window as unknown as {
-          echo?: {
-            desktop?: {
-              captureAutomationPreview?: () => Promise<{
-                summary?: string;
-                title?: string;
-                url?: string;
-              }>;
-            };
-            echoBrowser?: {
-              captureSnapshot?: () => Promise<{
-                title?: string;
-                url?: string;
-                text?: string;
-              }>;
-            };
-          };
-        }
-      ).echo;
-
-      if (typeof echoBridge?.echoBrowser?.captureSnapshot === "function") {
-        const snap = await echoBridge.echoBrowser.captureSnapshot();
-        const summary = [snap?.title, snap?.url, snap?.text?.slice(0, 800)]
-          .filter(Boolean)
+      const browser = objectLike(objectLike(window.echo)?.echoBrowser);
+      if (typeof browser?.captureSnapshot === "function") {
+        const response = objectLike(await browser.captureSnapshot());
+        const snap = objectLike(response?.snapshot) ?? response;
+        const text = isString(snap?.text) ? snap.text.slice(0, 800) : undefined;
+        const summary = [snap?.title, snap?.url, text]
+          .filter(isString)
           .join("\n");
         if (summary) {
           setAttachedContext(summary);
@@ -259,10 +226,11 @@ export function QuickAskOverlay() {
           return;
         }
       }
-      if (typeof echoBridge?.desktop?.captureAutomationPreview === "function") {
-        const snap = await echoBridge.desktop.captureAutomationPreview();
-        const summary = [snap?.title, snap?.url, snap?.summary]
-          .filter(Boolean)
+      const desktop = objectLike(window.echo?.desktop);
+      if (typeof desktop?.captureAutomationPreview === "function") {
+        const snap = objectLike(await desktop.captureAutomationPreview());
+        const summary = [snap?.title, snap?.url, snap?.summary ?? snap?.sourceName]
+          .filter(isString)
           .join("\n");
         if (summary) {
           setAttachedContext(summary);
@@ -287,10 +255,30 @@ export function QuickAskOverlay() {
   const handleSubmit = () => {
     const combined = buildCombinedPrompt();
     if (!combined) return;
+    const currentRun = activeRun;
+    const rawPrompt = prompt.trim();
     setOpen(false);
     setPrompt("");
     setAttachedContext(null);
     setAttachedLabel(null);
+
+    if (currentRun && !currentRun.takeover_requested && rawPrompt && !attachedContext) {
+      void sendComputerCopilotSteer(rawPrompt, {
+        runId: currentRun.run_id,
+        source: "text",
+      })
+        .then((res) => {
+          if (res.accepted) {
+            toast.success(isZh ? "已向正在执行的任务发送改指令" : "Sent live steering to active task");
+          } else {
+            dispatchQuickReply({ text: combined });
+          }
+        })
+        .catch(() => {
+          dispatchQuickReply({ text: combined });
+        });
+      return;
+    }
 
     if (location.pathname.startsWith("/workspace/realtime/")) {
       dispatchQuickReply({ text: combined });
@@ -298,6 +286,38 @@ export function QuickAskOverlay() {
     }
     writePendingNewSession(combined);
     void navigate("/workspace/realtime/new");
+  };
+
+  const handleStopActiveRun = async () => {
+    if (!activeRun) return;
+    try {
+      await triggerComputerCopilotTakeover("capsule_stop", activeRun.run_id);
+      setActiveRun(null);
+      toast.success(isZh ? "已停止电脑操作并交还控制权" : "Stopped computer task");
+    } catch {
+      toast.error(isZh ? "停止任务失败" : "Failed to stop task");
+    }
+  };
+
+  const handleClearAnnotations = async () => {
+    try {
+      const res = await clearComputerAnnotations();
+      toast.success(
+        isZh
+          ? res.cleared > 0
+            ? `已清除 ${res.cleared} 处屏幕标注`
+            : "当前没有活跃标注"
+          : res.cleared > 0
+            ? `Cleared ${res.cleared} screen annotation(s)`
+            : "No active annotations",
+      );
+    } catch {
+      toast.info(isZh ? "清除屏幕标注失败" : "Failed to clear annotations");
+    }
+  };
+
+  const handleToggleVoice = () => {
+    triggerVoiceMode();
   };
 
   const handleCompare = () => {
@@ -330,7 +350,7 @@ export function QuickAskOverlay() {
           <div className="flex items-center gap-2 text-xs font-medium">
             <SparklesIcon className="text-primary size-3.5" />
             <span>{copy.title}</span>
-            <kbd className="text-muted-foreground bg-background rounded border px-1.5 py-0.5 font-mono text-[10px]">
+            <kbd className="text-muted-foreground bg-background rounded border px-1.5 py-0.5 font-mono text-micro">
               {copy.shortcut}
             </kbd>
           </div>
@@ -344,10 +364,36 @@ export function QuickAskOverlay() {
           </button>
         </div>
 
+        {/* Active Computer Co-Pilot live steering banner */}
+        {activeRun ? (
+          <div
+            data-testid="quick-ask-active-run"
+            className="flex items-center justify-between gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs"
+          >
+            <div className="min-w-0 truncate">
+              <span className="font-medium text-amber-600 dark:text-amber-400">
+                {isZh ? "正在操作电脑" : "Operating computer"}
+              </span>
+              <span className="text-muted-foreground mx-1.5">·</span>
+              <span className="truncate">{activeRun.goal}</span>
+            </div>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-6 shrink-0 gap-1 px-2 text-micro"
+              onClick={() => void handleStopActiveRun()}
+            >
+              <OctagonXIcon className="size-3" />
+              {isZh ? "停止" : "Stop"}
+            </Button>
+          </div>
+        ) : null}
+
         {/* Attached context preview chip */}
         {attachedContext ? (
           <div className="border-b bg-muted/20 px-4 py-2">
-            <div className="mb-1 flex items-center justify-between text-[11px]">
+            <div className="mb-1 flex items-center justify-between text-micro">
               <span className="text-primary font-medium">
                 {attachedLabel || copy.contextLabel}
               </span>
@@ -362,7 +408,7 @@ export function QuickAskOverlay() {
                 {copy.clearContext}
               </button>
             </div>
-            <p className="text-muted-foreground line-clamp-2 font-mono text-[11px]">
+            <p className="text-muted-foreground line-clamp-2 font-mono text-micro">
               {attachedContext}
             </p>
           </div>
@@ -417,6 +463,26 @@ export function QuickAskOverlay() {
               variant="ghost"
               size="sm"
               className="h-7 gap-1 px-2 text-xs"
+              onClick={handleToggleVoice}
+            >
+              <MicIcon className="size-3.5" />
+              {isZh ? "语音 (Ctrl+D)" : "Voice (Ctrl+D)"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs"
+              onClick={() => void handleClearAnnotations()}
+            >
+              <EraserIcon className="size-3.5" />
+              {isZh ? "清标注" : "Clear Marks"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs"
               onClick={handleCompare}
             >
               <Columns2Icon className="size-3.5" />
@@ -425,7 +491,7 @@ export function QuickAskOverlay() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-muted-foreground hidden text-[11px] sm:inline">
+            <span className="text-muted-foreground hidden text-micro sm:inline">
               {copy.hint}
             </span>
             <Button
