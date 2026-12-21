@@ -187,7 +187,7 @@ export function IntentDesktopSuggestions({
                     ? "border-core/40 bg-white/62 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_4px_14px_rgba(37,99,235,0.12)]"
                     : "border-cyan-300/30 bg-cyan-400/[0.12] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                   : theme === "theme-white"
-                    ? "border-white/65 bg-white/50 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_4px_14px_rgba(12,28,52,0.10)]"
+                    ? "border-white/55 bg-white/58 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_4px_14px_rgba(12,28,52,0.08)]"
                     : "border-white/14 bg-white/[0.08] text-foreground/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]",
             )}
           >
@@ -228,7 +228,8 @@ export function IntentDesktopSuggestions({
               onClick={() => onDispatchExample(example)}
               aria-label={`立即执行 ${example.label}`}
               title={`立即执行：${example.label}`}
-              className="intent-run inline-flex items-center border-l border-black/10 px-2 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/15 dark:border-white/14"
+              className="intent-run inline-flex items-center border-l border-black/10 px-2 py-1 text-micro font-semibold transition-colors hover:bg-black/5 dark:border-white/14 dark:hover:bg-white/10"
+              style={{ color: "var(--echo-wallpaper-accent, var(--color-core))" }}
             >
               <ZapIcon className="size-3" aria-hidden />
             </button>
@@ -260,7 +261,7 @@ export function IntentDesktopSuggestions({
 
       {mode === "pure" && lead && !urgent ? (
         <AmbientDisclosure title={lead.title}>{insights}</AmbientDisclosure>
-      ) : mode === "pure" && urgent && whisper ? (
+      ) : whisper && cards.length > 0 ? (
         <>
           <ProactiveAmbientWhisper
             whisper={whisper}
@@ -271,20 +272,18 @@ export function IntentDesktopSuggestions({
             onDismiss={onDismissWhisper}
             onRefreshInsights={onRefreshProactiveInsights}
           />
-          {cards.length > 0 && (
-            <AmbientDisclosure title={`还有 ${cards.length} 项待续接建议`}>
-              <AmbientContextRack
-                cards={cards}
-                theme={theme}
-                onExecute={onExecuteWhisper}
-                onEdit={onEditWhisper}
-                onInspectTask={onInspectTask}
-                onDismiss={onDismissWhisper}
-              />
-            </AmbientDisclosure>
-          )}
+          <AmbientDisclosure title={`还有 ${cards.length} 项待续接建议`}>
+            <AmbientContextRack
+              cards={cards}
+              theme={theme}
+              onExecute={onExecuteWhisper}
+              onEdit={onEditWhisper}
+              onInspectTask={onInspectTask}
+              onDismiss={onDismissWhisper}
+            />
+          </AmbientDisclosure>
         </>
-      ) : mode === "pure" && urgent && !whisper && cards.length > 1 ? (
+      ) : !whisper && cards.length > 1 ? (
         <>
           <AmbientContextRack
             cards={cards.slice(0, 1)}

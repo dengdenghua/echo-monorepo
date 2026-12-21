@@ -75,26 +75,29 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       toastOptions={{
         style: {
-          backdropFilter: "blur(20px) saturate(1.4)",
-          WebkitBackdropFilter: "blur(20px) saturate(1.4)",
+          backdropFilter: "blur(28px) saturate(1.7)",
+          WebkitBackdropFilter: "blur(28px) saturate(1.7)",
+          padding: "10px 14px",
+          fontSize: "13px",
+          maxWidth: "300px",
           boxShadow: isDarkSurface
-            ? "0 18px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16)"
-            : "0 18px 40px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)",
+            ? "0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16)"
+            : "0 14px 36px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)",
         },
         ...props.toastOptions,
       }}
       style={
         {
           "--normal-bg": isDarkSurface
-            ? "rgba(16, 24, 38, 0.86)"
-            : "rgba(255, 255, 255, 0.86)",
+            ? "rgba(18, 24, 36, 0.72)"
+            : "rgba(255, 255, 255, 0.72)",
           "--normal-text": isDarkSurface
             ? "rgba(248, 250, 252, 0.96)"
             : "rgba(15, 23, 42, 0.94)",
           "--normal-border": isDarkSurface
             ? "rgba(255, 255, 255, 0.18)"
-            : "rgba(255, 255, 255, 0.72)",
-          "--border-radius": "16px",
+            : "rgba(255, 255, 255, 0.68)",
+          "--border-radius": "14px",
           ...props.style,
         } as CSSProperties
       }

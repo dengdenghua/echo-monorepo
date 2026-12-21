@@ -128,7 +128,7 @@ export function IntentModeQuickBar({
         className={cn(
           "group inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-micro font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
           theme === "theme-white"
-            ? "border-black/10 bg-white/44 text-foreground/82 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
+            ? "border-white/40 bg-white/45 text-foreground/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
             : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
         )}
         title={`点击在【极简意图态】与【多窗口工作台】间切换 (快捷键: ${modeShortcutLabel})`}
@@ -136,10 +136,8 @@ export function IntentModeQuickBar({
       >
         <span className="flex items-center gap-1.5 font-medium">
           <span
-            className={cn(
-              "size-1.5 rounded-full transition-colors",
-              mode === "pure" ? "bg-core" : "bg-primary",
-            )}
+            className="size-1.5 rounded-full transition-colors"
+            style={{ backgroundColor: "var(--echo-wallpaper-accent, var(--color-core))" }}
           />
           <span>
             {mode === "pure"
@@ -166,7 +164,11 @@ export function IntentModeQuickBar({
               : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
           )}
         >
-          <Columns2Icon className="size-3.5 text-core" aria-hidden />
+          <Columns2Icon
+            className="size-3.5"
+            style={{ color: "var(--echo-wallpaper-accent, var(--color-core))" }}
+            aria-hidden
+          />
           <span>编程双栏</span>
         </button>
       )}

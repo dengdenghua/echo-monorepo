@@ -176,7 +176,9 @@ body:has(.macos-desktop-root .mac-menu-bar)
 }
 
 .mac-menu-left {
-  flex-shrink: 0;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
   gap: 1px;
 }
 .mac-menu-left > [data-menu-root],
@@ -198,6 +200,20 @@ body:has(.macos-desktop-root .mac-menu-bar)
 .mac-menu-right {
   flex-shrink: 0;
   gap: 3px;
+}
+
+@media (max-width: 1180px) {
+  .mac-menu-button {
+    padding: 0 5px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .mac-menu-right {
+    gap: 1px;
+  }
+  .mac-status-icon {
+    width: 23px;
+  }
 }
 
 .mac-menu-logo,

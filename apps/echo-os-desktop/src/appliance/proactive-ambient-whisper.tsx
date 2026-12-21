@@ -47,8 +47,19 @@ export function ProactiveAmbientWhisper({
         className="flex min-w-0 flex-1 items-center gap-2"
         title={`${whisper.eyebrow} · ${whisper.title} — ${whisper.detail}`}
       >
-        <span className="flex size-2 shrink-0 rounded-full bg-cyan-400 animate-pulse" />
-        <span className="hidden shrink-0 items-center gap-1 rounded-full bg-core/10 px-2 py-0.5 text-micro font-medium text-cyan-700 sm:inline-flex dark:text-cyan-300">
+        <span
+          className="flex size-2 shrink-0 rounded-full animate-pulse"
+          style={{ backgroundColor: "var(--echo-wallpaper-accent, #22d3ee)" }}
+        />
+        <span
+          className="hidden shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium sm:inline-flex"
+          style={{
+            backgroundColor:
+              "color-mix(in srgb, var(--echo-wallpaper-accent, #0ea5e9) 14%, transparent)",
+            color:
+              "color-mix(in srgb, var(--echo-wallpaper-accent, #0369a1) 88%, var(--foreground))",
+          }}
+        >
           <SparklesIcon className="size-3 shrink-0" aria-hidden />
           <span>{whisper.eyebrow.replace(/^主动感知\s*·\s*/, "") || whisper.eyebrow}</span>
         </span>
@@ -62,7 +73,15 @@ export function ProactiveAmbientWhisper({
           type="button"
           data-testid="proactive-whisper-execute"
           onClick={() => onExecute(whisper)}
-          className="inline-flex items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2.5 py-1 text-micro font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
+          style={{
+            borderColor:
+              "color-mix(in srgb, var(--echo-wallpaper-accent, #0ea5e9) 38%, transparent)",
+            backgroundColor:
+              "color-mix(in srgb, var(--echo-wallpaper-accent, #0ea5e9) 15%, transparent)",
+            color:
+              "color-mix(in srgb, var(--echo-wallpaper-accent, #0369a1) 90%, var(--foreground))",
+          }}
+          className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-micro font-semibold transition-opacity hover:opacity-85"
         >
           <ZapIcon className="size-3" aria-hidden />
           <span>{whisper.actionLabel}</span>

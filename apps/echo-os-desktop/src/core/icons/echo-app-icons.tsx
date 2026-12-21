@@ -110,18 +110,34 @@ export const EchoAppIcon = memo(function EchoAppIcon({
                 />
               ))}
             </linearGradient>
-            <linearGradient id={uid + "-sheen"} x1="0.2" y1="0" x2="0.65" y2="1">
+            <linearGradient
+              id={uid + "-sheen"}
+              x1="0.12"
+              y1="0"
+              x2="0.88"
+              y2="1"
+            >
               <stop
                 offset="0%"
                 stopColor="#ffffff"
-                stopOpacity={lightCanvas ? 0.45 : 0.3}
+                stopOpacity={lightCanvas ? 0.42 : 0.28}
               />
               <stop
-                offset="42%"
+                offset="26%"
                 stopColor="#ffffff"
-                stopOpacity={lightCanvas ? 0.14 : 0.08}
+                stopOpacity={lightCanvas ? 0.12 : 0.08}
               />
-              <stop offset="78%" stopColor="#ffffff" stopOpacity="0" />
+              <stop offset="54%" stopColor="#ffffff" stopOpacity="0" />
+              <stop
+                offset="84%"
+                stopColor="#041022"
+                stopOpacity={lightCanvas ? 0.03 : 0.04}
+              />
+              <stop
+                offset="100%"
+                stopColor="#041022"
+                stopOpacity={lightCanvas ? 0.09 : 0.16}
+              />
             </linearGradient>
             {!tv && (
               <linearGradient id={uid + "-rim"} x1="0.5" y1="0" x2="0.5" y2="1">
@@ -154,8 +170,8 @@ export const EchoAppIcon = memo(function EchoAppIcon({
             <path
               d={
                 tv
-                  ? "M0 0 H160 V36 Q80 50 0 38 Z"
-                  : "M22 0 H78 Q100 0 100 22 V36 Q54 52 0 40 V22 Q0 0 22 0 Z"
+                  ? "M0 0 H160 V96 H0 Z"
+                  : "M22 0 H78 Q100 0 100 22 V78 Q100 100 78 100 H22 Q0 100 0 78 V22 Q0 0 22 0 Z"
               }
               fill={"url(#" + uid + "-sheen)"}
             />

@@ -313,13 +313,161 @@ export function IntentDesktopComposer({
         </div>
       )}
 
-      <div
-        className="intent-entry flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-2.5 lg:flex-nowrap"
-        data-has-input={
-          Boolean(intentInput.trim() || attachedItems.length) || undefined
-        }
-      >
-        {mode === "pure" ? (
+      {mode === "workspace" ? (
+        <div
+          className="intent-entry intent-entry-workspace flex flex-col gap-2"
+          data-has-input={
+            Boolean(intentInput.trim() || attachedItems.length) || undefined
+          }
+        >
+          <div className="flex w-full items-center gap-2.5">
+            <SparklesIcon
+              className="size-5 shrink-0"
+              style={{ color: "var(--echo-wallpaper-accent, var(--color-core))" }}
+            />
+            <input
+              ref={inputRef}
+              data-testid="desktop-intent-input"
+              type="text"
+              value={intentInput}
+              onChange={(e) => onIntentInputChange(e.target.value)}
+              onKeyDown={onInputKeyDown}
+              onPaste={onInputPaste}
+              placeholder={`输入意图，告诉 ${selectedAgent?.name ?? "Echo"} 你想完成什么…`}
+              aria-label="输入意图"
+              className="min-w-0 flex-1 bg-transparent py-1.5 text-base text-ellipsis outline-none placeholder:text-muted-foreground"
+            />
+            {intentInput.trim().length >= 2 && !instantAction && (
+              <button
+                type="button"
+                data-testid="intent-pin-button"
+                onClick={onTogglePinCurrent}
+                aria-label={
+                  isCurrentPromptPinned
+                    ? "取消固定常用工作流"
+                    : "固定为常用工作流胶囊"
+                }
+                aria-pressed={isCurrentPromptPinned}
+                title={
+                  isCurrentPromptPinned
+                    ? "从起步栏取消固定"
+                    : "固定到意图框下方以便一键复跑"
+                }
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+                  isCurrentPromptPinned
+                    ? "bg-core/15 text-core"
+                    : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+                )}
+              >
+                <PinIcon className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+          <div className="flex w-full items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {captureTools}
+              <button
+                type="button"
+                data-testid="intent-attach-button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="添加文件或图片附件"
+                title="添加文件或图片附件（支持拖放）"
+                className="flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+              >
+                <PaperclipIcon className="size-4" />
+              </button>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {canDispatchIntent && canOpenWorkbench && canSubmitIntent && (
+                <button
+                  type="button"
+                  onClick={() => onSubmitIntent("draft")}
+                  className="shrink-0 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground"
+                  aria-label="在工作台中编辑"
+                  title="先在工作台里修改，再自己发送 (Shift+Enter)"
+                >
+                  <span className="sm:hidden">编辑</span>
+                  <span className="hidden sm:inline">在工作台中编辑</span>
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="intent-voice-button"
+                onClick={onVoiceButtonClick}
+                aria-label={voice.listening ? "停止语音听写" : "开始语音听写"}
+                aria-pressed={voice.listening}
+                title={voice.listening ? "停止语音听写" : "开始语音听写"}
+                className={cn(
+                  "intent-dictation flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
+                  voice.listening
+                    ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-cyan-400/50"
+                    : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+                )}
+              >
+                <MicIcon className="size-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="intent-live-voice-orb"
+                data-prominent={!canSubmitIntent ? "true" : undefined}
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                      detail: { autoStart: true },
+                    }),
+                  )
+                }
+                aria-label="实时语音与看屏 (Alt+V)"
+                title="实时语音与原生看屏 (Alt+V)"
+                className={cn(
+                  "intent-live-voice-orb flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+                  !canSubmitIntent
+                    ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105"
+                    : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+                )}
+              >
+                <AudioLinesIcon className="size-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSubmitIntent()}
+                disabled={!canSubmitIntent}
+                style={
+                  canSubmitIntent
+                    ? {
+                        background:
+                          "linear-gradient(145deg, color-mix(in oklab, var(--echo-wallpaper-accent, #2673f0) 76%, white), var(--echo-wallpaper-accent, #2673f0))",
+                      }
+                    : undefined
+                }
+                className={cn(
+                  "intent-send flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+                  canSubmitIntent
+                    ? "text-white shadow-xs hover:scale-105 active:scale-95"
+                    : "cursor-not-allowed bg-black/[0.06] text-muted-foreground/45 dark:bg-white/[0.08]",
+                )}
+                aria-label="提交意图"
+                title={
+                  !canSubmitIntent
+                    ? "请输入意图内容或添加附件"
+                    : canDispatchIntent
+                      ? "交给 Agent 开始执行 (Enter)"
+                      : "在工作台中继续 (Enter)"
+                }
+              >
+                <ArrowRightIcon className="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="intent-entry flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-2.5 lg:flex-nowrap"
+          data-has-input={
+            Boolean(intentInput.trim() || attachedItems.length) || undefined
+          }
+        >
           <button
             ref={toolsTrigger}
             type="button"
@@ -334,142 +482,133 @@ export function IntentDesktopComposer({
           >
             <PlusIcon aria-hidden />
           </button>
-        ) : (
-          <SparklesIcon className="size-5 shrink-0 text-core" />
-        )}
-        <input
-          ref={inputRef}
-          data-testid="desktop-intent-input"
-          type="text"
-          value={intentInput}
-          onChange={(e) => onIntentInputChange(e.target.value)}
-          onKeyDown={onInputKeyDown}
-          onPaste={onInputPaste}
-          placeholder={
-            mode === "pure"
-              ? voice.listening
+          <input
+            ref={inputRef}
+            data-testid="desktop-intent-input"
+            type="text"
+            value={intentInput}
+            onChange={(e) => onIntentInputChange(e.target.value)}
+            onKeyDown={onInputKeyDown}
+            onPaste={onInputPaste}
+            placeholder={
+              voice.listening
                 ? "正在听…"
                 : hasCustomAgent && selectedAgent
                   ? `说出想法，交给${selectedAgent.name}…`
                   : "说出想法，剩下的交给我…"
-              : `输入意图，告诉 ${selectedAgent?.name ?? "Echo"} 你想完成什么…`
-          }
-          aria-label="输入意图"
-          className="min-w-0 flex-1 basis-[calc(100%-2rem)] bg-transparent py-2 text-base text-ellipsis outline-none placeholder:text-muted-foreground lg:basis-0"
-        />
-        {intentInput.trim().length >= 2 && !instantAction && (
+            }
+            aria-label="输入意图"
+            className="min-w-0 flex-1 basis-[calc(100%-2rem)] bg-transparent py-2 text-base text-ellipsis outline-none placeholder:text-muted-foreground lg:basis-0"
+          />
+          {intentInput.trim().length >= 2 && !instantAction && (
+            <button
+              type="button"
+              data-testid="intent-pin-button"
+              onClick={onTogglePinCurrent}
+              aria-label={
+                isCurrentPromptPinned
+                  ? "取消固定常用工作流"
+                  : "固定为常用工作流胶囊"
+              }
+              aria-pressed={isCurrentPromptPinned}
+              title={
+                isCurrentPromptPinned
+                  ? "从起步栏取消固定"
+                  : "固定到意图框下方以便一键复跑"
+              }
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors",
+                isCurrentPromptPinned
+                  ? "bg-core/15 text-core"
+                  : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+              )}
+            >
+              <PinIcon className="size-3.5" aria-hidden />
+            </button>
+          )}
+          {canDispatchIntent && canOpenWorkbench && canSubmitIntent && (
+            <button
+              type="button"
+              onClick={() => onSubmitIntent("draft")}
+              className="shrink-0 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground"
+              aria-label="在工作台中编辑"
+              title="先在工作台里修改，再自己发送 (Shift+Enter)"
+            >
+              <span className="sm:hidden">编辑</span>
+              <span className="hidden sm:inline">在工作台中编辑</span>
+            </button>
+          )}
           <button
             type="button"
-            data-testid="intent-pin-button"
-            onClick={onTogglePinCurrent}
-            aria-label={
-              isCurrentPromptPinned
-                ? "取消固定常用工作流"
-                : "固定为常用工作流胶囊"
-            }
-            aria-pressed={isCurrentPromptPinned}
-            title={
-              isCurrentPromptPinned
-                ? "从起步栏取消固定"
-                : "固定到意图框下方以便一键复跑"
-            }
+            data-testid="intent-attach-button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="添加文件或图片附件"
+            title="添加文件或图片附件（支持拖放）"
+            className="flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+          >
+            <PaperclipIcon className="size-4" />
+          </button>
+          <button
+            type="button"
+            data-testid="intent-voice-button"
+            onClick={onVoiceButtonClick}
+            aria-label={voice.listening ? "停止语音听写" : "开始语音听写"}
+            aria-pressed={voice.listening}
+            title={voice.listening ? "停止语音听写" : "开始语音听写"}
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors",
-              isCurrentPromptPinned
-                ? "bg-core/15 text-core"
+              "intent-dictation flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
+              voice.listening
+                ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-cyan-400/50"
                 : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
             )}
           >
-            <PinIcon className="size-3.5" aria-hidden />
+            <MicIcon className="size-4" />
           </button>
-        )}
-        {canDispatchIntent && canOpenWorkbench && canSubmitIntent && (
           <button
             type="button"
-            onClick={() => onSubmitIntent("draft")}
-            className="shrink-0 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground"
-            aria-label="在工作台中编辑"
-            title="先在工作台里修改，再自己发送 (Shift+Enter)"
+            data-testid="intent-live-voice-orb"
+            data-prominent={!canSubmitIntent ? "true" : undefined}
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                  detail: { autoStart: true },
+                }),
+              )
+            }
+            aria-label="实时语音与看屏 (Alt+V)"
+            title="实时语音与原生看屏 (Alt+V)"
+            className={cn(
+              "intent-live-voice-orb flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+              !canSubmitIntent
+                ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105"
+                : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
+            )}
           >
-            <span className="sm:hidden">编辑</span>
-            <span className="hidden sm:inline">在工作台中编辑</span>
+            <AudioLinesIcon className="size-4" aria-hidden="true" />
           </button>
-        )}
-        {mode === "workspace" && captureTools}
-        <button
-          type="button"
-          data-testid="intent-attach-button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label="添加文件或图片附件"
-          title="添加文件或图片附件（支持拖放）"
-          className="flex size-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
-        >
-          <PaperclipIcon className="size-4" />
-        </button>
-        <button
-          type="button"
-          data-testid="intent-voice-button"
-          onClick={onVoiceButtonClick}
-          aria-label={voice.listening ? "停止语音听写" : "开始语音听写"}
-          aria-pressed={voice.listening}
-          title={voice.listening ? "停止语音听写" : "开始语音听写"}
-          className={cn(
-            "intent-dictation flex size-8 shrink-0 items-center justify-center rounded-xl transition-all duration-200",
-            voice.listening
-              ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-cyan-400/50"
-              : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
-          )}
-        >
-          <MicIcon className="size-4" />
-        </button>
-        <button
-          type="button"
-          data-testid="intent-live-voice-orb"
-          data-prominent={!canSubmitIntent ? "true" : undefined}
-          onClick={() =>
-            window.dispatchEvent(
-              new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
-                detail: { autoStart: true },
-              }),
-            )
-          }
-          aria-label="实时语音与看屏 (Alt+V)"
-          title="实时语音与原生看屏 (Alt+V)"
-          className={cn(
-            "intent-live-voice-orb flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
-            !canSubmitIntent
-              ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105"
-              : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",
-          )}
-        >
-          <AudioLinesIcon className="size-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onSubmitIntent()}
-          disabled={!canSubmitIntent}
-          className={cn(
-            "intent-send ml-auto flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 lg:ml-0",
-            canSubmitIntent
-              ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105 active:scale-95"
-              : "cursor-not-allowed bg-transparent text-muted-foreground/45",
-          )}
-          aria-label="提交意图"
-          title={
-            !canSubmitIntent
-              ? "请输入意图内容或添加附件"
-              : canDispatchIntent
-                ? "交给 Agent 开始执行 (Enter)"
-                : "在工作台中继续 (Enter)"
-          }
-        >
-          {mode === "pure" ? (
+          <button
+            type="button"
+            onClick={() => onSubmitIntent()}
+            disabled={!canSubmitIntent}
+            className={cn(
+              "intent-send ml-auto flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 lg:ml-0",
+              canSubmitIntent
+                ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105 active:scale-95"
+                : "cursor-not-allowed bg-transparent text-muted-foreground/45",
+            )}
+            aria-label="提交意图"
+            title={
+              !canSubmitIntent
+                ? "请输入意图内容或添加附件"
+                : canDispatchIntent
+                  ? "交给 Agent 开始执行 (Enter)"
+                  : "在工作台中继续 (Enter)"
+            }
+          >
             <ArrowUpIcon aria-hidden />
-          ) : (
-            <ArrowRightIcon className="size-4" />
-          )}
-        </button>
-      </div>
+          </button>
+        </div>
+      )}
 
       {mode === "pure" && (
         <div id={toolsId} className="intent-capture-tools" hidden={!toolsOpen}>

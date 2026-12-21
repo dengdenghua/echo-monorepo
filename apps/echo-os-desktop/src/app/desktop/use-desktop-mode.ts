@@ -87,12 +87,7 @@ export function useDesktopMode({
         next === "pure"
           ? "已收起窗口，进入简洁桌面"
           : "已恢复多窗口工作台",
-        {
-          description:
-            next === "pure"
-              ? "点击空白壁纸或按空格键可随时恢复窗口"
-              : "点击空白壁纸或按空格键可返回简洁桌面",
-        },
+        { duration: 1600 },
       );
       return next;
     });

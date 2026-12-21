@@ -64,7 +64,8 @@ export function AmbientContextRack({
             )}
           >
             <Icon
-              className="size-3.5 shrink-0 text-core dark:text-cyan-300"
+              className="size-3.5 shrink-0"
+              style={{ color: "var(--echo-wallpaper-accent, var(--color-core))" }}
               aria-hidden
             />
             <span className="max-w-[18rem] truncate text-micro font-medium text-foreground sm:max-w-[22rem]">
@@ -80,7 +81,15 @@ export function AmbientContextRack({
                 }
                 onExecute(card);
               }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-core/35 bg-core/12 px-2 py-0.5 text-micro font-semibold text-core transition-colors hover:bg-core/20 dark:border-cyan-400/35 dark:bg-cyan-400/15 dark:text-cyan-200"
+              style={{
+                borderColor:
+                  "color-mix(in srgb, var(--echo-wallpaper-accent, #0ea5e9) 36%, transparent)",
+                backgroundColor:
+                  "color-mix(in srgb, var(--echo-wallpaper-accent, #0ea5e9) 14%, transparent)",
+                color:
+                  "color-mix(in srgb, var(--echo-wallpaper-accent, #0369a1) 90%, var(--foreground))",
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-semibold transition-opacity hover:opacity-85"
             >
               {card.category === "rollback" ? (
                 <RotateCcwIcon className="size-3" aria-hidden />

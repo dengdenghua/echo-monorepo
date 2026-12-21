@@ -1,19 +1,37 @@
 import type { Artwork, Paint } from "./icon-materials";
 
 // Keep the white C and the separate dot legible even at favicon sizes.
-export function core(): Artwork {
+export function core(p: Paint): Artwork {
   return {
+    back: (
+      <g transform="translate(0 2.2)" fill="#033b6c" fillOpacity="0.22">
+        <path d="M76 17H47a33 33 0 0 0 0 66H76a8.5 8.5 0 0 0 0-17H47a16 16 0 0 1 0-32H76a8.5 8.5 0 0 0 0-17Z" />
+        <circle cx="65" cy="50" r="10.5" />
+      </g>
+    ),
     middle: (
-      <path d="M76 17H47a33 33 0 0 0 0 66H76a8.5 8.5 0 0 0 0-17H47a16 16 0 0 1 0-32H76a8.5 8.5 0 0 0 0-17Z" />
+      <path
+        d="M76 17H47a33 33 0 0 0 0 66H76a8.5 8.5 0 0 0 0-17H47a16 16 0 0 1 0-32H76a8.5 8.5 0 0 0 0-17Z"
+        fill={p.gradient("#ffffff", "#dff6ff")}
+      />
     ),
     front: (
-      <circle
-        className="echo-part echo-core"
-        cx="65"
-        cy="50"
-        r="10.5"
-        fill="#a3fff1"
-      />
+      <g className="echo-part echo-core">
+        <circle
+          cx="65"
+          cy="50"
+          r="10.5"
+          fill={p.gradient("#e2fff9", "#65efd9")}
+        />
+        <ellipse
+          cx="62"
+          cy="46.2"
+          rx="3.5"
+          ry="2.1"
+          fill="#ffffff"
+          fillOpacity="0.68"
+        />
+      </g>
     ),
   };
 }

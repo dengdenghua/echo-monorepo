@@ -125,25 +125,25 @@ export function IntentDesktopTaskSection({
           <div
             data-testid="desktop-task-empty"
             className={cn(
-              "pointer-events-auto mt-1 flex max-w-fit items-center gap-2 rounded-full px-3.5 py-1 text-micro transition-opacity hover:opacity-100",
+              "intent-task-empty pointer-events-auto mt-0.5 flex max-w-fit items-center gap-2 rounded-full border-0 bg-transparent px-2 py-1 text-micro shadow-none opacity-85 transition-opacity hover:opacity-100",
               theme === "theme-white"
-                ? "border border-border/50 bg-white/60 px-4 py-1.5 text-foreground/85 opacity-90 shadow-[0_2px_10px_rgba(12,28,52,0.06)] backdrop-blur-md"
-                : "text-muted-foreground opacity-80",
+                ? "text-foreground/85"
+                : "text-white/85",
             )}
             onClick={(e) => e.stopPropagation()}
           >
             <ListChecksIcon
-              className="size-3.5 shrink-0 text-muted-foreground"
+              className="size-3.5 shrink-0 opacity-80"
               aria-hidden
             />
             <span className="font-medium">现在没有需要你关注的任务</span>
             {onOpenTaskSpace && (
               <>
-                <span aria-hidden className="h-3 w-px bg-foreground/15" />
+                <span aria-hidden className="h-3 w-px bg-current/25" />
                 <button
                   type="button"
                   onClick={() => onOpenTaskSpace()}
-                  className="font-medium text-core transition-colors hover:underline"
+                  className="intent-task-empty-link font-semibold transition-colors hover:underline"
                 >
                   查看全部任务
                 </button>
