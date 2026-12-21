@@ -25,9 +25,12 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn().mockResolvedValue(true),
   disconnect: vi.fn(),
   bargeIn: vi.fn(),
+  sendScreenFrame: vi.fn(() => true),
   fetchStatus: vi.fn(),
   takeover: vi.fn(),
   clearAnnotations: vi.fn(),
+  captureScreen: vi.fn(),
+  startWatching: vi.fn(),
 }));
 
 vi.mock("@/core/assistant/control", async (importOriginal) => {
@@ -54,7 +57,7 @@ vi.mock("@/core/ambient/use-realtime-voice-webrtc", async (importOriginal) => {
       connect: mocks.connect,
       disconnect: mocks.disconnect,
       bargeIn: mocks.bargeIn,
-      sendScreenFrame: vi.fn(() => true),
+      sendScreenFrame: mocks.sendScreenFrame,
     }),
   };
 });
@@ -65,7 +68,7 @@ vi.mock("@/core/ambient/use-screen-snapshot", () => ({
     watching: false,
     changeCount: 0,
     error: null,
-    startWatching: vi.fn(),
+    startWatching: mocks.startWatching,
     stopWatching: vi.fn(),
     clearError: vi.fn(),
     grabRealtimeKeyframe: vi.fn(() => null),
@@ -76,6 +79,7 @@ vi.mock("@/core/computer/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/core/computer/api")>();
   return {
     ...actual,
+    captureComputerScreen: (...args: unknown[]) => mocks.captureScreen(...args),
     fetchComputerCopilotStatus: (...args: unknown[]) => mocks.fetchStatus(...args),
     triggerComputerCopilotTakeover: (...args: unknown[]) => mocks.takeover(...args),
     clearComputerAnnotations: (...args: unknown[]) => mocks.clearAnnotations(...args),
@@ -87,6 +91,13 @@ describe("SkydiveMiniPill", () => {
     mocks.connect.mockClear();
     mocks.disconnect.mockClear();
     mocks.bargeIn.mockClear();
+    mocks.sendScreenFrame.mockClear();
+    mocks.startWatching.mockClear();
+    mocks.captureScreen.mockReset();
+    mocks.captureScreen.mockResolvedValue({
+      ok: true,
+      data_url: "data:image/jpeg;base64," + "A".repeat(120),
+    });
     mocks.fetchStatus.mockReset();
     mocks.fetchStatus.mockResolvedValue({ ok: true, active_run: null, active_count: 0 });
     mocks.takeover.mockReset();
@@ -104,13 +115,14 @@ describe("SkydiveMiniPill", () => {
     };
   });
 
-  it("opens on Alt+V, shows Gemini Live badge, and closes on Escape", () => {
+  it("opens on Alt+V with minimalist Gemini Live capsule and closes on Escape", () => {
     renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
     expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
 
     fireEvent.keyDown(window, { altKey: true, key: "v" });
     expect(screen.getByTestId("skydive-mini-pill")).toBeInTheDocument();
-    expect(screen.getByText("Gemini Live 全双工")).toBeInTheDocument();
+    expect(screen.getByText("Gemini Live")).toBeInTheDocument();
+    expect(screen.queryByTestId("skydive-mini-clear-marks-btn")).toBeNull();
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("skydive-mini-pill")).toBeNull();
@@ -151,7 +163,7 @@ describe("SkydiveMiniPill", () => {
     unsub();
   });
 
-  it("supports instant Co-Pilot STOP takeover and Clear Marks", async () => {
+  it("supports instant Co-Pilot STOP takeover and reveals Clear Marks on demand", async () => {
     mocks.fetchStatus.mockResolvedValue({
       ok: true,
       active_count: 1,
@@ -181,5 +193,22 @@ describe("SkydiveMiniPill", () => {
 
     fireEvent.click(screen.getByTestId("skydive-mini-clear-marks-btn"));
     await waitFor(() => expect(mocks.clearAnnotations).toHaveBeenCalledOnce());
+  });
+
+  it("uses zero-popup native desktop capture when toggling watch", async () => {
+    const sampleUrl = "data:image/jpeg;base64," + "A".repeat(120);
+    mocks.captureScreen.mockResolvedValue({ ok: true, data_url: sampleUrl });
+
+    renderWithProviders(<SkydiveMiniPill />, { locale: "zh-CN" });
+    fireEvent.keyDown(window, { altKey: true, key: "v" });
+
+    fireEvent.click(screen.getByTestId("skydive-mini-watch-btn"));
+    await waitFor(() => expect(mocks.captureScreen).toHaveBeenCalledOnce());
+    expect(mocks.sendScreenFrame).toHaveBeenCalledWith(
+      sampleUrl,
+      expect.objectContaining({ minIntervalMs: 0, force: true }),
+    );
+    expect(mocks.startWatching).not.toHaveBeenCalled();
+    expect(screen.getByText(/原生看屏中/)).toBeInTheDocument();
   });
 });

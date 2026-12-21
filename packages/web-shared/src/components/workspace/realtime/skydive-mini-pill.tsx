@@ -1,11 +1,11 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import {
+  AudioLinesIcon,
   EraserIcon,
   EyeIcon,
   EyeOffIcon,
   Loader2Icon,
   Maximize2Icon,
-  MicIcon,
   OctagonXIcon,
   Settings2Icon,
   XIcon,
@@ -26,6 +26,7 @@ import {
 } from "@/core/ambient/voice-computer-bridge";
 import { useAssistantVoiceStatus } from "@/core/assistant/control";
 import {
+  captureComputerScreen,
   clearComputerAnnotations,
   triggerComputerCopilotTakeover,
   type ComputerCopilotActiveRun,
@@ -56,11 +57,34 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function computeDataUrlSignature(dataUrl: string): string {
+  return `${dataUrl.length}:${dataUrl.slice(64, 96)}:${dataUrl.slice(-32)}`;
+}
+
+function BreathingWaveform({ speaking }: { speaking: boolean }) {
+  const heights = speaking
+    ? ["h-2.5", "h-4.5", "h-3.5", "h-2"]
+    : ["h-2", "h-3.5", "h-2.5", "h-3"];
+  return (
+    <span className="flex items-center justify-center gap-[2px]" aria-hidden="true">
+      {heights.map((height, idx) => (
+        <span
+          key={idx}
+          style={{ animationDelay: `${idx * 120}ms` }}
+          className={cn(
+            "w-[2.5px] rounded-full bg-current motion-safe:animate-pulse",
+            height,
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
 /**
  * Minimal Skydive-style floating voice capsule (`Alt+V` / `Ctrl+Shift+V`).
- * Keeps Echo's full workspace power (Gemini Live full-duplex WS, event-driven
- * screen keyframes, live computer-control tools, instant Co-Pilot STOP) behind
- * a zero-clutter pill.
+ * Features a breathing waveform orb, single-line live subtitle, zero-popup
+ * native desktop screen watching, and on-demand Co-Pilot STOP / Clear Marks.
  */
 export function SkydiveMiniPill() {
   const { locale } = useI18n();
@@ -73,13 +97,22 @@ export function SkydiveMiniPill() {
 
   const [open, setOpen] = useState(false);
   const [activeRun, setActiveRun] = useState<ComputerCopilotActiveRun | null>(null);
+  const [hadActiveRun, setHadActiveRun] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [nativeWatching, setNativeWatching] = useState(false);
+  const [nativeStarting, setNativeStarting] = useState(false);
+
   const activeRunRef = useRef<ComputerCopilotActiveRun | null>(null);
   activeRunRef.current = activeRun;
+  const nativeWatchingRef = useRef(false);
+  nativeWatchingRef.current = nativeWatching;
+  const nativeInFlightRef = useRef(false);
 
   const liveWatch = useLiveScreenWatch({ locale });
   const liveWatchingRef = useRef(false);
   liveWatchingRef.current = liveWatch.watching;
+
+  const isWatching = nativeWatching || liveWatch.watching;
 
   const sendScreenFrameRef = useRef<
     (
@@ -88,8 +121,35 @@ export function SkydiveMiniPill() {
     ) => boolean
   >(() => false);
 
+  const captureAndPushNativeFrame = useCallback(
+    async (minIntervalMs = 2000, force = false): Promise<boolean> => {
+      if (nativeInFlightRef.current) return false;
+      nativeInFlightRef.current = true;
+      try {
+        const res = await captureComputerScreen();
+        if (!res.ok || !res.data_url) return false;
+        const signature = computeDataUrlSignature(res.data_url);
+        sendScreenFrameRef.current(res.data_url, {
+          signature,
+          minIntervalMs,
+          force,
+        });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        nativeInFlightRef.current = false;
+      }
+    },
+    [],
+  );
+
   const pushKeyframe = useCallback(
     (minIntervalMs = 2000) => {
+      if (nativeWatchingRef.current) {
+        void captureAndPushNativeFrame(minIntervalMs, false);
+        return;
+      }
       if (!liveWatchingRef.current) return;
       const frame = liveWatch.grabRealtimeKeyframe?.();
       if (!frame) return;
@@ -98,7 +158,7 @@ export function SkydiveMiniPill() {
         minIntervalMs,
       });
     },
-    [liveWatch],
+    [captureAndPushNativeFrame, liveWatch],
   );
 
   const handleUserTranscript = useCallback(
@@ -149,13 +209,9 @@ export function SkydiveMiniPill() {
   const voiceConfigured = realtimeReady || neuralFallbackReady;
 
   const statusBadge = isGeminiLive
-    ? isZh
-      ? "Gemini Live 全双工"
-      : "Gemini Live"
+    ? "Gemini Live"
     : isWebRtc
-      ? isZh
-        ? "WebRTC 实时"
-        : "WebRTC Live"
+      ? "WebRTC Live"
       : neuralFallbackReady
         ? isZh
           ? "神经语音"
@@ -166,6 +222,8 @@ export function SkydiveMiniPill() {
 
   const closePill = useCallback(() => {
     realtime.disconnect();
+    setNativeWatching(false);
+    setHadActiveRun(false);
     if (liveWatchingRef.current) liveWatch.stopWatching();
     setOpen(false);
   }, [liveWatch, realtime]);
@@ -211,8 +269,19 @@ export function SkydiveMiniPill() {
       setStopping(false);
       return;
     }
-    return watchCopilotRun(setActiveRun);
+    return watchCopilotRun((run) => {
+      setActiveRun(run);
+      if (run) setHadActiveRun(true);
+    });
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !nativeWatching || !realtime.connected) return;
+    const timer = window.setInterval(() => {
+      void captureAndPushNativeFrame(3500, false);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [captureAndPushNativeFrame, nativeWatching, open, realtime.connected]);
 
   useEffect(() => {
     if (!realtime.connected || !liveWatch.watching) return;
@@ -239,6 +308,8 @@ export function SkydiveMiniPill() {
         setOpen((prev) => {
           if (prev) {
             realtime.disconnect();
+            setNativeWatching(false);
+            setHadActiveRun(false);
             if (liveWatchingRef.current) liveWatch.stopWatching();
             return false;
           }
@@ -263,6 +334,8 @@ export function SkydiveMiniPill() {
       setOpen((prev) => {
         if (prev) {
           realtime.disconnect();
+          setNativeWatching(false);
+          setHadActiveRun(false);
           if (liveWatchingRef.current) liveWatch.stopWatching();
           return false;
         }
@@ -316,12 +389,21 @@ export function SkydiveMiniPill() {
     }
   };
 
-  const handleToggleWatch = () => {
-    if (liveWatch.watching) {
-      liveWatch.stopWatching();
-    } else {
-      void liveWatch.startWatching();
+  const handleToggleWatch = async () => {
+    if (nativeWatching || liveWatch.watching) {
+      setNativeWatching(false);
+      if (liveWatchingRef.current) liveWatch.stopWatching();
+      return;
     }
+    if (nativeStarting) return;
+    setNativeStarting(true);
+    const nativeOk = await captureAndPushNativeFrame(0, true);
+    setNativeStarting(false);
+    if (nativeOk) {
+      setNativeWatching(true);
+      return;
+    }
+    void liveWatch.startWatching();
   };
 
   const handleExpandWorkspace = () => {
@@ -333,23 +415,52 @@ export function SkydiveMiniPill() {
 
   if (!open) return null;
 
+  const isInRealtimeWorkspace = location.pathname.startsWith("/workspace/realtime/");
+  const showClearMarks = activeRun !== null || hadActiveRun || isWatching;
+
+  const primaryLine = realtime.liveTranscript
+    ? realtime.liveTranscript
+    : realtime.connecting
+      ? isZh
+        ? "正在连接实时语音…"
+        : "Connecting…"
+      : realtime.speaking
+        ? isZh
+          ? "正在回复 · 点声波打断"
+          : "Speaking · tap orb to interrupt"
+        : realtime.connected
+          ? isWatching
+            ? isZh
+              ? "边看屏边听你说…"
+              : "Watching & listening…"
+            : isZh
+              ? "聆听中，直接开口就行"
+              : "Listening…"
+          : !voiceConfigured
+            ? isZh
+              ? "尚未配置语音模型"
+              : "Voice model not configured"
+            : isZh
+              ? "点左侧声波开始对话"
+              : "Tap orb to talk";
+
   return (
     <div
       data-testid="skydive-mini-pill"
       role="region"
       aria-label={isZh ? "Echo 悬浮语音球" : "Echo Mini Voice Pill"}
-      className="fixed bottom-6 left-1/2 z-[115] flex w-[min(92vw,560px)] -translate-x-1/2 flex-col gap-2 rounded-2xl border border-border bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-2xl backdrop-blur-xl"
+      className="fixed bottom-6 left-1/2 z-[115] flex w-[min(92vw,420px)] -translate-x-1/2 flex-col gap-2 rounded-[28px] border border-border/80 bg-popover/95 px-3 py-2 text-popover-foreground shadow-[0_14px_42px_-12px_rgba(0,0,0,0.28)] backdrop-blur-xl"
     >
       {activeRun ? (
         <div
           data-testid="skydive-mini-active-run"
-          className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs"
         >
           <span className="min-w-0 truncate">
             <span className="font-medium text-amber-600 dark:text-amber-400">
               {isZh ? "正在操作电脑" : "Operating computer"}
             </span>
-            <span className="text-muted-foreground mx-1.5">·</span>
+            <span className="mx-1.5 text-muted-foreground">·</span>
             <span>{activeRun.goal}</span>
           </span>
           <Button
@@ -358,7 +469,7 @@ export function SkydiveMiniPill() {
             size="sm"
             data-testid="skydive-mini-stop-btn"
             disabled={stopping}
-            className="h-6 shrink-0 gap-1 px-2 text-micro"
+            className="h-6 shrink-0 gap-1 rounded-full px-2.5 text-micro"
             onClick={() => void handleStopRun()}
           >
             <OctagonXIcon className="size-3" />
@@ -367,73 +478,51 @@ export function SkydiveMiniPill() {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <Button
             type="button"
             size="sm"
             data-testid="skydive-mini-voice-btn"
-            variant={realtime.connected || realtime.speaking ? "default" : "outline"}
             onClick={handleVoiceClick}
             className={cn(
-              "h-9 w-9 shrink-0 rounded-full p-0",
-              realtime.speaking && "ring-2 ring-emerald-500/60",
-              realtime.connected && !realtime.speaking && "ring-2 ring-rose-500/50",
+              "size-10 shrink-0 rounded-full p-0 transition-all active:scale-95",
+              realtime.speaking
+                ? "bg-emerald-600 text-white ring-4 ring-emerald-500/25 hover:bg-emerald-600/90"
+                : realtime.connected
+                  ? "bg-foreground text-background ring-4 ring-rose-500/20 hover:bg-foreground/90"
+                  : "bg-foreground text-background hover:bg-foreground/90",
             )}
             aria-label={isZh ? "切换实时语音" : "Toggle live voice"}
           >
             {realtime.connecting ? (
               <Loader2Icon className="size-4 animate-spin" />
+            ) : realtime.connected || realtime.speaking ? (
+              <BreathingWaveform speaking={realtime.speaking} />
             ) : (
-              <MicIcon className="size-4" />
+              <AudioLinesIcon className="size-4" aria-hidden="true" />
             )}
           </Button>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={cn(
-                  "inline-block size-1.5 rounded-full",
-                  realtime.speaking
-                    ? "bg-emerald-500 animate-pulse"
-                    : realtime.connected
-                      ? "bg-rose-500 animate-pulse"
-                      : voiceConfigured
-                        ? "bg-emerald-500/70"
-                        : "bg-muted-foreground/50",
-                )}
-              />
-              <span className="text-xs font-medium">{statusBadge}</span>
-              <kbd className="hidden rounded border bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
-                Alt+V
-              </kbd>
-            </div>
-            <p className="truncate text-[11px] text-muted-foreground">
-              {realtime.liveTranscript
-                ? realtime.liveTranscript
-                : realtime.speaking
-                  ? isZh
-                    ? "正在播报，点击麦克风随时打断"
-                    : "Speaking — click mic to interrupt"
-                  : realtime.connected
-                    ? isZh
-                      ? "聆听中，直接开口或喊「停下」"
-                      : "Listening — speak naturally"
-                    : isZh
-                      ? "点击麦克风开始实时对话"
-                      : "Click mic to start live voice"}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-medium text-foreground">
+              {primaryLine}
+            </p>
+            <p className="truncate text-[10px] text-muted-foreground/80">
+              {statusBadge}
+              {isWatching ? (isZh ? " · 原生看屏中" : " · Watching screen") : ""}
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {!voiceConfigured ? (
             <Button
               type="button"
               size="sm"
               variant="secondary"
               data-testid="skydive-mini-setup-btn"
-              className="h-7 gap-1 px-2 text-xs"
+              className="mr-1 h-7 gap-1 rounded-full px-2.5 text-xs"
               onClick={() => emitOpenSettings("models")}
             >
               <Settings2Icon className="size-3.5" />
@@ -443,46 +532,75 @@ export function SkydiveMiniPill() {
           <Button
             type="button"
             size="sm"
-            variant={liveWatch.watching ? "secondary" : "ghost"}
+            variant={isWatching ? "secondary" : "ghost"}
             data-testid="skydive-mini-watch-btn"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={handleToggleWatch}
-            title={isZh ? "屏幕关键帧观察" : "Watch screen keyframes"}
+            disabled={nativeStarting}
+            className={cn(
+              "size-7 rounded-full p-0",
+              isWatching &&
+                "bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300",
+            )}
+            onClick={() => void handleToggleWatch()}
+            title={
+              isWatching
+                ? isZh
+                  ? "停止看屏"
+                  : "Stop watching"
+                : isZh
+                  ? "原生看屏（免弹窗）"
+                  : "Watch screen"
+            }
+            aria-label={
+              isWatching
+                ? isZh
+                  ? "停止看屏"
+                  : "Stop watching"
+                : isZh
+                  ? "原生看屏（免弹窗）"
+                  : "Watch screen"
+            }
           >
-            {liveWatch.watching ? (
+            {nativeStarting ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : isWatching ? (
               <EyeOffIcon className="size-3.5" />
             ) : (
               <EyeIcon className="size-3.5" />
             )}
-            <span className="hidden sm:inline">{isZh ? "看屏" : "Watch"}</span>
           </Button>
+          {showClearMarks ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="skydive-mini-clear-marks-btn"
+              className="size-7 rounded-full p-0"
+              onClick={() => void handleClearMarks()}
+              title={isZh ? "清除屏幕标注" : "Clear screen marks"}
+              aria-label={isZh ? "清除屏幕标注" : "Clear screen marks"}
+            >
+              <EraserIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {!isInRealtimeWorkspace ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="skydive-mini-expand-btn"
+              className="size-7 rounded-full p-0"
+              onClick={handleExpandWorkspace}
+              title={isZh ? "展开完整工作台" : "Expand workspace"}
+              aria-label={isZh ? "展开完整工作台" : "Expand workspace"}
+            >
+              <Maximize2Icon className="size-3.5" />
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            data-testid="skydive-mini-clear-marks-btn"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => void handleClearMarks()}
-            title={isZh ? "清除屏幕标注" : "Clear screen marks"}
-          >
-            <EraserIcon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-testid="skydive-mini-expand-btn"
-            className="h-7 w-7 p-0"
-            onClick={handleExpandWorkspace}
-            title={isZh ? "展开完整工作台" : "Expand workspace"}
-          >
-            <Maximize2Icon className="size-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 p-0"
+            className="size-7 rounded-full p-0"
             aria-label="Close"
             onClick={closePill}
           >
