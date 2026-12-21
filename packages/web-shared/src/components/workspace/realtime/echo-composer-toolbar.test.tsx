@@ -93,43 +93,16 @@ vi.mock("@/core/agents", () => ({
 }));
 
 describe("EchoComposerToolbar", () => {
-  it("shows a navigation control only on edges with more roles", () => {
+  it("renders nothing when idle so the new-chat composer stays uncluttered", () => {
     const { container } = renderWithProviders(
       <EchoComposerToolbar isLoading={false} events={[]} onInsertMention={vi.fn()} />,
       { locale: "zh-CN" },
     );
-    const toggle = screen.getByTestId("echo-roles-toggle");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector(".echo-quick-role-viewport")).toBeNull();
-
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const viewport = container.querySelector<HTMLDivElement>(".echo-quick-role-viewport")!;
-    const previous = () => screen.queryByRole("button", { name: "向前浏览角色" });
-    const next = () => screen.queryByRole("button", { name: "向后浏览角色" });
-    expect(previous()).toBeNull();
-    expect(next()).toBeNull();
-
-    Object.defineProperties(viewport, {
-      clientWidth: { value: 320 },
-      scrollWidth: { value: 800 },
-    });
-    fireEvent.scroll(viewport);
-    expect(previous()).toBeNull();
-    expect(next()).toBeEnabled();
-
-    viewport.scrollLeft = 200;
-    fireEvent.scroll(viewport);
-    expect(previous()).toBeEnabled();
-    expect(next()).toBeEnabled();
-
-    viewport.scrollLeft = 480;
-    fireEvent.scroll(viewport);
-    expect(previous()).toBeEnabled();
-    expect(next()).toBeNull();
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTestId("echo-quick-mention-bar")).not.toBeInTheDocument();
   });
 
-  it("inserts @role mentions and surfaces live coordination strip while running", () => {
+  it("surfaces live coordination strip while running", () => {
     const onInsertMention = vi.fn();
     const onOpenTeamRoster = vi.fn();
     const runningEvents: LiveToolEvent[] = [
@@ -163,12 +136,9 @@ describe("EchoComposerToolbar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "团队值班表" }));
     expect(onOpenTeamRoster).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "@Kane 工程" }));
-    expect(onInsertMention).toHaveBeenCalledWith("@kane ");
   });
 
-  it("renders live voice and screen companion pills and shows active listening strip", () => {
+  it("shows active listening strip when voice is listening", () => {
     companionMocks.listening = true;
     companionMocks.interimTranscript = "帮我看下屏幕上的报错";
 
@@ -180,14 +150,6 @@ describe("EchoComposerToolbar", () => {
     expect(screen.getByTestId("echo-live-companion-strip")).toHaveTextContent(
       "帮我看下屏幕上的报错",
     );
-
-    const voiceButtons = screen.getAllByRole("button", { name: "聆听中" });
-    expect(voiceButtons.length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(voiceButtons[0]!);
-    expect(companionMocks.toggle).toHaveBeenCalled();
-
-    const screenButtons = screen.getAllByRole("button", { name: "看屏" });
-    expect(screenButtons.length).toBeGreaterThanOrEqual(1);
 
     companionMocks.listening = false;
     companionMocks.interimTranscript = "";

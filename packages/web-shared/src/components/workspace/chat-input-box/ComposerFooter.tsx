@@ -3,7 +3,6 @@ import {
   AudioLinesIcon,
   FlagIcon,
   Loader2Icon,
-  PaperclipIcon,
   PlayIcon,
   SquareIcon,
   TargetIcon,
@@ -16,7 +15,6 @@ import type {
   ComposerCommandMode,
 } from "@/core/threads/composer-capability-refs";
 import { useI18n } from "@/core/i18n/hooks";
-import { workspaceInteractionsCopy } from "@/core/i18n/locales/workspace-interactions";
 import { composerActionsCopy } from "@/core/i18n/locales/composer-actions";
 import { cn } from "@/lib/utils";
 import type { ChatInputBoxProps } from "../chat-input-box";
@@ -87,6 +85,7 @@ export interface ComposerFooterProps {
   canUseDeepResearch: boolean;
   setResearchConfigOpen: Dispatch<SetStateAction<boolean>>;
   resolvedPermissionMode: PermissionMode;
+  showDefaultPermission?: boolean;
   onPermissionModeChange: ChatInputBoxProps["onPermissionModeChange"];
   activeLongTaskMode: Extract<ComposerCommandMode, "goal" | "project"> | undefined;
   clearLongTaskMode: () => void;
@@ -173,6 +172,7 @@ export function ComposerFooter({
   canUseDeepResearch,
   setResearchConfigOpen,
   resolvedPermissionMode,
+  showDefaultPermission = false,
   onPermissionModeChange,
   activeLongTaskMode,
   clearLongTaskMode,
@@ -205,7 +205,6 @@ export function ComposerFooter({
   uploadsFailed,
 }: ComposerFooterProps) {
   const { t, locale } = useI18n();
-  const { attachFiles } = workspaceInteractionsCopy(locale);
   const sendLabel = t.chatInputBox.send;
   const stopLabel = t.chatInputBox.stop;
   const activeStopLabel = isStopping ? t.chatInputBox.stopping : stopLabel;
@@ -307,39 +306,24 @@ export function ComposerFooter({
             }
           />
           <div className="composer-footer__secondary contents">
-            <button
-              type="button"
-              data-testid="composer-quick-attach"
-              disabled={
-                Boolean(disabled) ||
-                (status === "streaming" && !isGroupConversation)
-              }
-              onClick={() => contextFileInputRef.current?.click()}
-              title={attachFiles}
-              aria-label={attachFiles}
-              className="flex size-[42px] shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-70 outline-none transition-all duration-150 hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40 sm:size-7"
-            >
-              <PaperclipIcon className="size-4" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="composer-footer__secondary contents">
             <PreviewRefreshIndicator />
           </div>
-          {!isGroupConversation && onSelectDesktopSurface && (
+          {!isGroupConversation && onSelectDesktopSurface && activeDesktopSurface ? (
             <div className="composer-footer__secondary contents">
               <DesktopModeControl
-                activeSurface={activeDesktopSurface ?? null}
+                activeSurface={activeDesktopSurface}
                 onSelectSurface={onSelectDesktopSurface}
                 disabled={Boolean(disabled) || status === "streaming"}
               />
             </div>
-          )}
-          {(!isGroupConversation || resolvedPermissionMode !== "default") && (
+          ) : null}
+          {resolvedPermissionMode !== "default" ||
+          (!isGroupConversation && showDefaultPermission) ? (
             <div
               className={cn(
                 "composer-footer__secondary inline-flex shrink-0 items-center",
                 resolvedPermissionMode === "default" &&
-                  "opacity-55 transition-opacity hover:opacity-100 focus-within:opacity-100",
+                  "opacity-65 transition-opacity hover:opacity-100 focus-within:opacity-100",
               )}
             >
               <PermissionIndicator
@@ -350,7 +334,7 @@ export function ComposerFooter({
                 compact
               />
             </div>
-          )}
+          ) : null}
           {activeLongTaskMode ? (
             <button
               type="button"

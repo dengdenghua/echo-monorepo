@@ -7,7 +7,7 @@ import { renderWithProviders } from "@/test/harness";
 import { ChatInputBox } from "./chat-input-box";
 
 describe("global composer quick actions, expandable editor, and shortcut hint", () => {
-  it("keeps a minimal two-icon attachment toolbar and expandable editor", async () => {
+  it("keeps a minimal ChatGPT-style toolbar and expandable editor", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <ChatInputBox mode="react" threadId="ux-quick-actions" />,
@@ -15,11 +15,11 @@ describe("global composer quick actions, expandable editor, and shortcut hint", 
     );
 
     const toolsBtn = screen.getByTestId("chat-tools-trigger");
-    const attachBtn = screen.getByTestId("composer-quick-attach");
     expect(toolsBtn).toBeInTheDocument();
-    expect(attachBtn).toBeInTheDocument();
-    expect(attachBtn).toHaveAttribute("aria-label", "上传文件或图片");
-    expect(attachBtn.className).not.toContain("opacity-0");
+    expect(screen.queryByTestId("composer-quick-attach")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("composer-copilot-toggle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("permission-mode-trigger")).not.toBeInTheDocument();
+    expect(screen.getByTestId("composer-voice-orb")).toBeInTheDocument();
     expect(screen.queryByTestId("composer-quick-image")).not.toBeInTheDocument();
     expect(screen.queryByTestId("composer-quick-mention")).not.toBeInTheDocument();
     expect(screen.queryByTestId("composer-quick-slash")).not.toBeInTheDocument();
@@ -150,31 +150,30 @@ describe("global composer quick actions, expandable editor, and shortcut hint", 
     expect(screen.queryByTestId("pasted-text-clip")).not.toBeInTheDocument();
   });
 
-  it("opens an explicit 3-option desktop mode picker and clears active mode in one click", async () => {
+  it("hides the desktop mode picker when idle and reveals an exit pill when activated from + menu", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <ChatInputBox mode="react" threadId="ux-desktop-mode-picker" />,
       { locale: "zh-CN" },
     );
 
-    const trigger = screen.getByTestId("composer-copilot-toggle");
-    expect(trigger).toHaveTextContent("同屏");
-    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("composer-copilot-toggle")).not.toBeInTheDocument();
     expect(screen.queryByTestId("composer-copilot-clear")).not.toBeInTheDocument();
 
+    await user.click(screen.getByTestId("chat-tools-trigger"));
+    await user.hover(await screen.findByTestId("chat-commands-submenu"));
+    fireEvent.click(await screen.findByTestId("chat-insert-guide-surface"));
+
+    const trigger = screen.getByTestId("composer-copilot-toggle");
+    expect(trigger).toHaveTextContent("同屏指引");
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
+
     await user.click(trigger);
-    expect(await screen.findByTestId("desktop-mode-option-chat")).toHaveTextContent("普通对话");
-    expect(screen.getByTestId("desktop-mode-option-guide")).toHaveTextContent("同屏指引");
-    expect(screen.getByTestId("desktop-mode-option-computer")).toHaveTextContent("同屏共驾");
+    await user.click(await screen.findByTestId("desktop-mode-option-computer"));
+    expect(screen.getByTestId("composer-copilot-toggle")).toHaveTextContent("同屏共驾");
 
-    await user.click(screen.getByTestId("desktop-mode-option-guide"));
-    expect(screen.getByTestId("composer-copilot-toggle")).toHaveTextContent("同屏指引");
-    expect(screen.getByTestId("composer-copilot-toggle")).toHaveAttribute("aria-pressed", "true");
-
-    const clearBtn = screen.getByTestId("composer-copilot-clear");
-    await user.click(clearBtn);
-    expect(screen.getByTestId("composer-copilot-toggle")).toHaveTextContent("同屏");
-    expect(screen.getByTestId("composer-copilot-toggle")).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByTestId("composer-copilot-clear"));
+    expect(screen.queryByTestId("composer-copilot-toggle")).not.toBeInTheDocument();
     expect(screen.queryByTestId("composer-copilot-clear")).not.toBeInTheDocument();
   });
 

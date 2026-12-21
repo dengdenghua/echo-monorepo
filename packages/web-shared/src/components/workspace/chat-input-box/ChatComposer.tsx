@@ -82,6 +82,7 @@ export function ChatComposer({
   onProjectCapabilityAction,
   onSwitchPanel,
   workDir,
+  showWorkDirSelector = false,
   placeholder,
   autoFocus,
   defaultValue = "",
@@ -951,6 +952,7 @@ export function ChatComposer({
           canUseDeepResearch={canUseDeepResearch}
           setResearchConfigOpen={setResearchConfigOpen}
           resolvedPermissionMode={resolvedPermissionMode}
+          showDefaultPermission={Boolean(showWorkDirSelector || allowAgentModes)}
           onPermissionModeChange={onPermissionModeChange}
           activeLongTaskMode={activeLongTaskMode}
           clearLongTaskMode={clearLongTaskMode}

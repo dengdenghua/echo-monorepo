@@ -15,6 +15,7 @@ import {
   Loader2Icon,
   MapIcon,
   MonitorIcon,
+  MonitorUpIcon,
   PaperclipIcon,
   PlusIcon,
   PuzzleIcon,
@@ -47,6 +48,7 @@ import type {
 } from "@/core/threads/composer-capability-refs";
 
 import { AutomationTargetControl } from "./AutomationTargetControl";
+import { ASSISTANT_CAPTURE_SCREEN_EVENT } from "../realtime/echo-live-companion-controls";
 import { FileTree } from "../file-tree";
 import type { WorkspaceFileInjectionDetail } from "./helpers";
 import type { ComputerPlanKind } from "./useComposerComputerPlan";
@@ -147,7 +149,7 @@ export function ComposerToolsMenu({
           type="button"
           data-testid="chat-tools-trigger"
           disabled={disabled}
-          className="relative flex size-[42px] items-center justify-center rounded-lg text-muted-foreground outline-none transition-all duration-base hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8 active:scale-95"
+          className="relative flex size-[42px] items-center justify-center rounded-full text-muted-foreground outline-none transition-all duration-base hover:bg-muted/60 hover:text-foreground focus-visible:bg-muted/60 focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-45 sm:size-8 active:scale-95"
           title={toolsMenuTitle}
           aria-label={toolsMenuLabel}
         >
@@ -184,6 +186,18 @@ export function ComposerToolsMenu({
           <ImageIcon className="size-4" />
           {t.chatInputBox.uploadImages}
         </DropdownMenuItem>
+        {!isGroupConversation && (
+          <DropdownMenuItem
+            data-testid="chat-capture-screen"
+            onSelect={() =>
+              window.dispatchEvent(new Event(ASSISTANT_CAPTURE_SCREEN_EVENT))
+            }
+            className="gap-2 rounded-lg text-sm"
+          >
+            <MonitorUpIcon className="size-4" />
+            {locale.toLowerCase().startsWith("zh") ? "看屏协助" : "Share screen"}
+          </DropdownMenuItem>
+        )}
         {onCompareFiles && !isGroupConversation && (
           <DropdownMenuItem
             data-testid="chat-compare-files"
