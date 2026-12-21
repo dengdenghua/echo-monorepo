@@ -3,15 +3,40 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from runtime.platform.plugins._archive_safety import (
+    extract_bounded_zip,
+    locate_single_package_root,
+)
 from runtime.platform.plugins._secure_fetch import fetch_public_https_bytes
 
 _MAX_REMOTE_REGISTRY_BYTES = 8 * 1024 * 1024
+_SKILL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _parse_skill_frontmatter(skill_md_text: str) -> dict[str, str]:
+    lines = skill_md_text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    meta: dict[str, str] = {}
+    for line in lines[1:64]:
+        stripped = line.strip()
+        if stripped == "---":
+            break
+        if ":" not in line or line.startswith((" ", "\t")):
+            continue
+        key, value = line.split(":", 1)
+        cleaned = value.strip().strip("\"'")
+        if key.strip() and cleaned:
+            meta[key.strip().lower()] = cleaned
+    return meta
 
 
 class SkillMeta(BaseModel):
@@ -137,6 +162,109 @@ class SkillMarket:
             return False
         shutil.rmtree(dest, ignore_errors=True)
         return True
+
+    def import_archive(
+        self,
+        archive_bytes: bytes,
+        *,
+        filename: str = "",
+        overwrite: bool = False,
+    ) -> InstallResult:
+        """Install a local offline skill ZIP bundle containing ``SKILL.md``."""
+        with tempfile.TemporaryDirectory(prefix="echo-skill-import-") as tmp_raw:
+            extract_root = Path(tmp_raw) / "extract"
+            extract_bounded_zip(archive_bytes, extract_root)
+            package_root = locate_single_package_root(extract_root, ("SKILL.md",))
+
+            meta_data: dict[str, Any] = {}
+            meta_file = package_root / "meta.json"
+            if meta_file.is_file():
+                try:
+                    loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ValueError("meta.json is invalid JSON") from exc
+                if not isinstance(loaded, dict):
+                    raise ValueError("meta.json must be a JSON object")
+                meta_data = dict(loaded)
+
+            try:
+                skill_md_text = (package_root / "SKILL.md").read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise ValueError("SKILL.md must be readable UTF-8 text") from exc
+            frontmatter = _parse_skill_frontmatter(skill_md_text)
+
+            fallback_folder = package_root.name if package_root != extract_root else ""
+            fallback_stem = Path(filename).stem if filename else ""
+            raw_name = str(
+                meta_data.get("name")
+                or frontmatter.get("name")
+                or fallback_folder
+                or fallback_stem
+                or ""
+            ).strip()
+            if not _SKILL_NAME_RE.fullmatch(raw_name):
+                raise ValueError(
+                    "skill name must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ "
+                    "(set 'name' in meta.json or SKILL.md frontmatter)"
+                )
+
+            version = str(meta_data.get("version") or frontmatter.get("version") or "0.1.0").strip()
+            if not meta_file.is_file():
+                synthesized = {
+                    "name": raw_name,
+                    "version": version,
+                    "description": str(frontmatter.get("description") or ""),
+                    "author": str(frontmatter.get("author") or ""),
+                    "tags": [],
+                }
+                meta_file.write_text(
+                    json.dumps(synthesized, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+
+            self._dir.mkdir(parents=True, exist_ok=True)
+            base_dir = self._dir.resolve(strict=False)
+            dest = (base_dir / raw_name).resolve(strict=False)
+            try:
+                dest.relative_to(base_dir)
+            except ValueError:
+                raise ValueError("skill destination escapes configured skills directory") from None
+
+            existed = dest.exists()
+            if existed and not overwrite:
+                return InstallResult(
+                    name=raw_name,
+                    version=version,
+                    path=str(dest),
+                    status="already_installed",
+                    message=f"Skill '{raw_name}' is already installed (pass overwrite=true to replace)",
+                )
+
+            staging_dir = base_dir / f".import-{raw_name}-{os.getpid()}"
+            backup_dir = base_dir / f".backup-{raw_name}-{os.getpid()}"
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            try:
+                shutil.copytree(package_root, staging_dir)
+                if existed:
+                    dest.replace(backup_dir)
+                try:
+                    staging_dir.replace(dest)
+                except Exception:
+                    if backup_dir.exists() and not dest.exists():
+                        backup_dir.replace(dest)
+                    raise
+            finally:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                shutil.rmtree(backup_dir, ignore_errors=True)
+
+            return InstallResult(
+                name=raw_name,
+                version=version,
+                path=str(dest),
+                status="updated" if existed else "installed",
+                message=f"Imported offline skill '{raw_name}' (v{version})",
+            )
 
     def publish(self, skill_path: str | Path) -> dict[str, Any]:
         skill_path = Path(skill_path)

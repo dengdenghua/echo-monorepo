@@ -1,24 +1,22 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
 
+from runtime.platform.plugins._archive_safety import decode_base64_archive
 from runtime.platform.plugins.codex_discovery import (  # re-exported
-    _string,
     discover_codex_capabilities,
     discover_codex_plugin_dirs,
     discover_codex_plugins,
-    is_sensitive_plugin_asset_path,
     public_plugin_asset_paths,
 )
 from runtime.platform.plugins.plugin_lifecycle import (
     install_local_plugin,
+    install_plugin_archive,
     plugin_lifecycle_history,
     rollback_plugin_transaction,
 )
@@ -43,6 +41,15 @@ from runtime.safety.evolution.policy_review_rules import (
     build_plugin_permission_rule_drafts,
     install_policy_review_rule_draft,
     verify_policy_review_rule_draft,
+)
+from runtime.sensing.gateway._plugins_discovery_helpers import (
+    plugin_runtime_profile as _plugin_runtime_profile,
+)
+from runtime.sensing.gateway._plugins_discovery_helpers import (
+    read_plugin_json as _read_json,
+)
+from runtime.sensing.gateway._plugins_discovery_helpers import (
+    register_plugin_runtime_routes,
 )
 
 
@@ -81,6 +88,53 @@ def is_public_plugin_asset_request(
     plugin_dir = located.resolve()
     manifest = _read_json(plugin_dir / ".codex-plugin" / "plugin.json") or {}
     return requested.as_posix() in public_plugin_asset_paths(plugin_dir, manifest)
+
+
+def _register_plugin_archive_import(
+    router: APIRouter,
+    *,
+    admin_dep: Any,
+    writable_plugin_root: Callable[[], Path],
+    publisher_trust_store_path: str | Path | None,
+    promotion_audit_path: str | Path | None,
+    actor_from_request: Callable[[Request], str],
+) -> None:
+    @router.post(
+        "/api/plugins/lifecycle/import-archive",
+        dependencies=[Depends(admin_dep)],
+    )
+    def _plugin_lifecycle_import_archive(
+        request: Request,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body = payload or {}
+        if not isinstance(body, dict):
+            raise HTTPException(400, "request body must be a JSON object")
+        try:
+            archive_bytes = decode_base64_archive(str(body.get("content_base64") or ""))
+            result = install_plugin_archive(
+                archive_bytes,
+                filename=str(body.get("filename") or ""),
+                plugin_root=writable_plugin_root(),
+                publisher_trust_store_path=publisher_trust_store_path,
+                confirm_install=body.get("confirm_install") is True,
+                allow_downgrade=body.get("allow_downgrade") is True,
+            )
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        append_governance_audit_event(
+            event_type="plugin_lifecycle_import_archive",
+            target=str(result["plugin_id"]),
+            status=str(result["status"]),
+            artifact=result,
+            decision_context={
+                "schema": "echo.plugin_lifecycle_import_archive_context.v1",
+                "actor": actor_from_request(request),
+                "source": "plugins_router",
+            },
+            audit_path=promotion_audit_path or app_paths().promotion_audit_path,
+        )
+        return result
 
 
 def _register_plugin_diagnostics(router: APIRouter, _discover: Any) -> None:
@@ -408,6 +462,15 @@ def create_plugins_router(
         )
         return result
 
+    _register_plugin_archive_import(
+        router,
+        admin_dep=_admin_dep,
+        writable_plugin_root=_writable_plugin_root,
+        publisher_trust_store_path=publisher_trust_store_path,
+        promotion_audit_path=promotion_audit_path,
+        actor_from_request=_actor_from_request,
+    )
+
     @router.post(
         "/api/plugins/lifecycle/rollback",
         dependencies=[Depends(_admin_dep)],
@@ -578,63 +641,11 @@ def create_plugins_router(
         )
         return result
 
-    @router.get("/api/plugins/{plugin_id}/smoke")
-    def _plugin_smoke(plugin_id: str) -> dict[str, Any]:
-        for plugin in _discover():
-            if plugin["id"] == plugin_id:
-                smoke = plugin.get("smoke")
-                if isinstance(smoke, dict):
-                    return smoke
-                raise HTTPException(status_code=404, detail="plugin smoke not found")
-        raise HTTPException(status_code=404, detail="plugin not found")
-
-    @router.get("/api/plugins/{plugin_id}/runtime")
-    def _plugin_runtime(plugin_id: str) -> dict[str, Any]:
-        for plugin in _discover():
-            if plugin["id"] != plugin_id:
-                continue
-            plugin_dir = Path(_string(plugin.get("path"))).resolve()
-            manifest = _read_json(plugin_dir / ".codex-plugin" / "plugin.json") or {}
-            runtime = _plugin_runtime_profile(plugin_dir, manifest)
-            runtime["plugin_id"] = plugin["id"]
-            runtime["plugin_name"] = plugin["name"]
-            return runtime
-        raise HTTPException(status_code=404, detail="plugin not found")
-
-    @router.get("/api/plugins/{plugin_id}/assets/{asset_path:path}")
-    def _plugin_asset(plugin_id: str, asset_path: str) -> FileResponse:
-        located = plugin_dirs().get(plugin_id)
-        if located is None:
-            raise HTTPException(status_code=404, detail="plugin not found")
-        plugin_dir = located.resolve()
-        requested = Path(asset_path)
-        if requested.is_absolute() or ".." in requested.parts:
-            raise HTTPException(status_code=404, detail="asset not found")
-        if is_sensitive_plugin_asset_path(requested):
-            raise HTTPException(status_code=404, detail="asset not found")
-        manifest = _read_json(plugin_dir / ".codex-plugin" / "plugin.json") or {}
-        public_paths = public_plugin_asset_paths(plugin_dir, manifest)
-        is_public = requested.as_posix() in public_paths
-        is_private_static_asset = bool(requested.parts) and (
-            requested.parts[0].casefold() == "assets"
-        )
-        if not is_public and not is_private_static_asset:
-            raise HTTPException(status_code=404, detail="asset not found")
-        candidate = (plugin_dir / requested).resolve()
-        try:
-            candidate.relative_to(plugin_dir)
-        except ValueError:
-            raise HTTPException(status_code=404, detail="asset not found") from None
-        if not candidate.is_file():
-            raise HTTPException(status_code=404, detail="asset not found")
-        return FileResponse(
-            candidate,
-            headers={
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-                "Cross-Origin-Resource-Policy": "same-origin",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+    register_plugin_runtime_routes(
+        router,
+        discover_fn=_discover,
+        plugin_dirs_fn=plugin_dirs,
+    )
 
     @router.get("/api/plugins/{plugin_id}")
     def _plugin_get(plugin_id: str) -> dict[str, Any]:
@@ -732,223 +743,9 @@ def _compatibility_next_actions(
     return actions
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _plugin_runtime_profile(plugin_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
-    skills = _plugin_skill_entries(plugin_dir)
-    apps = _plugin_app_entries(plugin_dir, manifest)
-    mcp_servers = _plugin_mcp_entries(plugin_dir, manifest)
-    commands = _plugin_command_entries(plugin_dir)
-    capabilities = _plugin_capability_entries(manifest)
-    return {
-        "schema": "echo.codex_plugin_runtime.v1",
-        "surfaces": {
-            "capabilities": len(capabilities),
-            "skills": len(skills),
-            "apps": len(apps),
-            "mcp_servers": len(mcp_servers),
-            "commands": len(commands),
-        },
-        "capabilities": capabilities,
-        "skills": skills,
-        "apps": apps,
-        "mcp_servers": mcp_servers,
-        "commands": commands,
-        "call_order": _plugin_call_order(
-            has_mcp=bool(mcp_servers),
-            has_apps=bool(apps),
-            has_skills=bool(skills),
-            has_commands=bool(commands),
-        ),
-    }
-
-
-def _plugin_capability_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    raw_interface = manifest.get("interface")
-    interface = raw_interface if isinstance(raw_interface, dict) else {}
-    raw = interface.get("capabilities")
-    if not isinstance(raw, list):
-        return []
-    entries: list[dict[str, Any]] = []
-    for item in raw:
-        if isinstance(item, dict):
-            entries.append(
-                {
-                    "name": _string(item.get("name") or item.get("type"), "capability"),
-                    "type": _string(item.get("type"), "codex"),
-                    "description": _string(item.get("description")),
-                }
-            )
-        elif isinstance(item, str) and item.strip():
-            entries.append({"name": item.strip(), "type": "codex", "description": ""})
-    return entries
-
-
-def _plugin_skill_entries(plugin_dir: Path) -> list[dict[str, Any]]:
-    skills_dir = plugin_dir / "skills"
-    if not skills_dir.is_dir():
-        return []
-    entries: list[dict[str, Any]] = []
-    for skill_path in sorted(skills_dir.glob("*/SKILL.md")):
-        skill_dir = skill_path.parent
-        description = _first_markdown_paragraph(skill_path)
-        entries.append(
-            {
-                "id": skill_dir.name,
-                "name": skill_dir.name.replace("-", " ").title(),
-                "path": str(skill_path),
-                "description": description,
-                "scope": "plugin",
-            }
-        )
-    return entries
-
-
-def _plugin_app_entries(plugin_dir: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    entries: list[dict[str, Any]] = []
-    raw_apps = manifest.get("apps")
-    if isinstance(raw_apps, list):
-        for item in raw_apps:
-            if isinstance(item, dict):
-                entries.append(
-                    {
-                        "id": _string(item.get("id") or item.get("name"), "app"),
-                        "name": _string(item.get("name") or item.get("title"), "App"),
-                        "description": _string(item.get("description")),
-                        "source": "manifest",
-                    }
-                )
-            elif isinstance(item, str) and item.strip():
-                entries.append(
-                    {
-                        "id": item.strip(),
-                        "name": item.strip(),
-                        "description": "",
-                        "source": "manifest",
-                    }
-                )
-    for name in (".app.json", "echo-app.jsonc", "app.json"):
-        path = plugin_dir / name
-        if path.is_file():
-            app = _read_json(path) or {}
-            entries.append(
-                {
-                    "id": _string(app.get("id") or app.get("name"), path.stem),
-                    "name": _string(app.get("name") or app.get("title"), path.stem),
-                    "description": _string(app.get("description")),
-                    "source": name,
-                }
-            )
-    return _dedupe_by_id(entries)
-
-
-def _plugin_mcp_entries(plugin_dir: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    raw_servers: dict[str, Any] = {}
-    manifest_servers = manifest.get("mcpServers")
-    if isinstance(manifest_servers, dict):
-        raw_servers.update(manifest_servers)
-    mcp_manifest = _read_json(plugin_dir / ".mcp.json") or {}
-    file_servers = mcp_manifest.get("mcpServers")
-    if isinstance(file_servers, dict):
-        raw_servers.update(file_servers)
-
-    entries: list[dict[str, Any]] = []
-    for name, raw_entry in sorted(raw_servers.items()):
-        if not isinstance(raw_entry, dict):
-            continue
-        cwd = _string(raw_entry.get("cwd"))
-        resolved_cwd = (
-            str((plugin_dir / cwd).resolve()) if cwd and not Path(cwd).is_absolute() else cwd
-        )
-        raw_env = raw_entry.get("env")
-        env = raw_env if isinstance(raw_env, dict) else {}
-        entries.append(
-            {
-                "name": _string(name, "mcp"),
-                "type": _string(
-                    raw_entry.get("type"), "stdio" if raw_entry.get("command") else "http"
-                ),
-                "title": _string(raw_entry.get("title")),
-                "description": _string(raw_entry.get("description") or raw_entry.get("note")),
-                "command": _string(raw_entry.get("command")),
-                "args": raw_entry.get("args") if isinstance(raw_entry.get("args"), list) else [],
-                "cwd": resolved_cwd or str(plugin_dir),
-                "url": _string(raw_entry.get("url")),
-                "env_keys": sorted(str(key) for key in env),
-                "enabled": False,
-                "scope": "plugin",
-            }
-        )
-    return entries
-
-
-def _plugin_command_entries(plugin_dir: Path) -> list[dict[str, Any]]:
-    commands_dir = plugin_dir / "commands"
-    if not commands_dir.is_dir():
-        return []
-    entries: list[dict[str, Any]] = []
-    for path in sorted(item for item in commands_dir.iterdir() if item.is_file()):
-        entries.append(
-            {
-                "id": path.stem,
-                "name": path.stem.replace("-", " ").title(),
-                "path": str(path),
-                "executable": path.stat().st_mode & 0o111 != 0,
-            }
-        )
-    return entries
-
-
-def _first_markdown_paragraph(path: Path) -> str:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return ""
-    paragraph: list[str] = []
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            if paragraph:
-                break
-            continue
-        if line.startswith("- ") or line.startswith("* "):
-            continue
-        paragraph.append(line)
-        if len(" ".join(paragraph)) > 240:
-            break
-    return " ".join(paragraph)[:280]
-
-
-def _dedupe_by_id(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    for entry in entries:
-        out[_string(entry.get("id") or entry.get("name"), "item")] = entry
-    return list(out.values())
-
-
-def _plugin_call_order(
-    *,
-    has_mcp: bool,
-    has_apps: bool,
-    has_skills: bool,
-    has_commands: bool,
-) -> list[str]:
-    order: list[str] = []
-    if has_mcp:
-        order.append("mcp_tool")
-    if has_apps:
-        order.append("app_entry")
-    if has_commands:
-        order.append("command")
-    if has_skills:
-        order.append("plugin_skill_context")
-    return order
-
-
-__all__ = ["create_plugins_router", "discover_codex_plugins"]
+__all__ = [
+    "_plugin_runtime_profile",
+    "_read_json",
+    "create_plugins_router",
+    "discover_codex_plugins",
+]

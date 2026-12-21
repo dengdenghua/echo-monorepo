@@ -103,12 +103,64 @@ def _register_forget_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         )
 
 
-def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
-    """Register journal / reflect / evolution / tool-effect endpoints."""
-    require_fastapi(__name__)
+_TIMELINE_PAYLOAD_KEYS = (
+    "skill_name",
+    "strategy",
+    "strategy_id",
+    "thought",
+    "action",
+    "observation",
+    "iteration",
+    "final_answer",
+    "error",
+    "tokens_in",
+    "tokens_out",
+    "usd",
+    "latency_ms",
+    "model",
+    "provider",
+)
+_TIMELINE_EXTRA_KEYS = (
+    *_TIMELINE_PAYLOAD_KEYS,
+    "job_id",
+    "kind",
+    "label",
+    "status",
+    "detail",
+    "run_id",
+    "name",
+    "description",
+    "text",
+    "agent_seq",
+    "agent_label",
+    "stop_reason",
+    "agents_started",
+)
 
+
+def _timeline_entry(e: Any, tid: str) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "event_type": e.event_type,
+        "ts": e.ts.isoformat(),
+        "task_id": tid,
+        "arm_id": e.arm_id,
+    }
+    payload = getattr(e, "payload", None)
+    if isinstance(payload, dict):
+        for k in _TIMELINE_PAYLOAD_KEYS:
+            if k in payload:
+                entry[k] = payload[k]
+    for k in _TIMELINE_EXTRA_KEYS:
+        if k in entry:
+            continue
+        value = getattr(e, k, None)
+        if value is not None and not isinstance(value, (dict, list)):
+            entry[k] = value
+    return entry
+
+
+def _register_tool_effect_routes(router: Any, ctx: ObservabilityContext) -> None:
     journal = ctx.journal
-    registry = ctx.registry
     effect_store = ctx.effect_store
 
     @router.get("/api/tool-effects")
@@ -121,14 +173,7 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         """List fenced external-effect receipts without exposing arguments/results."""
 
         _require_global_control(request, ctx, cross_tenant=cross_tenant)
-
-        allowed_states = {
-            "claimed",
-            "started",
-            "committed",
-            "indeterminate",
-            "retry_authorized",
-        }
+        allowed_states = {"claimed", "started", "committed", "indeterminate", "retry_authorized"}
         if state is not None and state not in allowed_states:
             raise HTTPException(400, "invalid tool-effect state")
         if effect_store is None:
@@ -222,7 +267,10 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             "audit_warning": audit_warning,
         }
 
-    # ─── /api/journal ───────────────────────────────────────
+
+def _register_journal_query_routes(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
+
     @router.get("/api/journal")
     def api_journal(
         request: Request,
@@ -245,7 +293,6 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         ]
         return {"total": len(events), "counts": counts, "recent": tail}
 
-    # ─── /api/journal/timeline ─────────────────────────────
     @router.get("/api/journal/timeline")
     def api_journal_timeline(
         request: Request,
@@ -260,75 +307,7 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             tid = str(e.task_id) if e.task_id else "_no_task"
             if task_id and tid != task_id:
                 continue
-            entry = {
-                "event_type": e.event_type,
-                "ts": e.ts.isoformat(),
-                "task_id": tid,
-                "arm_id": e.arm_id,
-            }
-            payload = getattr(e, "payload", None)
-            if isinstance(payload, dict):
-                for k in (
-                    "skill_name",
-                    "strategy",
-                    "strategy_id",
-                    "thought",
-                    "action",
-                    "observation",
-                    "iteration",
-                    "final_answer",
-                    "error",
-                    "tokens_in",
-                    "tokens_out",
-                    "usd",
-                    "latency_ms",
-                    "model",
-                    "provider",
-                ):
-                    if k in payload:
-                        entry[k] = payload[k]
-            # Direct field passthrough for structured events — the
-            # settlement bridge (workflow/start·progress·end, job/change)
-            # and other typed events carry their payload as model fields,
-            # not a nested ``payload`` dict. Whitelisted only: the journal
-            # envelope (event_id / actor / tenant / agent / conversation…)
-            # is never leaked into the timeline.
-            for k in (
-                "skill_name",
-                "strategy",
-                "strategy_id",
-                "thought",
-                "action",
-                "observation",
-                "iteration",
-                "final_answer",
-                "error",
-                "tokens_in",
-                "tokens_out",
-                "usd",
-                "latency_ms",
-                "model",
-                "provider",
-                "job_id",
-                "kind",
-                "label",
-                "status",
-                "detail",
-                "run_id",
-                "name",
-                "description",
-                "text",
-                "agent_seq",
-                "agent_label",
-                "stop_reason",
-                "agents_started",
-            ):
-                if k in entry:
-                    continue
-                value = getattr(e, k, None)
-                if value is not None and not isinstance(value, (dict, list)):
-                    entry[k] = value
-            grouped.setdefault(tid, []).append(entry)
+            grouped.setdefault(tid, []).append(_timeline_entry(e, tid))
         task_ids = sorted(
             grouped.keys(), key=lambda k: grouped[k][0]["ts"] if grouped[k] else "", reverse=True
         )[:limit]
@@ -337,7 +316,11 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             "timelines": {tid: grouped[tid] for tid in task_ids},
         }
 
-    # ─── /api/reflect ───────────────────────────────────────
+
+def _register_reflect_and_evolution_routes(router: Any, ctx: ObservabilityContext) -> None:
+    journal = ctx.journal
+    registry = ctx.registry
+
     @router.get("/api/reflect")
     def api_reflect(
         request: Request,
@@ -348,8 +331,6 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         if len(scoped_journal.read_all()) == 0:
             return {"error": "journal empty · run something first"}
 
-        # Lazy imports · these pull in heavier analysis code that
-        # doesn't need to be at module-load time.
         from runtime.memory.knowledge_graph import KnowledgeGraph
         from runtime.safety.recovery import (
             KGUpdater,
@@ -359,9 +340,7 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             WorkflowRewriter,
         )
 
-        sf_result = _safe_call(
-            lambda: _skill_forge_stub(journal, registry, scope=scope),
-        )
+        sf_result = _safe_call(lambda: _skill_forge_stub(journal, registry, scope=scope))
         re_report = RuleExtractor(journal, scope=scope).extract()
         kg = KnowledgeGraph()
         kg_report = KGUpdater(journal, kg, scope=scope).update()
@@ -383,27 +362,12 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         return {
             "skill_forge": sf_result,
             "rule_extractor": {"rules": len(re_report.rules_produced)},
-            "kg": {
-                "accepted": kg_report.triples_accepted,
-                "total": kg.count(),
-            },
+            "kg": {"accepted": kg_report.triples_accepted, "total": kg.count()},
             "memory": {"memories": len(mc.memories_produced)},
-            "workflow": {
-                "proposals": len(wr.proposals),
-                "by_kind": wr.proposals_by_kind,
-            },
-            "recipe": {
-                "recipes": rc.recipes_found,
-                "best": rc.best.recipe_id if rc.best else None,
-            },
+            "workflow": {"proposals": len(wr.proposals), "by_kind": wr.proposals_by_kind},
+            "recipe": {"recipes": rc.recipes_found, "best": rc.best.recipe_id if rc.best else None},
         }
 
-    # ─── /api/evolution/status ──────────────────────────────
-    # Cheap read-only view of what the planner has currently
-    # internalized from past runs. Unlike /api/reflect (which
-    # RUNS all 6 producers synchronously · expensive), this just
-    # reads the pre-computed ``learned_*_section`` strings + counts
-    # trajectories by strategy_id. Cost: O(1) + O(N_trajectories).
     @router.get("/api/evolution/status")
     def api_evolution_status(
         request: Request,
@@ -419,14 +383,10 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             }
         rules_section = getattr(planner, "learned_rules_section", "") or ""
         memories_section = getattr(planner, "learned_memories_section", "") or ""
-        # Count rule/memory lines: each bullet starts with "  - "
-        # (see format_rules_for_prompt / format_memories_for_prompt).
         rules_count = sum(1 for ln in rules_section.splitlines() if ln.lstrip().startswith("- ["))
         memories_count = sum(
             1 for ln in memories_section.splitlines() if ln.lstrip().startswith("- [")
         )
-
-        # Trajectory-level counts from journal · by strategy_id
         react_trajs = 0
         react_failures = 0
         total_trajs = 0
@@ -444,14 +404,9 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         except (OSError, ImportError, AttributeError):  # noqa: BLE001 — observability metric source unavailable; skip
             pass
 
-        rules_lines = _parse_section_lines(rules_section)
-        memories_lines = _parse_section_lines(memories_section)
-
         react_variants: list[dict[str, Any]] = []
         try:
-            from runtime.core.cerebrum.react_loop import (
-                get_react_variant_stats,
-            )
+            from runtime.core.cerebrum.react_loop import get_react_variant_stats
 
             react_variants = get_react_variant_stats()
         except (OSError, ImportError, AttributeError):
@@ -464,8 +419,8 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             "memories_count": memories_count,
             "rules_section": rules_section,
             "memories_section": memories_section,
-            "rules_lines": rules_lines,
-            "memories_lines": memories_lines,
+            "rules_lines": _parse_section_lines(rules_section),
+            "memories_lines": _parse_section_lines(memories_section),
             "trajectories": {
                 "total": total_trajs,
                 "react_loop": react_trajs,
@@ -474,6 +429,13 @@ def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             "react_variants": react_variants,
         }
 
+
+def register_journal_endpoints(router: Any, ctx: ObservabilityContext) -> None:
+    """Register journal / reflect / evolution / tool-effect endpoints."""
+    require_fastapi(__name__)
+    _register_tool_effect_routes(router, ctx)
+    _register_journal_query_routes(router, ctx)
+    _register_reflect_and_evolution_routes(router, ctx)
     _register_forget_endpoints(router, ctx)
 
 

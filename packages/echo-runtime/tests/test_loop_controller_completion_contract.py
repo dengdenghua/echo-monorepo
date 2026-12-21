@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from runtime.core.cerebrum.react_types import ReActResult, ReActStep
+from runtime.core.cerebrum.loop_types import ReActResult, ReActStep
 from runtime.execution.loops._controller_attempt import _react_result_effect_summary
 from runtime.execution.loops._controller_helpers import (
     _attempt_execution_completed,

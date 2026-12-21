@@ -99,6 +99,176 @@ def _execute_pipeline_pool(
     return item_results
 
 
+def _run_pipeline_stage(
+    *,
+    s_idx: int,
+    stage_spec: dict[str, Any],
+    default_role: str,
+    item_str: str,
+    prev: str,
+    stage_outputs: list[dict[str, Any]],
+    timeout_s: int,
+    context: dict[str, Any] | None,
+    session: Any,
+    call_subagent_fn: Any,
+) -> tuple[dict[str, Any], bool, str]:
+    """Execute one pipeline stage for a single item; return ``(entry, ok, next_prev)``."""
+    tmpl = str(stage_spec.get("prompt_template") or stage_spec.get("prompt") or "").strip()
+    if not tmpl:
+        return (
+            {
+                "stage": s_idx,
+                "agent_id": str(stage_spec.get("agent_id") or default_role),
+                "output": "",
+                "ok": False,
+                "error": "prompt_template is required for this stage",
+            },
+            False,
+            prev,
+        )
+
+    sub_ctx: dict[str, str] = {"item": item_str, "prev": prev}
+    for i, prior in enumerate(stage_outputs):
+        sub_ctx[f"stage{i}_output"] = str(prior.get("output") or "")
+    try:
+        prompt = tmpl.format_map(sub_ctx)
+    except (KeyError, ValueError):
+        prompt = tmpl
+
+    role = str(stage_spec.get("agent_id") or default_role).strip() or default_role
+    stage_budget = _current_orchestration_budget()
+    if stage_budget is not None and not stage_budget.try_charge():
+        return (
+            {
+                "stage": s_idx,
+                "agent_id": role,
+                "output": "",
+                "ok": False,
+                "error": _delegation_budget_exhausted_message(
+                    stage_budget.used,
+                    budget=stage_budget,
+                    action="This pipeline stage was not spawned.",
+                ),
+                "error_type": "budget_exhausted",
+            },
+            False,
+            prev,
+        )
+
+    try:
+        result = call_subagent_fn(
+            agent_id=role,
+            prompt=prompt,
+            context=context,
+            timeout_s=timeout_s,
+            timeout_seconds=float(timeout_s),
+            session=session,
+            **{
+                key: stage_spec[key]
+                for key in ("isolate", "input_files", "output_files", "output_schema")
+                if key in stage_spec
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        result = {
+            "success": False,
+            "output": "",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+    ok = bool(result.get("success"))
+    out = str(result.get("output") or "")
+    entry: dict[str, Any] = {
+        "stage": s_idx,
+        "agent_id": role,
+        "output": out,
+        "ok": ok,
+        **{
+            key: result[key]
+            for key in (
+                "isolated",
+                "worktree",
+                "diff",
+                "files_touched",
+                "artifacts",
+                "artifact_handoff",
+                "retry_allowed",
+                "artifact_reconciliation_error",
+                "retained_workspace",
+            )
+            if key in result
+        },
+    }
+    if not ok:
+        entry["error"] = result.get("error") or "subagent failed"
+    return entry, ok, (out if ok else prev)
+
+
+def _run_pipeline_item_chain(
+    item: Any,
+    *,
+    stages: list[dict[str, Any]],
+    default_role: str,
+    timeout_s: int,
+    context: dict[str, Any] | None,
+    session: Any,
+    call_subagent_fn: Any,
+) -> dict[str, Any]:
+    """Run all stages sequentially for one pipeline item."""
+    item_str = item if isinstance(item, str) else str(item)
+    stage_outputs: list[dict[str, Any]] = []
+    prev = ""
+    chain_ok = True
+
+    for s_idx, stage_spec in enumerate(stages):
+        if chain_ok and current_cancellation_token().is_cancelled:
+            stage_outputs.append(
+                {
+                    "stage": s_idx,
+                    "agent_id": str(stage_spec.get("agent_id") or default_role),
+                    "output": "",
+                    "ok": False,
+                    "error": "cancelled",
+                }
+            )
+            chain_ok = False
+            continue
+        if not chain_ok:
+            stage_outputs.append(
+                {
+                    "stage": s_idx,
+                    "agent_id": str(stage_spec.get("agent_id") or default_role),
+                    "output": "",
+                    "ok": False,
+                    "skipped": True,
+                }
+            )
+            continue
+
+        entry, stage_ok, prev = _run_pipeline_stage(
+            s_idx=s_idx,
+            stage_spec=stage_spec,
+            default_role=default_role,
+            item_str=item_str,
+            prev=prev,
+            stage_outputs=stage_outputs,
+            timeout_s=timeout_s,
+            context=context,
+            session=session,
+            call_subagent_fn=call_subagent_fn,
+        )
+        stage_outputs.append(entry)
+        if not stage_ok:
+            chain_ok = False
+
+    return {
+        "item": item_str,
+        "stages": stage_outputs,
+        "final_output": prev,
+        "ok": chain_ok,
+    }
+
+
 def _run_pipeline(
     items: list[Any] | str | None = None,
     *,
@@ -124,16 +294,11 @@ def _run_pipeline(
     Stage failure halts that item's chain; remaining stages are skipped.
     """
     from runtime.execution.subagents import call_subagent
-
-    # Resolve the monkeypatch-visible names lazily via the delegation_skills
-    # module so tests patching ``delegation_skills._check_absolute_cap`` /
-    # ``_record_delegation`` observe them here.
     from runtime.execution.suckers.delegation_skills import (
         _check_absolute_cap,
         _record_delegation,
     )
 
-    # ── coerce items ─────────────────────────────────────────────────
     if isinstance(items, str):
         try:
             import json as _json
@@ -154,7 +319,6 @@ def _run_pipeline(
             "stages_run": 0,
         }
 
-    # ── coerce stages ────────────────────────────────────────────────
     if not stages or not isinstance(stages, list):
         return {
             "ok": False,
@@ -171,7 +335,6 @@ def _run_pipeline(
     timeout_s = _coerce_timeout_s(timeout_s)
     default_role = str(default_agent_id or "researcher").strip() or "researcher"
 
-    # ── delegation budget ─────────────────────────────────────────────
     parent_sess, turn_id = _resolve_session_and_turn()
     if session is None:
         session = parent_sess
@@ -196,155 +359,24 @@ def _run_pipeline(
     )
 
     max_spawns = len(items) * len(stages)
-
-    # ── per-item chain worker ────────────────────────────────────────
-    def _run_item_chain(item: Any) -> dict[str, Any]:
-        item_str = item if isinstance(item, str) else str(item)
-        stage_outputs: list[dict[str, Any]] = []
-        prev = ""
-        chain_ok = True
-
-        for s_idx, stage_spec in enumerate(stages):
-            if chain_ok and current_cancellation_token().is_cancelled:
-                stage_outputs.append(
-                    {
-                        "stage": s_idx,
-                        "agent_id": str(stage_spec.get("agent_id") or default_role),
-                        "output": "",
-                        "ok": False,
-                        "error": "cancelled",
-                    }
-                )
-                chain_ok = False
-                continue
-            if not chain_ok:
-                # Previous stage failed — skip remaining stages for this item
-                stage_outputs.append(
-                    {
-                        "stage": s_idx,
-                        "agent_id": str(stage_spec.get("agent_id") or default_role),
-                        "output": "",
-                        "ok": False,
-                        "skipped": True,
-                    }
-                )
-                continue
-
-            tmpl = str(stage_spec.get("prompt_template") or stage_spec.get("prompt") or "").strip()
-            if not tmpl:
-                stage_outputs.append(
-                    {
-                        "stage": s_idx,
-                        "agent_id": str(stage_spec.get("agent_id") or default_role),
-                        "output": "",
-                        "ok": False,
-                        "error": "prompt_template is required for this stage",
-                    }
-                )
-                chain_ok = False
-                continue
-
-            # Build substitution context from prior stage outputs
-            sub_ctx: dict[str, str] = {"item": item_str, "prev": prev}
-            for i, prior in enumerate(stage_outputs):
-                sub_ctx[f"stage{i}_output"] = str(prior.get("output") or "")
-            try:
-                prompt = tmpl.format_map(sub_ctx)
-            except (KeyError, ValueError):
-                prompt = tmpl  # unknown placeholder — use template raw
-
-            role = str(stage_spec.get("agent_id") or default_role).strip() or default_role
-            stage_budget = _current_orchestration_budget()
-            if stage_budget is not None and not stage_budget.try_charge():
-                stage_outputs.append(
-                    {
-                        "stage": s_idx,
-                        "agent_id": role,
-                        "output": "",
-                        "ok": False,
-                        "error": _delegation_budget_exhausted_message(
-                            stage_budget.used,
-                            budget=stage_budget,
-                            action="This pipeline stage was not spawned.",
-                        ),
-                        "error_type": "budget_exhausted",
-                    }
-                )
-                chain_ok = False
-                continue
-
-            try:
-                result = call_subagent(
-                    agent_id=role,
-                    prompt=prompt,
-                    context=context,
-                    timeout_s=timeout_s,
-                    timeout_seconds=float(timeout_s),
-                    session=session,
-                    **{
-                        key: stage_spec[key]
-                        for key in ("isolate", "input_files", "output_files", "output_schema")
-                        if key in stage_spec
-                    },
-                )
-            except Exception as exc:  # noqa: BLE001
-                result = {
-                    "success": False,
-                    "output": "",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-
-            ok = bool(result.get("success"))
-            out = str(result.get("output") or "")
-            entry: dict[str, Any] = {
-                "stage": s_idx,
-                "agent_id": role,
-                "output": out,
-                "ok": ok,
-                **{
-                    key: result[key]
-                    for key in (
-                        "isolated",
-                        "worktree",
-                        "diff",
-                        "files_touched",
-                        "artifacts",
-                        "artifact_handoff",
-                        "retry_allowed",
-                        "artifact_reconciliation_error",
-                        "retained_workspace",
-                    )
-                    if key in result
-                },
-            }
-            if not ok:
-                entry["error"] = result.get("error") or "subagent failed"
-            stage_outputs.append(entry)
-
-            if ok:
-                prev = out
-            else:
-                chain_ok = False
-
-        return {
-            "item": item_str,
-            "stages": stage_outputs,
-            "final_output": prev,
-            "ok": chain_ok,
-        }
-
-    # ── concurrent fan-out of item chains ───────────────────────────
     max_workers = min(len(items), 8)
     with _orchestration_budget_scope(max_spawns):
         item_results = _execute_pipeline_pool(
             items,
-            _run_item_chain,
+            lambda it: _run_pipeline_item_chain(
+                it,
+                stages=stages,
+                default_role=default_role,
+                timeout_s=timeout_s,
+                context=context,
+                session=session,
+                call_subagent_fn=call_subagent,
+            ),
             timeout_s=timeout_s,
             num_stages=len(stages),
             max_workers=max_workers,
         )
 
-    # Restore original insertion order
     _order = {(it if isinstance(it, str) else str(it)): i for i, it in enumerate(items)}
     item_results.sort(key=lambda r: _order.get(r["item"], 9999))
 

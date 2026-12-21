@@ -270,156 +270,23 @@ def _print_serve_shutdown_summary(runner: Any, optimizer: Any, c: Any, translate
             )
 
 
-def run_serve(
+def _setup_serve_background_tasks(
+    cfg: Any,
+    stack: Any,
     *,
-    config_path: Path,
-    host: str,
-    port: int,
-    uds: str | None = None,
-    learn_interval_s: int = 0,
-    prompt_variants_path: Path | None = None,
-    evolve_interval_s: int = 0,
-    mutator_model: str = "mock/mutator",
-    color: bool = True,
-) -> int:
-    import sys
-
-    from runtime.adapters.integrations.local_auth import config as local_auth
-    from runtime.adapters.integrations.local_auth import owner as owner_account
+    learn_interval_s: int,
+    prompt_variants_path: Path | None,
+    evolve_interval_s: int,
+    mutator_model: str,
+    color: bool,
+) -> tuple[Any, list[Any], list[Callable[[], None]], Any, int, int, int]:
+    """Configure background scheduler tasks, constitution judge, and prompt optimizer."""
     from runtime.adapters.scheduler import BackgroundRunner
-    from runtime.cli_core import _Colors
-    from runtime.cli_serve_env import apply_tentacle_ws_port_override
-    from runtime.kernel import AgentKernel
-    from runtime.platform.config import ConfigLoadError, load_from_yaml
-    from runtime.platform.i18n import _
-
-    desktop_owner_token = local_auth.take_desktop_owner_token()
-    c = _Colors(color)
-    try:
-        cfg = apply_tentacle_ws_port_override(load_from_yaml(config_path))
-    except ConfigLoadError as e:
-        print(c.red(f"config error: {e}"), file=sys.stderr)
-        return 2
-
-    require_ui_auth = bool(
-        getattr(getattr(cfg, "oct", None), "enabled", False)
-        or getattr(getattr(cfg, "local_auth", None), "enabled", False)
-    )
-    deployment_mode = (
-        str(getattr(getattr(cfg, "execution", None), "deployment_mode", "local") or "local")
-        .strip()
-        .lower()
-    )
-    # Development's sign-in by name hands anyone who can reach the port a
-    # JWT, so it never makes a network bind safe; OCT, password accounts and
-    # the self-hosted owner account (setup code, then password) do.
-    local_auth_cfg = getattr(cfg, "local_auth", None)
-    bind_auth = bool(
-        getattr(getattr(cfg, "oct", None), "enabled", False)
-        or local_auth.network_bind_authenticated(local_auth_cfg, deployment_mode)
-    )
-    bind_error = _insecure_bind_error(
-        host=host,
-        uds=uds,
-        require_auth=bind_auth,
-    )
-    if bind_error is not None:
-        print(c.red(f"security error: {bind_error}"), file=sys.stderr)
-        return 2
-
-    # Debounce a duplicate desktop/launchd instance before initializing any
-    # execution environment, scheduler, watcher, or app-global runner.  The
-    # old late check returned after those side effects and leaked workers.
-    if not uds and host:
-        try:
-            if _port_held(host, port):
-                sibling = _holder_is_echo(port)
-                print(
-                    c.red(
-                        f"port {host}:{port} is already in use"
-                        + (
-                            " by another echo instance; standing down — "
-                            "launchd KeepAlive will retry once the stale holder exits"
-                            if sibling
-                            else "; refusing to start over a foreign service"
-                        )
-                    ),
-                    file=sys.stderr,
-                )
-                # Preserve the launchd contract: a clean exit lets KeepAlive
-                # retry after the existing holder goes away.
-                return 0
-        except Exception as exc:  # noqa: BLE001 - probe failure must not block startup
-            logging.getLogger(__name__).debug("port guard failed: %s", exc)
-
-    execution_error, execution_env_previous = _prepare_execution_security(cfg)
-    if execution_error is not None:
-        print(c.red(f"security error: {execution_error}"), file=sys.stderr)
-        return 2
-    effective_deployment_mode = (
-        str(os.environ.get("ECHO_DEPLOYMENT_MODE") or deployment_mode).strip().lower()
-    )
-    allow_local_workspace_access = effective_deployment_mode == "local" and _is_loopback_host(host)
-    local_auth.install_desktop_owner_token(desktop_owner_token, allow_local_workspace_access)
-    cfg = owner_account.with_owner_jwt_secret(cfg)
-
-    # Startup execution-health canary: probe whether a sandboxed command can
-    # run in THIS process environment. When the backend cannot apply its
-    # sandbox (the EPERM root cause) the ReAct run-evidence guards downgrade
-    # automatically instead of three-striking turns for evidence that can
-    # never exist. Best-effort — never blocks or fails startup.
-    try:
-        from runtime.core.cerebrum.env_health import run_startup_canary
-
-        run_startup_canary()
-    except Exception:  # noqa: BLE001 — canary must never block serve
-        logging.getLogger(__name__).debug("startup canary failed", exc_info=True)
-
-    try:
-        import uvicorn  # noqa: F401 - fail early when the optional UI extra is absent
-
-        from runtime.platform.ui import create_app
-        from runtime.platform.ui.server_options import run_uvicorn
-    except ImportError:
-        _restore_execution_security(execution_env_previous)
-        print(_("cli.ui.not_installed"), file=sys.stderr)
-        return 2
-
-    kernel: AgentKernel | None = None
-    try:
-        kernel = AgentKernel.from_config(cfg)
-        stack = kernel.stack
-    except Exception:
-        _restore_execution_security(execution_env_previous)
-        raise
-
-    # Startup orphan sweep: jobs journal a ``running`` row at start and a
-    # terminal row at settle; a backend killed mid-run (watchdog SIGKILL,
-    # crash) leaves them non-terminal forever. Close them out as
-    # interrupted so the durable timeline shows what happened instead of
-    # the job silently vanishing. Best-effort - never blocks startup.
-    try:
-        from runtime.memory.journal.activity import sweep_interrupted_jobs
-
-        closed_jobs = sweep_interrupted_jobs(getattr(stack, "journal", None))
-        if closed_jobs:
-            logging.getLogger(__name__).warning(
-                "jobs: closed %d background job(s) left running by a previous process: %s",
-                len(closed_jobs),
-                ", ".join(item["job_id"] for item in closed_jobs),
-            )
-    except Exception:  # noqa: BLE001 - sweep must never block serve
-        logging.getLogger(__name__).debug("job orphan sweep failed", exc_info=True)
 
     runner = BackgroundRunner(
         name=f"scheduler-{cfg.name}",
         max_workers=cfg.scheduler.max_workers,
     )
-
-    # Optional OTel span export. No-op unless OTEL_EXPORTER_OTLP_ENDPOINT
-    # or ECHO_OTEL_CONSOLE is set AND the [tracing] extra is installed
-    # — otherwise the ~65 trace_stage points stay silent (default NoOp
-    # provider discards every span). Never raises.
     try:
         from runtime.adapters.instrumentation import maybe_setup_tracing
 
@@ -428,20 +295,10 @@ def run_serve(
     except Exception:  # noqa: BLE001 — tracing wiring must not block startup
         logging.getLogger(__name__).debug("tracing setup failed", exc_info=True)
 
-    # Constitution LLM-judge tier (opt-in via safety.enable_llm_judge /
-    # ECHO_ENABLE_LLM_JUDGE). gate.check_outbound consults the judge
-    # on every outbound message; without this registration the tier is
-    # a null allow-all. Fail-open: registration problems must not stop
-    # serve — the regex rule layer remains the hard floor.
     try:
         from runtime.safety.validation.bootstrap import maybe_register_llm_judge
 
         judge_router = getattr(getattr(stack, "planner", None), "router", None)
-        # Read the flag off the LOADED config (respects --config outside
-        # cwd). enabled=None would fall back to the env var / cwd yaml,
-        # which silently ignored a non-cwd --config; explicit-wins
-        # precedence in llm_judge_enabled honours this value, while the
-        # env var can still force-disable in an emergency.
         safety_cfg = getattr(cfg, "safety", None)
         judge_cfg_value = getattr(safety_cfg, "enable_llm_judge", None)
         judge_model = getattr(safety_cfg, "llm_judge_model", None)
@@ -460,28 +317,18 @@ def run_serve(
 
     register_governance_audit_rotation_task(runner)
 
-    # Audit T-15: the cron tick's IM delivery hook is a no-op unless the
-    # live ChannelManager is handed to it. The manager is built later in
-    # this function, so hand over a one-element holder and populate it
-    # once the manager exists (see below).
-    _cron_channel_holder: list = []
-    _cron_shutdown_callbacks: list[Callable[[], None]] = []
+    cron_channel_holder: list[Any] = []
+    cron_shutdown_callbacks: list[Callable[[], None]] = []
     register_cron_executor_task(
         runner,
-        _cron_channel_holder,
-        shutdown_callbacks=_cron_shutdown_callbacks,
+        cron_channel_holder,
+        shutdown_callbacks=cron_shutdown_callbacks,
     )
-
     register_memory_distill_task(runner, stack)
 
-    reflection_count = 0
-    if learn_interval_s > 0:
-        reflection_count = register_reflection_tasks(
-            runner,
-            stack,
-            learn_interval_s,
-        )
-
+    reflection_count = (
+        register_reflection_tasks(runner, stack, learn_interval_s) if learn_interval_s > 0 else 0
+    )
     optimizer, evolve_count = maybe_setup_prompt_evolution(
         stack,
         runner,
@@ -490,7 +337,19 @@ def run_serve(
         mutator_model=mutator_model,
         color=color,
     )
+    return (
+        runner,
+        cron_channel_holder,
+        cron_shutdown_callbacks,
+        optimizer,
+        intel_count,
+        reflection_count,
+        evolve_count,
+    )
 
+
+def _init_serve_agents_and_channels(stack: Any) -> tuple[Any, Any, Any]:
+    """Initialize agent registry, group registry, and IM channel manager."""
     agent_registry = None
     group_registry = None
     channel_manager = None
@@ -533,9 +392,8 @@ def run_serve(
             ChannelOperationsStore,
             ThreadConversationStore,
         )
+        from runtime.platform.process.paths import app_paths
 
-        # 章鱼助手（echo）是 Echo 本体 · 用户的私人助手。远程 IM（钉钉 /
-        # 微信等）、订阅推送与项目进度消息默认都汇聚到这里，由它接住、委派与汇报。
         channel_manager = ChannelManager(
             stack=stack,
             agent_registry=agent_registry,
@@ -551,59 +409,35 @@ def run_serve(
     except Exception as exc:
         logging.getLogger(__name__).debug("channel manager init failed: %s", exc)
         channel_manager = None
-    # Audit T-15: now that the manager exists, publish it to the cron
-    # executor's holder so agent-scheduled jobs with a channel_id actually
-    # deliver their completion notice over IM.
-    if channel_manager is not None:
-        _cron_channel_holder.append(channel_manager)
+    return agent_registry, group_registry, channel_manager
 
-    require_ui_auth = bool(
-        getattr(getattr(cfg, "oct", None), "enabled", False)
-        or getattr(getattr(cfg, "local_auth", None), "enabled", False)
-    )
 
-    # create_app mounts the OpenAI-compat router itself (single canonical
-    # mount, with auth + reflex wired). Thread the prompt optimizer through
-    # so /v1/chat/completions A/B variants actually take effect — a second
-    # app.include_router(create_openai_router(...)) here would be shadowed by
-    # the first match and only pollute the OpenAPI schema (duplicate op-ids).
-    app = create_app(
-        journal=stack.journal,
-        registry=stack.registry,
-        stack=stack,
-        kernel=kernel,
-        agent_registry=agent_registry,
-        group_registry=group_registry,
-        channel_manager=channel_manager,
-        oct_config=cfg.oct,
-        local_auth_config=cfg.local_auth,
-        cocoloop_require_auth=require_ui_auth,
-        allow_local_workspace_access=allow_local_workspace_access,
-        default_arm=cfg.default_arm_id,
-        prompt_optimizer=optimizer,
-        server_host=host,
-        server_port=port,
-        tentacle_enabled=cfg.tentacle.enabled,
-        tentacle_ws_port=cfg.tentacle.ws_port,
-    )
-    for _shutdown_cron in _cron_shutdown_callbacks:
-        # Uvicorn drives this hook on normal SIGTERM. The CLI finally block
-        # invokes it again (idempotently) for startup failures/test runners that
-        # return without entering ASGI lifespan.
-        app.router.add_event_handler("shutdown", _shutdown_cron)
+def _wire_serve_app_and_banner(
+    *,
+    app: Any,
+    cfg: Any,
+    config_path: Path,
+    host: str,
+    port: int,
+    uds: str | None,
+    runner: Any,
+    optimizer: Any,
+    channel_manager: Any,
+    cron_shutdown_callbacks: list[Callable[[], None]],
+    intel_count: int,
+    reflection_count: int,
+    evolve_count: int,
+    color: bool,
+    c: Any,
+    tr: Any,
+) -> None:
+    """Attach lifecycle hooks, storage supervisor, access log filter, and print startup banner."""
+    for shutdown_cron in cron_shutdown_callbacks:
+        app.router.add_event_handler("shutdown", shutdown_cron)
     if channel_manager is not None:
-        # Credential-backed polling and socket channels must share the ASGI
-        # service lifecycle.  This also makes hot credential replacement safe:
-        # ChannelManager.register() starts newly-added transports once active.
         app.router.add_event_handler("startup", channel_manager.start_all)
         app.router.add_event_handler("shutdown", channel_manager.stop_all)
 
-    # For a single-machine setup, let the regular ``echo serve`` path own
-    # the optional File Agent service too.  This deliberately lives next to
-    # app construction (rather than only in the legacy ``ui`` command), since
-    # ``serve`` is the entrypoint used by the desktop app and local dev stack.
-    # The supervisor remains opt-in and best-effort: storage can still be
-    # deployed independently, and a missing sibling must never block Echo.
     try:
         from runtime.sensing.gateway import storage_supervisor as storage
 
@@ -611,7 +445,6 @@ def run_serve(
         if getattr(app.state, "plugin_hub", None) is None:
             storage_start = storage.maybe_start_storage()
             storage.start_storage_heartbeat()
-        # Stop supervising (and reap our child) with the ASGI lifespan.
         app.router.add_event_handler("shutdown", storage.shutdown_storage)
         if storage_start in {"started", "already_running"}:
             print(c.dim("  local knowledge storage: ready (managed with this session)"))
@@ -620,18 +453,20 @@ def run_serve(
     except Exception:  # noqa: BLE001 — optional storage must not block serve
         logging.getLogger(__name__).debug("storage supervisor setup failed", exc_info=True)
 
-    print(c.bold(_("cli.serve.url_fmt", host=host, port=port)))
+    print(c.bold(tr("cli.serve.url_fmt", host=host, port=port)))
     if uds:
         print(c.bold(f"  unix socket: {uds}  (ws+unix:///{uds})"))
     print(c.dim("\u2500" * 60))
     print(f"  config={config_path} \u00b7 planner={cfg.planner.type}")
 
-    _p = cfg.planner
-    if _p.type == "llm" and (_p.model.startswith("mock/") or _p.mock_response is not None):
+    planner_cfg = cfg.planner
+    if planner_cfg.type == "llm" and (
+        planner_cfg.model.startswith("mock/") or planner_cfg.mock_response is not None
+    ):
         print(
             c.red(
-                f"  \u26a0\ufe0f  MOCK PLANNER \u00b7 planner.model={_p.model} \u00b7 "
-                f"mock_response={'set' if _p.mock_response else 'null'}"
+                f"  \u26a0\ufe0f  MOCK PLANNER \u00b7 planner.model={planner_cfg.model} \u00b7 "
+                f"mock_response={'set' if planner_cfg.mock_response else 'null'}"
             )
         )
         print(
@@ -641,7 +476,7 @@ def run_serve(
             )
         )
     print(
-        _(
+        tr(
             "cli.serve.scheduler_info",
             total=len(runner.task_names()),
             intel=intel_count,
@@ -650,9 +485,8 @@ def run_serve(
         )
     )
     if optimizer is not None:
-        print(_("cli.serve.prompt_ab_info", variants=optimizer.variant_names))
+        print(tr("cli.serve.prompt_ab_info", variants=optimizer.variant_names))
 
-    runner.start()
     try:
         import logging as _logging
 
@@ -678,10 +512,218 @@ def run_serve(
                 return all(r not in msg for r in _NOISY_ROUTES)
 
         _logging.getLogger("uvicorn.access").addFilter(_DropPollingAccess())
-
     except Exception as exc:
         logging.getLogger(__name__).debug("uvicorn filter setup failed: %s", exc)
 
+
+def _prepare_serve_config_and_security(
+    *,
+    config_path: Path,
+    host: str,
+    port: int,
+    uds: str | None,
+    c: Any,
+) -> tuple[int | None, Any, bool, bool, Any]:
+    """Load config, enforce bind/port guards, and prepare execution security."""
+    import sys
+
+    from runtime.adapters.integrations.local_auth import config as local_auth
+    from runtime.adapters.integrations.local_auth import owner as owner_account
+    from runtime.cli_serve_env import apply_tentacle_ws_port_override
+    from runtime.platform.config import ConfigLoadError, load_from_yaml
+
+    desktop_owner_token = local_auth.take_desktop_owner_token()
+    try:
+        cfg = apply_tentacle_ws_port_override(load_from_yaml(config_path))
+    except ConfigLoadError as e:
+        print(c.red(f"config error: {e}"), file=sys.stderr)
+        return 2, None, False, False, None
+
+    require_ui_auth = bool(
+        getattr(getattr(cfg, "oct", None), "enabled", False)
+        or getattr(getattr(cfg, "local_auth", None), "enabled", False)
+    )
+    deployment_mode = (
+        str(getattr(getattr(cfg, "execution", None), "deployment_mode", "local") or "local")
+        .strip()
+        .lower()
+    )
+    local_auth_cfg = getattr(cfg, "local_auth", None)
+    bind_auth = bool(
+        getattr(getattr(cfg, "oct", None), "enabled", False)
+        or local_auth.network_bind_authenticated(local_auth_cfg, deployment_mode)
+    )
+    bind_error = _insecure_bind_error(host=host, uds=uds, require_auth=bind_auth)
+    if bind_error is not None:
+        print(c.red(f"security error: {bind_error}"), file=sys.stderr)
+        return 2, None, False, False, None
+
+    if not uds and host:
+        try:
+            if _port_held(host, port):
+                sibling = _holder_is_echo(port)
+                print(
+                    c.red(
+                        f"port {host}:{port} is already in use"
+                        + (
+                            " by another echo instance; standing down — "
+                            "launchd KeepAlive will retry once the stale holder exits"
+                            if sibling
+                            else "; refusing to start over a foreign service"
+                        )
+                    ),
+                    file=sys.stderr,
+                )
+                return 0, None, False, False, None
+        except Exception as exc:  # noqa: BLE001 - probe failure must not block startup
+            logging.getLogger(__name__).debug("port guard failed: %s", exc)
+
+    execution_error, execution_env_previous = _prepare_execution_security(cfg)
+    if execution_error is not None:
+        print(c.red(f"security error: {execution_error}"), file=sys.stderr)
+        return 2, None, False, False, None
+    effective_deployment_mode = (
+        str(os.environ.get("ECHO_DEPLOYMENT_MODE") or deployment_mode).strip().lower()
+    )
+    allow_local_workspace_access = effective_deployment_mode == "local" and _is_loopback_host(host)
+    local_auth.install_desktop_owner_token(desktop_owner_token, allow_local_workspace_access)
+    cfg = owner_account.with_owner_jwt_secret(cfg)
+    return None, cfg, require_ui_auth, allow_local_workspace_access, execution_env_previous
+
+
+def run_serve(
+    *,
+    config_path: Path,
+    host: str,
+    port: int,
+    uds: str | None = None,
+    learn_interval_s: int = 0,
+    prompt_variants_path: Path | None = None,
+    evolve_interval_s: int = 0,
+    mutator_model: str = "mock/mutator",
+    color: bool = True,
+) -> int:
+    import sys
+
+    from runtime.cli_core import _Colors
+    from runtime.kernel import AgentKernel
+    from runtime.platform.i18n import _
+
+    c = _Colors(color)
+    (
+        early_rc,
+        cfg,
+        require_ui_auth,
+        allow_local_workspace_access,
+        execution_env_previous,
+    ) = _prepare_serve_config_and_security(
+        config_path=config_path,
+        host=host,
+        port=port,
+        uds=uds,
+        c=c,
+    )
+    if early_rc is not None:
+        return early_rc
+
+    try:
+        from runtime.core.cerebrum.env_health import run_startup_canary
+
+        run_startup_canary()
+    except Exception:  # noqa: BLE001 — canary must never block serve
+        logging.getLogger(__name__).debug("startup canary failed", exc_info=True)
+
+    try:
+        import uvicorn  # noqa: F401 - fail early when the optional UI extra is absent
+
+        from runtime.platform.ui import create_app
+        from runtime.platform.ui.server_options import run_uvicorn
+    except ImportError:
+        _restore_execution_security(execution_env_previous)
+        print(_("cli.ui.not_installed"), file=sys.stderr)
+        return 2
+
+    kernel: AgentKernel | None = None
+    try:
+        kernel = AgentKernel.from_config(cfg)
+        stack = kernel.stack
+    except Exception:
+        _restore_execution_security(execution_env_previous)
+        raise
+
+    try:
+        from runtime.memory.journal.activity import sweep_interrupted_jobs
+
+        closed_jobs = sweep_interrupted_jobs(getattr(stack, "journal", None))
+        if closed_jobs:
+            logging.getLogger(__name__).warning(
+                "jobs: closed %d background job(s) left running by a previous process: %s",
+                len(closed_jobs),
+                ", ".join(item["job_id"] for item in closed_jobs),
+            )
+    except Exception:  # noqa: BLE001 - sweep must never block serve
+        logging.getLogger(__name__).debug("job orphan sweep failed", exc_info=True)
+
+    (
+        runner,
+        cron_channel_holder,
+        cron_shutdown_callbacks,
+        optimizer,
+        intel_count,
+        reflection_count,
+        evolve_count,
+    ) = _setup_serve_background_tasks(
+        cfg,
+        stack,
+        learn_interval_s=learn_interval_s,
+        prompt_variants_path=prompt_variants_path,
+        evolve_interval_s=evolve_interval_s,
+        mutator_model=mutator_model,
+        color=color,
+    )
+    agent_registry, group_registry, channel_manager = _init_serve_agents_and_channels(stack)
+    if channel_manager is not None:
+        cron_channel_holder.append(channel_manager)
+
+    app = create_app(
+        journal=stack.journal,
+        registry=stack.registry,
+        stack=stack,
+        kernel=kernel,
+        agent_registry=agent_registry,
+        group_registry=group_registry,
+        channel_manager=channel_manager,
+        oct_config=cfg.oct,
+        local_auth_config=cfg.local_auth,
+        cocoloop_require_auth=require_ui_auth,
+        allow_local_workspace_access=allow_local_workspace_access,
+        default_arm=cfg.default_arm_id,
+        prompt_optimizer=optimizer,
+        server_host=host,
+        server_port=port,
+        tentacle_enabled=cfg.tentacle.enabled,
+        tentacle_ws_port=cfg.tentacle.ws_port,
+    )
+    _wire_serve_app_and_banner(
+        app=app,
+        cfg=cfg,
+        config_path=config_path,
+        host=host,
+        port=port,
+        uds=uds,
+        runner=runner,
+        optimizer=optimizer,
+        channel_manager=channel_manager,
+        cron_shutdown_callbacks=cron_shutdown_callbacks,
+        intel_count=intel_count,
+        reflection_count=reflection_count,
+        evolve_count=evolve_count,
+        color=color,
+        c=c,
+        tr=_,
+    )
+
+    runner.start()
     try:
         if uds:
             import contextlib
@@ -693,8 +735,8 @@ def run_serve(
             run_uvicorn(app, host=host, port=port, log_level="info")
     finally:
         runner.stop()
-        for _shutdown_cron in _cron_shutdown_callbacks:
-            _shutdown_cron()
+        for shutdown_cron in cron_shutdown_callbacks:
+            shutdown_cron()
         _restore_execution_security(execution_env_previous)
         try:
             from runtime.adapters.mcp_client import close_all_persistent_clients

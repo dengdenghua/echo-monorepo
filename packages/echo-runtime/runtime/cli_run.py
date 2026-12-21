@@ -43,6 +43,162 @@ from runtime.safety.auth import TrustEngine
 from runtime.safety.chromatophores import SignalBus
 
 
+def _execute_swarm_goal(
+    *,
+    c: _Colors,
+    graph: Any,
+    executor: Any,
+    journal: Journal,
+    budget: Budget,
+    max_workers: int,
+) -> tuple[bool, str, float]:
+    """Execute ``graph`` in swarm mode and return ``(overall_success, count_line, wall_ms)``."""
+    has_deps = _graph_has_template_deps(graph)
+    if has_deps:
+        strategy = "single"
+    elif graph.edges:
+        strategy = "topo_layers"
+    else:
+        strategy = "per_node"
+
+    print(
+        f"{c.cyan(_('cli.label.swarm'))} · {_('cli.swarm.dispatching', nodes=len(graph.nodes), workers=max_workers, strategy=strategy)}"
+    )
+    if has_deps:
+        print(c.dim(_("cli.swarm.template_deps")))
+    elif strategy == "topo_layers":
+        print(c.dim(_("cli.swarm.edges_detected", edges=len(graph.edges))))
+
+    runtime = GraphRuntime(executor=executor, journal=journal)
+    signal_bus = SignalBus()
+    pool = _build_arm_pool(runtime, signal_bus=signal_bus)
+
+    t_exec_start = time.monotonic()
+    result: SwarmResult = run_swarm(
+        graph,
+        budget,
+        arm_pool=pool,
+        signal_bus=signal_bus,
+        journal=journal,
+        max_workers=max_workers,
+        split_strategy=strategy,
+    )
+    total_exec_ms = (time.monotonic() - t_exec_start) * 1000
+
+    for ar in result.arm_results:
+        status = ar.status
+        marker = (
+            c.green(_("cli.exec.success")) if status == "success" else c.red(_("cli.exec.failed"))
+        )
+        lat = ar.cost.latency_ms
+        print(
+            f"           {marker} {ar.arm_id:<12} · {_('cli.swarm.result', arm=ar.arm_id, status=status, ms=lat, usd=ar.cost.usd, reason=ar.reason[:40])}"
+        )
+    print(
+        c.dim(
+            _(
+                "cli.status.parallelism",
+                parallelism=result.parallelism_achieved,
+                arms=len(pool),
+                speedup=_speedup_estimate(result),
+            )
+        )
+    )
+    arms_ok = sum(1 for ar in result.arm_results if ar.status == "success")
+    return result.all_successful, f"·  {arms_ok}/{len(result.arm_results)} arm(s)", total_exec_ms
+
+
+def _execute_sequential_goal(
+    *,
+    c: _Colors,
+    graph: Any,
+    executor: Any,
+    journal: Journal,
+    budget: Budget,
+    base_args: dict[str, Any],
+) -> tuple[bool, list[Any], str, float]:
+    """Execute ``graph`` sequentially and return ``(overall_success, steps, count_line, wall_ms)``."""
+    print(f"{c.cyan(_('cli.label.execute'))} · {_('cli.exec.running', n=len(graph.nodes))}")
+    runtime = GraphRuntime(executor=executor, journal=journal)
+
+    t_exec_start = time.monotonic()
+    traj = runtime.run(
+        graph,
+        budget=budget,
+        caller="arms/code_arm",
+        arm_id=ArmId("code_arm"),
+        base_args=base_args,
+    )
+    total_exec_ms = (time.monotonic() - t_exec_start) * 1000
+    steps = traj.steps
+
+    for step in steps:
+        status = step.result.status
+        marker = (
+            c.green(_("cli.exec.success")) if status == "success" else c.red(_("cli.exec.failed"))
+        )
+        verdict = c.dim(str(step.immune_verdict or "—"))
+        preview = _short_output(step.result.output)
+        lat = step.result.cost.latency_ms
+        print(
+            f"           {marker} {step.node_id:<3} {step.action.sucker_id:<14} "
+            f"· {step.result.status} · {verdict} · {lat:.1f}ms · {preview}"
+        )
+
+    return traj.outcome.success, steps, f"·  {len(steps)}/{len(graph.nodes)} step(s)", total_exec_ms
+
+
+def _print_goal_outcome_summary(
+    *,
+    c: _Colors,
+    journal: Journal,
+    budget: Budget,
+    overall_success: bool,
+    count_line: str,
+    total_exec_ms: float,
+    journal_file: str | Path | None,
+    show_cost: bool,
+    steps: list[Any],
+) -> None:
+    print(
+        f"{c.cyan(_('cli.label.store'))} · {_('cli.status.trajectory_persisted')} · journal={len(journal)} event(s)"
+    )
+    print(c.dim("─" * 60))
+
+    cost_color = c.green if overall_success else c.red
+    print(
+        cost_color(
+            f"  {_('cli.status.result', status=_('cli.status.success' if overall_success else 'cli.status.failed'))}  {count_line}"
+        )
+    )
+    print(
+        c.dim(
+            _(
+                "cli.budget.display",
+                spent=budget.tokens_spent,
+                limit=budget.limits.tokens,
+                usd_spent=budget.usd_spent,
+                usd_limit=budget.limits.usd,
+            )
+        )
+    )
+    print(f"  {_('cli.status.wall_time', ms=total_exec_ms)}")
+    print(
+        c.dim(
+            f"  Events: step={len(journal.read_by_type('step'))} "
+            f"· immune={len(journal.read_by_type('immune'))} "
+            f"· budget_commit={len(journal.read_by_type('budget_commit'))} "
+            f"· trajectory={len(journal.read_by_type('trajectory'))}"
+        )
+    )
+    if journal_file is not None:
+        print(c.dim(_("cli.status.journal_file", path=journal_file, events=len(journal))))
+
+    if show_cost and steps:
+        print()
+        print_cost_breakdown(steps, budget, c)
+
+
 def run_goal(
     goal: str,
     *,
@@ -62,8 +218,7 @@ def run_goal(
     learn_from: str | Path | None = None,
 ) -> int:
     c = _Colors(color)
-    journal: Journal
-    journal = JSONLJournal(journal_file) if journal_file is not None else InMemoryJournal()
+    journal: Journal = JSONLJournal(journal_file) if journal_file is not None else InMemoryJournal()
 
     planner, executor, journal = _build_stack(
         planner_type=planner_type,
@@ -119,137 +274,36 @@ def run_goal(
     base_args = args_override or {"intent_goal": goal, "path": ".", "text": goal}
 
     if swarm:
-        has_deps = _graph_has_template_deps(graph)
-        if has_deps:
-            strategy = "single"
-        elif graph.edges:
-            strategy = "topo_layers"
-        else:
-            strategy = "per_node"
-
-        print(
-            f"{c.cyan(_('cli.label.swarm'))} · {_('cli.swarm.dispatching', nodes=len(graph.nodes), workers=max_workers, strategy=strategy)}"
-        )
-        if has_deps:
-            print(c.dim(_("cli.swarm.template_deps")))
-        elif strategy == "topo_layers":
-            print(c.dim(_("cli.swarm.edges_detected", edges=len(graph.edges))))
-
-        runtime = GraphRuntime(executor=executor, journal=journal)
-        signal_bus = SignalBus()
-        pool = _build_arm_pool(runtime, signal_bus=signal_bus)
-
-        t_exec_start = time.monotonic()
-        result: SwarmResult = run_swarm(
-            graph,
-            budget,
-            arm_pool=pool,
-            signal_bus=signal_bus,
+        overall_success, count_line, total_exec_ms = _execute_swarm_goal(
+            c=c,
+            graph=graph,
+            executor=executor,
             journal=journal,
-            max_workers=max_workers,
-            split_strategy=strategy,
-        )
-        total_exec_ms = (time.monotonic() - t_exec_start) * 1000
-
-        for ar in result.arm_results:
-            status = ar.status
-            marker = (
-                c.green(_("cli.exec.success"))
-                if status == "success"
-                else c.red(_("cli.exec.failed"))
-            )
-            lat = ar.cost.latency_ms
-            print(
-                f"           {marker} {ar.arm_id:<12} · {_('cli.swarm.result', arm=ar.arm_id, status=status, ms=lat, usd=ar.cost.usd, reason=ar.reason[:40])}"
-            )
-        print(
-            c.dim(
-                _(
-                    "cli.status.parallelism",
-                    parallelism=result.parallelism_achieved,
-                    arms=len(pool),
-                    speedup=_speedup_estimate(result),
-                )
-            )
-        )
-        overall_success = result.all_successful
-        steps = []
-    else:
-        print(f"{c.cyan(_('cli.label.execute'))} · {_('cli.exec.running', n=len(graph.nodes))}")
-        runtime = GraphRuntime(executor=executor, journal=journal)
-
-        t_exec_start = time.monotonic()
-        traj = runtime.run(
-            graph,
             budget=budget,
-            caller="arms/code_arm",
-            arm_id=ArmId("code_arm"),
+            max_workers=max_workers,
+        )
+        steps: list[Any] = []
+    else:
+        overall_success, steps, count_line, total_exec_ms = _execute_sequential_goal(
+            c=c,
+            graph=graph,
+            executor=executor,
+            journal=journal,
+            budget=budget,
             base_args=base_args,
         )
-        total_exec_ms = (time.monotonic() - t_exec_start) * 1000
-        steps = traj.steps
 
-        for step in steps:
-            status = step.result.status
-            marker = (
-                c.green(_("cli.exec.success"))
-                if status == "success"
-                else c.red(_("cli.exec.failed"))
-            )
-            verdict = c.dim(str(step.immune_verdict or "—"))
-            preview = _short_output(step.result.output)
-            lat = step.result.cost.latency_ms
-
-            print(
-                f"           {marker} {step.node_id:<3} {step.action.sucker_id:<14} "
-                f"· {step.result.status} · {verdict} · {lat:.1f}ms · {preview}"
-            )
-
-        overall_success = traj.outcome.success
-
-    print(
-        f"{c.cyan(_('cli.label.store'))} · {_('cli.status.trajectory_persisted')} · journal={len(journal)} event(s)"
+    _print_goal_outcome_summary(
+        c=c,
+        journal=journal,
+        budget=budget,
+        overall_success=overall_success,
+        count_line=count_line,
+        total_exec_ms=total_exec_ms,
+        journal_file=journal_file,
+        show_cost=show_cost,
+        steps=steps,
     )
-    print(c.dim("─" * 60))
-
-    cost_color = c.green if overall_success else c.red
-    if swarm:
-        arms_ok = sum(1 for ar in result.arm_results if ar.status == "success")
-        count_line = f"·  {arms_ok}/{len(result.arm_results)} arm(s)"
-    else:
-        count_line = f"·  {len(steps)}/{len(graph.nodes)} step(s)"
-    print(
-        cost_color(
-            f"  {_('cli.status.result', status=_('cli.status.success' if overall_success else 'cli.status.failed'))}  {count_line}"
-        )
-    )
-    print(
-        c.dim(
-            _(
-                "cli.budget.display",
-                spent=budget.tokens_spent,
-                limit=budget.limits.tokens,
-                usd_spent=budget.usd_spent,
-                usd_limit=budget.limits.usd,
-            )
-        )
-    )
-    print(f"  {_('cli.status.wall_time', ms=total_exec_ms)}")
-    print(
-        c.dim(
-            f"  Events: step={len(journal.read_by_type('step'))} "
-            f"· immune={len(journal.read_by_type('immune'))} "
-            f"· budget_commit={len(journal.read_by_type('budget_commit'))} "
-            f"· trajectory={len(journal.read_by_type('trajectory'))}"
-        )
-    )
-    if journal_file is not None:
-        print(c.dim(_("cli.status.journal_file", path=journal_file, events=len(journal))))
-
-    if show_cost and steps:
-        print()
-        print_cost_breakdown(steps, budget, c)
-
     return 0 if overall_success else 1
 
 

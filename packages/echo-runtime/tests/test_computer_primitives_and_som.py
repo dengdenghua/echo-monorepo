@@ -114,7 +114,7 @@ def test_som_grounding_resizes_image_and_rescales_coordinates(tmp_path: Path, mo
             assert "[#2] Button 'Save' @(640,360)" in request.messages[1].content
             return SimpleNamespace(text='{"action":"click","x":320,"y":180,"button":"left"}')
 
-    planner = ModelRouterVisionPlanner(router=_StubRouter())
+    planner = ModelRouterVisionPlanner(router=_StubRouter(), window_enumerator=lambda: [])
     action = planner.next_action(goal="Click Save", screenshot_path=str(shot), history=[])
     assert action["x"] == 640
     assert action["y"] == 360

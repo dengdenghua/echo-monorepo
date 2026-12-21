@@ -288,6 +288,24 @@ def _make_router(model: str, mock_response: str | None, api_key: str | None) -> 
             default_model=model,
         )
 
+    from runtime.sensing.model_router.custom_model_flags import entry_matches_model
+    from runtime.sensing.model_router.custom_model_flags import read_custom_models as _read_cm
+
+    if api_key is None:
+        custom_models = _read_cm()
+        if custom_models and any(
+            isinstance(cand, dict) and entry_matches_model(cand, model)
+            for cand in custom_models.values()
+        ):
+            from runtime.sensing.model_router.openai_router import (
+                build_fallback_router_from_custom_models,
+            )
+
+            if (
+                custom_router := build_fallback_router_from_custom_models(prefer=model)
+            ) is not None:
+                return custom_router
+
     from runtime.sensing.model_router.anthropic_router import AnthropicModelRouter
 
     return AnthropicModelRouter(api_key=api_key, default_model=model)

@@ -66,50 +66,10 @@ class ControlEvidenceBody(BaseModel):
     created_at: float | None = None
 
 
-def create_control_sessions_router(
-    *,
-    store: ControlSessionStore | None = None,
-    base_dir: Path | str | None = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> APIRouter:
-    """Create the unified ``/api/control-sessions/*`` router.
-
-    This is the control plane for browser / Chrome / webview / computer
-    automation sessions — replay, takeover, pause/stop, and evidence for
-    every recorded operator session. It previously had NO auth at all,
-    unlike the sibling ``browser_router``/``computer_router`` it now
-    fronts. The dependency below closes that gap the same way
-    ``browser_router.create_browser_router`` does: a no-op when
-    ``require_auth`` is off (default / single-user dev), enforced 401
-    across every endpoint when auth is enabled.
-    """
-    session_store = store or ControlSessionStore(base_dir=base_dir)
-
-    def _auth_dep(request: Request) -> str | None:
-        from runtime.adapters.web_auth import _resolve_actor
-
-        return _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-
-    router = APIRouter(
-        prefix="/api/control-sessions",
-        tags=["control-sessions"],
-        dependencies=[Depends(_auth_dep)],
-    )
-
-    def _bad_request(exc: ValueError) -> HTTPException:
-        return HTTPException(400, str(exc))
-
+def _make_control_session_helpers(
+    session_store: ControlSessionStore,
+    identity_store: Any,
+) -> tuple[Any, Any, Any]:
     def _is_admin(actor: str | None) -> bool:
         if actor is None or identity_store is None:
             return False
@@ -118,14 +78,6 @@ def create_control_sessions_router(
         return "admin" in {str(role).strip().lower() for role in roles}
 
     def _owned_or_404(session: dict[str, Any] | None, actor: str | None) -> dict[str, Any]:
-        # Object-level ownership gate. A control session drives a real
-        # browser/desktop and stores replay screenshots, so it may only be
-        # read or driven by the authenticated principal that created it. We
-        # raise 404 (not 403) so a non-owner can't even confirm the id exists.
-        # Single-user/dev mode (require_auth off → actor is None) keeps the
-        # legacy behavior. In shared mode, unowned upgrade rows are visible
-        # only to administrators for audit/migration; ordinary users cannot
-        # claim them by guessing an id.
         if session is None:
             raise HTTPException(404, "control session not found")
         creator = session.get("creator_actor")
@@ -140,39 +92,49 @@ def create_control_sessions_router(
         try:
             session = session_store.get_session(session_id)
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return _owned_or_404(session, actor)
 
+    return _is_admin, _owned_or_404, _require_owned
+
+
+def _register_control_crud_routes(
+    router: APIRouter,
+    *,
+    session_store: ControlSessionStore,
+    auth_dep: Any,
+    is_admin: Any,
+    owned_or_404: Any,
+    require_owned: Any,
+) -> None:
     @router.get("")
     def list_sessions(
         surface: str | None = None,
         limit: int = Query(default=50, ge=1, le=500),
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
         try:
             sessions = session_store.list_sessions(
                 surface=surface,
                 limit=limit,
                 creator_actor=actor,
-                include_unowned=_is_admin(actor),
+                include_unowned=is_admin(actor),
             )
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"sessions": sessions, "count": len(sessions)}
 
     @router.post("")
     def create_or_takeover_session(
-        body: ControlSessionBody, actor: str | None = Depends(_auth_dep)
+        body: ControlSessionBody, actor: str | None = Depends(auth_dep)
     ) -> dict[str, Any]:
-        # An existing session may only be re-driven / taken over by its owner;
-        # a fresh one records the caller as creator_actor (preserved on update).
         if body.session_id:
             try:
                 existing = session_store.get_session(body.session_id)
             except ValueError as exc:
-                raise _bad_request(exc) from exc
+                raise HTTPException(400, str(exc)) from exc
             if existing is not None:
-                _owned_or_404(existing, actor)
+                owned_or_404(existing, actor)
         try:
             session = session_store.upsert_session(
                 session_id=body.session_id,
@@ -187,19 +149,18 @@ def create_control_sessions_router(
                 creator_actor=actor,
             )
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "session": session}
 
     @router.get("/{session_id}")
-    def get_session(session_id: str, actor: str | None = Depends(_auth_dep)) -> dict[str, Any]:
-        session = _require_owned(session_id, actor)
-        return {"session": session}
+    def get_session(session_id: str, actor: str | None = Depends(auth_dep)) -> dict[str, Any]:
+        return {"session": require_owned(session_id, actor)}
 
     @router.post("/{session_id}/actions")
     def append_action(
-        session_id: str, body: ControlActionBody, actor: str | None = Depends(_auth_dep)
+        session_id: str, body: ControlActionBody, actor: str | None = Depends(auth_dep)
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             action = session_store.append_action(
                 session_id,
@@ -214,7 +175,7 @@ def create_control_sessions_router(
         except KeyError as exc:
             raise HTTPException(404, "control session not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "action": action}
 
     @router.patch("/{session_id}/actions/{action_id}")
@@ -222,9 +183,9 @@ def create_control_sessions_router(
         session_id: str,
         action_id: str,
         body: ControlActionUpdateBody,
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             action = session_store.update_action(
                 session_id,
@@ -236,14 +197,14 @@ def create_control_sessions_router(
         except KeyError as exc:
             raise HTTPException(404, "control action not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "action": action}
 
     @router.post("/{session_id}/evidence")
     def append_evidence(
-        session_id: str, body: ControlEvidenceBody, actor: str | None = Depends(_auth_dep)
+        session_id: str, body: ControlEvidenceBody, actor: str | None = Depends(auth_dep)
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             evidence = session_store.append_evidence(
                 session_id,
@@ -259,21 +220,29 @@ def create_control_sessions_router(
         except KeyError as exc:
             raise HTTPException(404, "control session not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "evidence": evidence}
 
     @router.get("/{session_id}/evidence/{evidence_id}/detail")
     def evidence_detail(
-        session_id: str, evidence_id: str, actor: str | None = Depends(_auth_dep)
+        session_id: str, evidence_id: str, actor: str | None = Depends(auth_dep)
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             return session_store.evidence_detail(session_id, evidence_id)
         except KeyError as exc:
             raise HTTPException(404, "control evidence not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
 
+
+def _register_control_state_and_replay_routes(
+    router: APIRouter,
+    *,
+    session_store: ControlSessionStore,
+    auth_dep: Any,
+    require_owned: Any,
+) -> None:
     def _set_state(
         session_id: str,
         *,
@@ -282,7 +251,7 @@ def create_control_sessions_router(
         actor: str | None,
         takeover: bool = False,
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             session = session_store.set_session_state(
                 session_id,
@@ -296,14 +265,14 @@ def create_control_sessions_router(
         except KeyError as exc:
             raise HTTPException(404, "control session not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         return {"ok": True, "session": session}
 
     @router.post("/{session_id}/pause")
     def pause_session(
         session_id: str,
         body: ControlSessionStateBody | None = None,
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
         return _set_state(
             session_id, status="paused", body=body or ControlSessionStateBody(), actor=actor
@@ -313,7 +282,7 @@ def create_control_sessions_router(
     def resume_session(
         session_id: str,
         body: ControlSessionStateBody | None = None,
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
         return _set_state(
             session_id, status="idle", body=body or ControlSessionStateBody(), actor=actor
@@ -323,7 +292,7 @@ def create_control_sessions_router(
     def stop_session(
         session_id: str,
         body: ControlSessionStateBody | None = None,
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
         return _set_state(
             session_id, status="stopped", body=body or ControlSessionStateBody(), actor=actor
@@ -333,7 +302,7 @@ def create_control_sessions_router(
     def takeover_session(
         session_id: str,
         body: ControlSessionStateBody | None = None,
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
         return _set_state(
             session_id,
@@ -347,15 +316,15 @@ def create_control_sessions_router(
     def replay_session(
         session_id: str,
         limit: int = Query(default=500, ge=1, le=5000),
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             return session_store.replay(session_id, limit=limit)
         except KeyError as exc:
             raise HTTPException(404, "control session not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
 
     @router.get("/{session_id}/timeline")
     def replay_timeline(
@@ -363,9 +332,9 @@ def create_control_sessions_router(
         limit: int = Query(default=500, ge=1, le=5000),
         after: float = Query(default=0.0, ge=0.0),
         after_cursor: str = "",
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> dict[str, Any]:
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
         try:
             return session_store.timeline(
                 session_id,
@@ -376,18 +345,16 @@ def create_control_sessions_router(
         except KeyError as exc:
             raise HTTPException(404, "control session not found") from exc
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
 
     @router.get("/{session_id}/events")
     def session_events(
         session_id: str,
         request: Request,
         after: int = Query(default=0, ge=0),
-        actor: str | None = Depends(_auth_dep),
+        actor: str | None = Depends(auth_dep),
     ) -> StreamingResponse:
-        # Gate before the stream opens so a non-owner gets a clean 404 rather
-        # than an SSE error frame that would confirm the session exists.
-        _require_owned(session_id, actor)
+        require_owned(session_id, actor)
 
         async def _gen():
             last = after
@@ -413,6 +380,54 @@ def create_control_sessions_router(
 
         return StreamingResponse(_gen(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
+
+def create_control_sessions_router(
+    *,
+    store: ControlSessionStore | None = None,
+    base_dir: Path | str | None = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> APIRouter:
+    """Create the unified ``/api/control-sessions/*`` router."""
+    session_store = store or ControlSessionStore(base_dir=base_dir)
+
+    def _auth_dep(request: Request) -> str | None:
+        from runtime.adapters.web_auth import _resolve_actor
+
+        return _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+
+    router = APIRouter(
+        prefix="/api/control-sessions",
+        tags=["control-sessions"],
+        dependencies=[Depends(_auth_dep)],
+    )
+    is_admin, owned_or_404, require_owned = _make_control_session_helpers(
+        session_store, identity_store
+    )
+    _register_control_crud_routes(
+        router,
+        session_store=session_store,
+        auth_dep=_auth_dep,
+        is_admin=is_admin,
+        owned_or_404=owned_or_404,
+        require_owned=require_owned,
+    )
+    _register_control_state_and_replay_routes(
+        router,
+        session_store=session_store,
+        auth_dep=_auth_dep,
+        require_owned=require_owned,
+    )
     return router
 
 

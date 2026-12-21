@@ -503,6 +503,74 @@ def mount_vault_routing_and_plugins_routers(ctx: AppContext) -> None:
             _vault_exc,
         )
 
+    # Portable Sovereign Vault (.echovault) export / merge-import API.
+    try:
+        from runtime.sensing.gateway.vault_portability_router import (
+            create_vault_portability_router,
+        )
+
+        app.include_router(
+            create_vault_portability_router(
+                mcp_config_for_tenant=getattr(app.state, "mcp_config_for_tenant", None),
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _vp_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "vault portability router failed to mount: %s",
+            _vp_exc,
+        )
+
+    # Host-served Echo Mobile LAN APK distribution & OTA endpoint.
+    try:
+        from runtime.sensing.gateway.mobile_distribution_router import (
+            create_mobile_distribution_router,
+        )
+
+        app.include_router(create_mobile_distribution_router())
+    except Exception as _mob_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "mobile distribution router failed to mount: %s",
+            _mob_exc,
+        )
+
+    # Remote HTTPS tunnel wizard (/api/remote-access/*) with live beacon updates.
+    try:
+        import os
+
+        from runtime.sensing.gateway.remote_access_router import create_remote_access_router
+
+        def _sync_beacon_remote_url(new_url: str) -> None:
+            coord = getattr(app.state, "tentacle_coordinator", None)
+            disc = getattr(coord, "discovery", None)
+            if disc is not None and hasattr(disc, "set_remote_url"):
+                disc.set_remote_url(new_url)
+
+        _remote_port = int(
+            getattr(app.state, "server_port", 0) or os.environ.get("PORT", "8000") or 8000
+        )
+        app.include_router(
+            create_remote_access_router(
+                http_port=_remote_port,
+                remote_url=os.environ.get("ECHO_REMOTE_ACCESS_URL") or None,
+                on_change=_sync_beacon_remote_url,
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _ra_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "remote access router failed to mount: %s",
+            _ra_exc,
+        )
+
     # Echo delegation routing preferences and budget/risk guardrails REST API.
     try:
         from runtime.platform.ui.delegation_routing_router import (

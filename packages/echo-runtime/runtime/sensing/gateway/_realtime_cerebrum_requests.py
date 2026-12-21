@@ -161,6 +161,198 @@ def _read_thread_events(
     }
 
 
+async def _handle_turn_steer(
+    runtime: CerebrumRuntime,
+    params: dict[str, Any],
+    emitter: EventEmitter,
+) -> dict[str, Any]:
+    """Handle ``turn/steer`` RPC: validate target turn and enqueue steering input."""
+    thread_id = runtime._require_thread_id(params.get("threadId"))
+    turn_id = params.get("turnId")
+    text = params.get("text")
+    item_id = params.get("itemId")
+    if not isinstance(turn_id, str) or not turn_id:
+        raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer requires turnId")
+    if not isinstance(text, str) or not text.strip():
+        raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer requires text")
+    text = text.strip()
+    if len(text) > 32_768:
+        raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer text is too long")
+    log = runtime._log_for(thread_id)
+    turns = log.replay()
+    runtime._require_thread_owner(
+        log,
+        getattr(emitter, "actor_id", None),
+        turns=turns,
+        access="write",
+    )
+    active = runtime._active_turns.get(turn_id)
+    local_active = active is not None and turn_id in runtime._active_turn_ids
+    if local_active:
+        if not runtime._turn_steering_accepting.get(turn_id, False):
+            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is finalizing")
+        assert active is not None
+        turn = active[0]
+    else:
+        if not runtime._has_fresh_active_turn_lease(
+            thread_id,
+            turn_id,
+            require_accepting_steering=True,
+        ):
+            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is not active")
+        found_turn = next((candidate for candidate in turns if candidate.id == turn_id), None)
+        if found_turn is None or found_turn.status != TurnStatus.IN_PROGRESS:
+            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is not active")
+        turn = found_turn
+    if turn.thread_id != thread_id:
+        raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn does not belong to thread")
+    if isinstance(item_id, str) and item_id:
+        existing = next((item for item in turn.items if item.id == item_id), None)
+        if existing is not None:
+            await emitter.notify(
+                ServerMethod.ITEM_COMPLETED,
+                {
+                    "threadId": thread_id,
+                    "turnId": turn_id,
+                    "item": existing.model_dump(by_alias=True, mode="json"),
+                },
+            )
+            return {"turnId": turn_id, "itemId": item_id, "accepted": True}
+    else:
+        item_id = None
+    item = SteeringUserMessageItem(
+        **({"id": item_id} if item_id else {}),
+        text=text,
+        targetTurnId=turn_id,
+    )
+    if local_active:
+        runtime._bind_turn_timeline(turn_id, item)
+    else:
+        previous = max(
+            (candidate for candidate in turn.items if candidate.timeline_sequence is not None),
+            key=lambda candidate: candidate.timeline_sequence or 0,
+            default=None,
+        )
+        item.timeline_sequence = log.reserve_timeline_sequence(turn_id)
+        item.parent_item_id = previous.id if previous is not None else None
+    turn.items.append(item)
+    if local_active:
+        pending = runtime._turn_steering.get(turn_id)
+        if pending is None:
+            raise _RpcError(
+                JsonRpcErrorCode.INVALID_PARAMS,
+                "target turn is no longer active",
+            )
+        with runtime._turn_steering_lock:
+            runtime._turn_steering_seen.setdefault(turn_id, set()).add(item.id)
+            runtime._turn_steering_notified.setdefault(turn_id, set()).add(item.id)
+        pending.put((item.id, text))
+    await runtime._emit_item_started(turn, log, emitter, item)
+    item.status = ItemStatus.COMPLETED
+    await runtime._emit_item_completed(turn, log, emitter, item)
+    return {"turnId": turn_id, "itemId": item.id, "accepted": True}
+
+
+def _handle_thread_resume_or_read(
+    runtime: CerebrumRuntime,
+    method: str,
+    params: dict[str, Any],
+    emitter: EventEmitter,
+) -> dict[str, Any]:
+    """Handle ``thread/resume`` and ``thread/read`` with incremental cursor delta."""
+    thread_id = runtime._require_thread_id(params.get("threadId"))
+    log = runtime._log_for(thread_id)
+    preflight_snapshot = log.snapshot()
+    preflight_turns = log.replay(preflight_snapshot)
+    runtime._require_thread_owner(
+        log,
+        getattr(emitter, "actor_id", None),
+        turns=preflight_turns,
+        access="read",
+    )
+    summary = log.summary(preflight_snapshot)
+    if summary is not None and summary.archived:
+        raise _RpcError(JsonRpcErrorCode.THREAD_NOT_FOUND, f"unknown thread {thread_id}")
+    if method == "thread/resume" and _is_known_thread(runtime, thread_id, preflight_snapshot):
+        _subscribe_live_thread(emitter, thread_id)
+    runtime._resume_turns(log, turns=preflight_turns)
+    snapshot = log.snapshot()
+    turns = log.replay(snapshot)
+    raw_after_sequence = params.get("afterSequence")
+    requested_stream_id = params.get("eventStreamId")
+    before_turn_id = (
+        params.get("beforeTurnId") if isinstance(params.get("beforeTurnId"), str) else None
+    )
+    if (
+        isinstance(raw_after_sequence, int)
+        and not isinstance(raw_after_sequence, bool)
+        and raw_after_sequence >= 0
+        and before_turn_id is None
+        and (not isinstance(requested_stream_id, str) or requested_stream_id == snapshot.stream_id)
+    ):
+        changed_ids, next_sequence, requires_reset = log.cursor_delta(
+            raw_after_sequence,
+            snapshot=snapshot,
+        )
+        if not requires_reset:
+            changed = set(changed_ids)
+            return {
+                "thread": {"id": thread_id, "path": str(log.path)},
+                "turns": [
+                    turn.model_dump(by_alias=True, mode="json")
+                    for turn in turns
+                    if turn.id in changed
+                ],
+                "totalTurns": len(turns),
+                "hasMore": False,
+                "incremental": True,
+                "nextEventSequence": next_sequence,
+                "eventStreamId": snapshot.stream_id,
+            }
+    next_sequence = log.latest_sequence(snapshot=snapshot)
+    raw_limit = params.get("limit")
+    window, has_more = EventLog.paginate_turns(
+        turns,
+        limit=(
+            raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else None
+        ),
+        before_turn_id=before_turn_id,
+    )
+    last_turn = turns[-1] if turns else None
+    return {
+        "thread": {"id": thread_id, "path": str(log.path)},
+        "turns": [t.model_dump(by_alias=True, mode="json") for t in window],
+        "totalTurns": len(turns),
+        "lastTurnId": last_turn.id if last_turn is not None else None,
+        "lastTurnStatus": (last_turn.status.value if last_turn is not None else None),
+        "hasMore": has_more,
+        "incremental": False,
+        "nextEventSequence": next_sequence,
+        "eventStreamId": snapshot.stream_id,
+    }
+
+
+def _handle_thread_list(
+    runtime: CerebrumRuntime, params: dict[str, Any], emitter: EventEmitter
+) -> dict[str, Any]:
+    from runtime.memory.threads.event_log import list_threads
+
+    include_archived = bool(params.get("includeArchived"))
+    actor_id = getattr(emitter, "actor_id", None)
+    summaries = list_threads(runtime._logs_root)
+    items = []
+    for summary in summaries:
+        if not include_archived and summary.archived:
+            continue
+        log = runtime._log_for(summary.thread_id)
+        try:
+            runtime._require_thread_owner(log, actor_id, access="read")
+        except _RpcError:
+            continue
+        items.append(summary.model_dump(by_alias=True, mode="json"))
+    return {"threads": items}
+
+
 async def _handle_request(
     runtime: CerebrumRuntime,
     method: str,
@@ -168,178 +360,9 @@ async def _handle_request(
     emitter: EventEmitter,
 ) -> Any:
     if method == "turn/steer":
-        thread_id = runtime._require_thread_id(params.get("threadId"))
-        turn_id = params.get("turnId")
-        text = params.get("text")
-        item_id = params.get("itemId")
-        if not isinstance(turn_id, str) or not turn_id:
-            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer requires turnId")
-        if not isinstance(text, str) or not text.strip():
-            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer requires text")
-        text = text.strip()
-        if len(text) > 32_768:
-            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn/steer text is too long")
-        log = runtime._log_for(thread_id)
-        turns = log.replay()
-        runtime._require_thread_owner(
-            log,
-            getattr(emitter, "actor_id", None),
-            turns=turns,
-            access="write",
-        )
-        active = runtime._active_turns.get(turn_id)
-        local_active = active is not None and turn_id in runtime._active_turn_ids
-        if local_active:
-            if not runtime._turn_steering_accepting.get(turn_id, False):
-                raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is finalizing")
-            assert active is not None
-            turn = active[0]
-        else:
-            if not runtime._has_fresh_active_turn_lease(
-                thread_id,
-                turn_id,
-                require_accepting_steering=True,
-            ):
-                raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is not active")
-            found_turn = next((candidate for candidate in turns if candidate.id == turn_id), None)
-            if found_turn is None or found_turn.status != TurnStatus.IN_PROGRESS:
-                raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "target turn is not active")
-            turn = found_turn
-        if turn.thread_id != thread_id:
-            raise _RpcError(JsonRpcErrorCode.INVALID_PARAMS, "turn does not belong to thread")
-        if isinstance(item_id, str) and item_id:
-            existing = next((item for item in turn.items if item.id == item_id), None)
-            if existing is not None:
-                await emitter.notify(
-                    ServerMethod.ITEM_COMPLETED,
-                    {
-                        "threadId": thread_id,
-                        "turnId": turn_id,
-                        "item": existing.model_dump(by_alias=True, mode="json"),
-                    },
-                )
-                return {"turnId": turn_id, "itemId": item_id, "accepted": True}
-        else:
-            item_id = None
-        item = SteeringUserMessageItem(
-            **({"id": item_id} if item_id else {}),
-            text=text,
-            targetTurnId=turn_id,
-        )
-        if local_active:
-            runtime._bind_turn_timeline(turn_id, item)
-        else:
-            previous = max(
-                (candidate for candidate in turn.items if candidate.timeline_sequence is not None),
-                key=lambda candidate: candidate.timeline_sequence or 0,
-                default=None,
-            )
-            item.timeline_sequence = log.reserve_timeline_sequence(turn_id)
-            item.parent_item_id = previous.id if previous is not None else None
-        turn.items.append(item)
-        if local_active:
-            pending = runtime._turn_steering.get(turn_id)
-            if pending is None:
-                raise _RpcError(
-                    JsonRpcErrorCode.INVALID_PARAMS,
-                    "target turn is no longer active",
-                )
-            with runtime._turn_steering_lock:
-                runtime._turn_steering_seen.setdefault(turn_id, set()).add(item.id)
-                runtime._turn_steering_notified.setdefault(turn_id, set()).add(item.id)
-            # Queue before the first socket await so the model cannot cross
-            # a safe boundary while the UI notification is still in flight.
-            pending.put((item.id, text))
-        await runtime._emit_item_started(turn, log, emitter, item)
-        item.status = ItemStatus.COMPLETED
-        await runtime._emit_item_completed(turn, log, emitter, item)
-        return {"turnId": turn_id, "itemId": item.id, "accepted": True}
+        return await _handle_turn_steer(runtime, params, emitter)
     if method in ("thread/resume", "thread/read"):
-        thread_id = runtime._require_thread_id(params.get("threadId"))
-        log = runtime._log_for(thread_id)
-        preflight_snapshot = log.snapshot()
-        preflight_turns = log.replay(preflight_snapshot)
-        runtime._require_thread_owner(
-            log,
-            getattr(emitter, "actor_id", None),
-            turns=preflight_turns,
-            access="read",
-        )
-        summary = log.summary(preflight_snapshot)
-        if summary is not None and summary.archived:
-            raise _RpcError(JsonRpcErrorCode.THREAD_NOT_FOUND, f"unknown thread {thread_id}")
-        if method == "thread/resume" and _is_known_thread(runtime, thread_id, preflight_snapshot):
-            # Authorization and archive checks happen first. Subscribe before
-            # the immutable response prefix so a same-process append (even on a
-            # fresh cursor==0 known thread) is either in this snapshot or delivered live.
-            _subscribe_live_thread(emitter, thread_id)
-        # Close stale turns before capturing one immutable file prefix.
-        # Cursor and replay then come from the exact same snapshot, so a
-        # concurrent append is either wholly included or wholly deferred.
-        runtime._resume_turns(log, turns=preflight_turns)
-        snapshot = log.snapshot()
-        turns = log.replay(snapshot)
-        raw_after_sequence = params.get("afterSequence")
-        requested_stream_id = params.get("eventStreamId")
-        before_turn_id = (
-            params.get("beforeTurnId") if isinstance(params.get("beforeTurnId"), str) else None
-        )
-        if (
-            isinstance(raw_after_sequence, int)
-            and not isinstance(raw_after_sequence, bool)
-            and raw_after_sequence >= 0
-            and before_turn_id is None
-            and (
-                not isinstance(requested_stream_id, str)
-                or requested_stream_id == snapshot.stream_id
-            )
-        ):
-            changed_ids, next_sequence, requires_reset = log.cursor_delta(
-                raw_after_sequence,
-                snapshot=snapshot,
-            )
-            if not requires_reset:
-                changed = set(changed_ids)
-                return {
-                    "thread": {"id": thread_id, "path": str(log.path)},
-                    "turns": [
-                        turn.model_dump(by_alias=True, mode="json")
-                        for turn in turns
-                        if turn.id in changed
-                    ],
-                    "totalTurns": len(turns),
-                    "hasMore": False,
-                    "incremental": True,
-                    "nextEventSequence": next_sequence,
-                    "eventStreamId": snapshot.stream_id,
-                }
-        next_sequence = log.latest_sequence(snapshot=snapshot)
-        raw_limit = params.get("limit")
-        window, has_more = EventLog.paginate_turns(
-            turns,
-            limit=(
-                raw_limit
-                if isinstance(raw_limit, int) and not isinstance(raw_limit, bool)
-                else None
-            ),
-            before_turn_id=before_turn_id,
-        )
-        last_turn = turns[-1] if turns else None
-        return {
-            "thread": {"id": thread_id, "path": str(log.path)},
-            "turns": [t.model_dump(by_alias=True, mode="json") for t in window],
-            "totalTurns": len(turns),
-            # Keep the authoritative tail status beside the paginated
-            # window.  A reconnect can otherwise mistake a locally cached
-            # in-progress turn for live work after the server has already
-            # reaped it as stale.
-            "lastTurnId": last_turn.id if last_turn is not None else None,
-            "lastTurnStatus": (last_turn.status.value if last_turn is not None else None),
-            "hasMore": has_more,
-            "incremental": False,
-            "nextEventSequence": next_sequence,
-            "eventStreamId": snapshot.stream_id,
-        }
+        return _handle_thread_resume_or_read(runtime, method, params, emitter)
     if method == "thread/events":
         return _read_thread_events(runtime, params, emitter)
     if method == "thread/compact":
@@ -353,22 +376,7 @@ async def _handle_request(
             )
             return await runtime.compact_thread(thread_id, emitter, force=force, focus=focus)
     if method == "thread/list":
-        from runtime.memory.threads.event_log import list_threads
-
-        include_archived = bool(params.get("includeArchived"))
-        actor_id = getattr(emitter, "actor_id", None)
-        summaries = list_threads(runtime._logs_root)
-        items = []
-        for summary in summaries:
-            if not include_archived and summary.archived:
-                continue
-            log = runtime._log_for(summary.thread_id)
-            try:
-                runtime._require_thread_owner(log, actor_id, access="read")
-            except _RpcError:
-                continue
-            items.append(summary.model_dump(by_alias=True, mode="json"))
-        return {"threads": items}
+        return _handle_thread_list(runtime, params, emitter)
     if method == "thread/archive":
         from runtime.memory.threads.event_log import archive_thread
 

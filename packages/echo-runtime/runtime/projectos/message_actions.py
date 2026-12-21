@@ -214,81 +214,24 @@ def _task_projection(task: Task, *, project_id: str, tenant_id: str) -> dict[str
     }
 
 
-def apply_message_project_action(
-    project_store: Any,
-    collaboration_store: Any,
+def _build_message_action_payload(
     *,
-    thread_id: str,
-    room_id: str,
-    message: dict[str, Any],
+    project_store: Any,
+    project: Any,
+    action: str,
+    action_id: str,
+    milestone: Any,
+    source: dict[str, Any],
     body: dict[str, Any],
     actor: str,
-) -> dict[str, Any]:
-    """Apply one idempotent message action and return its structured receipt."""
-
-    raw_action = str(body.get("action") or "").strip().lower()
-    action = _ACTION_ALIASES.get(raw_action)
-    if action is None:
-        raise MessageProjectActionError(
-            400,
-            "action must be link_milestone | create_item | record_decision | publish_artifact",
-        )
-    project, binding_generation = _bound_project(
-        project_store,
-        thread_id,
-        str(body.get("project_id") or "").strip(),
-    )
-    source = _source(message, thread_id=thread_id, room_id=room_id)
-    action_seed = str(body.get("action_id") or "").strip() or {
-        key: value
-        for key, value in body.items()
-        if key not in {"action_id", "run"} and value not in (None, "", [], {})
-    }
-    action_id = _stable_id(
-        "MA",
-        thread_id,
-        project.id,
-        binding_generation,
-        source["message_seq"],
-        action,
-        action_seed,
-    )
-    existing_receipt = _existing_receipt(message, action_id)
-    if existing_receipt is not None:
-        if str(existing_receipt.get("project_id") or "") != project.id:
-            raise _binding_changed(thread_id, project.id, binding_generation)
-        card = collaboration_store.message_by_source_id(
-            thread_id,
-            f"project-action:{action_id}",
-        )
-        return {
-            "ok": True,
-            "replayed": True,
-            "created": False,
-            "action_id": action_id,
-            "action": action,
-            "project_id": project.id,
-            "target": existing_receipt.get("target") or {},
-            "receipt": existing_receipt,
-            "source_message": message,
-            "system_card_message": card,
-            "projection_pending": False,
-            "recovery": None,
-        }
-
-    milestone = None
-    if action in {"link_milestone", "create_item"}:
-        milestone = _project_milestone(
-            project_store,
-            project,
-            str(body.get("milestone_id") or ""),
-        )
-
-    task: Task | None = None
+) -> tuple[Task | None, str, dict[str, Any], dict[str, Any] | None, str, str, str]:
+    """Build candidate task, journal event kind/payload, target ref, and card text."""
     candidate_task: Task | None = None
-    event_kind: str
-    event_payload: dict[str, Any]
     target: dict[str, Any] | None = None
+    card_title = ""
+    card_summary = ""
+    card_status = ""
+
     if action == "create_item":
         if milestone is None:
             raise RuntimeError("create_item milestone was not resolved")
@@ -350,7 +293,7 @@ def apply_message_project_action(
             },
         )
         event_kind = "project.task_created_from_message"
-        event_payload = {
+        event_payload: dict[str, Any] = {
             "actor": actor,
             "milestone_id": milestone.id,
             "task": candidate_task.to_dict(),
@@ -389,7 +332,7 @@ def apply_message_project_action(
         card_title = "已记录项目决策"
         card_summary = decision
         card_status = "recorded"
-    else:  # publish_artifact
+    else:
         artifact = dict(body.get("artifact") or {})
         if not artifact or not any(
             str(artifact.get(key) or "").strip() for key in ("id", "title", "name", "path", "url")
@@ -427,7 +370,178 @@ def apply_message_project_action(
         card_title = f"已发布资料 · {artifact.get('title') or artifact_id}"
         card_summary = str(artifact.get("summary") or artifact.get("path") or "")
         card_status = "published"
+    return candidate_task, event_kind, event_payload, target, card_title, card_summary, card_status
 
+
+def _project_message_action_card(
+    collaboration_store: Any,
+    *,
+    project: Any,
+    thread_id: str,
+    room_id: str,
+    binding_generation: int,
+    message: dict[str, Any],
+    source: dict[str, Any],
+    action_id: str,
+    action: str,
+    target: dict[str, Any],
+    event: dict[str, Any],
+    task: Task | None,
+    card_title: str,
+    card_summary: str,
+    card_status: str,
+) -> tuple[dict[str, Any], dict[str, Any], Any, bool, bool, dict[str, Any] | None]:
+    """Persist action receipt + system card into collaboration store with recovery."""
+    project_ref = _entity_ref("project", project.id, project.id, label=project.name)
+    receipt = _action_receipt(
+        action_id=action_id,
+        action=action,
+        project_id=project.id,
+        target=target,
+        event_id=event["id"],
+        applied_at=datetime.fromtimestamp(float(event["created_at"]), UTC).isoformat(),
+    )
+    source_metadata = {
+        "entity_refs": [project_ref, target],
+        "project_actions": [receipt],
+    }
+    card_metadata = {
+        "source_message_id": f"project-action:{action_id}",
+        "message_type": "system_card",
+        "entity_refs": [project_ref, target],
+        "system_card": {
+            "schema": "echo.project.system_card.v1",
+            "type": action,
+            "title": str(card_title).strip()[:512],
+            "summary": str(card_summary).strip()[:4096],
+            "status": card_status,
+            "project_id": project.id,
+            "target": target,
+            "source_message_seq": source["message_seq"],
+        },
+    }
+    projection_pending = False
+    recovery = None
+    card_created = False
+    try:
+        projection = collaboration_store.commit_project_message_action(
+            session_id=thread_id,
+            room_id=room_id,
+            project_id=project.id,
+            binding_generation=binding_generation,
+            source_message_seq=int(message["seq"]),
+            source_metadata=source_metadata,
+            card_text=card_metadata["system_card"]["title"],
+            card_metadata=card_metadata,
+            task=(
+                _task_projection(
+                    task, project_id=project.id, tenant_id=str(project.tenant_id or "")
+                )
+                if task is not None
+                else None
+            ),
+            milestone_id=task.milestone_id if task is not None else None,
+        )
+        source_message = projection["source_message"]
+        card_message = projection["system_card_message"]
+        card_created = bool(projection.get("card_created"))
+    except Exception as exc:  # Source action is durable; projection is recoverable.
+        projection_pending = True
+        source_message = message
+        card_message = None
+        recovery = {
+            "code": (
+                "PROJECT_BINDING_CHANGED"
+                if isinstance(exc, ProjectMessageProjectionStale)
+                else "PROJECT_ACTION_PROJECTION_PENDING"
+            ),
+            "event_id": event["id"],
+            "thread_id": thread_id,
+            "room_id": room_id,
+            "project_id": project.id,
+            "binding_generation": binding_generation,
+        }
+    return receipt, source_message, card_message, card_created, projection_pending, recovery
+
+
+def apply_message_project_action(
+    project_store: Any,
+    collaboration_store: Any,
+    *,
+    thread_id: str,
+    room_id: str,
+    message: dict[str, Any],
+    body: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    """Apply one idempotent message action and return its structured receipt."""
+    raw_action = str(body.get("action") or "").strip().lower()
+    action = _ACTION_ALIASES.get(raw_action)
+    if action is None:
+        raise MessageProjectActionError(
+            400,
+            "action must be link_milestone | create_item | record_decision | publish_artifact",
+        )
+    project, binding_generation = _bound_project(
+        project_store,
+        thread_id,
+        str(body.get("project_id") or "").strip(),
+    )
+    source = _source(message, thread_id=thread_id, room_id=room_id)
+    action_seed = str(body.get("action_id") or "").strip() or {
+        key: value
+        for key, value in body.items()
+        if key not in {"action_id", "run"} and value not in (None, "", [], {})
+    }
+    action_id = _stable_id(
+        "MA",
+        thread_id,
+        project.id,
+        binding_generation,
+        source["message_seq"],
+        action,
+        action_seed,
+    )
+    existing_receipt = _existing_receipt(message, action_id)
+    if existing_receipt is not None:
+        if str(existing_receipt.get("project_id") or "") != project.id:
+            raise _binding_changed(thread_id, project.id, binding_generation)
+        card = collaboration_store.message_by_source_id(
+            thread_id,
+            f"project-action:{action_id}",
+        )
+        return {
+            "ok": True,
+            "replayed": True,
+            "created": False,
+            "action_id": action_id,
+            "action": action,
+            "project_id": project.id,
+            "target": existing_receipt.get("target") or {},
+            "receipt": existing_receipt,
+            "source_message": message,
+            "system_card_message": card,
+            "projection_pending": False,
+            "recovery": None,
+        }
+
+    milestone = (
+        _project_milestone(project_store, project, str(body.get("milestone_id") or ""))
+        if action in {"link_milestone", "create_item"}
+        else None
+    )
+    candidate_task, event_kind, event_payload, target, card_title, card_summary, card_status = (
+        _build_message_action_payload(
+            project_store=project_store,
+            project=project,
+            action=action,
+            action_id=action_id,
+            milestone=milestone,
+            source=source,
+            body=body,
+            actor=actor,
+        )
+    )
     event_id = _stable_id("EV-MA", action_id)
     event_payload["projection_intent"] = {
         "schema": "echo.projectos.message_action_projection.v1",
@@ -472,77 +586,25 @@ def apply_message_project_action(
     if target is None:
         raise RuntimeError("project message action target was not resolved")
 
-    project_ref = _entity_ref("project", project.id, project.id, label=project.name)
-    card_title = str(card_title).strip()[:512]
-    card_summary = str(card_summary).strip()[:4096]
-    receipt = _action_receipt(
-        action_id=action_id,
-        action=action,
-        project_id=project.id,
-        target=target,
-        event_id=event["id"],
-        applied_at=datetime.fromtimestamp(float(event["created_at"]), UTC).isoformat(),
-    )
-    source_metadata = {
-        "entity_refs": [project_ref, target],
-        "project_actions": [receipt],
-    }
-    card_metadata = {
-        "source_message_id": f"project-action:{action_id}",
-        "message_type": "system_card",
-        "entity_refs": [project_ref, target],
-        "system_card": {
-            "schema": "echo.project.system_card.v1",
-            "type": action,
-            "title": card_title,
-            "summary": card_summary,
-            "status": card_status,
-            "project_id": project.id,
-            "target": target,
-            "source_message_seq": source["message_seq"],
-        },
-    }
-    projection_pending = False
-    recovery = None
-    card_created = False
-    try:
-        projection = collaboration_store.commit_project_message_action(
-            session_id=thread_id,
+    receipt, source_message, card_message, card_created, projection_pending, recovery = (
+        _project_message_action_card(
+            collaboration_store,
+            project=project,
+            thread_id=thread_id,
             room_id=room_id,
-            project_id=project.id,
             binding_generation=binding_generation,
-            source_message_seq=int(message["seq"]),
-            source_metadata=source_metadata,
-            card_text=card_title,
-            card_metadata=card_metadata,
-            task=(
-                _task_projection(
-                    task, project_id=project.id, tenant_id=str(project.tenant_id or "")
-                )
-                if task is not None
-                else None
-            ),
-            milestone_id=task.milestone_id if task is not None else None,
+            message=message,
+            source=source,
+            action_id=action_id,
+            action=action,
+            target=target,
+            event=event,
+            task=task,
+            card_title=card_title,
+            card_summary=card_summary,
+            card_status=card_status,
         )
-        source_message = projection["source_message"]
-        card_message = projection["system_card_message"]
-        card_created = bool(projection.get("card_created"))
-    except Exception as exc:  # Source action is durable; projection is recoverable.
-        projection_pending = True
-        source_message = message
-        card_message = None
-        recovery = {
-            "code": (
-                "PROJECT_BINDING_CHANGED"
-                if isinstance(exc, ProjectMessageProjectionStale)
-                else "PROJECT_ACTION_PROJECTION_PENDING"
-            ),
-            "event_id": event["id"],
-            "thread_id": thread_id,
-            "room_id": room_id,
-            "project_id": project.id,
-            "binding_generation": binding_generation,
-        }
+    )
     return {
         "ok": True,
         "replayed": not bool(created) and not card_created,

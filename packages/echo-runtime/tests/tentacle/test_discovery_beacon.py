@@ -79,3 +79,21 @@ def test_discovery_prunes_stale_devices_after_20s() -> None:
     }
     snap = discovery.snapshot()
     assert snap["devices"] == []
+
+
+def test_discovery_host_beacon_carries_http_role_and_remote() -> None:
+    discovery = DeviceDiscovery()
+    discovery._ws_port = 8765
+    discovery._http_port = 8010
+    discovery._host_name = "Study-PC"
+    discovery._role = "echo-ai"
+    discovery._remote_url = "https://nas.example.ts.net"
+
+    payload = json.loads(discovery._build_host_beacon().decode("utf-8"))
+    assert payload["type"] == "echo-host-beacon"
+    assert payload["hostName"] == "Study-PC"
+    assert payload["wsPort"] == 8765
+    assert payload["httpPort"] == 8010
+    assert payload["role"] == "echo-ai"
+    assert payload["os"] == "ECHO AI"
+    assert payload["remoteUrl"] == "https://nas.example.ts.net"

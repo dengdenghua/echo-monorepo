@@ -1,0 +1,39 @@
+{
+  "shared": {
+    "agent_name": "eve",
+    "network_access": "deny",
+    "interaction_mode": "office",
+    "private_conversation": false,
+    "group_conversation": false,
+    "permission_mode": "default",
+    "approvals_reviewer": "user",
+    "execution_environment": "sandbox",
+    "sandbox_mode": "sandbox",
+    "execution_engine": "echo",
+    "execution_engine_preference": "echo"
+  },
+  "eve": {
+    "mode": "react"
+  },
+  "project": {
+    "mode": "code",
+    "workspace_scope": "project",
+    "capability_mode": "code",
+    "code_mode": "solo",
+    "agent_mode": "develop",
+    "mode_preset": "develop",
+    "workflow_preset": "develop.iterate",
+    "skill_pack_profile": "develop",
+    "verification_policy": "standard",
+    "default_skill_packs": [
+      "code",
+      "files",
+      "browser"
+    ],
+    "default_plugins": [
+      "git",
+      "terminal"
+    ],
+    "mode_contract": "小步实现、就近测试、保留现有风格；涉及接口/迁移先给设计与兼容、回滚方案再动手，避免无谓大重写；每轮交付说明修改面、验证命令和残余风险。"
+  }
+}

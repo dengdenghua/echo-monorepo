@@ -2,7 +2,7 @@
 
 import pytest
 
-from runtime.core.cerebrum.react_explicit_reads import _explicit_read_only_goal
+from runtime.core.cerebrum.explicit_reads import _explicit_read_only_goal
 from runtime.core.cerebrum.todo_protocol import _is_read_only_analysis_goal
 from runtime.execution.misc.skill_policy import audit_read_only_tool_denial
 

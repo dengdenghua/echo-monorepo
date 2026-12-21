@@ -438,6 +438,73 @@ def _password_matches(config: LocalAuthConfig, username: str, password: str | No
     return password is not None and matches
 
 
+def _verify_credentials(
+    *,
+    config: LocalAuthConfig,
+    owners: OwnerAccountStore,
+    limiters: tuple[_LoginFailureLimiter, _LoginFailureLimiter],
+    username: str,
+    password: str | None,
+    request: Request,
+) -> bool:
+    _check_username(username)
+    if owner_account_enabled(config):
+        if owners.setup_required():
+            raise HTTPException(status_code=409, detail="本机账户尚未设置，请先用设置码创建")
+        _limited_credential_check(
+            limiters,
+            _failure_key(request, username),
+            lambda: owners.verify(username, password),
+            "用户名或密码错误",
+        )
+        return False
+    if config.password_required:
+        _limited_credential_check(
+            limiters,
+            _failure_key(request, username),
+            lambda: _password_matches(config, username, password),
+            "用户名或密码错误",
+        )
+        return False
+
+    desktop_proof_required = not development_login_enabled(config)
+    if desktop_proof_required:
+        _limited_credential_check(
+            limiters,
+            _failure_key(request, username),
+            lambda: _desktop_owner_token_matches(password),
+            "本机登录凭证无效",
+        )
+    _enforce_allowed_username(limiters, config, _failure_key(request, username), username)
+    return desktop_proof_required
+
+
+def _verify_second_factor(
+    *,
+    second_factor_verifier: Callable[[str, str | None, Request], None] | None,
+    limiters: tuple[_LoginFailureLimiter, _LoginFailureLimiter],
+    username: str,
+    factor: str | None,
+    request: Request,
+) -> None:
+    if second_factor_verifier is None:
+        return
+    sf_limiter, sf_ip_limiter = limiters
+    key = _failure_key(request, username)
+    ip_key = (key[0], "*")
+    retry_after = max(sf_limiter.retry_after(key), sf_ip_limiter.retry_after(ip_key))
+    if retry_after:
+        _raise_rate_limited(retry_after)
+    try:
+        second_factor_verifier(username, factor, request)
+    except HTTPException as exc:
+        retry_after = max(sf_limiter.record_failure(key), sf_ip_limiter.record_failure(ip_key))
+        if retry_after:
+            _raise_rate_limited(retry_after)
+        raise exc
+    sf_limiter.clear(key)
+
+
 def create_local_auth_router(
     *,
     config: LocalAuthConfig,
@@ -468,85 +535,29 @@ def create_local_auth_router(
     if owner_account_enabled(config):
         announce_setup_code(_owners())
 
-    def _check_credentials(username: str, password: str | None, request: Request) -> bool:
-        """Validate login and report whether the desktop shell proved ownership."""
-        _check_username(username)
-
-        limiters = (failure_limiter, ip_failure_limiter)
-        if owner_account_enabled(config):
-            if _owners().setup_required():
-                raise HTTPException(status_code=409, detail="本机账户尚未设置，请先用设置码创建")
-            _limited_credential_check(
-                limiters,
-                _failure_key(request, username),
-                lambda: _owners().verify(username, password),
-                "用户名或密码错误",
-            )
-            return False
-        if config.password_required:
-            _limited_credential_check(
-                limiters,
-                _failure_key(request, username),
-                lambda: _password_matches(config, username, password),
-                "用户名或密码错误",
-            )
-            return False
-
-        desktop_proof_required = not development_login_enabled(config)
-        if desktop_proof_required:
-            # local_login_enabled admits a passwordless config outside
-            # development only for the desktop owner, who must present the
-            # shell's per-launch token.
-            _limited_credential_check(
-                limiters,
-                _failure_key(request, username),
-                lambda: _desktop_owner_token_matches(password),
-                "本机登录凭证无效",
-            )
-
-        _enforce_allowed_username(limiters, config, _failure_key(request, username), username)
-        return desktop_proof_required
-
-    def _check_second_factor(
-        username: str,
-        factor: str | None,
-        request: Request,
-    ) -> None:
-        if second_factor_verifier is None:
-            return
-        key = _failure_key(request, username)
-        ip_key = (key[0], "*")
-        retry_after = max(
-            second_factor_failure_limiter.retry_after(key),
-            second_factor_ip_failure_limiter.retry_after(ip_key),
-        )
-        if retry_after:
-            _raise_rate_limited(retry_after)
-        try:
-            second_factor_verifier(username, factor, request)
-        except HTTPException as exc:
-            retry_after = max(
-                second_factor_failure_limiter.record_failure(key),
-                second_factor_ip_failure_limiter.record_failure(ip_key),
-            )
-            if retry_after:
-                _raise_rate_limited(retry_after)
-            raise exc
-        second_factor_failure_limiter.clear(key)
-
     @router.post("/login", response_model=LoginResponse)
-    def login(
-        body: LoginRequest,
-        request: Request,
-        response: Response,
-    ) -> LoginResponse:
+    def login(body: LoginRequest, request: Request, response: Response) -> LoginResponse:
         _require_enabled()
         if second_factor_verifier is None or desktop_owner_login_enabled(config):
             _require_local_client(config, request)
-        desktop_owner_verified = _check_credentials(body.username, body.password, request)
-        owner = _owners().owner() if owner_account_enabled(config) else None
+        owners = _owners()
+        desktop_owner_verified = _verify_credentials(
+            config=config,
+            owners=owners,
+            limiters=(failure_limiter, ip_failure_limiter),
+            username=body.username,
+            password=body.password,
+            request=request,
+        )
+        owner = owners.owner() if owner_account_enabled(config) else None
         username = owner.username if owner else body.username
-        _check_second_factor(username, body.second_factor, request)
+        _verify_second_factor(
+            second_factor_verifier=second_factor_verifier,
+            limiters=(second_factor_failure_limiter, second_factor_ip_failure_limiter),
+            username=username,
+            factor=body.second_factor,
+            request=request,
+        )
         display_name = body.display_name or (owner.display_name if owner else None)
         created = _upsert_identity(
             identity_store, config, username, display_name, owner=owner is not None
@@ -563,12 +574,7 @@ def create_local_auth_router(
         return session
 
     @router.post("/owner/setup", response_model=LoginResponse)
-    def owner_setup(
-        body: OwnerSetupRequest,
-        request: Request,
-        response: Response,
-    ) -> LoginResponse:
-        """First run: whoever holds the console setup code creates the owner."""
+    def owner_setup(body: OwnerSetupRequest, request: Request, response: Response) -> LoginResponse:
         if not owner_account_enabled(config):
             raise HTTPException(status_code=404, detail="这台服务器不使用本机账户")
         _require_local_client(config, request)

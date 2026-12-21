@@ -9,12 +9,27 @@ import asyncio
 import contextlib
 import ipaddress
 import json
+import os
 import re
+import socket
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 BEACON_TYPES = frozenset({"octopus-beacon", "echo-beacon"})
 HOST_BEACON_TYPE = "echo-host-beacon"
+
+
+def _sanitize_remote_url(raw: str | None) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in {"https", "wss"}:
+        return ""
+    if not parsed.netloc or parsed.username or parsed.password:
+        return ""
+    return text.rstrip("/")
 
 
 class DeviceDiscovery(asyncio.DatagramProtocol):
@@ -24,7 +39,11 @@ class DeviceDiscovery(asyncio.DatagramProtocol):
         self.error = ""
         self._port = 9528
         self._ws_port = 8765
+        self._http_port: int | None = None
         self._host_name = "ECHO OS"
+        self._role = "echo-os"
+        self._remote_url = ""
+        self._host_id = ""
         self._broadcast_host = True
         self._broadcast_task: asyncio.Task[None] | None = None
         self._last_reply_at: dict[str, float] = {}
@@ -35,14 +54,29 @@ class DeviceDiscovery(asyncio.DatagramProtocol):
         port: int = 9528,
         *,
         ws_port: int = 8765,
+        http_port: int | None = None,
         host_name: str = "ECHO OS",
+        role: str = "echo-os",
+        remote_url: str | None = None,
+        host_id: str | None = None,
         broadcast_host: bool = True,
     ) -> None:
         if self.transport:
             return
         self._port = int(port)
         self._ws_port = int(ws_port)
-        self._host_name = str(host_name or "ECHO OS")[:64]
+        self._http_port = int(http_port) if http_port is not None and int(http_port) > 0 else None
+        env_host = os.environ.get("ECHO_HOST_NAME", "").strip()
+        resolved_name = (host_name or "").strip()
+        if resolved_name in {"", "ECHO OS"} and env_host:
+            resolved_name = env_host
+        self._host_name = str(resolved_name or socket.gethostname() or "ECHO OS")[:64]
+        clean_role = str(role or "echo-os").strip().lower()
+        self._role = clean_role if clean_role in {"echo-ai", "echo-os"} else "echo-os"
+        self._remote_url = _sanitize_remote_url(
+            remote_url if remote_url is not None else os.environ.get("ECHO_REMOTE_ACCESS_URL")
+        )
+        self._host_id = str(host_id or os.environ.get("ECHO_HOST_ID") or "").strip()[:64]
         self._broadcast_host = bool(broadcast_host)
         try:
             transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
@@ -64,14 +98,26 @@ class DeviceDiscovery(asyncio.DatagramProtocol):
         self._last_reply_at.clear()
         self.devices.clear()
 
+    def set_remote_url(self, remote_url: str | None) -> None:
+        """Update the advertised HTTPS remote origin for subsequent UDP beacons."""
+        self._remote_url = _sanitize_remote_url(remote_url)
+
     def _build_host_beacon(self) -> bytes:
-        payload = {
+        os_label = "ECHO AI" if self._role == "echo-ai" else "ECHO OS"
+        payload: dict[str, Any] = {
             "type": HOST_BEACON_TYPE,
             "hostName": self._host_name,
             "wsPort": self._ws_port,
-            "os": "ECHO OS",
+            "os": os_label,
+            "role": self._role,
             "protocolVersion": 2,
         }
+        if self._http_port is not None:
+            payload["httpPort"] = self._http_port
+        if self._remote_url:
+            payload["remoteUrl"] = self._remote_url
+        if self._host_id:
+            payload["hostId"] = self._host_id
         return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
     def _send_host_beacon(self, addr: tuple[str, int]) -> None:

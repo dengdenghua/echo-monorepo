@@ -1,7 +1,7 @@
 """Test model-aware guard routing integration."""
 
-from runtime.core.cerebrum.react_guard_types import GuardContext
-from runtime.core.cerebrum.react_guards import GuardSpec, evaluate_guards
+from runtime.core.cerebrum.guard_types import GuardContext
+from runtime.core.cerebrum.loop_guards import GuardSpec, evaluate_guards
 
 
 def test_premium_model_skips_code_smell_guards():

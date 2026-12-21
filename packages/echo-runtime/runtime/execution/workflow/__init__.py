@@ -10,13 +10,22 @@ in a subprocess worker against a restricted hook vocabulary
 from __future__ import annotations
 
 from .engine import (
+    PTC_READ_ONLY_TOOLS,
     ChildDispatcher,
+    ToolDispatcher,
     WorkflowEngine,
     WorkflowObserver,
     WorkflowRun,
     _default_child_dispatcher,
+    make_registry_tool_dispatcher,
 )
 from .meta import validate_meta
+from .pool import (
+    WorkflowWorkerPool,
+    get_ptc_worker_pool,
+    is_warm_pool_enabled,
+    shutdown_ptc_worker_pool,
+)
 from .realm import (
     WORKFLOW_BUILTINS,
     build_globals,
@@ -43,6 +52,8 @@ from .types import (
 
 __all__ = [
     "ChildDispatcher",
+    "PTC_READ_ONLY_TOOLS",
+    "ToolDispatcher",
     "WORKFLOW_BUILTINS",
     "WorkflowAgentEndInfo",
     "WorkflowAgentInfo",
@@ -59,11 +70,16 @@ __all__ = [
     "WorkflowRunId",
     "WorkflowRunInfo",
     "WorkflowStopReason",
+    "WorkflowWorkerPool",
     "_default_child_dispatcher",
     "build_globals",
     "check_meta_statement",
+    "get_ptc_worker_pool",
     "is_fatal_workflow_error",
+    "is_warm_pool_enabled",
+    "make_registry_tool_dispatcher",
     "materialize_json",
+    "shutdown_ptc_worker_pool",
     "validate_meta",
     "validate_script",
     "wrap_body",

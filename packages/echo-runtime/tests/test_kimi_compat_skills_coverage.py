@@ -276,7 +276,7 @@ def test_load_image_paths(tmp_path: Path) -> None:
     assert err is None and img is not None and resolved is not None
     missing = tmp_path / "nope.png"
     _, _, err2 = kcs._load_image(str(missing))
-    assert "not a file" in err2
+    assert err2 is not None and "not a file" in err2
     _, _, err3 = kcs._load_image(str(tmp_path))
     assert err3 is not None
 
@@ -366,6 +366,19 @@ def test_website_version_manager_full_lifecycle(tmp_path: Path, monkeypatch) -> 
         ]
     )
     assert "unknown action" in kcs._website_version_manager("bogus", project_dir=str(proj))["error"]
+
+
+@pytest.mark.parametrize("url", ["", "   ", None])
+def test_full_page_missing_url_never_uses_an_open_page_or_creates_a_path(monkeypatch, url) -> None:
+    import runtime.execution.suckers.browser_skills as bs
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A URL-only request must not touch the browser or output folder")
+
+    monkeypatch.setattr(bs, "_browser_screenshot", unexpected)
+    monkeypatch.setattr(kcs, "_safe_output_dir", unexpected)
+    assert kcs._screenshot_web_full_page(url=url)["error"] == "missing url"
+    assert kcs._screenshot_web_full_page(url=url, path="x.png")["error"] == "missing url"
 
 
 def test_screenshot_web_full_page(monkeypatch) -> None:

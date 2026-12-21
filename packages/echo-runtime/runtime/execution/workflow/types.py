@@ -74,6 +74,7 @@ class WorkflowResult:
     stop_reason: WorkflowStopReason
     error: str | None = None
     agents_started: int = 0
+    tools_called: int = 0
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,7 @@ class WorkflowResultInfo:
     stop_reason: WorkflowStopReason
     error: str | None = None
     agents_started: int = 0
+    tools_called: int = 0
 
 
 WorkflowErrorCode = Literal[
@@ -131,6 +133,10 @@ WorkflowErrorCode = Literal[
     "ITEM_CAP",
     "AGENT_START",
     "AGENT_RESULT",
+    "TOOL_CAP",
+    "TOOL_DENIED",
+    "TOOL_FAILED",
+    "AGENTS_DISABLED",
     "RESULT_UNSERIALIZABLE",
     "CANCELLED",
 ]

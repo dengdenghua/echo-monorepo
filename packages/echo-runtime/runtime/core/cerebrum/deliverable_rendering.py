@@ -1,6 +1,6 @@
 """Deterministic rendering for the ``## 交付文件`` section.
 
-The sibling module :mod:`runtime.core.cerebrum.react_prompt_contracts` states
+The sibling module :mod:`runtime.core.cerebrum.prompt_contracts` states
 the contract (heading, label rules, citation split) and validates a section the
 model wrote.  This module is the other half of the ownership split: the runtime
 *produces* the section, so the format stops depending on the model remembering
@@ -29,7 +29,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path, PureWindowsPath
 
-from runtime.core.cerebrum.react_prompt_contracts import (
+from runtime.core.cerebrum.prompt_contracts import (
     DELIVERABLE_HEADING,
     deliverable_label_is_canonical,
 )

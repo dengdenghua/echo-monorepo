@@ -11,7 +11,7 @@ import pytest
 from runtime.platform.models import ParsedIntent
 from runtime.platform.models.llm import ModelResponse, ModelStreamEvent, ToolCall
 from runtime.protocol.items import TurnParams
-from runtime.sensing.gateway._realtime_react_stream_helpers import (
+from runtime.sensing.gateway._realtime_agent_stream_helpers import (
     _should_use_direct_text_path,
 )
 from runtime.sensing.gateway._realtime_turn_dispatch import (
@@ -34,6 +34,16 @@ from runtime.sensing.gateway.turn_session import (
     build_turn_metadata,
     is_conversation_mode,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_requests(monkeypatch):
+    """All conversations here use local responses, even with a populated model catalog."""
+
+    def reject(*args, **kwargs):
+        pytest.fail("A mock conversation attempted an external provider request")
+
+    monkeypatch.setattr("httpx.HTTPTransport.handle_request", reject)
 
 
 def _make_stream_stack(deltas: list[str], final_text: str):
@@ -97,9 +107,49 @@ def _lookup_stack(events, sync_reply=None):
     return stack, calls
 
 
+@pytest.mark.parametrize("model", [None, "", "auto", "echo-ai", "mock-chat"])
+def test_default_mock_router_is_not_replaced_by_a_configured_tier(monkeypatch, model):
+    from runtime.sensing.gateway.openai_gateway import stream_handler
+
+    def reject(*args, **kwargs):
+        pytest.fail("The mock planner must not consult a provider or smart routing")
+
+    monkeypatch.setattr("runtime.core.cerebrum.turn_complexity.select_model_for_complexity", reject)
+    monkeypatch.setattr(stream_handler, "_resolve_custom_model_router", reject)
+    reply = ModelResponse(text="99")
+    stack, calls = _lookup_stack([ModelStreamEvent(type="done", final=reply)], reply)
+    intent = _lookup_intent()
+    assert _direct_llm_fallback_with_usage(stack, intent, None, model=model)[0] == "384"
+    assert list(_stream_direct_llm_fallback(stack, intent, None, model=model))[-1][2] == "384"
+    assert [(kind, req.model) for kind, req in calls] == [
+        ("sync", "mock-chat"),
+        ("stream", "mock-chat"),
+    ]
+
+
+def test_direct_router_preserves_real_auto_and_explicit_selection(monkeypatch):
+    from runtime.sensing.gateway.openai_gateway import stream_handler
+
+    monkeypatch.setattr(
+        "runtime.core.cerebrum.turn_complexity.select_model_for_complexity",
+        lambda *a, **kw: ("tier-model", "configured"),
+    )
+    local = _make_stream_stack([], "unused")
+    remote, calls = _lookup_stack([ModelStreamEvent(type="done", final=ModelResponse(text="384"))])
+    monkeypatch.setattr(
+        stream_handler,
+        "_resolve_custom_model_router",
+        lambda name, router: (remote.planner.router, name),
+    )
+    list(_stream_direct_llm_fallback(local, _lookup_intent(), None, model="explicit-model"))
+    local.planner.planner_model = "production-model"
+    list(_stream_direct_llm_fallback(local, _lookup_intent(), None, model="auto"))
+    assert [req.model for _, req in calls] == ["explicit-model", "tier-model"]
+
+
 def test_lookup_reaches_realtime_reflection_and_checks_before_first_public_delta():
     from runtime.safety.approval.cancellation import CancellationSource
-    from runtime.sensing.gateway._realtime_react_stream_reflection import _run_reflection_producer
+    from runtime.sensing.gateway._realtime_agent_stream_reflection import _run_reflection_producer
 
     stack, calls = _lookup_stack(
         [

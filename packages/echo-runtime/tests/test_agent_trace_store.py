@@ -797,7 +797,7 @@ def test_task_run_review_uses_loop_native_review_when_latest_checkpoint_is_loop_
     store: AgentTraceStore,
     tmp_path: Path,
 ) -> None:
-    from runtime.core.cerebrum.react_types import ReActResult
+    from runtime.core.cerebrum.loop_types import ReActResult
     from runtime.execution.loops.controller import LoopController
     from runtime.execution.loops.models import (
         LoopPolicy,
@@ -882,7 +882,7 @@ def test_task_run_review_prefers_loop_checkpoint_even_if_newer_generic_checkpoin
     store: AgentTraceStore,
     tmp_path: Path,
 ) -> None:
-    from runtime.core.cerebrum.react_types import ReActResult
+    from runtime.core.cerebrum.loop_types import ReActResult
     from runtime.execution.loops.controller import LoopController
     from runtime.execution.loops.models import (
         LoopPolicy,

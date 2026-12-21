@@ -19,6 +19,9 @@ import threading
 from typing import Any
 
 from .events import (
+    AfterModelEvent,
+    BeforeCompactEvent,
+    BeforeModelEvent,
     HookEvent,
     NotificationEvent,
     PermissionDeniedEvent,
@@ -129,11 +132,27 @@ def _run_chain(event: HookEvent, event_type: type) -> HookDecision:
             if result.modified_prompt is not None
             else current.modified_prompt
         )
+        merged_request = (
+            result.modified_request
+            if result.modified_request is not None
+            else current.modified_request
+        )
+        merged_messages = (
+            result.modified_messages
+            if result.modified_messages is not None
+            else current.modified_messages
+        )
+        if result.modified_request is not None and hasattr(event, "request"):
+            event.request = result.modified_request
+        if result.modified_messages is not None and hasattr(event, "messages"):
+            event.messages = list(result.modified_messages)
         current = HookDecision(
             cancelled=False,
             modified_args=merged_args,
             modified_output=merged_output,
             modified_prompt=merged_prompt,
+            modified_request=merged_request,
+            modified_messages=merged_messages,
         )
 
     return current
@@ -308,3 +327,79 @@ def dispatch_permission_denied(
         reason=reason,
     )
     return _run_chain(event, PermissionDeniedEvent)
+
+
+def dispatch_before_model(
+    *,
+    model: str = "",
+    round_index: int = 0,
+    messages: list[Any] | None = None,
+    tools: list[Any] | None = None,
+    request: Any = None,
+    thread_id: str = "",
+    session: Any = None,
+) -> HookDecision:
+    if not get_global_registry().handlers_for(BeforeModelEvent):
+        return HookDecision.pass_through()
+    event = BeforeModelEvent(
+        session=session,
+        model=model,
+        round_index=round_index,
+        messages=list(messages) if messages is not None else [],
+        tools=list(tools) if tools is not None else [],
+        request=request,
+        thread_id=thread_id,
+    )
+    return _run_chain(event, BeforeModelEvent)
+
+
+def dispatch_after_model(
+    *,
+    model: str = "",
+    round_index: int = 0,
+    text: str = "",
+    tool_calls: list[Any] | None = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    thread_id: str = "",
+    session: Any = None,
+) -> HookDecision:
+    if not get_global_registry().handlers_for(AfterModelEvent):
+        return HookDecision.pass_through()
+    event = AfterModelEvent(
+        session=session,
+        model=model,
+        round_index=round_index,
+        text=text,
+        tool_calls=list(tool_calls) if tool_calls is not None else [],
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read_tokens,
+        thread_id=thread_id,
+    )
+    return _run_chain(event, AfterModelEvent)
+
+
+def dispatch_before_compact(
+    *,
+    model: str = "",
+    estimated_tokens: int = 0,
+    budget_tokens: int = 0,
+    message_count: int = 0,
+    messages: list[Any] | None = None,
+    thread_id: str = "",
+    session: Any = None,
+) -> HookDecision:
+    if not get_global_registry().handlers_for(BeforeCompactEvent):
+        return HookDecision.pass_through()
+    event = BeforeCompactEvent(
+        session=session,
+        model=model,
+        estimated_tokens=estimated_tokens,
+        budget_tokens=budget_tokens,
+        message_count=message_count,
+        messages=list(messages) if messages is not None else [],
+        thread_id=thread_id,
+    )
+    return _run_chain(event, BeforeCompactEvent)

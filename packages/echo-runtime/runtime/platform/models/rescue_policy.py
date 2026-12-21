@@ -29,11 +29,16 @@ def is_transient_rate_limit_error(exc: BaseException) -> bool:
     """Return whether ``exc`` is a recoverable per-minute rate limit (RPM/TPM)."""
     if is_zero_quota_error(exc):
         return False
+    response = getattr(exc, "response", None)
+    if 429 in (getattr(exc, "status_code", None), getattr(response, "status_code", None)):
+        return True
     text = f"{type(exc).__name__}: {exc}".lower()
     return any(
         marker in text
         for marker in (
             "http_429",
+            "http 429",
+            "ratelimiterror",
             "rate limit",
             "too many requests",
             "resource_exhausted",
@@ -48,7 +53,12 @@ def parse_retry_after_seconds(
     default_s: float = 4.0,
     max_s: float = 12.0,
 ) -> float:
-    """Extract a bounded retry delay from a 429 exception message."""
+    """Prefer a numeric Retry-After header, then the exception message."""
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is not None and hasattr(headers, "get"):
+        header = headers.get("Retry-After") or headers.get("retry-after")
+        if header is not None and re.fullmatch(r"\d+(?:\.\d+)?", str(header).strip()):
+            return min(max(1.0, float(header)), max_s)
     match = _RETRY_AFTER_RE.search(str(exc or ""))
     if not match:
         return min(max(1.0, default_s), max_s)

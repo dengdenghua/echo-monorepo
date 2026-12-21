@@ -125,7 +125,7 @@ def _labels_in_category(
     fall back to label-name heuristics.
     """
     try:
-        from runtime.core.cerebrum.react_guards import GUARD_REGISTRY
+        from runtime.core.cerebrum.loop_guards import GUARD_REGISTRY
 
         return [spec.label for spec in GUARD_REGISTRY if spec.category == category]
     except Exception:  # noqa: BLE001 — fall back to heuristic

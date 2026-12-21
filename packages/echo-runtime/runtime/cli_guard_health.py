@@ -220,10 +220,10 @@ def main(argv: list[str] | None = None) -> int:
     telemetry_path = args.telemetry
     if telemetry_path is None:
         # Default location
-        from runtime.core.cerebrum.react_loop_controls import _guard_hit_recorder
+        from runtime.core.cerebrum.loop_controls import _guard_hit_recorder
 
         _ = _guard_hit_recorder()  # Initialize singleton
-        from runtime.core.cerebrum.react_loop_controls import _GUARD_TELEMETRY_SINGLETON
+        from runtime.core.cerebrum.loop_controls import _GUARD_TELEMETRY_SINGLETON
 
         if _GUARD_TELEMETRY_SINGLETON is None:
             print("ERROR: Guard telemetry not available", file=sys.stderr)

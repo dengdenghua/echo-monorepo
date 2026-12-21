@@ -50,6 +50,11 @@ def compute_behavioral_surpass_evidence(
     min_pass_pow_k: float = 0.95,
     surpass_margin: float = 0.0,
 ) -> dict[str, Any]:
+    from runtime.safety.evolution.certifications._behavioral_surpass_evidence_helpers import (
+        evaluate_bundle_and_manifest_checks,
+        evaluate_system_comparison_checks,
+    )
+
     base = Path(root) if root is not None else default_project_root(Path(__file__))
     path = _resolve_bundle_path(base, bundle_path)
     manifest_path = _resolve_manifest_path(base)
@@ -61,240 +66,41 @@ def compute_behavioral_surpass_evidence(
     manifest = _read_manifest(manifest_path, errors)
     manifest_digest = _file_digest(manifest_path)
 
-    _add_check(
-        checks,
-        "bundle_present",
-        "Behavioral evidence bundle exists",
-        path.exists(),
-        1 if path.exists() else 0,
-        1,
-        "Run the same behavioral suite against Echo and Codex.",
-    )
-    schema_ok = isinstance(bundle, dict) and bundle.get("schema") == BUNDLE_SCHEMA
-    _add_check(
-        checks,
-        "bundle_schema",
-        "Behavioral evidence uses the current schema",
-        schema_ok,
-        1 if schema_ok else 0,
-        1,
-        f"Write a {BUNDLE_SCHEMA} evidence bundle.",
-    )
-    manifest_signatures, manifest_valid = _manifest_signatures(manifest, errors)
-    manifest_schema_ok = bool(manifest_valid and manifest.get("schema") == SUITE_SCHEMA)
-    _add_check(
-        checks,
-        "suite_manifest",
-        "The fixed behavioral suite manifest is valid",
-        manifest_schema_ok,
-        len(manifest_signatures),
-        len(REQUIRED_DOMAINS) * 2,
-        f"Restore the version-controlled {SUITE_SCHEMA} manifest.",
-    )
-    manifest_locked = bool(
-        manifest_schema_ok
-        and manifest_digest
-        and manifest.get("suite_id") == bundle.get("suite_id")
-        and bundle.get("suite_manifest_sha256") == manifest_digest
-    )
-    _add_check(
-        checks,
-        "suite_manifest_locked",
-        "Evidence is bound to the version-controlled suite",
-        manifest_locked,
-        1 if manifest_locked else 0,
-        1,
-        "Run the fixed suite and record its exact SHA-256 in the evidence bundle.",
-    )
-
-    generated_at = _parse_datetime(bundle.get("generated_at") if isinstance(bundle, dict) else None)
-    age_days = None
-    fresh = False
-    if generated_at is not None:
-        age_days = (current_time - generated_at).total_seconds() / 86_400
-        fresh = -(5 / 1440) <= age_days <= max_age_days
-    _add_check(
-        checks,
-        "bundle_fresh",
-        "Behavioral evidence is fresh",
-        fresh,
-        round(age_days, 3) if age_days is not None else -1,
-        max_age_days,
-        f"Regenerate behavioral evidence within {max_age_days} days.",
-    )
-
-    metadata_ok = bool(
-        isinstance(bundle, dict)
-        and str(bundle.get("suite_id") or "").strip()
-        and str(bundle.get("runner_version") or "").strip()
-        and str(bundle.get("source_revision") or "").strip()
-    )
-    _add_check(
-        checks,
-        "bundle_metadata",
-        "Suite, runner, and source revision are recorded",
-        metadata_ok,
-        1 if metadata_ok else 0,
-        1,
-        "Record suite_id, runner_version, and source_revision.",
-    )
-
-    systems = bundle.get("systems") if isinstance(bundle, dict) else None
-    system_rows: dict[str, dict[str, Any]] = {}
-    for system_id in REQUIRED_SYSTEMS:
-        raw_system = systems.get(system_id) if isinstance(systems, dict) else None
-        system_rows[system_id] = _validate_system(
-            base=base,
-            system_id=system_id,
-            raw_system=raw_system,
-            min_k=min_k,
-            min_cases_per_domain=min_cases_per_domain,
+    manifest_signatures, manifest_locked, generated_at, age_days = (
+        evaluate_bundle_and_manifest_checks(
+            checks=checks,
+            bundle=bundle,
+            path=path,
+            manifest=manifest,
+            manifest_digest=manifest_digest,
             errors=errors,
+            current_time=current_time,
+            max_age_days=max_age_days,
+            required_domains=REQUIRED_DOMAINS,
+            bundle_schema=BUNDLE_SCHEMA,
+            suite_schema=SUITE_SCHEMA,
+            add_check=_add_check,
+            manifest_signatures_fn=_manifest_signatures,
+            parse_datetime=_parse_datetime,
         )
-    systems_present = all(row["present"] for row in system_rows.values())
-    _add_check(
-        checks,
-        "systems_present",
-        "Echo and Codex results are both present",
-        systems_present,
-        sum(1 for row in system_rows.values() if row["present"]),
-        len(REQUIRED_SYSTEMS),
-        "Run the identical suite on both systems.",
     )
-
-    provenance_valid = all(row["provenance_valid"] for row in system_rows.values())
-    _add_check(
-        checks,
-        "system_provenance",
-        "Config, model, and signed Codex identities match the approved policy",
-        provenance_valid,
-        sum(1 for row in system_rows.values() if row["provenance_valid"]),
-        len(REQUIRED_SYSTEMS),
-        "Regenerate evidence with the protected behavioral identity policy.",
+    system_rows, domain_rows = evaluate_system_comparison_checks(
+        checks=checks,
+        base=base,
+        bundle=bundle,
+        manifest_signatures=manifest_signatures,
+        manifest_locked=manifest_locked,
+        min_k=min_k,
+        min_cases_per_domain=min_cases_per_domain,
+        min_pass_pow_k=min_pass_pow_k,
+        surpass_margin=surpass_margin,
+        errors=errors,
+        required_systems=REQUIRED_SYSTEMS,
+        required_domains=REQUIRED_DOMAINS,
+        add_check=_add_check,
+        validate_system=_validate_system,
+        compare_domains=_compare_domains,
     )
-
-    case_sets = [set(row["case_ids"]) for row in system_rows.values()]
-    comparison_signatures = [row["comparison_signatures"] for row in system_rows.values()]
-    same_cases = (
-        systems_present
-        and bool(case_sets[0])
-        and all(signature == comparison_signatures[0] for signature in comparison_signatures[1:])
-    )
-    _add_check(
-        checks,
-        "same_cases",
-        "Both systems ran the exact same cases",
-        same_cases,
-        len(case_sets[0] & case_sets[1]) if len(case_sets) == 2 else 0,
-        len(case_sets[0] | case_sets[1]) if len(case_sets) == 2 else 0,
-        "Use identical case IDs, prompts, and rubrics for Echo and Codex.",
-    )
-    fixed_suite_cases = bool(
-        manifest_locked
-        and all(row["comparison_signatures"] == manifest_signatures for row in system_rows.values())
-    )
-    _add_check(
-        checks,
-        "fixed_suite_cases",
-        "Both systems ran every case in the fixed suite",
-        fixed_suite_cases,
-        sum(
-            1
-            for signature in system_rows["echo"]["comparison_signatures"]
-            if manifest_signatures.get(signature)
-            == system_rows["echo"]["comparison_signatures"].get(signature)
-        ),
-        len(manifest_signatures),
-        "Run every manifest case without cherry-picking or post-run edits.",
-    )
-
-    domain_rows = _compare_domains(system_rows, min_cases_per_domain=min_cases_per_domain)
-    domains_ready = all(row["ready"] for row in domain_rows)
-    _add_check(
-        checks,
-        "domain_coverage",
-        "Every required domain has repeated isolated trials",
-        domains_ready,
-        sum(1 for row in domain_rows if row["ready"]),
-        len(REQUIRED_DOMAINS),
-        f"Provide at least {min_cases_per_domain} cases per domain with k >= {min_k}.",
-    )
-
-    artifacts_verified = all(row["artifacts_verified"] for row in system_rows.values())
-    _add_check(
-        checks,
-        "artifacts_verified",
-        "Every case has digest-verified trajectory artifacts",
-        artifacts_verified,
-        sum(int(row["verified_artifacts"]) for row in system_rows.values()),
-        sum(int(row["expected_artifacts"]) for row in system_rows.values()),
-        "Store each trajectory artifact and its SHA-256 digest.",
-    )
-
-    methods_valid = all(row["methods_valid"] for row in system_rows.values())
-    _add_check(
-        checks,
-        "methods_valid",
-        "Trials use outcome grading, isolated state, and real execution modes",
-        methods_valid,
-        sum(int(row["valid_cases"]) for row in system_rows.values()),
-        sum(int(row["total_cases"]) for row in system_rows.values()),
-        "Use outcome graders, isolated trials, and the required live/provider execution mode.",
-    )
-
-    echo_score = float(system_rows["echo"]["aggregate_pass_pow_k"])
-    codex_score = float(system_rows["codex"]["aggregate_pass_pow_k"])
-    echo_clears_floor = echo_score >= min_pass_pow_k
-    _add_check(
-        checks,
-        "echo_reliability_floor",
-        "Echo repeated-run reliability clears the floor",
-        echo_clears_floor,
-        round(echo_score, 4),
-        min_pass_pow_k,
-        "Fix failing Echo cases and rerun the full suite.",
-    )
-    head_to_head = same_cases and echo_score >= codex_score + surpass_margin
-    _add_check(
-        checks,
-        "head_to_head",
-        "Echo meets or exceeds Codex on the same suite",
-        head_to_head,
-        round(echo_score - codex_score, 4),
-        surpass_margin,
-        "Run comparable trials and close the measured Codex gap.",
-    )
-    no_domain_regressions = bool(domain_rows) and all(
-        row["ready"] and row["echo_pass_pow_k"] >= row["codex_pass_pow_k"] for row in domain_rows
-    )
-    _add_check(
-        checks,
-        "no_domain_regressions",
-        "Echo is not behind Codex in any required domain",
-        no_domain_regressions,
-        sum(
-            1
-            for row in domain_rows
-            if row["ready"] and row["echo_pass_pow_k"] >= row["codex_pass_pow_k"]
-        ),
-        len(REQUIRED_DOMAINS),
-        "Repair every domain where Echo trails the Codex baseline.",
-    )
-
-    expected_revision = os.environ.get("ECHO_BEHAVIORAL_EXPECTED_REVISION", "").strip()
-    revision_matches = not expected_revision or (
-        isinstance(bundle, dict) and str(bundle.get("source_revision") or "") == expected_revision
-    )
-    _add_check(
-        checks,
-        "source_revision",
-        "Evidence matches the requested source revision",
-        revision_matches,
-        1 if revision_matches else 0,
-        1,
-        "Regenerate evidence for the release revision.",
-    )
-
     ready = bool(checks) and all(bool(check["passed"]) for check in checks)
     infrastructure = _infrastructure_status(
         infrastructure_path,

@@ -7,7 +7,7 @@ import queue
 import threading
 import time
 from contextvars import copy_context
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 from runtime.platform.models import ArmId, Budget, BudgetLimits, ParsedIntent
@@ -139,6 +139,42 @@ def _prepare_direct_lookup(req: Any, intent: ParsedIntent) -> tuple[Any, Numeric
     return prepare_numeric_lookup(req, intent.normalized_goal)
 
 
+def _select_direct_router(
+    planner: Any,
+    router: Any,
+    intent: ParsedIntent,
+    model: str | None,
+    *,
+    smart_routing: bool,
+) -> tuple[Any, str, str]:
+    """Keep mock defaults offline while respecting an explicit provider selection."""
+    from runtime.sensing.model_router.models import MockModelRouter
+
+    automatic = not model or model in {"auto", "echo-ai"}
+    default = str(getattr(planner, "planner_model", None) or "echo-ai")
+    requested = default if automatic else str(model)
+    if requested == default and (
+        isinstance(router, MockModelRouter) or default.startswith(("mock/", "mock-"))
+    ):
+        # Tier selection and the custom-model catalog can both replace an
+        # injected offline router with a network provider.
+        return router, requested, requested
+    if smart_routing and automatic:
+        try:
+            from runtime.core.cerebrum.turn_complexity import (
+                estimate_turn_complexity,
+                select_model_for_complexity,
+            )
+
+            verdict = estimate_turn_complexity(getattr(intent, "normalized_goal", "") or "")
+            selected, _ = select_model_for_complexity(verdict, user_model=model)
+            requested = selected or requested
+        except (ImportError, AttributeError) as exc:
+            logging.getLogger(__name__).debug("smart model complexity routing skipped: %s", exc)
+    router, effective = _resolve_custom_model_router(requested, router)
+    return router, requested, effective
+
+
 def _direct_llm_fallback_impl(
     stack: Any,
     intent: ParsedIntent,
@@ -160,15 +196,8 @@ def _direct_llm_fallback_impl(
 
     messages: list[Message] = _build_messages_for_llm(intent, agent)
 
-    effective_model = (
-        model
-        if model and model not in ("echo-ai", "")
-        else getattr(stack.planner, "planner_model", None) or "echo-ai"
-    )
-    requested_model = effective_model
-    router, effective_model = _resolve_custom_model_router(
-        effective_model,
-        router,
+    router, requested_model, effective_model = _select_direct_router(
+        stack.planner, router, intent, model, smart_routing=False
     )
     resolved_model = effective_model
     if hasattr(router, "_resolve"):
@@ -281,30 +310,9 @@ def _prepare_direct_llm_stream_request(
     )
 
     messages = _build_messages_for_llm(intent, agent)
-    # "auto" / "echo-ai" / "" are non-pin sentinels — defer to
-    # the planner default + smart routing. Anything else is a user
-    # pick from model_picker and should pass through verbatim.
-    _is_auto_or_default = not model or model in ("echo-ai", "auto")
-    effective_model = (
-        getattr(stack.planner, "planner_model", None) or "echo-ai" if _is_auto_or_default else model
+    router, requested_model, effective_model = _select_direct_router(
+        stack.planner, router, intent, model, smart_routing=True
     )
-    try:
-        from runtime.core.cerebrum.turn_complexity import (
-            estimate_turn_complexity,
-            select_model_for_complexity,
-        )
-
-        _verdict = estimate_turn_complexity(
-            getattr(intent, "normalized_goal", "") or "",
-            has_explicit_model=not _is_auto_or_default,
-        )
-        _smart_model, _ = select_model_for_complexity(_verdict, user_model=model)
-        if _smart_model:
-            effective_model = _smart_model
-    except (ImportError, AttributeError):  # noqa: BLE001 — EchoRouter/turn_complexity is optional
-        pass
-    requested_model = cast(str, effective_model)
-    router, effective_model = _resolve_custom_model_router(requested_model, router)
     resolved_model = effective_model
     if hasattr(router, "_resolve"):
         try:

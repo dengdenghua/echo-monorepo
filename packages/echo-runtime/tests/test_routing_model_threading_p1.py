@@ -14,7 +14,7 @@ import asyncio
 import inspect
 
 import runtime.sensing.gateway.realtime_cerebrum as rc
-from runtime.sensing.gateway.realtime_react_stream import (
+from runtime.sensing.gateway.realtime_agent_stream import (
     _drive_react as _module_drive_react,
 )
 

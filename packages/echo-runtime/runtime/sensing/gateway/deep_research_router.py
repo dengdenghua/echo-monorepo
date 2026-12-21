@@ -31,6 +31,100 @@ from runtime.research.prefetch import ResearchPrefetcher
 from runtime.sensing._fastapi_guard import require_fastapi
 
 
+def _refresh_deep_research_job(
+    job: ResearchJob,
+    *,
+    orchestrator: Any,
+    planner: DeepResearchPlanner,
+    agents_root: Path | None,
+    store_path: Path,
+) -> ResearchJob:
+    if orchestrator is None or not job.dispatch_batch_id:
+        return job
+    batch = orchestrator.get_batch(job.dispatch_batch_id)
+    if batch is None:
+        return job
+
+    route_decisions_changed = _sync_route_decisions(job, batch)
+    results_by_task = {result.task_id: result for result in batch.results}
+    for step in job.steps:
+        if step.role_id == "synthesis":
+            if batch.status == "completed" and job.final_report:
+                step.status = "completed"
+            continue
+        result = results_by_task.get(step.id)
+        if result is None:
+            continue
+        if result.status in ("pending", "running", "completed", "failed"):
+            step.status = result.status
+        elif result.status in ("cancelled", "timed_out"):
+            step.status = "failed"
+
+    if batch.status == "completed":
+        job.status = "completed"
+        if batch.aggregated_content and not job.final_report:
+            job.evidence = planner.extract_evidence_from_outputs(
+                job,
+                aggregated_content=batch.aggregated_content,
+            )
+            job.final_report = planner.synthesize_report(
+                job,
+                aggregated_content=batch.aggregated_content,
+            )
+            job.completed_at = datetime.now(UTC).isoformat()
+            job = planner.write_lead_memory(job, agents_root=agents_root)
+            for step in job.steps:
+                if step.role_id == "synthesis":
+                    step.status = "completed"
+        _append_job(store_path, job)
+    elif batch.status in ("failed", "timed_out", "partial"):
+        job.status = "cancelled" if batch.cancelled_tasks else "failed"
+        _append_job(store_path, job)
+    elif batch.status == "cancelled":
+        job.status = "cancelled"
+        _append_job(store_path, job)
+    elif batch.status == "running":
+        job.status = "running"
+        if route_decisions_changed:
+            _append_job(store_path, job)
+    return job
+
+
+def _collect_thread_upload_materials(
+    thread_id: str | None,
+    *,
+    workspace_manager: WorkspaceManager | None,
+    upload_root: Path | None,
+) -> list[ResearchMaterial]:
+    if not thread_id:
+        return []
+    folders: list[Path] = []
+    if workspace_manager is not None:
+        folders.append(workspace_manager.layout(thread_id).upload)
+    root = upload_root or (app_paths().data_dir / "thread_uploads")
+    legacy = root / thread_id
+    if legacy not in folders:
+        folders.append(legacy)
+    materials: list[ResearchMaterial] = []
+    seen: set[str] = set()
+    for folder in folders:
+        if not folder.exists() or not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+            if not path.is_file() or path.name in seen:
+                continue
+            seen.add(path.name)
+            materials.append(
+                ResearchMaterial(
+                    kind="file",
+                    title=path.name,
+                    path=str(path),
+                    notes="thread upload",
+                )
+            )
+    return materials
+
+
 def create_deep_research_router(
     *,
     orchestrator: Any = None,
@@ -62,13 +156,7 @@ def create_deep_research_router(
             jwt_audience=jwt_audience,
         )
 
-    # ResearchJob and its persistent job store are process-global and do not
-    # yet carry actor/tenant ownership. Keep the entire surface operational
-    # until that schema can be migrated safely.
-    router = APIRouter(
-        tags=["deep-research"],
-        dependencies=[Depends(_operator_dep)],
-    )
+    router = APIRouter(tags=["deep-research"], dependencies=[Depends(_operator_dep)])
     planner = DeepResearchPlanner()
     source_prefetcher = prefetcher or ResearchPrefetcher()
     store_path = job_store_path or _default_job_store_path()
@@ -77,17 +165,6 @@ def create_deep_research_router(
     workspace_manager = WorkspaceManager(workspace_root) if workspace_root else None
 
     def _auth(request: Any) -> str | None:
-        """Authenticate and return actor_id.
-
-        WARNING: DeepResearchJob does NOT yet track per-job ownership.
-        Until it does, any authenticated user can read/start on any
-        other user's jobs. The actor returned here is currently unused
-        by the endpoints — marked with ``AUTH-OK: actor-agnostic``
-        because the resource model itself doesn't support scoping.
-        Plug ownership into ``DeepResearchJob`` and update endpoints
-        to enforce it as a follow-up (parallel to what we did for
-        ParallelAgentOrchestrator).
-        """
         from .openai_gateway_router import _resolve_actor
 
         return _resolve_actor(
@@ -99,39 +176,14 @@ def create_deep_research_router(
             jwt_audience=jwt_audience,
         )
 
-    def _thread_upload_materials(thread_id: str | None) -> list[ResearchMaterial]:
-        if not thread_id:
-            return []
-        folders: list[Path] = []
-        if workspace_manager is not None:
-            folders.append(workspace_manager.layout(thread_id).upload)
-        root = upload_root or (app_paths().data_dir / "thread_uploads")
-        legacy = root / thread_id
-        if legacy not in folders:
-            folders.append(legacy)
-        materials: list[ResearchMaterial] = []
-        seen: set[str] = set()
-        for folder in folders:
-            if not folder.exists() or not folder.is_dir():
-                continue
-            for path in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
-                if not path.is_file() or path.name in seen:
-                    continue
-                seen.add(path.name)
-                materials.append(
-                    ResearchMaterial(
-                        kind="file",
-                        title=path.name,
-                        path=str(path),
-                        notes="thread upload",
-                    )
-                )
-        return materials
-
     def _build_job(body: DeepResearchRequest) -> ResearchJob:
         return planner.build_plan(
             body,
-            thread_materials=_thread_upload_materials(body.thread_id),
+            thread_materials=_collect_thread_upload_materials(
+                body.thread_id,
+                workspace_manager=workspace_manager,
+                upload_root=upload_root,
+            ),
         )
 
     def _prefetch_job_sources(job: ResearchJob) -> ResearchJob:
@@ -147,75 +199,17 @@ def create_deep_research_router(
             logs = getattr(result, "logs", [])
         return planner.attach_evidence_pool(job, evidence, prefetch_logs=logs)
 
-    def _save_job(job: ResearchJob) -> None:
-        _append_job(store_path, job)
-
-    def _refresh_job_from_batch(job: ResearchJob) -> ResearchJob:
-        if orchestrator is None or not job.dispatch_batch_id:
-            return job
-        batch = orchestrator.get_batch(job.dispatch_batch_id)
-        if batch is None:
-            return job
-
-        route_decisions_changed = _sync_route_decisions(job, batch)
-        results_by_task = {result.task_id: result for result in batch.results}
-        for step in job.steps:
-            if step.role_id == "synthesis":
-                if batch.status == "completed" and job.final_report:
-                    step.status = "completed"
-                continue
-            result = results_by_task.get(step.id)
-            if result is None:
-                continue
-            if result.status in ("pending", "running", "completed", "failed"):
-                step.status = result.status
-            elif result.status in ("cancelled", "timed_out"):
-                step.status = "failed"
-
-        if batch.status == "completed":
-            job.status = "completed"
-            if batch.aggregated_content and not job.final_report:
-                job.evidence = planner.extract_evidence_from_outputs(
-                    job,
-                    aggregated_content=batch.aggregated_content,
-                )
-                job.final_report = planner.synthesize_report(
-                    job,
-                    aggregated_content=batch.aggregated_content,
-                )
-                job.completed_at = datetime.now(UTC).isoformat()
-                job = planner.write_lead_memory(job, agents_root=agents_root)
-                for step in job.steps:
-                    if step.role_id == "synthesis":
-                        step.status = "completed"
-            _save_job(job)
-        elif batch.status in ("failed", "timed_out", "partial"):
-            job.status = "cancelled" if batch.cancelled_tasks else "failed"
-            _save_job(job)
-        elif batch.status == "cancelled":
-            job.status = "cancelled"
-            _save_job(job)
-        elif batch.status == "running":
-            job.status = "running"
-            if route_decisions_changed:
-                _save_job(job)
-        return job
-
     @router.post("/api/research/deep/plan")
     def plan_deep_research(request: Request, body: DeepResearchRequest) -> dict[str, Any]:
-        _auth(
-            request
-        )  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field (see _auth docstring)
+        _auth(request)  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field
         job = _build_job(body)
         jobs[job.job_id] = job
-        _save_job(job)
+        _append_job(store_path, job)
         return job.model_dump()
 
     @router.post("/api/research/deep/start")
     def start_deep_research(request: Request, body: DeepResearchRequest) -> dict[str, Any]:
-        _auth(
-            request
-        )  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field (see _auth docstring)
+        _auth(request)  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field
         job = _build_job(body)
         if body.prefetch_sources:
             job = _prefetch_job_sources(job)
@@ -249,28 +243,39 @@ def create_deep_research_router(
             except (ConnectionError, TimeoutError, OSError) as exc:
                 raise HTTPException(500, f"failed to dispatch research tasks: {exc}") from exc
         jobs[job.job_id] = job
-        _save_job(job)
+        _append_job(store_path, job)
         return job.model_dump()
 
     @router.get("/api/research/deep/jobs/{job_id}")
     def get_deep_research_job(request: Request, job_id: str) -> dict[str, Any]:
-        _auth(
-            request
-        )  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field (see _auth docstring)
+        _auth(request)  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field
         job = jobs.get(job_id)
         if job is None:
             raise HTTPException(404, f"research job not found: {job_id}")
-        job = _refresh_job_from_batch(job)
+        job = _refresh_deep_research_job(
+            job,
+            orchestrator=orchestrator,
+            planner=planner,
+            agents_root=agents_root,
+            store_path=store_path,
+        )
         jobs[job.job_id] = job
         return job.model_dump()
 
     @router.get("/api/research/deep/jobs")
     def list_deep_research_jobs(request: Request) -> dict[str, Any]:
-        _auth(
-            request
-        )  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field (see _auth docstring)
+        _auth(request)  # AUTH-OK: actor-agnostic — DeepResearchJob has no owner field
         return {
-            "jobs": [_refresh_job_from_batch(job).model_dump() for job in jobs.values()],
+            "jobs": [
+                _refresh_deep_research_job(
+                    job,
+                    orchestrator=orchestrator,
+                    planner=planner,
+                    agents_root=agents_root,
+                    store_path=store_path,
+                ).model_dump()
+                for job in jobs.values()
+            ],
             "count": len(jobs),
         }
 

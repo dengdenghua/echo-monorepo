@@ -28,7 +28,25 @@ from runtime.safety.recovery import ForgeConfig, SkillForge
 
 
 def _success(actions: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"status": "success", "goal": "demo", "actions_taken": actions}
+    return {
+        "status": "success",
+        "ok": True,
+        "goal": "demo",
+        "actions_taken": actions,
+        "verification": {"kind": "file", "code": "file_verified", "verified": True},
+    }
+
+
+def test_unverified_or_partially_failed_runs_do_not_enter_skillforge() -> None:
+    run = _success([{"action": "click", "x": 1, "y": 2}, {"action": "type", "text": "a"}])
+    assert loop_result_to_trajectory({**run, "action_errors": 1}) is None
+    assert loop_result_to_trajectory({**run, "verification": {"verified": "true"}}) is None
+    assert (
+        loop_result_to_trajectory({**run, "verification": {"verified": True, "kind": "planner"}})
+        is None
+    )
+    del run["verification"]
+    assert loop_result_to_trajectory(run) is None
 
 
 # ── bridge: loop result → trajectory ─────────────────────────────────
@@ -70,19 +88,37 @@ def test_non_success_returns_none() -> None:
     assert loop_result_to_trajectory("nope") is None
 
 
-def test_wait_and_unknown_actions_are_dropped() -> None:
+def test_wait_does_not_become_a_macro_step() -> None:
     traj = loop_result_to_trajectory(
         _success(
             [
                 {"action": "click", "x": 1, "y": 2},
                 {"action": "wait", "ms": 500},
-                {"action": "teleport"},  # unknown
                 {"action": "type", "text": "x"},
             ]
         )
     )
     assert traj is not None
     assert [s.action.sucker_id for s in traj.steps] == ["mouse_click", "keyboard_type"]
+
+
+def test_missing_effects_or_sensitive_input_are_never_forged() -> None:
+    click = {"action": "click", "x": 1, "y": 2}
+    entered = {"action": "type", "text": "example"}
+    for step in (
+        {"action": "teleport"},
+        {"action": "scroll", "clicks": 2},
+        {"action": "focus_window", "query": "window"},
+        {"action": "type", "text": "126558"},
+        {"action": "type", "text": "password=demo"},
+        {"action": "type", "text": "sk-syntheticExampleOnly"},
+    ):
+        assert loop_result_to_trajectory(_success([click, step, entered])) is None
+    sample = _success([click, entered])
+    assert loop_result_to_trajectory({**sample, "goal": "键入验证码"}) is None
+    assert loop_result_to_trajectory({**sample, "ok": False}) is None
+    sample["verification"]["code"] = "not_ready"
+    assert loop_result_to_trajectory(sample) is None
 
 
 def test_too_few_mappable_steps_returns_none() -> None:

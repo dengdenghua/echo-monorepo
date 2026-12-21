@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from runtime.core.cerebrum.react_guards import (
+from runtime.core.cerebrum.loop_guards import (
     GuardContext,
     evaluate_guards,
 )
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.safety.evolution.guard_telemetry import (
     GuardHitRecord,
     GuardTelemetry,
@@ -218,7 +218,7 @@ class TestEvaluateGuardsRecorder:
         assert evaluate_guards(ctx) is None
 
     def test_loop_recorder_deduplicates_same_candidate(self, tmp_path: Path) -> None:
-        import runtime.core.cerebrum.react_loop_controls as controls
+        import runtime.core.cerebrum.loop_controls as controls
 
         controls._reset_guard_telemetry_for_tests()
         controls._GUARD_TELEMETRY_SINGLETON = GuardTelemetry(path=tmp_path / "deduped.jsonl")

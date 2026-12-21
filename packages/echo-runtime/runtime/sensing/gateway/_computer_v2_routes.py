@@ -242,6 +242,15 @@ def _model_preview(
     }
 
 
+def _copilot_target(body: dict[str, Any]) -> str | None:
+    if "run_id" not in body:
+        return None
+    value = body["run_id"]
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(422, detail="Expected a non-empty run ID")
+    return value.strip()
+
+
 def _register_v2_routes(router: APIRouter, _state: ComputerRouterState) -> None:
     # Per-host cache. Opening diagnostics may not launch a browser or observe
     # the user's desktop. Expensive runs are explicit and never queue up.
@@ -553,10 +562,11 @@ def _register_v2_routes(router: APIRouter, _state: ComputerRouterState) -> None:
 
     @router.post("/v2/copilot/steer")
     def push_computer_copilot_steer(body: dict[str, Any]) -> dict[str, Any]:
-        instruction = str(body.get("instruction") or "").strip()
+        text = body.get("instruction")
+        instruction = text.strip() if isinstance(text, str) else ""
         if not instruction or len(instruction) > 500:
             raise HTTPException(422, detail="Instruction must be 1 to 500 characters")
-        run_id = str(body.get("run_id") or "").strip() or None
+        run_id = _copilot_target(body)
         source = str(body.get("source") or "text").strip() or "text"
         if source not in ("text", "voice"):
             source = "text"
@@ -566,7 +576,7 @@ def _register_v2_routes(router: APIRouter, _state: ComputerRouterState) -> None:
     def trigger_computer_copilot_takeover(body: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = body or {}
         reason = str(payload.get("reason") or "user_requested").strip() or "user_requested"
-        run_id = str(payload.get("run_id") or "").strip() or None
+        run_id = _copilot_target(payload)
         return get_steering_hub().request_takeover(reason=reason, run_id=run_id)
 
     @router.post("/v2/copilot/guide")

@@ -230,6 +230,18 @@ def test_openapi_snapshot_matches() -> None:
         )
 
 
+def test_host_registers_vault_and_mobile_routes() -> None:
+    """A failed optional router mount must not silently remove host APIs."""
+    paths = _current_schema()["paths"]
+    for path, method in (
+        ("/api/vault/export", "get"),
+        ("/api/vault/import", "post"),
+        ("/api/mobile/latest", "get"),
+        ("/api/mobile/download", "get"),
+    ):
+        assert method in paths.get(path, {}), f"missing {method.upper()} {path}"
+
+
 def test_openapi_response_models_on_config_endpoints() -> None:
     """Hard assertion · the config endpoints MUST use typed response
     models, not ``dict[str, Any]``. Guards against someone reverting

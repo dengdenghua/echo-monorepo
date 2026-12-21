@@ -14,7 +14,6 @@ import threading
 import uuid
 from pathlib import Path
 
-from runtime.core.cerebrum.react_model_stream import _ambient_subagent_session_id
 from runtime.execution.suckers._ephemeral_events import _emit_sub_session_summary
 from runtime.memory.journal import InMemoryJournal, JSONLJournal, SubSessionSummaryEvent
 from runtime.memory.journal._journal_models import TokenUsageEvent
@@ -79,14 +78,6 @@ def test_ambient_scope_isolates_per_thread() -> None:
         # Parent context is untouched by child threads.
         assert current_subagent_session_id() == "main-session"
     assert sorted(seen) == ["sid-0", "sid-1", "sid-2"]
-
-
-def test_ambient_helper_in_core_stream_reads_scope() -> None:
-    from runtime.execution.subagents._ambient import subagent_session_scope
-
-    assert _ambient_subagent_session_id() == ""
-    with subagent_session_scope("feed-me"):
-        assert _ambient_subagent_session_id() == "feed-me"
 
 
 def test_write_token_usage_attributed_roundtrips_jsonl(tmp_path: Path) -> None:

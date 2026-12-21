@@ -138,9 +138,19 @@ def create_projects_router(
     _register_process_timeline(router, d)
     _register_project_creation(router, d)
     _register_project_binding(router, d)
+    submit_execution_ref: list[Any] = [None]
     _register_group_detach(router, d)
-    _register_project_governance(router, d, cancel_execution=dispatcher.cancel)
-    _register_project_execution(router, d, dispatcher)
+    _register_project_governance(
+        router,
+        d,
+        cancel_execution=dispatcher.cancel,
+        submit_execution=lambda req, pid, max_ticks, resp: (
+            submit_execution_ref[0](req, pid, max_ticks, resp)
+            if submit_execution_ref[0] is not None
+            else None
+        ),
+    )
+    submit_execution_ref[0] = _register_project_execution(router, d, dispatcher)
 
     combined = APIRouter()
     combined.include_router(router)
@@ -312,6 +322,9 @@ def _register_project_execution(
                 action=body.action,
                 assigned_agent=body.assigned_agent,
                 assigned_role=body.assigned_role,
+                team_mode=body.team_mode,
+                execution_depth=body.execution_depth,
+                steering_note=body.steering_note,
                 output=body.output,
                 reason=body.reason,
                 reset_attempts=body.reset_attempts,
@@ -363,3 +376,5 @@ def _register_project_execution(
             "intervention": intervention,
             **_full_state(request, project_id),
         }
+
+    return _submit

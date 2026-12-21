@@ -448,10 +448,11 @@ REQUIREMENTS: tuple[CertificationRequirement, ...] = (
         paths=(
             "runtime/safety/evolution/certifications/agent_loop_quality.py",
             "runtime/sensing/gateway/realtime_turn_lifecycle.py",
-            "runtime/core/cerebrum/react_guards.py",
+            "runtime/core/cerebrum/loop_guards.py",
+            "runtime/core/cerebrum/browser_guards.py",
             "runtime/memory/runtime_state/process_timeline.py",
             "tests/test_realtime_cerebrum.py",
-            "tests/test_react_guard_browser.py",
+            "tests/test_realtime_native_tool_loop.py",
             "tests/test_process_timeline.py",
             "tests/test_evolution_modules.py",
         ),

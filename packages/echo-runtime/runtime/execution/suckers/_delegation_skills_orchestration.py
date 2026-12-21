@@ -337,6 +337,171 @@ def _summarise_failures(failures: list[dict[str, Any]]) -> list[dict[str, str]]:
     return out
 
 
+def _resolve_orchestration_token_budget(session: Any) -> Any:
+    """Read trusted per-turn or deployment-wide orchestration token budget."""
+    token_budget: Any = None
+    try:
+        sess_meta = getattr(session, "metadata", None)
+        if isinstance(sess_meta, dict):
+            token_budget = sess_meta.get("orchestration_token_budget")
+    except (AttributeError, TypeError):
+        token_budget = None
+    if token_budget is None:
+        from runtime.execution.suckers.delegation_budget import (
+            operator_orchestration_token_budget,
+        )
+
+        token_budget = operator_orchestration_token_budget()
+    return token_budget
+
+
+def _publish_orchestration_findings(board: Any, bb_key: str, findings: list[str]) -> None:
+    if board is None:
+        return
+    # Sharing must never break the run.
+    with contextlib.suppress(Exception):
+        board.write(bb_key, list(findings), writer="run_orchestration")
+
+
+def _seed_orchestration_blackboard(
+    turn_id: str | None,
+    fingerprint: str,
+    seen_norms: set[str],
+    collected: list[str],
+) -> tuple[Any, str, int]:
+    """Load prior blackboard findings into ``collected`` and return ``(board, key, inherited)``."""
+    from runtime.memory.runtime_state.blackboard import get_blackboard
+
+    board = get_blackboard(turn_id)
+    bb_key = f"orchestration.findings.{fingerprint}"
+    inherited = 0
+    if board is not None:
+        try:
+            prior = board.read(bb_key, None)
+            if isinstance(prior, list) and prior:
+                seed = [str(x) for x in prior if str(x).strip()]
+                seed = seed[:_ORCH_MAX_FINDINGS_TOTAL]
+                _dedupe_findings(seed, seen_norms)
+                collected.extend(seed)
+                inherited = len(seed)
+        except Exception:  # noqa: BLE001 — sharing must never break the run
+            pass
+    return board, bb_key, inherited
+
+
+def _run_orchestration_discovery(
+    *,
+    goal: str,
+    roles: list[str],
+    n: int,
+    rounds: int,
+    patience: int,
+    timeout_s: int | str,
+    context: dict[str, Any] | None,
+    session: Any,
+    budget: Any,
+    board: Any,
+    bb_key: str,
+    collected: list[str],
+    seen_norms: set[str],
+    subagent_failures: list[dict[str, Any]],
+    call_agent_parallel_fn: Any,
+) -> tuple[list[int], str]:
+    """Run bounded parallel discovery rounds and return ``(per_round, stopped_reason)``."""
+    per_round: list[int] = []
+    dry = 0
+    stopped = "rounds"
+    for _ in range(int(rounds)):
+        if not budget.has_room():
+            stopped = "budget"
+            break
+        env = call_agent_parallel_fn(
+            specs=[_finder_spec(roles[i % len(roles)], goal, collected) for i in range(n)],
+            timeout_s=timeout_s,
+            context=context,
+            session=session,
+        )
+        items: list[str] = []
+        for s in env.get("successes", []):
+            items.extend(_findings_from_success(s))
+        subagent_failures.extend(env.get("failures", []))
+        fresh = _dedupe_findings(items, seen_norms)
+        per_round.append(len(fresh))
+        _emit_orchestration_progress(
+            f"[orchestration] round {len(per_round)}/{rounds}: "
+            f"+{len(fresh)} fresh (total {len(collected) + len(fresh)})"
+        )
+        if not fresh:
+            dry += 1
+            if dry > patience:
+                stopped = "dry"
+                break
+            continue
+        dry = 0
+        collected.extend(fresh)
+        _publish_orchestration_findings(board, bb_key, collected)
+        if len(collected) >= _ORCH_MAX_FINDINGS_TOTAL:
+            del collected[_ORCH_MAX_FINDINGS_TOTAL:]
+            stopped = "cap"
+            break
+    return per_round, stopped
+
+
+def _verify_orchestration_findings(
+    *,
+    collected: list[str],
+    ballot: list[str],
+    budget: Any,
+    timeout_s: int | str,
+    context: dict[str, Any] | None,
+    session: Any,
+    call_agent_vote_fn: Any,
+) -> tuple[list[str], int]:
+    """Vote-verify affordable findings under the remaining spawn budget."""
+    voters = _ORCH_VERIFY_VOTERS
+    affordable = max(0, budget.remaining() // voters)
+    to_verify = collected[:affordable]
+    unverified = len(collected) - len(to_verify)
+
+    def _verdict_for(finding: str) -> str | None:
+        try:
+            vote = call_agent_vote_fn(
+                question=f"Is this finding correct and worth keeping?\n\n{finding}",
+                n=voters,
+                choices=ballot,
+                timeout_s=timeout_s,
+                context=context,
+                session=session,
+            )
+            return vote.get("verdict")
+        except Exception:  # noqa: BLE001 — a failed vote keeps the finding
+            return None
+
+    verdicts: list[str | None] = [None] * len(to_verify)
+    if to_verify:
+        import concurrent.futures as _cf
+        import contextvars as _ctxvars
+
+        pool_workers = max(1, min(4, len(to_verify)))
+        with _cf.ThreadPoolExecutor(
+            max_workers=pool_workers,
+            thread_name_prefix="orch-verify",
+        ) as pool:
+            futures = {
+                pool.submit(_ctxvars.copy_context().run, _verdict_for, f): idx
+                for idx, f in enumerate(to_verify)
+            }
+            for fut in _cf.as_completed(futures):
+                verdicts[futures[fut]] = fut.result()
+
+    kept = [f for f, v in zip(to_verify, verdicts, strict=True) if v != ballot[-1]]
+    confirmed = kept + collected[len(to_verify) :]
+    _emit_orchestration_progress(
+        f"[orchestration] verify: kept {len(kept)}/{len(to_verify)} voted · {unverified} unverified"
+    )
+    return confirmed, unverified
+
+
 def _run_orchestration(
     goal: str = "",
     *,
@@ -359,10 +524,6 @@ def _run_orchestration(
     optionally synthesize the confirmed findings into one coherent answer. The
     whole run is bounded by a spawn budget so it can't run away.
     """
-    # Resolve the monkeypatch-visible names lazily via the delegation_skills
-    # module so tests patching ``delegation_skills._call_agent_parallel`` /
-    # ``_call_agent_vote`` / ``_check_absolute_cap`` / ``_record_delegation`` /
-    # ``_resolve_session_and_turn`` observe them here.
     from runtime.execution.suckers.delegation_skills import (
         _call_agent_parallel,
         _call_agent_vote,
@@ -390,8 +551,6 @@ def _run_orchestration(
     n = _clamp(n, 1, 6, 3)
     rounds = _clamp(rounds, 1, 5, 2)
     patience = _clamp(patience, 0, 3, 1)
-    # LLM callers pass booleans as strings ("true"/"false") just as often as
-    # real bools; normalise so ``synthesize="false"`` doesn't read truthy.
     synthesize = str(synthesize).strip().lower() not in (
         "",
         "0",
@@ -400,37 +559,16 @@ def _run_orchestration(
         "off",
         "none",
     )
-    # Opt-in budget-driven depth, from TRUSTED sources only — never the model's
-    # call args (or a model could raise its own cap):
-    #   1. per-turn: ``session.metadata["orchestration_token_budget"]`` (set by
-    #      the bus / audit.ultracode path);
-    #   2. deployment-wide: the ``ECHO_ORCH_TOKEN_BUDGET`` operator env.
-    # Per-turn wins; absent both, the conservative n*rounds / 48 default holds.
-    _orch_token_budget: Any = None
-    try:
-        _sess_meta = getattr(session, "metadata", None)
-        if isinstance(_sess_meta, dict):
-            _orch_token_budget = _sess_meta.get("orchestration_token_budget")
-    except (AttributeError, TypeError):
-        _orch_token_budget = None
-    if _orch_token_budget is None:
-        from runtime.execution.suckers.delegation_budget import (
-            operator_orchestration_token_budget,
-        )
-
-        _orch_token_budget = operator_orchestration_token_budget()
     max_spawns = _resolve_max_spawns(
         max_spawns,
         n=n,
         rounds=rounds,
         verify=verify,
         synthesize=synthesize,
-        token_budget=_orch_token_budget,
+        token_budget=_resolve_orchestration_token_budget(session),
     )
     roles = _coerce_roles(agent_id)
 
-    # Outer gate: an orchestration costs ONE against the per-turn cap so the
-    # model can't spawn unboundedly by launching many orchestrations.
     parent_sess, turn_id = _resolve_session_and_turn()
     if session is None:
         session = parent_sess
@@ -452,144 +590,48 @@ def _run_orchestration(
     ballot = _coerce_vote_choices(choices) or ["keep", "drop"]
     seen_norms: set[str] = set()
     collected: list[str] = []
-    per_round: list[int] = []
-    dry = 0
-    stopped = "rounds"
-    # Every sub-agent failure is accumulated (not just successes) so the return
-    # can honestly report a total crash instead of masking it as "dry".
     subagent_failures: list[dict[str, Any]] = []
-
-    # Blackboard coordination: publish the evolving findings to the turn's
-    # shared blackboard so sibling agents — and a later orchestration on the
-    # same goal — build on them instead of re-discovering. Stigmergic
-    # coordination the harness ENFORCES (the orchestrator reads/publishes),
-    # not something the model must remember to do. No turn / no board (unit
-    # tests) → a no-op; best-effort throughout, never breaks the run.
-    from runtime.memory.runtime_state.blackboard import get_blackboard
-
-    board = get_blackboard(turn_id)
-    bb_key = f"orchestration.findings.{fingerprint}"
-    inherited = 0
-    if board is not None:
-        try:
-            prior = board.read(bb_key, None)
-            if isinstance(prior, list) and prior:
-                seed = [str(x) for x in prior if str(x).strip()]
-                seed = seed[:_ORCH_MAX_FINDINGS_TOTAL]
-                _dedupe_findings(seed, seen_norms)  # seed the dedup set
-                collected.extend(seed)
-                inherited = len(seed)
-        except Exception:  # noqa: BLE001 — sharing must never break the run
-            pass
-
-    def _publish(findings: list[str]) -> None:
-        if board is None:
-            return
-        # Sharing must never break the run.
-        with contextlib.suppress(Exception):
-            board.write(bb_key, list(findings), writer="run_orchestration")
+    board, bb_key, inherited = _seed_orchestration_blackboard(
+        turn_id, fingerprint, seen_norms, collected
+    )
 
     _emit_orchestration_progress(
         f"[orchestration] start · roles={roles} n={n} rounds={rounds} "
         f"max_spawns={max_spawns} verify={verify} synthesize={synthesize}"
     )
     with _orchestration_budget_scope(int(max_spawns)) as budget:
-        for _ in range(int(rounds)):
-            if not budget.has_room():
-                stopped = "budget"
-                break
-            env = _call_agent_parallel(
-                specs=[_finder_spec(roles[i % len(roles)], goal, collected) for i in range(n)],
-                timeout_s=timeout_s,
-                context=context,
-                session=session,
-            )
-            items: list[str] = []
-            for s in env.get("successes", []):
-                items.extend(_findings_from_success(s))
-            subagent_failures.extend(env.get("failures", []))
-            fresh = _dedupe_findings(items, seen_norms)
-            per_round.append(len(fresh))
-            _emit_orchestration_progress(
-                f"[orchestration] round {len(per_round)}/{rounds}: "
-                f"+{len(fresh)} fresh (total {len(collected) + len(fresh)})"
-            )
-            if not fresh:
-                dry += 1
-                if dry > patience:
-                    stopped = "dry"
-                    break
-                continue
-            dry = 0
-            collected.extend(fresh)
-            _publish(collected)  # share this round's progress on the blackboard
-            if len(collected) >= _ORCH_MAX_FINDINGS_TOTAL:
-                del collected[_ORCH_MAX_FINDINGS_TOTAL:]
-                stopped = "cap"
-                break
-
+        per_round, stopped = _run_orchestration_discovery(
+            goal=goal,
+            roles=roles,
+            n=n,
+            rounds=rounds,
+            patience=patience,
+            timeout_s=timeout_s,
+            context=context,
+            session=session,
+            budget=budget,
+            board=board,
+            bb_key=bb_key,
+            collected=collected,
+            seen_norms=seen_norms,
+            subagent_failures=subagent_failures,
+            call_agent_parallel_fn=_call_agent_parallel,
+        )
         confirmed = list(collected)
         synthesis = ""
         verified = False
         unverified = 0
         if verify and collected:
             verified = True
-            voters = _ORCH_VERIFY_VOTERS
-            # Deterministic budget split: verify as many findings as the
-            # remaining spawn budget affords (each vote spends ``voters``); the
-            # rest are kept but flagged unverified. WHICH findings get verified
-            # is deterministic (the first ``affordable``); only the verdicts
-            # vary with the model — as verification inherently must.
-            affordable = max(0, budget.remaining() // voters)
-            to_verify = collected[:affordable]
-            unverified = len(collected) - len(to_verify)
-
-            def _verdict_for(finding: str) -> str | None:
-                try:
-                    vote = _call_agent_vote(
-                        question=f"Is this finding correct and worth keeping?\n\n{finding}",
-                        n=voters,
-                        choices=ballot,
-                        timeout_s=timeout_s,
-                        context=context,
-                        session=session,
-                    )
-                    return vote.get("verdict")
-                except Exception:  # noqa: BLE001 — a failed vote keeps the finding
-                    return None
-
-            verdicts: list[str | None] = [None] * len(to_verify)
-            if to_verify:
-                import concurrent.futures as _cf
-                import contextvars as _ctxvars
-
-                pool_workers = max(1, min(4, len(to_verify)))
-                with _cf.ThreadPoolExecutor(
-                    max_workers=pool_workers,
-                    thread_name_prefix="orch-verify",
-                ) as pool:
-                    # copy_context per task so each pool thread sees the ambient
-                    # orchestration budget (a ContextVar doesn't auto-propagate
-                    # into pool workers); the votes then charge the same envelope.
-                    futures = {
-                        pool.submit(_ctxvars.copy_context().run, _verdict_for, f): idx
-                        for idx, f in enumerate(to_verify)
-                    }
-                    for fut in _cf.as_completed(futures):
-                        verdicts[futures[fut]] = fut.result()
-
-            # Drop only on an explicit majority "drop"; ties/no-verdict keep.
-            kept = [f for f, v in zip(to_verify, verdicts, strict=True) if v != ballot[-1]]
-            confirmed = kept + collected[len(to_verify) :]
-            _emit_orchestration_progress(
-                f"[orchestration] verify: kept {len(kept)}/{len(to_verify)} "
-                f"voted · {unverified} unverified"
+            confirmed, unverified = _verify_orchestration_findings(
+                collected=collected,
+                ballot=ballot,
+                budget=budget,
+                timeout_s=timeout_s,
+                context=context,
+                session=session,
+                call_agent_vote_fn=_call_agent_vote,
             )
-
-        # Closing synthesis: one spawn folds the confirmed findings into a
-        # single coherent answer (the stage that makes the harness return a
-        # usable result, not a bag of findings). Budget-gated like everything
-        # else; a failed/empty synthesis leaves ``confirmed`` untouched.
         if synthesize and confirmed and budget.has_room():
             synth_env = _call_agent_parallel(
                 specs=[_synthesis_spec(goal, confirmed)],
@@ -603,9 +645,7 @@ def _run_orchestration(
                 synthesis = str(synth_succ[0].get("output") or "").strip()
         if synthesize and synthesis:
             _emit_orchestration_progress(f"[orchestration] synthesis: {len(synthesis)} chars")
-        # Publish the verified set so the shared pool reflects confirmed (not
-        # just collected) findings for the rest of the turn.
-        _publish(confirmed)
+        _publish_orchestration_findings(board, bb_key, confirmed)
         budget_used = budget.used
         _emit_orchestration_progress(
             f"[orchestration] done · {len(confirmed)} confirmed · spawns {budget_used}/{max_spawns}"

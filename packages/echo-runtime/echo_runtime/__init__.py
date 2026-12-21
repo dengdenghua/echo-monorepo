@@ -20,6 +20,14 @@ from .client import (
     safe_registry_asset_id,
     safe_registry_skill_slug,
 )
+from .code_sdk import (
+    CodeRunOptions,
+    CodeRunResult,
+    CodeStreamEvent,
+    CodeUsage,
+    EchoCodeClient,
+    compute_cache_weighted_tokens,
+)
 from .materialize import SAFE_TYPES, materialize_skill, sync_skills
 
 __all__ = [
@@ -31,6 +39,12 @@ __all__ = [
     "DEFAULT_JSON_RESPONSE_MAX_BYTES",
     "DEFAULT_SKILL_RESPONSE_MAX_BYTES",
     "DEFAULT_BUNDLE_RESPONSE_MAX_BYTES",
+    "CodeRunOptions",
+    "CodeRunResult",
+    "CodeStreamEvent",
+    "CodeUsage",
+    "EchoCodeClient",
+    "compute_cache_weighted_tokens",
     "materialize_skill",
     "sync_skills",
     "SAFE_TYPES",

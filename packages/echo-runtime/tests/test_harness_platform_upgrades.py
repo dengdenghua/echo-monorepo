@@ -8,13 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from runtime.core.cerebrum import react_guards
 from runtime.core.cerebrum.guard_model_policy import (
     resolve_effective_guard_profile,
     should_record_guard_telemetry,
 )
-from runtime.core.cerebrum.react_final_answer_guards_soft import _evaluate_final_answer_guards
-from runtime.core.cerebrum.react_types import ReActStep
 from runtime.core.cerebrum.stable_prompt import StablePromptBuilder as CerebrumStablePromptBuilder
 from runtime.core.cerebrum.token_juicer import juice_observation as cerebrum_juice_observation
 from runtime.evals.harness_ablation_eval import run_harness_ablation
@@ -121,54 +118,6 @@ def test_auto_lean_guard_profile_and_telemetry_sampling(monkeypatch: pytest.Monk
         should_record_guard_telemetry("lean", dedupe_key=f"sample-{idx}") for idx in range(40)
     }
     assert samples == {True, False}
-
-
-def test_final_answer_guards_hot_path_auto_lean_frontier(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ECHO_GUARD_PROFILE", raising=False)
-    monkeypatch.delenv("ECHO_GUARD_TELEMETRY", raising=False)
-    monkeypatch.delenv("ECHO_GUARD_TELEMETRY_SAMPLE_RATE", raising=False)
-
-    captured: list[tuple[str | None, object]] = []
-    real_eval = react_guards.evaluate_guards
-
-    def _spy_eval(ctx, **kwargs):
-        captured.append((kwargs.get("profile"), kwargs.get("recorder")))
-        return real_eval(ctx, **kwargs)
-
-    monkeypatch.setattr(react_guards, "evaluate_guards", _spy_eval)
-    prior = ReActStep(iteration=1, thought="checked", action="read_file", observation="ok")
-    final_step = ReActStep(iteration=2, thought="done")
-
-    res_frontier = _evaluate_final_answer_guards(
-        steps=[prior],
-        step=final_step,
-        final_answer="Completed cleanly.",
-        is_code_mode=False,
-        todo_protocol_required=False,
-        todo_protocol_visible=False,
-        file_inspection_tools_visible=False,
-        tools_active=True,
-        goal="check file",
-        model="gpt-5",
-    )
-    res_cheap = _evaluate_final_answer_guards(
-        steps=[prior],
-        step=final_step,
-        final_answer="Completed cleanly.",
-        is_code_mode=False,
-        todo_protocol_required=False,
-        todo_protocol_visible=False,
-        file_inspection_tools_visible=False,
-        tools_active=True,
-        goal="check file",
-        model="claude-haiku-4-5",
-    )
-    assert res_frontier is None
-    assert res_cheap is None
-    assert captured[0][0] == "lean"
-    assert captured[0][1] is None
-    assert captured[1][0] == "standard"
-    assert captured[1][1] is not None
 
 
 def test_platform_context_reexports_and_prompt_audit() -> None:

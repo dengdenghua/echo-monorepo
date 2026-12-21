@@ -112,6 +112,130 @@ class _BrowserRuntime:
             self.playwright.stop()
 
 
+def _fetch_crawl_page(
+    *,
+    url: str,
+    render_mode: str,
+    client: Any,
+    browser_page: Any,
+    browser_runtime: _BrowserRuntime | None,
+    user_agent: str,
+    timeout_ms: int,
+    browser_wait_ms: int,
+    max_bytes: int,
+    allow_private: bool,
+    records: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    depth: int,
+) -> tuple[Any | None, _BrowserRuntime | None]:
+    """Fetch a single URL using browser or HTTP mode with optional fallback."""
+    if render_mode == "browser":
+        page, browser_runtime, browser_err = _ensure_browser_page(
+            browser_page,
+            browser_runtime,
+            user_agent=user_agent,
+        )
+        if browser_err:
+            records.append(
+                {
+                    "url": url,
+                    "depth": depth,
+                    "status_code": None,
+                    "error": browser_err,
+                }
+            )
+            return None, browser_runtime
+        return (
+            _fetch_page_browser(
+                page,
+                url,
+                timeout_ms=timeout_ms,
+                wait_ms=browser_wait_ms,
+                max_bytes=max_bytes,
+            ),
+            browser_runtime,
+        )
+
+    fetched = _fetch_page(
+        client,
+        url,
+        timeout_ms=timeout_ms,
+        max_bytes=max_bytes,
+        user_agent=user_agent,
+        allow_private=allow_private,
+    )
+    if render_mode == "auto" and _should_try_browser_fallback(fetched):
+        page, browser_runtime, browser_err = _ensure_browser_page(
+            browser_page,
+            browser_runtime,
+            user_agent=user_agent,
+        )
+        if browser_err:
+            skipped.append(
+                {
+                    "url": url,
+                    "reason": f"browser_fallback_unavailable: {browser_err}",
+                }
+            )
+        else:
+            rendered = _fetch_page_browser(
+                page,
+                url,
+                timeout_ms=timeout_ms,
+                wait_ms=browser_wait_ms,
+                max_bytes=max_bytes,
+            )
+            if rendered.error:
+                skipped.append(
+                    {
+                        "url": url,
+                        "reason": f"browser_fallback_failed: {rendered.error}",
+                    }
+                )
+            else:
+                fetched = rendered
+    return fetched, browser_runtime
+
+
+def _finalize_crawl_result(
+    *,
+    start_url: str,
+    max_pages: int,
+    max_depth: int,
+    records: list[dict[str, Any]],
+    skipped: list[dict[str, str]],
+    queue: deque[tuple[str, int]],
+    write_output: bool,
+    output_path: str,
+    sandbox_dir: str | None,
+) -> dict[str, Any]:
+    """Optionally persist JSONL crawl records and build the skill return envelope."""
+    written_path = ""
+    if write_output:
+        target, err = _resolve_output_path(output_path, start_url, sandbox_dir)
+        if err:
+            return {
+                "error": err,
+                "pages": _preview_records(records),
+                "skipped": skipped[:20],
+            }
+        written_path = str(target)
+        lines = [json.dumps(row, ensure_ascii=False) for row in records]
+        atomic_write_text(target, "\n".join(lines), keep_backup=True)
+
+    return {
+        "start_url": start_url,
+        "max_pages": max_pages,
+        "max_depth": max_depth,
+        "pages_crawled": len(records),
+        "queued_remaining": len(queue),
+        "skipped_count": len(skipped),
+        "output_path": written_path,
+        "pages": _preview_records(records),
+        "skipped": skipped[:20],
+    }
+
+
 def _crawl_site(
     start_url: str = "",
     *,
@@ -229,68 +353,23 @@ def _crawl_site(
                 sleep_fn(wait_s)
             last_fetch_at = time.monotonic()
 
-            if render_mode == "browser":
-                page, browser_runtime, browser_err = _ensure_browser_page(
-                    browser_page,
-                    browser_runtime,
-                    user_agent=user_agent,
-                )
-                if browser_err:
-                    records.append(
-                        {
-                            "url": url,
-                            "depth": depth,
-                            "status_code": None,
-                            "error": browser_err,
-                        }
-                    )
-                    continue
-                fetched = _fetch_page_browser(
-                    page,
-                    url,
-                    timeout_ms=timeout_ms,
-                    wait_ms=browser_wait_ms,
-                    max_bytes=max_bytes,
-                )
-            else:
-                fetched = _fetch_page(
-                    client,
-                    url,
-                    timeout_ms=timeout_ms,
-                    max_bytes=max_bytes,
-                    user_agent=user_agent,
-                    allow_private=allow_private,
-                )
-                if render_mode == "auto" and _should_try_browser_fallback(fetched):
-                    page, browser_runtime, browser_err = _ensure_browser_page(
-                        browser_page,
-                        browser_runtime,
-                        user_agent=user_agent,
-                    )
-                    if browser_err:
-                        skipped.append(
-                            {
-                                "url": url,
-                                "reason": f"browser_fallback_unavailable: {browser_err}",
-                            }
-                        )
-                    else:
-                        rendered = _fetch_page_browser(
-                            page,
-                            url,
-                            timeout_ms=timeout_ms,
-                            wait_ms=browser_wait_ms,
-                            max_bytes=max_bytes,
-                        )
-                        if rendered.error:
-                            skipped.append(
-                                {
-                                    "url": url,
-                                    "reason": f"browser_fallback_failed: {rendered.error}",
-                                }
-                            )
-                        else:
-                            fetched = rendered
+            fetched, browser_runtime = _fetch_crawl_page(
+                url=url,
+                render_mode=render_mode,
+                client=client,
+                browser_page=browser_page,
+                browser_runtime=browser_runtime,
+                user_agent=user_agent,
+                timeout_ms=timeout_ms,
+                browser_wait_ms=browser_wait_ms,
+                max_bytes=max_bytes,
+                allow_private=allow_private,
+                records=records,
+                skipped=skipped,
+                depth=depth,
+            )
+            if fetched is None:
+                continue
             if fetched.error:
                 records.append(
                     {
@@ -311,21 +390,22 @@ def _crawl_site(
                 max_links=max_links_per_page,
             )
 
-            record = {
-                "url": fetched.url,
-                "requested_url": url,
-                "depth": depth,
-                "status_code": fetched.status_code,
-                "content_type": fetched.content_type,
-                "renderer": fetched.renderer,
-                "title": parser.title,
-                "extracted": extracted is not None,
-                "content_chars": len(content),
-                "content": content,
-                "links_found": len(links),
-                "links": links,
-            }
-            records.append(record)
+            records.append(
+                {
+                    "url": fetched.url,
+                    "requested_url": url,
+                    "depth": depth,
+                    "status_code": fetched.status_code,
+                    "content_type": fetched.content_type,
+                    "renderer": fetched.renderer,
+                    "title": parser.title,
+                    "extracted": extracted is not None,
+                    "content_chars": len(content),
+                    "content": content,
+                    "links_found": len(links),
+                    "links": links,
+                }
+            )
 
             if depth >= max_depth or not _should_follow_links(fetched):
                 continue
@@ -338,30 +418,17 @@ def _crawl_site(
         if close_after:
             client.close()
 
-    written_path = ""
-    if write_output:
-        target, err = _resolve_output_path(output_path, start_url, sandbox_dir)
-        if err:
-            return {
-                "error": err,
-                "pages": _preview_records(records),
-                "skipped": skipped[:20],
-            }
-        written_path = str(target)
-        lines = [json.dumps(row, ensure_ascii=False) for row in records]
-        atomic_write_text(target, "\n".join(lines), keep_backup=True)
-
-    return {
-        "start_url": start_url,
-        "max_pages": max_pages,
-        "max_depth": max_depth,
-        "pages_crawled": len(records),
-        "queued_remaining": len(queue),
-        "skipped_count": len(skipped),
-        "output_path": written_path,
-        "pages": _preview_records(records),
-        "skipped": skipped[:20],
-    }
+    return _finalize_crawl_result(
+        start_url=start_url,
+        max_pages=max_pages,
+        max_depth=max_depth,
+        records=records,
+        skipped=skipped,
+        queue=queue,
+        write_output=write_output,
+        output_path=output_path,
+        sandbox_dir=sandbox_dir,
+    )
 
 
 def _fetch_page(

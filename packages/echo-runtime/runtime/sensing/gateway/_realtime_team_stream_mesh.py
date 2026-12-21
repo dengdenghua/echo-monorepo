@@ -286,37 +286,11 @@ def _is_turn_interrupted(emitter: EventEmitter, turn: Turn) -> bool:
     return bool(callable(check) and check(turn.id))
 
 
-async def _drive_swarm_mesh(
-    runtime: Any,
-    turn: Turn,
-    log: EventLog,
-    emitter: EventEmitter,
-    intent: ParsedIntent,
-    *,
-    text: str,
-    topology_id: str = "",
-) -> None:
-    """Run a swarm-mode turn on the best engine for the task — auto-selected.
-
-    Plans the graph, then: a parallel graph (>=3 nodes, a layer with
-    independent siblings) runs on the boids/SignalBus MESH swarm
-    (``SwarmRuntime`` — parallel arms over a registry-derived pool with live
-    Arm-to-Arm coordination); a small or sequential graph runs on the
-    sequential ``TeamRunner`` (``topology_id``). ``ECHO_SERVE_MESH=1``/``0``
-    forces mesh/team; unset = auto. Any mesh fault falls back to react, so a
-    swarm problem never takes down the turn.
-    """
-    import asyncio
-
+def _resolve_mesh_host_session(turn: Turn, text: str) -> tuple[Any, Any]:
+    """Validate host session ownership for swarm/mesh execution."""
     from runtime.execution.host_boundary import inherit_host_execution_session
     from runtime.execution.request import ExecutionRequest, current_execution_request
     from runtime.platform.process.session import current_session
-
-    # Resolve the parent module lazily so ``_drive_team_topology`` and
-    # ``GatewayApprovalProvider`` stay monkeypatchable on
-    # ``realtime_team_stream`` (tests swap them out) without a module-level
-    # circular import.
-    from runtime.sensing.gateway import realtime_team_stream as _parent
 
     parent_session = current_session()
     host_request = current_execution_request()
@@ -342,9 +316,104 @@ async def _drive_swarm_mesh(
         host_request is None or host_request.task.execution_engine != bound_engine
     ):
         raise ValueError("external mesh execution requires its bound host task")
+    return host_request, trusted_session
 
-    async def _emit(body: str) -> None:
-        await _emit_mesh_message(turn, log, emitter, body)
+
+@contextlib.contextmanager
+def _mesh_turn_session(
+    turn: Turn,
+    intent: ParsedIntent,
+    host_request: Any,
+    trusted_session: Any,
+) -> Any:
+    """Bind host or local Session + ExecutionRequest + JournalContext for mesh steps."""
+    from runtime.execution.request import execution_request_scope
+    from runtime.memory.journal.journal_context import journal_context
+    from runtime.platform.process.session import Session, session_scope
+
+    if trusted_session is not None and host_request is not None:
+        host_request.task.resources.remaining_seconds()
+        with (
+            session_scope(trusted_session),
+            execution_request_scope(host_request),
+            journal_context(conversation_id=turn.thread_id),
+        ):
+            yield
+        return
+
+    session_metadata = dict(intent.user_context or {})
+    params = getattr(turn, "params", None)
+    actor = str(getattr(params, "owner_actor_id", None) or "").strip() or None
+    tenant = str(getattr(params, "tenant_id", None) or "").strip()
+    if tenant:
+        session_metadata["tenant_id"] = tenant
+    turn_session = Session(
+        actor=actor,
+        agent=None,
+        thread_id=turn.thread_id,
+        conversation_id=turn.thread_id,
+        turn_id=turn.id,
+        metadata=session_metadata,
+    )
+    with session_scope(turn_session), journal_context(conversation_id=turn.thread_id):
+        yield
+
+
+def _execute_mesh_graph(
+    runtime: Any,
+    turn: Turn,
+    intent: ParsedIntent,
+    graph: Any,
+    host_request: Any,
+    trusted_session: Any,
+) -> tuple[Any, int]:
+    """Run ``graph`` inside ``SwarmRuntime`` under a scoped turn session."""
+    from runtime.core.graph_runtime import GraphRuntime
+    from runtime.execution.swarm.drive import build_arm_pool_from_registry, run_swarm
+    from runtime.safety.chromatophores import SignalBus
+
+    stack = runtime._stack
+    mesh_worktree, watchdog_s, worktree_root = _mesh_runtime_options(intent)
+    with _mesh_turn_session(turn, intent, host_request, trusted_session):
+        grt = GraphRuntime(executor=stack.executor, journal=stack.journal)
+        sb = SignalBus()
+        pool = build_arm_pool_from_registry(
+            stack.registry, grt, signal_bus=sb, worktree_isolated=mesh_worktree
+        )
+        budget = _build_mesh_budget(graph, host_request)
+        strategy = "topo_layers" if getattr(graph, "edges", None) else "per_node"
+        signals: list[Any] = []
+        result = run_swarm(
+            graph,
+            budget,
+            arm_pool=pool,
+            signal_bus=sb,
+            journal=stack.journal,
+            split_strategy=strategy,
+            on_signal=signals.append,
+            registry=stack.registry,
+            worker_watchdog_s=watchdog_s,
+            worktree_root=worktree_root,
+        )
+        return result, len(signals)
+
+
+async def _drive_swarm_mesh(
+    runtime: Any,
+    turn: Turn,
+    log: EventLog,
+    emitter: EventEmitter,
+    intent: ParsedIntent,
+    *,
+    text: str,
+    topology_id: str = "",
+) -> None:
+    """Run a swarm-mode turn on the best engine for the task — auto-selected."""
+    import asyncio
+
+    from runtime.sensing.gateway import realtime_team_stream as _parent
+
+    host_request, trusted_session = _resolve_mesh_host_session(turn, text)
 
     async def _fallback_to_react() -> None:
         loop = asyncio.get_running_loop()
@@ -366,41 +435,8 @@ async def _drive_swarm_mesh(
         engine = getattr(getattr(turn, "execution", None), "engine", "echo")
         await _drive_bound_chat(runtime, turn, log, emitter, intent, agent, provider, engine, text)
 
-    @contextlib.contextmanager
-    def _session():
-        from runtime.execution.request import execution_request_scope
-        from runtime.memory.journal.journal_context import journal_context
-        from runtime.platform.process.session import Session, session_scope
-
-        if trusted_session is not None and host_request is not None:
-            host_request.task.resources.remaining_seconds()
-            with (
-                session_scope(trusted_session),
-                execution_request_scope(host_request),
-                journal_context(conversation_id=turn.thread_id),
-            ):
-                yield
-            return
-
-        session_metadata = dict(intent.user_context or {})
-        params = getattr(turn, "params", None)
-        actor = str(getattr(params, "owner_actor_id", None) or "").strip() or None
-        tenant = str(getattr(params, "tenant_id", None) or "").strip()
-        if tenant:
-            session_metadata["tenant_id"] = tenant
-        turn_session = Session(
-            actor=actor,
-            agent=None,
-            thread_id=turn.thread_id,
-            conversation_id=turn.thread_id,
-            turn_id=turn.id,
-            metadata=session_metadata,
-        )
-        with session_scope(turn_session), journal_context(conversation_id=turn.thread_id):
-            yield
-
     def _plan() -> Any:
-        with _session():
+        with _mesh_turn_session(turn, intent, host_request, trusted_session):
             if (
                 host_request is not None
                 and host_request.task.execution_engine in _EXTERNAL_GRAPH_ENGINES
@@ -410,41 +446,15 @@ async def _drive_swarm_mesh(
                 return plan_external_graph(
                     runtime._stack, intent, engine=host_request.task.execution_engine
                 )
-            # Extract user-selected model from intent.user_context
-            user_model = None
-            if isinstance(intent.user_context, dict):
-                user_model = intent.user_context.get("model_name")
+            user_model = (
+                intent.user_context.get("model_name")
+                if isinstance(intent.user_context, dict)
+                else None
+            )
             return runtime._stack.planner.plan(intent, model=user_model)
 
     def _run(graph: Any) -> Any:
-        from runtime.core.graph_runtime import GraphRuntime
-        from runtime.execution.swarm.drive import build_arm_pool_from_registry, run_swarm
-        from runtime.safety.chromatophores import SignalBus
-
-        stack = runtime._stack
-        mesh_worktree, watchdog_s, worktree_root = _mesh_runtime_options(intent)
-        with _session():
-            grt = GraphRuntime(executor=stack.executor, journal=stack.journal)
-            sb = SignalBus()
-            pool = build_arm_pool_from_registry(
-                stack.registry, grt, signal_bus=sb, worktree_isolated=mesh_worktree
-            )
-            budget = _build_mesh_budget(graph, host_request)
-            strategy = "topo_layers" if getattr(graph, "edges", None) else "per_node"
-            signals: list[Any] = []
-            result = run_swarm(
-                graph,
-                budget,
-                arm_pool=pool,
-                signal_bus=sb,
-                journal=stack.journal,
-                split_strategy=strategy,
-                on_signal=signals.append,
-                registry=stack.registry,  # ADR-010 Phase 2 · skill-declared exclusivity
-                worker_watchdog_s=watchdog_s,
-                worktree_root=worktree_root,
-            )
-            return result, len(signals)
+        return _execute_mesh_graph(runtime, turn, intent, graph, host_request, trusted_session)
 
     forced_off, forced_on = _parse_serve_mesh_override(getattr(intent, "user_context", None) or {})
     if _is_turn_interrupted(emitter, turn):
@@ -453,15 +463,11 @@ async def _drive_swarm_mesh(
         return
 
     graph: Any = None
-    # Explicit sequential execution already determines the route. Do not
-    # create a model-generated graph that the team driver will never consume.
     if not forced_off:
         if (
             host_request is not None
             and host_request.task.execution_engine in _EXTERNAL_GRAPH_ENGINES
         ):
-            # A failed external model call must not acquire a native planner
-            # or quietly launch a different plan through the team driver.
             graph = await _run_cancellable_mesh(turn, emitter, _plan)
         else:
             with contextlib.suppress(Exception):
@@ -474,7 +480,6 @@ async def _drive_swarm_mesh(
 
     use_mesh = graph is not None and not forced_off and (forced_on or _graph_favors_mesh(graph))
     if not use_mesh:
-        # small / sequential / planning failed / forced off → sequential team
         await _parent._drive_team_topology(
             runtime,
             turn,

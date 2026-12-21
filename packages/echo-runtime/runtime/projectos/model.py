@@ -45,6 +45,12 @@ TEAM_MODES_AI: frozenset[str] = frozenset({"swarm", "cluster"})
 # silently "does the human part" would pass QA and then be baked into the
 # delivery fingerprint — the one guarantee the acceptance gate rests on.
 TEAM_MODES_HUMAN: frozenset[str] = frozenset({"human", "hybrid"})
+AutonomyMode = Literal["autopilot", "milestone_gate", "governed"]
+AUTONOMY_MODES: frozenset[str] = frozenset({"autopilot", "milestone_gate", "governed"})
+ModelTierPreset = Literal["balanced", "fast", "frontier"]
+MODEL_TIER_PRESETS: frozenset[str] = frozenset({"balanced", "fast", "frontier"})
+ExecutionDepth = Literal["fast", "standard", "persistent"]
+EXECUTION_DEPTHS: frozenset[str] = frozenset({"fast", "standard", "persistent"})
 MilestoneStatus = Literal["pending", "active", "in_progress", "blocked", "done", "failed"]
 # ``failed`` is the only terminal non-success state. The engine never fails a
 # project on its own (every execution problem blocks it for recovery), so in
@@ -89,6 +95,24 @@ def normalize_team_mode(raw: Any) -> TeamMode:
     return cast(TeamMode, value) if value in TEAM_MODES else "single"
 
 
+def normalize_autonomy_mode(raw: Any) -> AutonomyMode:
+    """Sanitize project-level autonomy mode, defaulting to strict ``governed``."""
+    value = str(raw or "").strip().lower()
+    return cast(AutonomyMode, value) if value in AUTONOMY_MODES else "governed"
+
+
+def normalize_model_tier_preset(raw: Any) -> ModelTierPreset:
+    """Sanitize project-level planner/executor tier preset, defaulting to ``balanced``."""
+    value = str(raw or "").strip().lower()
+    return cast(ModelTierPreset, value) if value in MODEL_TIER_PRESETS else "balanced"
+
+
+def normalize_execution_depth(raw: Any) -> ExecutionDepth:
+    """Sanitize node-level execution depth, defaulting to ``standard``."""
+    value = str(raw or "").strip().lower()
+    return cast(ExecutionDepth, value) if value in EXECUTION_DEPTHS else "standard"
+
+
 @dataclass
 class Task:
     """One DAG node of work, bound to a milestone and owned by a role."""
@@ -119,6 +143,8 @@ class Task:
     # 只有真人路径会写 reviewed_by；AI 执行路径永远置空，杜绝自标。
     review_mode: str = ""
     reviewed_by: str = ""
+    execution_depth: ExecutionDepth = "standard"
+    steering_notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -164,6 +190,12 @@ class Task:
             if review_mode in ("", "ai_auto", "operator", "human_run")
             else "",
             reviewed_by=str(raw.get("reviewed_by") or ""),
+            execution_depth=normalize_execution_depth(raw.get("execution_depth")),
+            steering_notes=[
+                str(note).strip()
+                for note in (raw.get("steering_notes") or [])
+                if str(note or "").strip()
+            ],
         )
 
 
@@ -230,6 +262,9 @@ class Project:
     # ── 外观（新建项目时选择；旧项目为 None）─────────
     icon: str | None = None  # line-icon id, see appearance.normalize_project_icon
     category: str | None = None  # short label, e.g. "investment"
+    # ── 推进策略 & 模型分层预设 ─────────────────────
+    autonomy_mode: AutonomyMode = "governed"
+    model_tier_preset: ModelTierPreset = "balanced"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -257,6 +292,8 @@ class Project:
             origin=origin if origin in PROJECT_ORIGINS else "",
             icon=normalize_project_icon(raw.get("icon")),
             category=normalize_project_category(raw.get("category")),
+            autonomy_mode=normalize_autonomy_mode(raw.get("autonomy_mode")),
+            model_tier_preset=normalize_model_tier_preset(raw.get("model_tier_preset")),
         )
 
 

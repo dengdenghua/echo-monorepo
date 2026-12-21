@@ -3,7 +3,7 @@
 Aggregates Echo's four deterministic verification suites into a single
 machine-readable JSON & Markdown scorecard:
   1. ``swe_coding`` — Multi-file repository edits & real ``pytest`` verification
-  2. ``computer_use`` — 6 Codex-parity Desktop Automation V2 scenarios
+  2. ``computer_use`` — deterministic desktop component and outcome checks
   3. ``multi_agent`` — Collaboration, context engine, recovery & dedup invariants
   4. ``harness_governance`` — Guard catch rate, zero false-positives & outbound governance
 """
@@ -31,7 +31,7 @@ FLAGSHIP_PILLAR_CATALOG: list[dict[str, str]] = [
     {
         "id": "computer_use",
         "title": "桌面与浏览器自动化 (Computer Use V2)",
-        "subtitle": "3 层路由、2x 缩放定位、批量动作块、视觉 Diff 恢复与技能蒸馏",
+        "subtitle": "组件自检覆盖工具分流、定位、动作恢复和独立结果核验",
     },
     {
         "id": "multi_agent",
@@ -91,13 +91,11 @@ def _run_swe_pillar() -> dict[str, Any]:
 
 def _run_computer_use_pillar() -> dict[str, Any]:
     t0 = time.perf_counter()
-    cu = run_computer_use_benchmark()
+    cu = run_computer_use_benchmark(probe_desktop=False)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     passed = int(cu.get("passed", 0))
     total = int(cu.get("total", 0))
-    v1_score = float(cu.get("v1_score", 0.0))
     v2_score = float(cu.get("v2_score", 0.0))
-    delta = float(cu.get("delta", 0.0))
     all_ok = total > 0 and passed == total
     return {
         "id": "computer_use",
@@ -107,10 +105,10 @@ def _run_computer_use_pillar() -> dict[str, Any]:
         "passed_checks": passed,
         "total_checks": total,
         "score": round(v2_score, 1),
-        "grade": str(cu.get("grade") or _grade_for_score(v2_score, all_ok)),
+        "grade": _grade_for_score(v2_score, all_ok),
         "duration_ms": elapsed_ms,
         "highlights": [
-            f"V1 {v1_score}% → V2 {v2_score}% (+{delta}%) · {passed}/{total} Codex 对标场景通过",
+            f"本地组件自检通过 {passed}/{total} 项，未测试真实模型或当前桌面。",
         ],
         "items": [
             {

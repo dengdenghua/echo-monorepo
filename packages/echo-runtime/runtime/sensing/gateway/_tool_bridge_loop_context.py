@@ -6,10 +6,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from runtime.platform.models import ArmId, Budget, CostEntry, ParsedIntent, TaskId
 from runtime.sensing.model_router.models import Message, ToolCall
+
+if TYPE_CHECKING:
+    from ._collection_choice import CollectionChoice
+    from ._collection_resume import SavedChoice
+    from ._desktop_answer import TableStart
 
 
 class _NativeLoopDirective(Enum):
@@ -37,6 +42,25 @@ class _NativeLoopContext:
     _append_pending_steering: Callable[..., None] = field(init=False)
     _attempted_models: Any = field(init=False)
     _browser_guard_nudges: int = field(init=False)
+    _automation_stop: tuple[str, str] | None = field(init=False, default=None)
+    _automation_sections: int = field(init=False, default=0)
+    _automation_steered: bool = field(init=False, default=False)
+    _rejected_collection: str = field(init=False, default="")
+    _desktop_inspected: bool = field(init=False, default=False)
+    _desktop_projection: bool = field(init=False, default=False)
+    _desktop_resume_digest: str = field(init=False, default="")
+    _desktop_request_digest: str = field(init=False, default="")
+    _desktop_resume_complete: bool = field(init=False, default=False)
+    _table_start: TableStart | None = field(init=False, default=None)
+    _form_projection: bool = field(init=False, default=False)
+    _form_complete: bool = field(init=False, default=False)
+    _selection_only: bool = field(init=False, default=False)
+    _collection_choice: CollectionChoice | None = field(init=False, default=None)
+    _saved_choice: SavedChoice | None = field(init=False, default=None)
+    _selection_retry: bool = field(init=False, default=False)
+    _selection_lost: bool = field(init=False, default=False)
+    _desktop_blocked: bool = field(init=False, default=False)
+    _completed_automation: set[str] = field(init=False, default_factory=set)
     _browser_observed_evidence: set[str] = field(init=False)
     _browser_required_evidence: Any = field(init=False)
     _capture_steering: Callable[..., bool] = field(init=False)
@@ -134,6 +158,9 @@ class _NativeLoopContext:
     evidence_tool_specs: Any = field(init=False)
     max_tool_rounds: int = field(init=False)
     messages: list[Message] = field(init=False)
+    _catalog_hints: tuple[Message, ...] = field(default=(), init=False, repr=False)
+    _optional_todo_notes: list[Message] = field(default_factory=list, init=False, repr=False)
+    _selector_extras: list[Message] = field(default_factory=list, init=False, repr=False)
     req: Any = field(init=False)
     round_i: int = field(init=False)
     round_text: Any = field(init=False)
@@ -144,3 +171,5 @@ class _NativeLoopContext:
     tool_result_blocks: list[dict[str, Any]] = field(init=False)
     tool_specs: Any = field(init=False)
     _parallel_enabled: bool = field(init=False)
+    _turn_orchestrator: Any = field(init=False, default=None)
+    _pending_orchestrator_event: dict[str, Any] | None = field(init=False, default=None)

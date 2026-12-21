@@ -11,7 +11,7 @@ from runtime.memory.journal import InMemoryJournal
 from runtime.memory.journal._journal_models import TokenUsageEvent
 from runtime.platform.models import CostEntry
 from runtime.safety.auth.scope import TenantScope
-from runtime.sensing.gateway._realtime_react_stream_apply import (
+from runtime.sensing.gateway._realtime_agent_stream_apply import (
     _record_external_engine_usage,
 )
 from runtime.sensing.gateway.account_usage_router import (

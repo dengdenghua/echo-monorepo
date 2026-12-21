@@ -1,10 +1,55 @@
-"""Tests for PauseController resource limit checks."""
+"""PauseController resource limits and journal recovery across restarts."""
 
 from __future__ import annotations
 
 import time
+from uuid import uuid4
 
 from runtime.core.cerebrum.pause_control import PauseController
+from runtime.execution.native_checkpoint import NativeCheckpoint, save_native_checkpoint
+from runtime.memory.journal import JSONLJournal
+from runtime.platform.models import ArmId, TaskId, Trajectory, TrajectoryOutcome
+
+
+def test_restart_recovers_only_unfinished_native_tasks(tmp_path):
+    path = tmp_path / "journal.jsonl"
+    journal = JSONLJournal(path)
+    states = ("interrupted", "paused", "resumed", "completed", "cancelled", "failed", "final")
+    ids = {state: TaskId(uuid4()) for state in states}
+    for state, task_id in ids.items():
+        save_native_checkpoint(
+            journal,
+            NativeCheckpoint(
+                task_id=str(task_id),
+                thread_id="thread-" + state,
+                has_final_answer=state == "final",
+                final_answer="ready" if state == "final" else "",
+            ),
+        )
+        if state in {"paused", "resumed"}:
+            journal.write_task_paused(str(task_id))
+        if state == "resumed":
+            journal.write_task_resumed(str(task_id))
+        if state in {"completed", "cancelled", "failed", "paused"}:
+            journal.write_trajectory(
+                Trajectory(
+                    task_id=task_id,
+                    arm_id=ArmId("agentic"),
+                    outcome=TrajectoryOutcome(success=state == "completed", disposition=state),
+                )
+            )
+
+    controller = PauseController(store_path=tmp_path / "pause.json", autoload=False)
+    assert controller.recover_from_journal(JSONLJournal(path)) == 3
+    assert controller.recover_from_journal(JSONLJournal(path)) == 0
+    assert {entry.task_id for entry in controller.list_pending()} == {
+        str(ids["interrupted"]),
+        str(ids["resumed"]),
+    }
+    (paused,) = controller.list_paused()
+    assert paused.task_id == str(ids["paused"])
+    assert paused.thread_id == "thread-paused"
+    assert len(controller.list_resumable()) == 3
 
 
 def test_check_wall_time_limit_not_exceeded(tmp_path):

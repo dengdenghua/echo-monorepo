@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from runtime.core.cerebrum.react_guards import _path_verification_policy_guard
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_guards import _path_verification_policy_guard
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.core.cerebrum.verification_policy import (
     classify_path,
     command_satisfies_requirement,

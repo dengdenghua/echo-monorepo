@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -69,6 +69,26 @@ class StackProtocol(Protocol):
 
 
 _logger = logging.getLogger(__name__)
+
+
+NativeLoopDriver = Callable[..., Iterator[tuple[str, Any, Any]]]
+_NATIVE_LOOP_DRIVER: NativeLoopDriver | None = None
+
+
+def register_native_loop_driver(driver: NativeLoopDriver) -> None:
+    """Bind an explicit driver without a reverse import from the gateway."""
+    global _NATIVE_LOOP_DRIVER
+    _NATIVE_LOOP_DRIVER = driver
+
+
+def ensure_native_loop_driver() -> NativeLoopDriver:
+    """Resolve the driver for stack creation and standalone CLI callers."""
+    global _NATIVE_LOOP_DRIVER
+    if _NATIVE_LOOP_DRIVER is None:
+        from runtime.sensing.gateway.tool_bridge import stream_agentic_fallback
+
+        _NATIVE_LOOP_DRIVER = stream_agentic_fallback
+    return _NATIVE_LOOP_DRIVER
 
 
 def _partition_trusted_mcp_servers(
@@ -360,6 +380,7 @@ def build_from_config(
             ar_journal = JSONLJournal(ar_path)
             planner.assess_recipe_from_journal(ar_journal)
 
+    ensure_native_loop_driver()
     return BuiltStack(
         config=config,
         registry=registry,

@@ -80,6 +80,7 @@ class ServerMethod(StrEnum):
     # workbench stays empty. Making the plan unconditional (rather than a
     # by-product of one tool) is what a plan-first workbench would need.
     TURN_PLAN_UPDATED = "turn/plan/updated"
+    TURN_ORCHESTRATOR_PHASE = "turn/orchestrator/phase"
     # Versioned current-frame payload for the right-side workbench. This
     # keeps realtime and replay rendering on one source of truth instead
     # of rebuilding "current state" from the full historical item stack.

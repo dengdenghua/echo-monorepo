@@ -44,6 +44,25 @@ class TaskStatus(str, Enum):  # noqa: UP042 — keep str-mixin for JSON-wire com
     CANCELLED = "cancelled"
 
 
+def _settle_loop_result(task: ParallelTask, result: Any, *, cancelled: bool) -> None:
+    """A normal return may carry an unsuccessful or interrupted turn."""
+    reason = str(getattr(result, "terminated_reason", "") or "").strip()
+    if isinstance(result, dict):
+        reason = str(result.get("terminated_reason") or "").strip()
+        success = result.get("success")
+    else:
+        success = getattr(result, "success", None)
+    task.result = str(result) if result is not None else ""
+    if cancelled or task.status is TaskStatus.CANCELLED or reason in {"cancelled", "canceled"}:
+        task.status = TaskStatus.CANCELLED
+        task.result = task.result or "cancelled"
+    elif result is None or success is False or reason in {"interrupted", "paused", "failed"}:
+        task.error = reason or ("runner_returned_none" if result is None else "failed")
+        task.status = TaskStatus.FAILED
+    else:
+        task.status = TaskStatus.COMPLETED
+
+
 @dataclass
 class ParallelTask:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -266,10 +285,10 @@ class ParallelTaskRunner:
         from runtime.safety.approval.cancellation import scoped_cancellation
 
         try:
-            from runtime.core.cerebrum.react_loop import run_react_loop
-            from runtime.core.cerebrum.react_step_evaluator import (
+            from runtime.core.cerebrum.step_evaluator import (
                 build_runtime_step_evaluator,
             )
+            from runtime.execution.agent_loop import run_unified_agent_loop
             from runtime.platform.models import ParsedIntent
 
             authenticated = bool(task.owner_actor_id and task.tenant_id)
@@ -336,7 +355,7 @@ class ParallelTaskRunner:
                     )
                 )
             with scoped_cancellation(source.token), session_context:
-                result = run_react_loop(
+                result = run_unified_agent_loop(
                     stack=state,
                     intent=intent,
                     agent=None,
@@ -345,14 +364,7 @@ class ParallelTaskRunner:
                     step_evaluator=build_runtime_step_evaluator(),
                 )
             with self._lock:
-                if task_id in self._cancelled:
-                    # A cancelled task must keep its CANCELLED terminal state
-                    # instead of being overwritten by normal completion.
-                    task.result = str(result) if result else "cancelled"
-                    task.status = TaskStatus.CANCELLED
-                else:
-                    task.result = str(result) if result else "completed"
-                    task.status = TaskStatus.COMPLETED
+                _settle_loop_result(task, result, cancelled=task_id in self._cancelled)
         except Exception as exc:
             _logger.exception("parallel task %s failed", task_id)
             with self._lock:

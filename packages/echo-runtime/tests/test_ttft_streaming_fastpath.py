@@ -5,9 +5,6 @@ from typing import Any
 
 import pytest
 
-from runtime.core.cerebrum.react_explicit_reads import _simple_conversational_goal
-from runtime.core.cerebrum.react_loop import stream_react_loop
-from runtime.core.cerebrum.react_public_updates import _select_narrator_model
 from runtime.execution.suckers import Skill, SkillRegistry
 from runtime.execution.tool_engine import ToolExecutor
 from runtime.platform.models import ParsedIntent
@@ -23,7 +20,6 @@ from runtime.sensing.model_router.models import (
     ModelResponse,
     ModelRouter,
     ModelStreamEvent,
-    ToolCall,
 )
 
 
@@ -63,22 +59,6 @@ def _build_native_stack(router: Any) -> Any:
     )
 
 
-def test_narrator_keeps_pinned_or_flash_model_instead_of_jumping_to_fallback(monkeypatch) -> None:
-    def _boom(*_args: Any, **_kwargs: Any) -> str:
-        raise AssertionError("next_custom_model_fallback should not be called")
-
-    monkeypatch.setattr(
-        "runtime.core.cerebrum.react_public_updates.next_custom_model_fallback",
-        _boom,
-    )
-
-    assert (
-        _select_narrator_model("echo-custom-model:v1:gemini-google:gemini-3.5-flash")
-        == "echo-custom-model:v1:gemini-google:gemini-3.5-flash"
-    )
-    assert _select_narrator_model("gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
-
-
 def test_dispatch_router_notes_unavailable_model_on_429() -> None:
     class _RateLimited(ModelRouter):
         def call(self, request: ModelRequest) -> ModelResponse:
@@ -115,56 +95,6 @@ def test_dispatch_router_notes_unavailable_model_on_429() -> None:
         _recent_stall_expiry.clear()
 
 
-def test_simple_conversational_goal_skips_tools_and_streams_from_first_token() -> None:
-    assert _simple_conversational_goal("你好")
-    assert _simple_conversational_goal("你是谁？")
-    assert not _simple_conversational_goal("compare")
-    assert not _simple_conversational_goal("帮我查看 README.md")
-    assert not _simple_conversational_goal("今天天气怎么样")
-
-    class _StreamingNativeRouter:
-        capabilities = SimpleNamespace(supports_tool_use=True)
-
-        def __init__(self) -> None:
-            self.requests: list[Any] = []
-
-        def call_stream(self, req: Any):
-            self.requests.append(req)
-            chunks = ["你好", "！我是", " Eve，有什么可以帮你的？"]
-            for piece in chunks:
-                yield ModelStreamEvent(type="text_delta", delta=piece)
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(
-                    text="".join(chunks),
-                    model="gemini-3.5-flash-lite",
-                    cost=CostEntry(),
-                ),
-            )
-
-    router = _StreamingNativeRouter()
-    stack = _build_native_stack(router)
-    intent = ParsedIntent(
-        raw="你是谁",
-        intent_type="task",
-        normalized_goal="你是谁",
-        user_context={
-            "mode": "react",
-            "realtime_public_narrative": True,
-            "realtime_public_orientation": True,
-            "realtime_public_preface": True,
-        },
-    )
-
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=3))
-
-    assert len(router.requests) == 1
-    assert router.requests[0].tools == []
-    text_deltas = [evt["delta"] for evt in events if evt["type"] == "text_delta"]
-    assert text_deltas == ["你好", "！我是", " Eve，有什么可以帮你的？"]
-    assert result is not None and result.final_answer == "你好！我是 Eve，有什么可以帮你的？"
-
-
 def test_realtime_turn_input_disables_preface_for_flash_model_and_smalltalk() -> None:
     flash_params = TurnParams(
         threadId="t-flash",
@@ -196,64 +126,6 @@ def test_realtime_turn_input_disables_preface_for_flash_model_and_smalltalk() ->
     )
     browser_intent = _build_intent("@Browser inspect current page", browser_params)
     assert (browser_intent.user_context or {}).get("realtime_public_preface") is True
-
-
-def test_native_tool_mode_streams_explicit_final_answer_before_done() -> None:
-    class _NativeFinalAnswerRouter:
-        capabilities = SimpleNamespace(supports_tool_use=True)
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def call_stream(self, req: Any):  # noqa: ARG002
-            self.calls += 1
-            if self.calls == 1:
-                yield ModelStreamEvent(type="text_delta", delta="我先核对一下记录")
-                tc = ToolCall(id="c1", name="echo", input={"text": "ok"})
-                yield ModelStreamEvent(type="tool_use", tool_call=tc)
-                yield ModelStreamEvent(
-                    type="done",
-                    final=ModelResponse(
-                        text="我先核对一下记录",
-                        model="test-model",
-                        tool_calls=[tc],
-                        cost=CostEntry(),
-                    ),
-                )
-                return
-
-            chunks = ["Final Answer: 第一部分结果，", "紧接着第二部分结论。"]
-            for piece in chunks:
-                yield ModelStreamEvent(type="text_delta", delta=piece)
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(
-                    text="".join(chunks),
-                    model="test-model",
-                    cost=CostEntry(),
-                ),
-            )
-
-    router = _NativeFinalAnswerRouter()
-    stack = _build_native_stack(router)
-    intent = ParsedIntent(
-        raw="核对一下今天的结果",
-        intent_type="task",
-        normalized_goal="核对一下今天的结果",
-        user_context={"mode": "react"},
-    )
-
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=4))
-
-    assert result is not None and result.final_answer == "第一部分结果，紧接着第二部分结论。"
-    iter1_text = [
-        evt for evt in events if evt["type"] == "text_delta" and evt.get("iteration") == 1
-    ]
-    assert iter1_text == []
-    iter2_deltas = [
-        evt["delta"] for evt in events if evt["type"] == "text_delta" and evt.get("iteration") == 2
-    ]
-    assert iter2_deltas == ["第一部分结果，", "紧接着第二部分结论。"]
 
 
 def test_auto_title_runs_nonblocking_in_event_loop_and_prefers_last_model() -> None:
@@ -489,40 +361,6 @@ def test_stream_direct_llm_fallback_records_token_usage_for_engine_summary(
     assert buckets["thread"]["output_tokens"] == 15
 
 
-def test_pinned_zero_quota_limit_zero_fails_fast_without_retries() -> None:
-    class _CountingQuotaZeroRouter:
-        capabilities = SimpleNamespace(supports_tool_use=True)
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def call_stream(self, req: Any):  # noqa: ARG002
-            self.calls += 1
-            raise RuntimeError("http_429: limit: 0, model: gemini-4-neon")
-            yield  # pragma: no cover
-
-    router = _CountingQuotaZeroRouter()
-    stack = _build_native_stack(router)
-    intent = ParsedIntent(
-        raw="测试工具调用",
-        intent_type="task",
-        normalized_goal="测试工具调用",
-        user_context={"mode": "react"},
-    )
-    events, _result = _drain(
-        stream_react_loop(
-            stack,
-            intent,
-            agent=None,
-            model="echo-custom-model:v1:d48bb695167200360977b9ee",
-            max_iterations=3,
-        )
-    )
-
-    assert router.calls == 1
-    assert any(evt["type"] == "react_error" for evt in events)
-
-
 def test_optional_todo_guidance_skips_short_tasks_while_required_keeps_contract() -> None:
     from runtime.core.cerebrum.todo_protocol import render_todo_protocol_guidance
 
@@ -594,84 +432,6 @@ def test_code_mode_tool_spec_diet_omits_research_visual_swarm_and_caps_budget() 
     assert all(len(spec.description) <= 261 for spec in specs)
 
 
-def test_pure_code_mode_omits_non_code_research_and_visual_contracts() -> None:
-    from runtime.core.cerebrum.react_prompt_assembly import _assemble_prompt_and_messages
-    from tests.test_react_loop import _CapturingRouter, _intent
-
-    stack = _build_native_stack(_CapturingRouter(["Final Answer: ok"]))
-    intent = _intent("创建 calc.py 并运行 python 验证")
-    intent.user_context.update({"mode": "code", "workspace_path": "/tmp/ws"})
-
-    assembly = _assemble_prompt_and_messages(
-        intent=intent,
-        agent=None,
-        stack=stack,
-        executor=stack.executor,
-        approval_provider=None,
-        resume_task_id=None,
-        planning_mode=False,
-        tools_active=True,
-        native_mode=True,
-        no_tool_turn=False,
-        strict_explicit_reads=False,
-        camouflage_suffix="",
-        max_iterations=4,
-        max_tokens_budget=50_000,
-        max_usd_budget=1.0,
-    )
-    sys_prompt = str(assembly.messages[0].content or "")
-    assert "<research-evidence>" not in sys_prompt
-    assert "<visual-expression>" not in sys_prompt
-    assert "<citation-placement>" not in sys_prompt
-    assert "<tool-use-contract>" in sys_prompt
-
-
-def test_length_truncated_protocol_text_does_not_leak_to_text_delta() -> None:
-    class _TruncatedLeakRouter:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def call_stream(self, req: Any):  # noqa: ARG002
-            self.calls += 1
-            if self.calls == 1:
-                leaked = '写入 calc.py。Update: 正在创建 calc.py。Action: write_text_file({"path": "calc.py"'
-                yield ModelStreamEvent(type="text_delta", delta=leaked)
-                yield ModelStreamEvent(
-                    type="done",
-                    final=ModelResponse(
-                        text=leaked,
-                        model="test-model",
-                        finish_reason="length",
-                        cost=CostEntry(),
-                    ),
-                )
-                return
-            yield ModelStreamEvent(type="text_delta", delta="Final Answer: 完成，输出 55。")
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(
-                    text="Final Answer: 完成，输出 55。",
-                    model="test-model",
-                    cost=CostEntry(),
-                ),
-            )
-
-    stack = SimpleNamespace(
-        planner=SimpleNamespace(router=_TruncatedLeakRouter(), planner_model="test-model"),
-    )
-    intent = ParsedIntent(
-        raw="创建 calc.py",
-        intent_type="task",
-        normalized_goal="创建 calc.py",
-        user_context={"mode": "code"},
-    )
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=3))
-    deltas = "".join(evt["delta"] for evt in events if evt["type"] == "text_delta")
-    assert "Action:" not in deltas
-    assert "Update:" not in deltas
-    assert result is not None and result.final_answer == "完成，输出 55。"
-
-
 def test_reflection_fast_path_propagates_journal_scope_for_usage_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -679,7 +439,7 @@ def test_reflection_fast_path_propagates_journal_scope_for_usage_summary(
 
     from runtime.memory.journal.journal_context import current_owner_actor_id, current_tenant_id
     from runtime.protocol import Turn
-    from runtime.sensing.gateway._realtime_react_stream_reflection import (
+    from runtime.sensing.gateway._realtime_agent_stream_reflection import (
         _drive_reflection_fast_path,
     )
 
@@ -783,7 +543,7 @@ def test_reflection_fast_path_propagates_journal_scope_for_usage_summary(
 
 
 def test_format_skill_catalog_slims_pure_code_mode_and_restores_on_extended_intent() -> None:
-    from runtime.core.cerebrum._react_context_helpers import _format_skill_catalog
+    from runtime.core.cerebrum._loop_context_helpers import _format_skill_catalog
 
     core = [
         "read_file",
@@ -840,11 +600,11 @@ def test_format_skill_catalog_slims_pure_code_mode_and_restores_on_extended_inte
 
 
 def test_written_python_script_execution_counts_as_verification_unless_inline_or_red() -> None:
-    from runtime.core.cerebrum.react_parsing import (
+    from runtime.core.cerebrum.loop_parsing import (
         _has_code_verification,
         _has_language_specific_verification,
     )
-    from runtime.core.cerebrum.react_types import ReActStep
+    from runtime.core.cerebrum.loop_types import ReActStep
 
     ok_steps = [
         ReActStep(
@@ -893,8 +653,8 @@ def test_written_python_script_execution_counts_as_verification_unless_inline_or
 
 
 def test_new_python_code_without_test_guard_exempts_executed_standalone_script_only() -> None:
-    from runtime.core.cerebrum.react_guards import _new_python_code_without_test_guard
-    from runtime.core.cerebrum.react_types import ReActStep
+    from runtime.core.cerebrum.loop_guards import _new_python_code_without_test_guard
+    from runtime.core.cerebrum.loop_types import ReActStep
 
     standalone_executed = [
         ReActStep(

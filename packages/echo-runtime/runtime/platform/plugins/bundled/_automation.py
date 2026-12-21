@@ -15,6 +15,7 @@ class AutomationPlugin(ModulePlugin):
     groups: frozenset[str] = frozenset()
 
     def __init__(self) -> None:
+        super().__init__()
         self._generation = Event()
         self._registration_lock = RLock()
         self._owned: dict[str, Skill] = {}
@@ -28,10 +29,19 @@ class AutomationPlugin(ModulePlugin):
         generation = self._generation
         return lambda: not generation.is_set() or not self.permitted_groups()
 
+    @property
+    def host_registry(self) -> SkillRegistry | None:
+        """Do not expose automation before the host has attached a context."""
+        context = self.ctx
+        return context.skill_registry if context is not None else None
+
     def permitted_groups(self) -> frozenset[str]:
         from runtime.platform.runtime_policy.capabilities import load
 
-        runtime = getattr(self.ctx.skill_registry, "automation_runtime", None)
+        registry = self.host_registry
+        if registry is None:
+            return frozenset()
+        runtime = getattr(registry, "automation_runtime", None)
         allowed = runtime.allowed_groups if runtime is not None else AUTOMATION_GROUPS
         return self.groups & allowed - load().disabled_skill_groups()
 
@@ -42,11 +52,12 @@ class AutomationPlugin(ModulePlugin):
     def _register_skills(self) -> None:
         if self.active:
             return
+        ctx = self.ctx
+        if ctx is None or ctx.skill_registry is None:
+            raise RuntimeError("automation requires a host SkillRegistry")
         groups = self.permitted_groups()
         if not groups:
             raise RuntimeError(f"{self.name} is disabled by host automation settings")
-        if self.ctx.skill_registry is None:
-            raise RuntimeError("automation requires a host SkillRegistry")
         self._generation = Event()
         staging = SkillRegistry()
         self.collect_skills(staging, groups)
@@ -55,11 +66,34 @@ class AutomationPlugin(ModulePlugin):
                 self.add_skill(staging.get(name))
             self._generation.set()
         except Exception:
-            self.on_stop(self.ctx)
+            self.on_stop(ctx)
             raise
 
     def collect_skills(self, registry: SkillRegistry, groups: frozenset[str]) -> None:
         raise NotImplementedError
+
+    def preview_skills(self) -> tuple[Skill, ...]:
+        """Only expose enabled, still-owned built-ins from a current activation."""
+        with self._registration_lock:
+            if not self.active:
+                return ()
+            registry = self.host_registry
+            if registry is None:
+                return ()
+            groups = self.permitted_groups()
+            skills = []
+            for name, skill in self._owned.items():
+                group = "computer"
+                if self.name == "browser_control":
+                    group = "browser_act" if name.startswith("live_browser_") else "browser"
+                if group not in groups:
+                    continue
+                try:
+                    if registry.get(name) is skill and registry.is_enabled(name):
+                        skills.append(skill)
+                except KeyError:
+                    continue
+            return tuple(skills)
 
     def add_skill(self, skill: Skill) -> None:
         if skill.name in self._owned:
@@ -73,7 +107,10 @@ class AutomationPlugin(ModulePlugin):
             return skill.handler(*args, **kwargs)
 
         owned = skill.model_copy(update={"handler": guarded})
-        registry = self.ctx.skill_registry
+        ctx = self.ctx
+        if ctx is None or ctx.skill_registry is None:
+            raise RuntimeError("automation requires a host SkillRegistry")
+        registry = ctx.skill_registry
         registry.register(owned, verify_tests=False)
         self._owned[owned.name] = owned
 
@@ -82,7 +119,7 @@ class AutomationPlugin(ModulePlugin):
             if registry.has(owned.name) and registry.get(owned.name) is owned:
                 registry.unregister(owned.name)
 
-        self.ctx.register_cleanup(dispose, capability_type="skill", name=owned.name)
+        ctx.register_cleanup(dispose, capability_type="skill", name=owned.name)
 
     def on_start(self, ctx: ModuleContext) -> None:
         self.register_skills()

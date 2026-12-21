@@ -154,6 +154,7 @@ def create_app(
         subagent_registry=subagent_registry,
         agent_registry=agent_registry,
     )
+    ctx.app.state.server_port = int(server_port) if server_port is not None else None
     mount_health(
         ctx,
         agent_registry=agent_registry,

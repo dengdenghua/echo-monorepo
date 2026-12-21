@@ -8,7 +8,7 @@ the inspection AND drive tools they need:
 
 * ``list``    - which tasks have outstanding (non-final) checkpoints?
 * ``show``    - what's the most recent checkpoint for a given task?
-* ``resume``  - drive ``run_react_loop`` to actually resume the task.
+* ``resume``  - continue the task through the unified agent loop.
 
 All subcommands read from a Journal instance loaded via the CLI's
 ``--journal-path`` flag, so the same tool works against any project's
@@ -17,9 +17,9 @@ JSONL journal file.
 Usage::
 
     python -m runtime.core.cerebrum.resume_cli list
-    python -m runtime.core.cerebrum.resume_cli list --journal-path data/journal.jsonl
+    python -m runtime.core.cerebrum.resume_cli --journal-path data/journal.jsonl list
     python -m runtime.core.cerebrum.resume_cli show <task_id>
-    python -m runtime.core.cerebrum.resume_cli resume <task_id> --planner-type static
+    python -m runtime.core.cerebrum.resume_cli resume <task_id> --planner-type llm --planner-model <model>
 
 Exit codes
 ----------
@@ -40,6 +40,9 @@ from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
+
+from runtime.execution.native_checkpoint import normalize_checkpoint_id
 
 _LOG = logging.getLogger("echo.resume_cli")
 
@@ -77,7 +80,7 @@ def _checkpoints_by_task(
     for e in events:
         if e.get("event_type") != "react_checkpoint":
             continue
-        tid = str(e.get("task_id") or "")
+        tid = normalize_checkpoint_id(str(e.get("task_id") or ""))
         if not tid:
             continue
         by_task[tid].append(e)
@@ -111,16 +114,14 @@ def _render_list(resumable: list[tuple[str, dict[str, Any]]]) -> str:
         return "No resumable react tasks found."
     lines = [
         f"Resumable react tasks: {len(resumable)}",
-        "  task_id                          iter / max   phase           ts",
+        f"  {'task_id':<36}  iter / max   phase           ts",
     ]
     for tid, ckpt in resumable:
         it_done = ckpt.get("iteration_completed", "?")
         it_max = ckpt.get("max_iterations", "?")
         phase = (ckpt.get("current_phase") or "")[:14]
         ts = (ckpt.get("ts") or "")[:19]
-        # Truncate task_id to 32 for table sanity.
-        tid_short = tid[:32]
-        lines.append(f"  {tid_short:<32}  {it_done:>4}/{it_max:<4}   {phase:<14}  {ts}")
+        lines.append(f"  {tid:<36}  {it_done:>4}/{it_max:<4}   {phase:<14}  {ts}")
     return "\n".join(lines)
 
 
@@ -220,12 +221,18 @@ def _mirror_resumable(mirror: Any) -> list[tuple[str, dict[str, Any]]]:
 def _mirror_get(mirror: Any, task_id: str) -> dict[str, Any] | None:
     if mirror is None or not task_id:
         return None
-    try:
-        payload = mirror.get(task_id)
-    except Exception as exc:  # noqa: BLE001
-        _LOG.warning("mirror get failed for %s: %s", task_id, exc)
-        return None
-    return payload if isinstance(payload, dict) else None
+    keys = [task_id, normalize_checkpoint_id(task_id)]
+    with contextlib.suppress(ValueError):
+        keys.append(UUID(task_id).hex)
+    for key in dict.fromkeys(keys):
+        try:
+            payload = mirror.get(key)
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("mirror get failed for %s: %s", key, exc)
+            return None
+        if isinstance(payload, dict):
+            return payload
+    return None
 
 
 def _resume_task(
@@ -241,7 +248,7 @@ def _resume_task(
     journal_loader: Any = None,
     mirror_factory: Any = None,
 ) -> int:
-    """Drive ``run_react_loop`` to resume the named task.
+    """Drive the unified agent loop to resume the named task.
 
     Parameters
     ----------
@@ -253,7 +260,7 @@ def _resume_task(
         Forwarded to ``_build_stack`` so the operator can pick a cheap
         static planner for testing or a real LLM for production.
     max_iterations :
-        Hard cap forwarded to ``run_react_loop``.
+        Hard cap forwarded to the loop.
     mirror_url :
         Optional Redis-shape URL for the distributed checkpoint mirror.
         When provided, the CLI looks up the task there first; falls
@@ -265,9 +272,9 @@ def _resume_task(
     Returns
     -------
     Exit code:
-        * 0 if resume completed (final answer or budget reached).
+        * 0 if the runner completed successfully.
         * 3 if task not found or already final.
-        * 1 if the resume invocation raised.
+        * 1 if the resume invocation raised or reported failure.
     """
     # Lazy imports so the CLI module stays cheap to import for list/show.
     if journal_loader is None:
@@ -290,18 +297,19 @@ def _resume_task(
             return 1
     if runner is None:
         try:
-            from runtime.core.cerebrum.react_loop import (
-                run_react_loop as _real_runner,
+            from runtime.execution.agent_loop import (
+                run_unified_agent_loop as _real_runner,
             )
 
             runner = _real_runner
         except Exception as exc:  # noqa: BLE001
-            _LOG.error("could not import run_react_loop: %s", exc)
+            _LOG.error("could not import run_unified_agent_loop: %s", exc)
             return 1
 
     # Sanity: refuse to resume a task we can't find as a non-final
     # checkpoint. Consult mirror first when configured (cross-machine
     # case), then fall back to local journal (same-machine case).
+    task_id = normalize_checkpoint_id(task_id)
     latest: dict[str, Any] | None = None
     source = "journal"
     mirror = _build_mirror(mirror_url, factory=mirror_factory)
@@ -386,7 +394,7 @@ def _resume_task(
                 extra_iterations=max_iterations,
             )
 
-    # Drive run_react_loop. Errors here propagate to exit 1 via main().
+    # Drive the selected runner. Errors here propagate to exit 1 via main().
     try:
         result = runner(
             stack,
@@ -400,6 +408,12 @@ def _resume_task(
         print(f"ERROR: runner: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
+    if getattr(result, "success", None) is False:
+        reason = getattr(result, "terminated_reason", None) or "unknown"
+        if reason == "missing_router":
+            reason = "missing_router. Specify --planner-type llm --planner-model <model>"
+        print(f"Resume failed: {reason}", file=sys.stderr)
+        return 1
     print(f"Resume completed: result={result!r}")
     return 0
 
@@ -501,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
             if payload is None:
                 events = _load_journal_events(args.journal_path)
                 by_task = _checkpoints_by_task(events)
-                ckpts = by_task.get(args.task_id) or []
+                ckpts = by_task.get(normalize_checkpoint_id(args.task_id)) or []
                 payload = ckpts[-1] if ckpts else None
             print(_render_show(args.task_id, payload))
     except SystemExit:  # argparse exit codes

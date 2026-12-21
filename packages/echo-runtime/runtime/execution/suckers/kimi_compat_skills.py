@@ -237,6 +237,10 @@ def _screenshot_web_full_page(
     sandbox_dir: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
+    # This URL-only compatibility tool must not fall through to the
+    # current agent page, including during the registration self-test.
+    if not isinstance(url, str) or not url.strip():
+        return {"error": "missing url", "blocked": False}
     if not path:
         root = _safe_output_dir(None, "browser_artifacts")
         root.mkdir(parents=True, exist_ok=True)
@@ -563,8 +567,9 @@ KIMI_COMPAT_SKILL_NAMES = [
 ]
 
 
-def register_kimi_compat_skills(registry: SkillRegistry) -> int:
-    specs: list[tuple[str, str, list[str], Any, list[SkillTestCase]]] = [
+def _media_compat_specs() -> list[tuple[str, str, list[str], Any, list[SkillTestCase]]]:
+    """Return image/video/audio media generation compatibility skill specs."""
+    return [
         (
             "generate_image",
             "Generate images through the server-configured media service. Echo gateway takes priority when configured. Optional model must be enabled on the server; do not invent endpoints or credentials.",
@@ -631,6 +636,12 @@ def register_kimi_compat_skills(registry: SkillRegistry) -> int:
                 )
             ],
         ),
+    ]
+
+
+def _web_data_compat_specs() -> list[tuple[str, str, list[str], Any, list[SkillTestCase]]]:
+    """Return web search, data source, deployment, and asset compatibility specs."""
+    return [
         (
             "search_image_by_text",
             "Search the web for image candidates by text query.",
@@ -751,6 +762,10 @@ def register_kimi_compat_skills(registry: SkillRegistry) -> int:
             ],
         ),
     ]
+
+
+def register_kimi_compat_skills(registry: SkillRegistry) -> int:
+    specs = [*_media_compat_specs(), *_web_data_compat_specs()]
     for name, description, affinity, handler, tests in specs:
         registry.register(
             Skill(

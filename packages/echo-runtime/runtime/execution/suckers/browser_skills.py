@@ -348,6 +348,7 @@ def _with_page(
     if sess is not None:
         try:
             from runtime.execution.suckers.browser_session_worker import (
+                BrowserSessionClosed,
                 get_browser_session_pool,
             )
 
@@ -363,7 +364,7 @@ def _with_page(
                     pool.get_or_create(key).submit(guarded),
                     served_track=Track.PLAYWRIGHT,
                 )
-            except RuntimeError:
+            except BrowserSessionClosed:
                 # The worker was closed (reaper eviction / timeout retirement)
                 # between get_or_create and submit — one fresh retry resolves
                 # the race (get_or_create makes a new worker for a closed key).

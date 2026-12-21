@@ -300,230 +300,185 @@ def _join_process_io(*threads: threading.Thread | None) -> None:
             thread.join(timeout=2.0)
 
 
-def stream_run(
-    argv: list[str],
+def _prepare_stream_sandbox(
     *,
-    input_data: str | None = None,
-    timeout: float | None,
-    cwd: str | None = None,
-    env: Mapping[str, str] | None = None,
-    encoding: str | None = None,
-    output_cap_bytes: int = 200_000,
-    on_timeout: Callable[[subprocess.Popen[str]], None] | None = None,
-    sandbox_dir: str | None = None,
-    allow_network: bool = False,
-    egress_allow_common: bool = False,
-    sandbox_required: bool = False,
-    approval_provider: Any | None = None,
-    thread_id: str = "",
-) -> dict[str, Any]:
-    """Run ``argv`` as a subprocess, streaming output as it arrives.
+    argv: list[str],
+    cwd: str | None,
+    run_cwd: str | None,
+    run_env: dict[str, str] | None,
+    env: Mapping[str, str] | None,
+    sandbox_dir: str,
+    allow_network: bool,
+    egress_allow_common: bool,
+    timeout_value: float | None,
+    approval_provider: Any | None,
+    thread_id: str,
+    env_mode: str,
+    command_process_backend_fn: Any,
+    policy_snapshot_fn: Any,
+) -> tuple[
+    dict[str, Any] | None, list[str], str | None, dict[str, str] | None, str, bool, str, str
+]:
+    """Validate sandbox root/cwd, build ``SandboxPolicy``, and transform argv/env."""
+    from runtime.safety.sandboxing.sandbox import SandboxPolicy, SandboxViolation
 
-    ``encoding`` explicitly sets the child output/input codec. Otherwise Python
-    flags/environment are inferred and native programs use the system codec.
-
-    Returns a dict with ``stdout``, ``stderr``, ``exit_code``,
-    ``timed_out``, ``stdout_truncated``, ``stderr_truncated``. Callers
-    are expected to merge in backend-specific keys (``container``,
-    ``pod``, ``host``, etc.) on the returned dict.
-
-    ``timeout`` values greater than zero are wall-clock limits. ``None`` or
-    a non-positive value disables the wall-clock limit while preserving
-    cancellation polling and process-tree cleanup. ``on_timeout`` is called
-    after a timed-out process is killed, letting the caller run any
-    backend-specific cleanup (e.g. ``docker kill``).
-    """
-    from runtime.safety.sandboxing.execution_mode import (
-        command_boundary,
-        command_process_backend,
-        command_sandbox_required,
-    )
-
-    cwd, sandbox_dir = command_boundary(cwd, sandbox_dir)
-    output_cap_bytes = _coerce_nonnegative_int(output_cap_bytes, 200_000)
-    timeout_value = None if timeout is None or float(timeout) <= 0 else float(timeout)
-    output_argv = list(argv)
-    run_cwd = cwd
-    run_env = dict(env) if env is not None else None
-    sandbox_backend = "direct"
-    sandbox_hard = False
-    sandbox_workspace: str | None = None
-    env_mode = "custom" if env is not None else "inherit"
-
-    def _policy_snapshot(
-        *,
-        process_group: bool = False,
-        result: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        return execution_policy_snapshot(
-            sandbox_requested=sandbox_dir is not None,
-            workspace=sandbox_workspace,
-            cwd=run_cwd,
-            backend=sandbox_backend,
-            hard=sandbox_hard,
-            allow_network=allow_network,
-            env_mode=env_mode,
-            process_group=process_group,
-            timeout_s=timeout_value,
-            result=result,
-        )
-
-    from runtime.safety.sandboxing.sandbox import (
-        SandboxViolation,
-    )
-
-    # High-risk callers (shell, git, quality checks and verification) opt in
-    # to this gate.  It closes the most dangerous legacy path: a commercial
-    # request reaching stream_run without the executor having injected a
-    # workspace sandbox.  Remote backend wrappers intentionally do not opt
-    # in because their argv is already a docker/kubectl/ssh control command.
-    if sandbox_required and sandbox_dir is None and command_sandbox_required():
-        return {
-            "error": (
-                "sandbox_violation: shared/commercial execution requires a "
-                "workspace sandbox and hard process backend"
-            ),
-            "execution_policy": _policy_snapshot(
-                result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
-            ),
-        }
-
-    if sandbox_dir is not None:
-        from runtime.safety.sandboxing.sandbox import (
-            SandboxPolicy,
-        )
-
-        sandbox_root = Path(sandbox_dir).expanduser().resolve()
-        sandbox_workspace = str(sandbox_root)
-        if not sandbox_root.is_dir():
-            return {
+    sandbox_root = Path(sandbox_dir).expanduser().resolve()
+    sandbox_workspace = str(sandbox_root)
+    if not sandbox_root.is_dir():
+        return (
+            {
                 "error": f"sandbox_violation: workspace not a directory: {sandbox_root}",
-                "execution_policy": _policy_snapshot(
-                    result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
+                "execution_policy": policy_snapshot_fn(
+                    workspace=sandbox_workspace,
+                    result={"status": "sandbox_violation", "error_type": "sandbox_violation"},
                 ),
-            }
-        if cwd is None:
-            run_cwd = str(sandbox_root)
-        else:
-            candidate = Path(cwd).expanduser()
-            if not candidate.is_absolute():
-                candidate = sandbox_root / candidate
-            candidate = candidate.resolve()
-            try:
-                candidate.relative_to(sandbox_root)
-            except ValueError:
-                return {
-                    "error": (
-                        f"sandbox_violation: cwd {candidate} escapes workspace {sandbox_root}"
-                    ),
-                    "execution_policy": _policy_snapshot(
-                        result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
-                    ),
-                }
-            if not candidate.is_dir():
-                return {
-                    "error": f"sandbox_violation: cwd is not a directory: {candidate}",
-                    "execution_policy": _policy_snapshot(
-                        result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
-                    ),
-                }
-            run_cwd = str(candidate)
-        policy = SandboxPolicy(
-            workspace=sandbox_root,
-            allow_network=allow_network,
-            timeout_s=timeout_value or 0.0,
-            extra_env=_sandbox_extra_env(env),
-            # Model inference endpoints stay reachable even when the sandbox
-            # is network-denied (Claude Desktop parity). Resolved lazily from
-            # custom_models.json / ANTHROPIC_BASE_URL; empty for network-allowed
-            # sandboxes. The "common domains" tier pre-allows dev-tool hosts.
-            inference_domains=_egress_domains_for_policy(allow_network, egress_allow_common),
-            egress_allow_common=egress_allow_common,
+            },
+            argv,
+            run_cwd,
+            run_env,
+            "direct",
+            False,
+            env_mode,
+            sandbox_workspace,
         )
-        run_env = policy.env_for()
-        env_mode = "allowlist"
+    if cwd is None:
+        run_cwd = str(sandbox_root)
+    else:
+        candidate = Path(cwd).expanduser()
+        if not candidate.is_absolute():
+            candidate = sandbox_root / candidate
+        candidate = candidate.resolve()
         try:
-            # Preserve the zero-argument seam used by embedders/tests when no
-            # deployment override is configured.  Commercial/explicit modes
-            # go through the mode-aware selector so they cannot downgrade.
-            choice = command_process_backend()
-            if getattr(choice, "needs_approval", False):
-                from runtime.safety.approval.exec_consent import unconfined_execution_denial
+            candidate.relative_to(sandbox_root)
+        except ValueError:
+            return (
+                {
+                    "error": f"sandbox_violation: cwd {candidate} escapes workspace {sandbox_root}",
+                    "execution_policy": policy_snapshot_fn(
+                        workspace=sandbox_workspace,
+                        result={"status": "sandbox_violation", "error_type": "sandbox_violation"},
+                    ),
+                },
+                argv,
+                run_cwd,
+                run_env,
+                "direct",
+                False,
+                env_mode,
+                sandbox_workspace,
+            )
+        if not candidate.is_dir():
+            return (
+                {
+                    "error": f"sandbox_violation: cwd is not a directory: {candidate}",
+                    "execution_policy": policy_snapshot_fn(
+                        workspace=sandbox_workspace,
+                        result={"status": "sandbox_violation", "error_type": "sandbox_violation"},
+                    ),
+                },
+                argv,
+                run_cwd,
+                run_env,
+                "direct",
+                False,
+                env_mode,
+                sandbox_workspace,
+            )
+        run_cwd = str(candidate)
 
-                denial = unconfined_execution_denial(
-                    list(argv), provider=approval_provider, thread_id=thread_id
-                )
-                if denial is not None:
-                    status, error = denial
-                    return {
+    policy = SandboxPolicy(
+        workspace=sandbox_root,
+        allow_network=allow_network,
+        timeout_s=timeout_value or 0.0,
+        extra_env=_sandbox_extra_env(env),
+        inference_domains=_egress_domains_for_policy(allow_network, egress_allow_common),
+        egress_allow_common=egress_allow_common,
+    )
+    run_env = policy.env_for()
+    env_mode = "allowlist"
+    try:
+        choice = command_process_backend_fn()
+        if getattr(choice, "needs_approval", False):
+            from runtime.safety.approval.exec_consent import unconfined_execution_denial
+
+            denial = unconfined_execution_denial(
+                list(argv), provider=approval_provider, thread_id=thread_id
+            )
+            if denial is not None:
+                status, error = denial
+                return (
+                    {
                         "error": error,
                         "sandbox_backend": "direct",
                         "sandbox_hard": False,
-                        "execution_policy": _policy_snapshot(
-                            result={
-                                "status": status,
-                                "error_type": error.split(":", 1)[0],
-                            }
+                        "execution_policy": policy_snapshot_fn(
+                            workspace=sandbox_workspace,
+                            cwd=run_cwd,
+                            env_mode=env_mode,
+                            result={"status": status, "error_type": error.split(":", 1)[0]},
                         ),
-                    }
-            run_argv, run_env, transformed_cwd = choice.backend.transform(
-                list(argv),
-                run_env,
-                Path(run_cwd),
-                policy,
-            )
-        except SandboxViolation as exc:
-            return {
-                "error": f"sandbox_violation: {exc}",
-                "execution_policy": _policy_snapshot(
-                    result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
-                ),
-            }
-        argv = run_argv
-        run_cwd = str(transformed_cwd)
-        sandbox_backend = choice.name
-        sandbox_hard = choice.hard
-
-    started_at = time.monotonic()
-    try:
-        from runtime.platform.process import tree
-
-        proc = tree.spawn_in_job(
-            _popen_args(argv),
-            stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding=encoding or _child_text_encoding(output_argv, run_env),
-            errors="replace",
-            cwd=run_cwd,
-            env=run_env,
-            bufsize=1,
-            shell=False,
+                    },
+                    argv,
+                    run_cwd,
+                    run_env,
+                    "direct",
+                    False,
+                    env_mode,
+                    sandbox_workspace,
+                )
+        assert run_cwd is not None
+        run_argv, run_env, transformed_cwd = choice.backend.transform(
+            list(argv),
+            run_env,
+            Path(run_cwd),
+            policy,
         )
-    except FileNotFoundError as e:
-        return {
-            "error": f"exec_failed: {e}",
-            "execution_policy": _policy_snapshot(
-                result={"status": "exec_failed", "error_type": "file_not_found"}
-            ),
-        }
-    except OSError as e:
-        return {
-            "error": f"exec_failed: {e}",
-            "execution_policy": _policy_snapshot(
-                result={"status": "exec_failed", "error_type": type(e).__name__}
-            ),
-        }
+    except SandboxViolation as exc:
+        return (
+            {
+                "error": f"sandbox_violation: {exc}",
+                "execution_policy": policy_snapshot_fn(
+                    workspace=sandbox_workspace,
+                    cwd=run_cwd,
+                    env_mode=env_mode,
+                    result={"status": "sandbox_violation", "error_type": "sandbox_violation"},
+                ),
+            },
+            argv,
+            run_cwd,
+            run_env,
+            "direct",
+            False,
+            env_mode,
+            sandbox_workspace,
+        )
+    return (
+        None,
+        run_argv,
+        str(transformed_cwd),
+        run_env,
+        choice.name,
+        choice.hard,
+        env_mode,
+        sandbox_workspace,
+    )
 
-    from runtime.platform.process import tool_output_sink
+
+def _collect_stream_process(
+    proc: subprocess.Popen[str],
+    *,
+    input_data: str | None,
+    output_cap_bytes: int,
+    timeout_value: float | None,
+    started_at: float,
+    on_timeout: Callable[[subprocess.Popen[str]], None] | None,
+) -> tuple[str, str, bool, bool, bool, bool, bool]:
+    """Stream stdout/stderr threads and poll cancellation/timeout until ``proc`` exits."""
+    from runtime.platform.process import tool_output_sink, tree
     from runtime.safety.approval.cancellation import current_cancellation_token
 
-    # Capture the sink on the calling thread — reader threads below do
-    # not inherit ContextVars.
     sink = tool_output_sink.current_sink()
     cancel_token = current_cancellation_token()
-
     stdout_parts: list[str] = []
     stderr_parts: list[str] = []
     stream_state: dict[str, dict[str, Any]] = {
@@ -550,18 +505,13 @@ def stream_run(
                 stream.close()
 
     t_out = threading.Thread(
-        target=_reader,
-        args=(proc.stdout, stdout_parts, "stdout"),
-        daemon=True,
+        target=_reader, args=(proc.stdout, stdout_parts, "stdout"), daemon=True
     )
     t_err = threading.Thread(
-        target=_reader,
-        args=(proc.stderr, stderr_parts, "stderr"),
-        daemon=True,
+        target=_reader, args=(proc.stderr, stderr_parts, "stderr"), daemon=True
     )
     t_out.start()
     t_err.start()
-
     t_in = _start_child_input(proc, input_data)
 
     timed_out = False
@@ -583,24 +533,167 @@ def stream_run(
                         on_timeout(proc)
                 break
             try:
-                # Short wait slice so we can poll the cancel token
-                # roughly every 100ms. Choosing too small wastes CPU;
-                # too large delays responding to a stop click.
                 proc.wait(timeout=0.1 if remaining is None else min(remaining, 0.1))
                 break
             except subprocess.TimeoutExpired:
                 continue
     finally:
         _join_process_io(t_in, t_out, t_err)
-        # Preserve daemons after normal completion; timeout/cancel already
-        # terminated the whole job, including descendants of an exited parent.
         tree.detach_process_job(proc)
 
-    raw_stdout = "".join(stdout_parts)
-    raw_stderr = "".join(stderr_parts)
+    return (
+        "".join(stdout_parts),
+        "".join(stderr_parts),
+        timed_out,
+        cancelled,
+        killed,
+        bool(stream_state["stdout"]["truncated"]),
+        bool(stream_state["stderr"]["truncated"]),
+    )
+
+
+def stream_run(
+    argv: list[str],
+    *,
+    input_data: str | None = None,
+    timeout: float | None,
+    cwd: str | None = None,
+    env: Mapping[str, str] | None = None,
+    encoding: str | None = None,
+    output_cap_bytes: int = 200_000,
+    on_timeout: Callable[[subprocess.Popen[str]], None] | None = None,
+    sandbox_dir: str | None = None,
+    allow_network: bool = False,
+    egress_allow_common: bool = False,
+    sandbox_required: bool = False,
+    approval_provider: Any | None = None,
+    thread_id: str = "",
+) -> dict[str, Any]:
+    """Run ``argv`` as a subprocess, streaming output as it arrives."""
+    from runtime.platform.process import tree
+    from runtime.safety.sandboxing.execution_mode import (
+        command_boundary,
+        command_process_backend,
+        command_sandbox_required,
+    )
+
+    cwd, sandbox_dir = command_boundary(cwd, sandbox_dir)
+    output_cap_bytes = _coerce_nonnegative_int(output_cap_bytes, 200_000)
+    timeout_value = None if timeout is None or float(timeout) <= 0 else float(timeout)
+    output_argv = list(argv)
+    run_cwd = cwd
+    run_env = dict(env) if env is not None else None
+    sandbox_backend = "direct"
+    sandbox_hard = False
+    sandbox_workspace: str | None = None
+    env_mode = "custom" if env is not None else "inherit"
+
+    def _policy_snapshot(
+        *,
+        process_group: bool = False,
+        result: Mapping[str, Any] | None = None,
+        workspace: str | None = None,
+        cwd: str | None = None,
+        env_mode: str | None = None,
+    ) -> dict[str, Any]:
+        return execution_policy_snapshot(
+            sandbox_requested=sandbox_dir is not None,
+            workspace=workspace if workspace is not None else sandbox_workspace,
+            cwd=cwd if cwd is not None else run_cwd,
+            backend=sandbox_backend,
+            hard=sandbox_hard,
+            allow_network=allow_network,
+            env_mode=env_mode
+            if env_mode is not None
+            else ("custom" if env is not None else "inherit"),
+            process_group=process_group,
+            timeout_s=timeout_value,
+            result=result,
+        )
+
+    if sandbox_required and sandbox_dir is None and command_sandbox_required():
+        return {
+            "error": (
+                "sandbox_violation: shared/commercial execution requires a "
+                "workspace sandbox and hard process backend"
+            ),
+            "execution_policy": _policy_snapshot(
+                result={"status": "sandbox_violation", "error_type": "sandbox_violation"}
+            ),
+        }
+
+    if sandbox_dir is not None:
+        (
+            early_error,
+            argv,
+            run_cwd,
+            run_env,
+            sandbox_backend,
+            sandbox_hard,
+            env_mode,
+            sandbox_workspace,
+        ) = _prepare_stream_sandbox(
+            argv=argv,
+            cwd=cwd,
+            run_cwd=run_cwd,
+            run_env=run_env,
+            env=env,
+            sandbox_dir=sandbox_dir,
+            allow_network=allow_network,
+            egress_allow_common=egress_allow_common,
+            timeout_value=timeout_value,
+            approval_provider=approval_provider,
+            thread_id=thread_id,
+            env_mode=env_mode,
+            command_process_backend_fn=command_process_backend,
+            policy_snapshot_fn=_policy_snapshot,
+        )
+        if early_error is not None:
+            return early_error
+
+    started_at = time.monotonic()
+    try:
+        proc = tree.spawn_in_job(
+            _popen_args(argv),
+            stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding=encoding or _child_text_encoding(output_argv, run_env),
+            errors="replace",
+            cwd=run_cwd,
+            env=run_env,
+            bufsize=1,
+            shell=False,
+        )
+    except FileNotFoundError as e:
+        return {
+            "error": f"exec_failed: {e}",
+            "execution_policy": _policy_snapshot(
+                env_mode=env_mode,
+                result={"status": "exec_failed", "error_type": "file_not_found"},
+            ),
+        }
+    except OSError as e:
+        return {
+            "error": f"exec_failed: {e}",
+            "execution_policy": _policy_snapshot(
+                env_mode=env_mode,
+                result={"status": "exec_failed", "error_type": type(e).__name__},
+            ),
+        }
+
+    raw_stdout, raw_stderr, timed_out, cancelled, killed, stdout_truncated, stderr_truncated = (
+        _collect_stream_process(
+            proc,
+            input_data=input_data,
+            output_cap_bytes=output_cap_bytes,
+            timeout_value=timeout_value,
+            started_at=started_at,
+            on_timeout=on_timeout,
+        )
+    )
     duration_ms = int((time.monotonic() - started_at) * 1000)
-    stdout_truncated = bool(stream_state["stdout"]["truncated"])
-    stderr_truncated = bool(stream_state["stderr"]["truncated"])
     exit_code = None if (timed_out or cancelled) else proc.returncode
     status = "completed"
     if timed_out:
@@ -631,5 +724,7 @@ def stream_run(
         "stderr_truncated": stderr_truncated,
         "sandbox_backend": sandbox_backend,
         "sandbox_hard": sandbox_hard,
-        "execution_policy": _policy_snapshot(process_group=True, result=result_snapshot),
+        "execution_policy": _policy_snapshot(
+            process_group=True, env_mode=env_mode, result=result_snapshot
+        ),
     }

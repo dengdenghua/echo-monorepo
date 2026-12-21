@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import threading
 from typing import Any
 
 from runtime.platform.models.model_capabilities import model_is_reasoning
@@ -405,3 +407,69 @@ _OPENAI_REASONING_EFFORT: dict[str, str] = {
     "xhigh": "high",
     "max": "high",
 }
+
+
+class _OpenAIStreamCancelGuard:
+    """Coordinate immediate socket/response abort when the parent cancellation token fires."""
+
+    def __init__(self, *, client: Any, close_after: bool) -> None:
+        self.client = client
+        self.close_after = close_after
+        self.transport_cancelled = threading.Event()
+        self.response_lock = threading.Lock()
+        self.active_response: Any = None
+
+    @staticmethod
+    def close_quietly(target: Any) -> None:
+        close = getattr(target, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:  # noqa: BLE001 — cancellation is best-effort
+            return
+
+    def _shutdown_owned_response_socket(self, response: Any) -> None:
+        if not self.close_after:
+            return
+        extensions = getattr(response, "extensions", None)
+        if not isinstance(extensions, dict):
+            return
+        network_stream = extensions.get("network_stream")
+        get_extra_info = getattr(network_stream, "get_extra_info", None)
+        if not callable(get_extra_info):
+            return
+        try:
+            response_socket = get_extra_info("socket")
+            shutdown = getattr(response_socket, "shutdown", None)
+            if callable(shutdown):
+                shutdown(socket.SHUT_RDWR)
+        except (OSError, RuntimeError, ValueError):
+            return
+
+    def cancel_active_transport(self, _reason: str) -> None:
+        self.transport_cancelled.set()
+        with self.response_lock:
+            response = self.active_response
+        if response is not None:
+            self._shutdown_owned_response_socket(response)
+            self.close_quietly(response)
+        if self.close_after:
+            self.close_quietly(self.client)
+
+    def activate_response(self, response: Any) -> bool:
+        with self.response_lock:
+            if self.transport_cancelled.is_set():
+                close_now = True
+            else:
+                self.active_response = response
+                close_now = False
+        if close_now:
+            self._shutdown_owned_response_socket(response)
+            self.close_quietly(response)
+        return not close_now
+
+    def deactivate_response(self, response: Any) -> None:
+        with self.response_lock:
+            if self.active_response is response:
+                self.active_response = None

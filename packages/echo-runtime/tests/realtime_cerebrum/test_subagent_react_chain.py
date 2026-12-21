@@ -68,7 +68,7 @@ def test_parent_turn_dispatches_child_through_react_loop(monkeypatch, tmp_path: 
     import runtime.core.cerebrum.react_loop as rl
     import runtime.execution.subagents.bridge as bridge
     from runtime.core.cerebrum.react_loop import ReActResult
-    from runtime.execution.subagents import react_drive
+    from runtime.execution.subagents import loop_drive
     from runtime.execution.subagents._ambient import current_react_stack
 
     captured: dict[str, Any] = {}
@@ -77,7 +77,7 @@ def test_parent_turn_dispatches_child_through_react_loop(monkeypatch, tmp_path: 
 
     # Record the child react-loop invocation (thread id + role context) while
     # still running the REAL dispatch chain so the whole link is exercised.
-    _real_run_subagent = react_drive.run_subagent_react_loop
+    _real_run_subagent = loop_drive.run_subagent_react_loop
 
     def _recording_run_subagent(stack, **kw):
         child_loop_calls.append(
@@ -90,7 +90,7 @@ def test_parent_turn_dispatches_child_through_react_loop(monkeypatch, tmp_path: 
         )
         return _real_run_subagent(stack, **kw)
 
-    monkeypatch.setattr(react_drive, "run_subagent_react_loop", _recording_run_subagent)
+    monkeypatch.setattr(loop_drive, "run_subagent_react_loop", _recording_run_subagent)
 
     # The child's react loop is scripted to complete immediately; the point is
     # the child is driven through the MAIN loop, not the bespoke mini-loop.
@@ -98,7 +98,7 @@ def test_parent_turn_dispatches_child_through_react_loop(monkeypatch, tmp_path: 
         yield {"type": "react_completed"}
         return ReActResult(success=True, final_answer="child done")
 
-    monkeypatch.setattr(react_drive, "stream_react_loop", _real_child_loop)
+    monkeypatch.setattr(loop_drive, "stream_react_loop", _real_child_loop)
 
     # Record the dispatch context/session while still running the real chain.
     _real_dispatch = bridge._dispatch
@@ -196,24 +196,24 @@ def test_parent_turn_respects_react_loop_opt_out(monkeypatch, tmp_path: Path) ->
     import runtime.core.cerebrum.react_loop as rl
     import runtime.execution.subagents.bridge as bridge
     from runtime.core.cerebrum.react_loop import ReActResult
-    from runtime.execution.subagents import react_drive
+    from runtime.execution.subagents import loop_drive
     from runtime.execution.subagents._ambient import current_react_stack
 
     captured: dict[str, Any] = {}
     child_loop_calls: list[dict[str, Any]] = []
-    _real_run_subagent = react_drive.run_subagent_react_loop
+    _real_run_subagent = loop_drive.run_subagent_react_loop
 
     def _recording_run_subagent(stack, **kw):
         child_loop_calls.append({"thread_id": kw.get("thread_id")})
         return _real_run_subagent(stack, **kw)
 
-    monkeypatch.setattr(react_drive, "run_subagent_react_loop", _recording_run_subagent)
+    monkeypatch.setattr(loop_drive, "run_subagent_react_loop", _recording_run_subagent)
 
     def _real_child_loop(stack, intent, agent, **kwargs):  # noqa: ARG001
         yield {"type": "react_completed"}
         return ReActResult(success=True, final_answer="child done")
 
-    monkeypatch.setattr(react_drive, "stream_react_loop", _real_child_loop)
+    monkeypatch.setattr(loop_drive, "stream_react_loop", _real_child_loop)
 
     _real_dispatch = bridge._dispatch
 

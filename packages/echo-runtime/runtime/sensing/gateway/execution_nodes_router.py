@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -87,24 +87,15 @@ def _remote_connections(can_manage: bool) -> dict:
     return {"enabled": True, "can_manage": True, "connections": remote_connections(registry)}
 
 
-def create_execution_nodes_router(
+def _make_execution_node_helpers(
     *,
-    collaboration_store=None,
-    workspace_store=None,
-    lease_store=None,
-    identity_store=None,
-    require_auth=False,
-    jwt_secret=None,
-    jwt_issuer=None,
-    jwt_audience=None,
-) -> APIRouter:
-    store = collaboration_store or CollaborationStore()
-    spaces = workspace_store or WorkspaceStore()
-    leases = lease_store or LeaseStore()
-    control = ExecutionNodeControl(store)
-    router = APIRouter(prefix="/api/execution", tags=["execution"])
-    auth_options = dict(jwt_secret=jwt_secret, jwt_issuer=jwt_issuer, jwt_audience=jwt_audience)
-
+    store: CollaborationStore,
+    spaces: WorkspaceStore,
+    control: ExecutionNodeControl,
+    identity_store: Any,
+    require_auth: bool,
+    auth_options: dict[str, Any],
+) -> tuple[Any, Any, Any, Any]:
     def principal(request, *, operator=False):
         resolver = require_operator if operator else resolve_principal
         value = resolver(request, identity_store, require_auth, **auth_options)
@@ -150,9 +141,80 @@ def create_execution_nodes_router(
         workspace(spec["workspace_id"], tenant, spec["actor_id"])
         return run, node
 
-    def conflict(exc):
-        return HTTPException(409, str(exc))
+    return principal, workspace, owned_run, worker_run
 
+
+def _store_delivery_result(
+    store: CollaborationStore,
+    control: ExecutionNodeControl,
+    run_id: str,
+    run: dict,
+    body: NodeResult,
+) -> dict:
+    descriptor = run["input"].get("input_snapshot")
+    if descriptor and body.success and body.input_sha256 != descriptor["sha256"]:
+        raise ValueError("result must acknowledge the pinned execution input")
+    delivery_hash = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    if run["status"] in {"completed", "failed"}:
+        previous = run.get("result") or {}
+        if (
+            previous.get("delivery_id") == f"{body.node_id}:{body.instance_id}:{body.attempt}"
+            and previous.get("delivery_sha256") == delivery_hash
+        ):
+            return run
+        raise RuntimeError("task already finished by another attempt")
+    store.heartbeat_collaboration_run(
+        run_id,
+        worker_id=f"{body.node_id}:{body.instance_id}",
+        expected_attempt=body.attempt,
+        lease_seconds=15,
+    )
+    root = store.base_dir / "execution-artifacts" / run_id / str(body.attempt)
+    if descriptor and body.success:
+        verify_archive(control.input_archive(run_id), descriptor)
+        manifest = read_manifest(control.input_archive(run_id))
+        for artifact in body.artifacts:
+            expected = manifest.get(relative_path(artifact.path), {}).get("sha256")
+            if artifact.baseline_sha256 != expected:
+                raise ValueError("delivery baseline does not match pinned execution input")
+    if sum(len(a.content) for a in body.artifacts) > (MAX_DELIVERY * 4 // 3 + 128):
+        raise ValueError("delivery exceeds 32 MiB")
+    names = [relative_path(a.path).casefold() for a in body.artifacts]
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate delivery paths")
+    if (
+        root.exists()
+        and sum(p.stat().st_size for p in root.iterdir() if p.is_file()) > MAX_DELIVERY
+    ):
+        raise ValueError("delivery storage limit reached")
+    artifacts = (
+        [receive_artifact(root, a.model_dump()) for a in body.artifacts] if body.success else []
+    )
+    payload = dict(
+        output=body.output,
+        artifacts=artifacts,
+        delivery_sha256=delivery_hash,
+        delivery_id=f"{body.node_id}:{body.instance_id}:{body.attempt}",
+    )
+    return store.transition_collaboration_run(
+        run_id,
+        status="completed" if body.success else "failed",
+        result=payload,
+        error=body.error,
+        worker_id=f"{body.node_id}:{body.instance_id}",
+        expected_attempt=body.attempt,
+    )
+
+
+def _register_node_and_submission_routes(
+    router: APIRouter,
+    *,
+    store: CollaborationStore,
+    control: ExecutionNodeControl,
+    principal: Any,
+    workspace: Any,
+    owned_run: Any,
+) -> None:
     @router.post("/nodes")
     def advertise(request: Request, body: NodeAdvertisement):
         tenant, actor = principal(request, operator=True)
@@ -167,7 +229,7 @@ def create_execution_nodes_router(
             )
             return {"registered": True}
         except (ValueError, PermissionError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get("/nodes")
     def nodes(request: Request, workspace_id: str):
@@ -179,7 +241,7 @@ def create_execution_nodes_router(
     def locations(request: Request):
         """Where a conversation can run, for the composer's work-location picker."""
         tenant, actor = principal(request)
-        nodes = []
+        node_list = []
         for node in control.nodes(tenant):
             workspaces = []
             for workspace_id in node["workspace_ids"]:
@@ -191,7 +253,7 @@ def create_execution_nodes_router(
                     {"id": ws.id, "name": ws.name, "ready": bool(execution_directory(ws)["ready"])}
                 )
             if workspaces:
-                nodes.append(
+                node_list.append(
                     {
                         "node_id": node["node_id"],
                         "label": node["label"],
@@ -208,10 +270,9 @@ def create_execution_nodes_router(
         from runtime.sensing.gateway.work_locations import wsl_distros
 
         return {
-            "execution_nodes": nodes,
+            "execution_nodes": node_list,
             "remote": _remote_connections(can_manage),
             "wsl": wsl_distros() if can_manage else {"available": False, "distros": []},
-            # Hosted runs need an Echo cloud service; not offered yet.
             "cloud": {"available": False},
         }
 
@@ -228,7 +289,7 @@ def create_execution_nodes_router(
                 **body.model_dump(),
             )
         except (ValueError, RuntimeError, OSError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get("/tasks")
     def tasks(request: Request):
@@ -250,13 +311,25 @@ def create_execution_nodes_router(
                 run_id, status="cancelled", event_type="cancel"
             )
         except (ValueError, RuntimeError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get("/tasks/{run_id}")
     def task(request: Request, run_id: str):
         run = owned_run(request, run_id)
         return {**run, "events": store.collaboration_run_events(run_id)}
 
+
+def _register_worker_and_delivery_routes(
+    router: APIRouter,
+    *,
+    store: CollaborationStore,
+    leases: LeaseStore,
+    control: ExecutionNodeControl,
+    principal: Any,
+    workspace: Any,
+    owned_run: Any,
+    worker_run: Any,
+) -> None:
     @router.get("/nodes/{node_id}/pending")
     def pending(request: Request, node_id: str):
         tenant, actor = principal(request, operator=True)
@@ -288,7 +361,7 @@ def create_execution_nodes_router(
             _, node = worker_run(request, run_id, body)
             return control.claim(run_id, node=node, instance_id=body.instance_id)
         except (ValueError, RuntimeError, PermissionError, KeyError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post("/tasks/{run_id}/heartbeat")
     def heartbeat(request: Request, run_id: str, body: NodeClaim):
@@ -301,70 +374,15 @@ def create_execution_nodes_router(
                 lease_seconds=15,
             )
         except (ValueError, RuntimeError, PermissionError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post("/tasks/{run_id}/result")
     def result(request: Request, run_id: str, body: NodeResult):
         try:
             run, _ = worker_run(request, run_id, body)
-            descriptor = run["input"].get("input_snapshot")
-            if descriptor and body.success and body.input_sha256 != descriptor["sha256"]:
-                raise ValueError("result must acknowledge the pinned execution input")
-            delivery_hash = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
-            if run["status"] in {"completed", "failed"}:
-                previous = run.get("result") or {}
-                if (
-                    previous.get("delivery_id")
-                    == f"{body.node_id}:{body.instance_id}:{body.attempt}"
-                    and previous.get("delivery_sha256") == delivery_hash
-                ):
-                    return run
-                raise RuntimeError("task already finished by another attempt")
-            store.heartbeat_collaboration_run(
-                run_id,
-                worker_id=f"{body.node_id}:{body.instance_id}",
-                expected_attempt=body.attempt,
-                lease_seconds=15,
-            )
-            root = store.base_dir / "execution-artifacts" / run_id / str(body.attempt)
-            if descriptor and body.success:
-                verify_archive(control.input_archive(run_id), descriptor)
-                manifest = read_manifest(control.input_archive(run_id))
-                for artifact in body.artifacts:
-                    expected = manifest.get(relative_path(artifact.path), {}).get("sha256")
-                    if artifact.baseline_sha256 != expected:
-                        raise ValueError("delivery baseline does not match pinned execution input")
-            if sum(len(a.content) for a in body.artifacts) > (MAX_DELIVERY * 4 // 3 + 128):
-                raise ValueError("delivery exceeds 32 MiB")
-            names = [relative_path(a.path).casefold() for a in body.artifacts]
-            if len(names) != len(set(names)):
-                raise ValueError("duplicate delivery paths")
-            if (
-                root.exists()
-                and sum(p.stat().st_size for p in root.iterdir() if p.is_file()) > MAX_DELIVERY
-            ):
-                raise ValueError("delivery storage limit reached")
-            artifacts = (
-                [receive_artifact(root, a.model_dump()) for a in body.artifacts]
-                if body.success
-                else []
-            )
-            payload = dict(
-                output=body.output,
-                artifacts=artifacts,
-                delivery_sha256=delivery_hash,
-                delivery_id=f"{body.node_id}:{body.instance_id}:{body.attempt}",
-            )
-            return store.transition_collaboration_run(
-                run_id,
-                status="completed" if body.success else "failed",
-                result=payload,
-                error=body.error,
-                worker_id=f"{body.node_id}:{body.instance_id}",
-                expected_attempt=body.attempt,
-            )
+            return _store_delivery_result(store, control, run_id, run, body)
         except (ValueError, RuntimeError, PermissionError, OSError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post("/tasks/{run_id}/input")
     def input_snapshot(request: Request, run_id: str, body: NodeClaim):
@@ -383,7 +401,7 @@ def create_execution_nodes_router(
             verify_archive(archive, descriptor)
             return FileResponse(archive, media_type="application/zip", filename="input.zip")
         except (ValueError, RuntimeError, PermissionError, OSError) as exc:
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.post("/tasks/{run_id}/actions")
     def action(request: Request, run_id: str, body: TaskAction):
@@ -421,7 +439,7 @@ def create_execution_nodes_router(
         except Exception as exc:
             if isinstance(exc, HTTPException):
                 raise
-            raise conflict(exc) from exc
+            raise HTTPException(409, str(exc)) from exc
 
     @router.get("/tasks/{run_id}/artifacts/{index}")
     def download(request: Request, run_id: str, index: int):
@@ -439,4 +457,49 @@ def create_execution_nodes_router(
             filename=Path(artifact["path"]).name,
         )
 
+
+def create_execution_nodes_router(
+    *,
+    collaboration_store=None,
+    workspace_store=None,
+    lease_store=None,
+    identity_store=None,
+    require_auth=False,
+    jwt_secret=None,
+    jwt_issuer=None,
+    jwt_audience=None,
+) -> APIRouter:
+    store = collaboration_store or CollaborationStore()
+    spaces = workspace_store or WorkspaceStore()
+    leases = lease_store or LeaseStore()
+    control = ExecutionNodeControl(store)
+    router = APIRouter(prefix="/api/execution", tags=["execution"])
+    auth_options = dict(jwt_secret=jwt_secret, jwt_issuer=jwt_issuer, jwt_audience=jwt_audience)
+
+    principal, workspace, owned_run, worker_run = _make_execution_node_helpers(
+        store=store,
+        spaces=spaces,
+        control=control,
+        identity_store=identity_store,
+        require_auth=require_auth,
+        auth_options=auth_options,
+    )
+    _register_node_and_submission_routes(
+        router,
+        store=store,
+        control=control,
+        principal=principal,
+        workspace=workspace,
+        owned_run=owned_run,
+    )
+    _register_worker_and_delivery_routes(
+        router,
+        store=store,
+        leases=leases,
+        control=control,
+        principal=principal,
+        workspace=workspace,
+        owned_run=owned_run,
+        worker_run=worker_run,
+    )
     return router

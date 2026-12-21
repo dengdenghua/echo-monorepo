@@ -44,19 +44,17 @@ def _wire_computer_vision(state: Any, stack: Any) -> None:
     automation_rt = getattr(getattr(state, "registry", None), "automation_runtime", None)
     if automation_rt is None or getattr(automation_rt, "vision_planner", None) is not None:
         return
-    router = getattr(stack, "router", None) or getattr(
-        getattr(stack, "planner", None), "router", None
-    )
+    from runtime.execution.model_services import native_model_services
+
+    router, configured = native_model_services(stack)
+    if router is None:
+        router = getattr(stack, "router", None)
     if router is None:
         return
-    from runtime.execution.suckers.computer_som import build_uia_grounding_prompt
     from runtime.execution.suckers.computer_use_loop import ModelRouterVisionPlanner
     from runtime.platform.plugins.automation import configure_computer_vision
 
-    planner = ModelRouterVisionPlanner(
-        router=router,
-        grounding=lambda: build_uia_grounding_prompt()[0],
-    )
+    planner = ModelRouterVisionPlanner.for_host(router, configured)
     configure_computer_vision(state.registry, planner, journal=getattr(state, "journal", None))
 
 

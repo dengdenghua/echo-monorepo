@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from runtime.core.cerebrum.react_types import ReActResult
+from runtime.core.cerebrum.loop_types import ReActResult
 from runtime.execution.loops.controller import LoopController
 from runtime.execution.loops.models import (
     LoopPolicy,

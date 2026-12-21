@@ -348,6 +348,18 @@ def custom_acp_presets() -> list[dict[str, Any]]:
             "description": "OpenCode v2 原生 ACP 模式 · 支持 Google AI Ultra 独立额度（Gemini 4）",
         },
         {
+            "preset": "minimax-code",
+            "id": "minimax-code-acp",
+            "name": "MiniMax Code (ACP)",
+            "command": "mcode",
+            "args": ["acp"],
+            "default_model": "auto",
+            "supports_vision": True,
+            "allow_fs": False,
+            "allow_terminal": False,
+            "description": "MiniMax Code (mcode) 开源编码智能体 · 原生 ACP 模式",
+        },
+        {
             "preset": "echo-acp",
             "id": "echo-acp-local",
             "name": "Echo AI (Self ACP)",

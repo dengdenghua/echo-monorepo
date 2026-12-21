@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from runtime.core.cerebrum.react_loop_controls import _emit_assistant_chunk
+from runtime.core.cerebrum.loop_controls import _emit_assistant_chunk
 from runtime.memory.journal import (
     AssistantChunkEvent,
     InMemoryJournal,

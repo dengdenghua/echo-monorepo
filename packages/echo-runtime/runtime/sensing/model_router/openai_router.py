@@ -5,8 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import socket
-import threading
 from typing import Any
 
 from runtime.adapters.instrumentation import record_gen_ai_cost, trace_stage
@@ -46,6 +44,9 @@ from runtime.sensing.model_router.openai_router_wire import (
     _openai_reasoning_effort as _openai_reasoning_effort,
 )
 from runtime.sensing.model_router.openai_router_wire import (
+    _OpenAIStreamCancelGuard,
+)
+from runtime.sensing.model_router.openai_router_wire import (
     _opencode_session_headers as _opencode_session_headers,
 )
 from runtime.sensing.model_router.openai_router_wire import (
@@ -60,6 +61,7 @@ from runtime.sensing.model_router.openai_router_wire import (
 from runtime.sensing.model_router.openai_router_wire import (
     _without_openai_thinking as _without_openai_thinking,
 )
+from runtime.sensing.model_router.prefix_stability import canonicalize_json_schema
 
 from ._response_parsers import tool_call_from_arguments
 from .custom_model_flags import (
@@ -304,13 +306,7 @@ class OpenAIModelRouter(Provider, ModelRouter):
     # ─── Streaming ────────────────────────────────────
 
     def call_stream(self, request: ModelRequest):
-        """Real SSE streaming via the shared OpenAI-compat parser.
-
-        Opens an httpx streaming POST with ``stream=True`` and
-        delegates line parsing to ``iter_openai_sse``. Any new
-        OpenAI-compat provider gets streaming for free by following
-        the same pattern.
-        """
+        """Real SSE streaming via the shared OpenAI-compat parser."""
         from runtime.safety.approval.cancellation import current_cancellation_token
 
         from .openai_compat_stream import iter_openai_sse
@@ -332,136 +328,28 @@ class OpenAIModelRouter(Provider, ModelRouter):
             else:
                 from ._http_pool import get_pooled_httpx_client
 
-                # Streaming-tuned timeouts: tight read cap wakes stalled upstreams promptly.
                 client, close_after = get_pooled_httpx_client(
                     httpx,
                     timeout=httpx.Timeout(connect=30.0, read=45.0, write=30.0, pool=10.0),
                 )
             url = f"{self.base_url}/chat/completions"
             cancellation = current_cancellation_token()
-            transport_cancelled = threading.Event()
-            response_lock = threading.Lock()
-            active_response: Any = None
-
-            def _close_quietly(target: Any) -> None:
-                close = getattr(target, "close", None)
-                if not callable(close):
-                    return
-                try:
-                    close()
-                except Exception:  # noqa: BLE001 — cancellation is best-effort
-                    return
-
-            def _shutdown_owned_response_socket(response: Any) -> None:
-                """Wake a cross-thread socket read before closing the response.
-
-                ``httpx.Response.close()`` alone does not reliably interrupt a
-                synchronous ``recv`` already blocked in another thread (notably
-                on macOS). The response exposes its dedicated httpcore network
-                stream through extensions; shutting that socket down wakes the
-                reader immediately. Only owned clients take this path so a
-                multiplexed/shared transport cannot lose unrelated requests.
-                """
-                if not close_after:
-                    return
-                extensions = getattr(response, "extensions", None)
-                if not isinstance(extensions, dict):
-                    return
-                network_stream = extensions.get("network_stream")
-                get_extra_info = getattr(network_stream, "get_extra_info", None)
-                if not callable(get_extra_info):
-                    return
-                try:
-                    response_socket = get_extra_info("socket")
-                    shutdown = getattr(response_socket, "shutdown", None)
-                    if callable(shutdown):
-                        shutdown(socket.SHUT_RDWR)
-                except (OSError, RuntimeError, ValueError):
-                    return
-
-            def _cancel_active_transport(_reason: str) -> None:
-                """Abort the provider read instead of waiting for its timeout."""
-                transport_cancelled.set()
-                with response_lock:
-                    response = active_response
-                if response is not None:
-                    _shutdown_owned_response_socket(response)
-                    _close_quietly(response)
-                # An owned client may still be waiting for response headers,
-                # before ``client.stream`` has exposed a response to close.
-                # Never close an injected/shared client: abort only this
-                # response in that case.
-                if close_after:
-                    _close_quietly(client)
-
-            def _activate_response(response: Any) -> bool:
-                nonlocal active_response
-                with response_lock:
-                    if transport_cancelled.is_set():
-                        close_now = True
-                    else:
-                        active_response = response
-                        close_now = False
-                if close_now:
-                    _shutdown_owned_response_socket(response)
-                    _close_quietly(response)
-                return not close_now
-
-            def _deactivate_response(response: Any) -> None:
-                nonlocal active_response
-                with response_lock:
-                    if active_response is response:
-                        active_response = None
-
-            unsubscribe_cancel = cancellation.on_cancelled(_cancel_active_transport)
+            guard = _OpenAIStreamCancelGuard(client=client, close_after=close_after)
+            unsubscribe_cancel = cancellation.on_cancelled(guard.cancel_active_transport)
             try:
                 if cancellation.is_cancelled:
                     return
-                with client.stream(
-                    "POST",
-                    url,
-                    json=payload,
-                    headers=self._build_headers(),
-                ) as r:
-                    if not _activate_response(r):
-                        return
-                    try:
-                        if r.status_code < 400:
-                            yield from iter_openai_sse(
-                                r,
-                                model=model,
-                                provider="openai_compat",
-                                cancelled=lambda: cancellation.is_cancelled,
-                            )
-                            return
-                        r.read()
-                        first_status = r.status_code
-                        first_text = r.text
-                    finally:
-                        _deactivate_response(r)
-
                 seen_payloads = {_compat_payload_fingerprint(payload)}
-                retry_queue = self._retry_payloads(
-                    first_status,
-                    first_text,
-                    payload,
-                    model,
-                    seen_payloads=seen_payloads,
-                )
+                retry_queue: list[Any] = []
+                first_status = 0
+                first_text = ""
+                attempt_payload = payload
                 attempt = 0
-                while retry_queue and attempt < _MAX_COMPAT_RETRY_ATTEMPTS:
-                    if cancellation.is_cancelled:
-                        return
-                    retry = retry_queue.pop(0)
-                    attempt += 1
-                    self._record_compat_retry(span, model, profile, attempt, retry)
+                while True:
                     with client.stream(
-                        "POST",
-                        url,
-                        json=retry.payload,
-                        headers=self._build_headers(),
+                        "POST", url, json=attempt_payload, headers=self._build_headers()
                     ) as r:
-                        if not _activate_response(r):
+                        if not guard.activate_response(r):
                             return
                         try:
                             if r.status_code < 400:
@@ -476,16 +364,24 @@ class OpenAIModelRouter(Provider, ModelRouter):
                             first_status = r.status_code
                             first_text = r.text
                         finally:
-                            _deactivate_response(r)
+                            guard.deactivate_response(r)
                     retry_queue.extend(
                         self._retry_payloads(
                             first_status,
                             first_text,
-                            retry.payload,
+                            attempt_payload,
                             model,
                             seen_payloads=seen_payloads,
-                        ),
+                        )
                     )
+                    if not retry_queue or attempt >= _MAX_COMPAT_RETRY_ATTEMPTS:
+                        break
+                    if cancellation.is_cancelled:
+                        return
+                    retry = retry_queue.pop(0)
+                    attempt += 1
+                    self._record_compat_retry(span, model, profile, attempt, retry)
+                    attempt_payload = retry.payload
 
                 raise OpenAIRouterError(
                     _format_openai_http_error(
@@ -497,17 +393,13 @@ class OpenAIModelRouter(Provider, ModelRouter):
                     response_body=first_text,
                 )
             except Exception:
-                # Closing a live httpx response/client wakes a blocked read by
-                # raising a transport exception on the producer thread. Once
-                # the caller has explicitly cancelled, that exception is an
-                # expected control signal rather than a provider failure.
                 if cancellation.is_cancelled:
                     return
                 raise
             finally:
                 unsubscribe_cancel()
                 if close_after:
-                    _close_quietly(client)
+                    guard.close_quietly(client)
 
     def _build_payload(self, request: ModelRequest, model: str) -> dict[str, Any]:
         # Message shape · caller may hand us Anthropic-style
@@ -585,7 +477,7 @@ class OpenAIModelRouter(Provider, ModelRouter):
                     "function": {
                         "name": t.name,
                         "description": t.description,
-                        "parameters": t.input_schema,
+                        "parameters": canonicalize_json_schema(t.input_schema),
                     },
                 }
                 for t in request.tools
@@ -622,7 +514,12 @@ class OpenAIModelRouter(Provider, ModelRouter):
             or (isinstance(entry, dict) and entry.get("supports_prompt_cache_key") is True)
         )
         if _supports_cache_key and "prompt_cache_key" not in payload:
-            system_prefix = "\n".join(
+            static_parts = [
+                str(m.content or "")
+                for m in request.messages
+                if m.role == "system" and not getattr(m, "cache_volatile", False)
+            ]
+            system_prefix = "\n".join(static_parts) or "\n".join(
                 str(m.get("content") or "")
                 for m in msgs
                 if isinstance(m, dict) and m.get("role") == "system"
@@ -900,9 +797,17 @@ def build_fallback_router_from_custom_models(prefer: str | None = None) -> Any:
         if isinstance(raw_models, list)
         else []
     )
-    primary = (
-        upstreams[0] if upstreams else str(entry.get("model") or entry.get("id") or "").strip()
-    )
+    primary = ""
+    if prefer:
+        pref_norm = prefer.strip().lower()
+        for candidate in upstreams:
+            if candidate.lower() == pref_norm or candidate.lower().endswith(f"/{pref_norm}"):
+                primary = candidate
+                break
+    if not primary:
+        primary = (
+            upstreams[0] if upstreams else str(entry.get("model") or entry.get("id") or "").strip()
+        )
     if not primary:
         return None
     api_key = str(entry.get("api_key") or "")

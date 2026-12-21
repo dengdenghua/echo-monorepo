@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from runtime.core.cerebrum._react_context_helpers import _format_skill_catalog
+from runtime.core.cerebrum._loop_context_helpers import _format_skill_catalog
 from runtime.core.cerebrum._visibility_trace import (
     active_trace,
     new_trace,
@@ -101,40 +101,4 @@ def test_contextvar_lifecycle_never_leaks_across_turns() -> None:
         assert active_trace() is not None
     finally:
         reset_active_trace(token)
-    assert active_trace() is None
-
-
-def test_react_loop_emits_visibility_event() -> None:
-    """End-to-end: turn-level trace must reach PHASE 4.7 as an event."""
-    from runtime.core.cerebrum.react_loop import stream_react_loop
-    from tests.test_react_loop import (
-        _build_stack_with_executor,
-        _drain,
-        _intent,
-        _ScriptedRouter,
-    )
-
-    router = _ScriptedRouter(
-        [
-            "Final Answer: 你好,我在。",
-            "Final Answer: 你好,我在。",
-            "Final Answer: 你好,我在。",
-        ]
-    )
-    stack = _build_stack_with_executor(router)
-    intent = _intent("把报告写完")
-    intent.user_context["mode"] = "code"
-
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=3))
-    assert result is not None and result.success
-
-    visibility = [e for e in events if e.get("type") == "visibility"]
-    assert visibility, "react_loop must emit a visibility snapshot event"
-    snap = visibility[0]
-    assert snap.get("steps") is not None
-    # The turn-level trace captured at least capability routing / catalog
-    # decisions during PHASE 3 assembly.
-    points = {s.get("decision_point") for s in snap["steps"]}
-    assert points, "visibility snapshot must contain decision points"
-    # And the ContextVar slot is clean again after PHASE 4.7 reset.
     assert active_trace() is None

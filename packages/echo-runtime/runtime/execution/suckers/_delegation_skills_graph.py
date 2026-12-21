@@ -426,6 +426,112 @@ def _prepare_graph_layer(
     return runnable
 
 
+def _partition_graph_cache_hits(
+    runnable: list[dict[str, Any]],
+    *,
+    cache: Any,
+    default_role: str,
+    context: dict[str, Any] | None,
+    outputs: dict[str, Any],
+    results: dict[str, dict[str, Any]],
+    replayed_ids: list[str],
+) -> tuple[list[dict[str, Any]], dict[int, str]]:
+    """Replay cache hits in ``runnable`` and return ``(to_spawn, spawn_keys)``."""
+    to_spawn: list[dict[str, Any]] = []
+    spawn_keys: dict[int, str] = {}
+    for node in runnable:
+        if (
+            node.get("isolate")
+            or node.get("input_files") is not None
+            or node.get("output_files") is not None
+        ):
+            to_spawn.append(node)
+            continue
+        key = _node_cache_key(node, default_role, context)
+        hit = cache.get(key)
+        if hit is not None:
+            node_id = node["id"]
+            parsed = hit.get("parsed")
+            outputs[node_id] = parsed if isinstance(parsed, dict) else str(hit.get("output") or "")
+            results[node_id] = _replayed_node(node_id, node["agent_id"] or default_role, hit)
+            replayed_ids.append(node_id)
+        else:
+            spawn_keys[len(to_spawn)] = key
+            to_spawn.append(node)
+    return to_spawn, spawn_keys
+
+
+def _apply_graph_layer_results(
+    env: dict[str, Any],
+    runnable: list[dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+    outputs: dict[str, Any],
+    results: dict[str, dict[str, Any]],
+    spawn_keys: dict[int, str],
+    cache: Any,
+) -> None:
+    """Fold one parallel layer envelope into ``outputs``, ``results``, and ``cache``."""
+    for succ in env.get("successes", []):
+        node_id = str(succ.get("bb_key") or "").strip()
+        if not node_id:
+            pos = succ.get("spec_index")
+            node_id = runnable[pos]["id"] if isinstance(pos, int) and pos < len(runnable) else ""
+        if not node_id or node_id not in by_id:
+            continue
+        text = str(succ.get("output") or "")
+        parsed = succ.get("parsed")
+        outputs[node_id] = parsed if isinstance(parsed, dict) else text
+        results[node_id] = {
+            "id": node_id,
+            "agent_id": succ.get("agent_id"),
+            "output": text,
+            "ok": True,
+        }
+        for isolation_field in (
+            "isolated",
+            "branch",
+            "diff",
+            "files_touched",
+            "worktree",
+            "artifacts",
+            "artifact_handoff",
+            "retry_allowed",
+        ):
+            if isolation_field in succ:
+                results[node_id][isolation_field] = succ.get(isolation_field)
+        pos_any: Any = succ.get("spec_index")
+        if not isinstance(pos_any, int) or not (0 <= pos_any < len(runnable)):
+            pos_any = next((i for i, n in enumerate(runnable) if n["id"] == node_id), None)
+        succ_key = spawn_keys.get(pos_any) if pos_any is not None else None
+        if succ_key and str(succ.get("output") or "").strip():
+            cache.put(succ_key, succ)
+
+    for fail in env.get("failures", []):
+        node_id = str(fail.get("bb_key") or "").strip()
+        if not node_id or node_id not in by_id:
+            continue
+        results[node_id] = {
+            "id": node_id,
+            "agent_id": fail.get("agent_id"),
+            "output": "",
+            "ok": False,
+            "error": str(fail.get("error") or fail.get("error_type") or "unknown failure"),
+            **{
+                key: fail[key]
+                for key in (
+                    "isolated",
+                    "worktree",
+                    "artifacts",
+                    "artifact_handoff",
+                    "retry_allowed",
+                    "artifact_reconciliation_error",
+                    "retained_workspace",
+                )
+                if key in fail
+            },
+        }
+
+
 def _run_agent_graph(
     nodes: Any = None,
     *,
@@ -464,9 +570,6 @@ def _run_agent_graph(
     if err:
         return _error(err)
 
-    # One graph costs ONE against the per-turn delegation cap, matching
-    # run_orchestration / run_pipeline: the internal spawn budget bounds the
-    # width, so charging per node here would double-count.
     parent_sess, turn_id = _resolve_session_and_turn()
     if session is None:
         session = parent_sess
@@ -496,9 +599,6 @@ def _run_agent_graph(
     if token:
         cache = load_spawn_cache(token)
         if cache is None:
-            # Fail loud on an unknown token: the caller believes completed work
-            # is cached, and a silent cold re-run would spend the spawns the
-            # resume was supposed to save - while looking like it worked.
             return _error(
                 f"unknown or expired resume_token {token!r} - run once without "
                 "a token, then pass back the token that run returned."
@@ -518,41 +618,17 @@ def _run_agent_graph(
                 _mark_remaining_graph_cancelled(layers, layer_idx, cleaned, results)
                 break
             runnable = _prepare_graph_layer(layer, cleaned, outputs, results, decisions)
-
-            # Replay before spawning: a node whose content hash is in the token's
-            # cache gets its recorded result and never reaches the spawn path.
-            # Isolated nodes opt out - their product is a diff against a worktree
-            # that no longer exists, and replaying it would hand the caller a diff
-            # with no branch behind it.
-            to_spawn: list[dict[str, Any]] = []
-            spawn_keys: dict[int, str] = {}
-            for node in runnable:
-                if (
-                    node.get("isolate")
-                    or node.get("input_files") is not None
-                    or node.get("output_files") is not None
-                ):
-                    to_spawn.append(node)
-                    continue
-                key = _node_cache_key(node, default_role, context)
-                hit = cache.get(key)
-                if hit is not None:
-                    node_id = node["id"]
-                    parsed = hit.get("parsed")
-                    outputs[node_id] = (
-                        parsed if isinstance(parsed, dict) else str(hit.get("output") or "")
-                    )
-                    results[node_id] = _replayed_node(
-                        node_id, node["agent_id"] or default_role, hit
-                    )
-                    replayed_ids.append(node_id)
-                else:
-                    spawn_keys[len(to_spawn)] = key
-                    to_spawn.append(node)
-
+            to_spawn, spawn_keys = _partition_graph_cache_hits(
+                runnable,
+                cache=cache,
+                default_role=default_role,
+                context=context,
+                outputs=outputs,
+                results=results,
+                replayed_ids=replayed_ids,
+            )
             if not to_spawn:
                 continue
-            runnable = to_spawn
 
             env = _call_agent_parallel(
                 specs=[
@@ -568,83 +644,22 @@ def _run_agent_graph(
                         },
                         **({"output_schema": n["output_schema"]} if n["output_schema"] else {}),
                     }
-                    for n in runnable
+                    for n in to_spawn
                 ],
                 timeout_s=timeout_s,
                 context=context,
                 session=session,
             )
             layers_run += 1
-
-            # ``bb_key`` carries the node id through the envelope, which is how a
-            # result is matched back to its node. spec_index is the fallback for a
-            # lane that lost its label.
-            for succ in env.get("successes", []):
-                node_id = str(succ.get("bb_key") or "").strip()
-                if not node_id:
-                    pos = succ.get("spec_index")
-                    node_id = (
-                        runnable[pos]["id"] if isinstance(pos, int) and pos < len(runnable) else ""
-                    )
-                if not node_id or node_id not in by_id:
-                    continue
-                text = str(succ.get("output") or "")
-                parsed = succ.get("parsed")
-                outputs[node_id] = parsed if isinstance(parsed, dict) else text
-                results[node_id] = {
-                    "id": node_id,
-                    "agent_id": succ.get("agent_id"),
-                    "output": text,
-                    "ok": True,
-                }
-                # An isolated node's real product is its diff, not its prose. This
-                # dict is also a whitelist projection, so the fields have to be
-                # named or ``isolate: true`` on a node silently discards the work.
-                for isolation_field in (
-                    "isolated",
-                    "branch",
-                    "diff",
-                    "files_touched",
-                    "worktree",
-                    "artifacts",
-                    "artifact_handoff",
-                    "retry_allowed",
-                ):
-                    if isolation_field in succ:
-                        results[node_id][isolation_field] = succ.get(isolation_field)
-                # Record for future resumes. ``put`` refuses anything that is not a
-                # completed, non-empty success, so a lane that came back empty or
-                # half-finished is exactly the work the next resume will redo.
-                pos_any: Any = succ.get("spec_index")
-                if not isinstance(pos_any, int) or not (0 <= pos_any < len(runnable)):
-                    pos_any = next((i for i, n in enumerate(runnable) if n["id"] == node_id), None)
-                succ_key = spawn_keys.get(pos_any) if pos_any is not None else None
-                if succ_key and str(succ.get("output") or "").strip():
-                    cache.put(succ_key, succ)
-            for fail in env.get("failures", []):
-                node_id = str(fail.get("bb_key") or "").strip()
-                if not node_id or node_id not in by_id:
-                    continue
-                results[node_id] = {
-                    "id": node_id,
-                    "agent_id": fail.get("agent_id"),
-                    "output": "",
-                    "ok": False,
-                    "error": str(fail.get("error") or fail.get("error_type") or "unknown failure"),
-                    **{
-                        key: fail[key]
-                        for key in (
-                            "isolated",
-                            "worktree",
-                            "artifacts",
-                            "artifact_handoff",
-                            "retry_allowed",
-                            "artifact_reconciliation_error",
-                            "retained_workspace",
-                        )
-                        if key in fail
-                    },
-                }
+            _apply_graph_layer_results(
+                env,
+                to_spawn,
+                by_id,
+                outputs,
+                results,
+                spawn_keys,
+                cache,
+            )
 
     ok_count = sum(1 for r in results.values() if r.get("ok") and not r.get("skipped"))
     skipped_count = sum(1 for r in results.values() if r.get("condition_not_met"))
@@ -659,16 +674,11 @@ def _run_agent_graph(
         "skipped_count": skipped_count,
         "decisions": decisions,
         "total": len(cleaned),
-        # Terminal nodes are what the caller usually wants: the leaves of the
-        # graph hold the folded result, and re-reading every intermediate output
-        # would defeat the point of resolving fan-in server-side.
         "terminal": [
             results.get(n["id"], {}).get("output", "")
             for n in cleaned
             if not any(n["id"] in other["depends_on"] for other in cleaned)
         ],
-        # Pass this back as ``resume_token`` to re-run the same graph without
-        # respawning completed nodes. In-memory only: it dies with the process.
         "resume_token": token,
         "replayed": replayed_ids,
     }

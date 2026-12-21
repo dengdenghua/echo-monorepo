@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from runtime.core.cerebrum.react_native import trim_text_protocol_for_native
-from runtime.core.cerebrum.react_types import REACT_SYSTEM_PROMPT_BASE
-from runtime.sensing.gateway.realtime_react_stream import (
+from runtime.core.cerebrum.loop_types import REACT_SYSTEM_PROMPT_BASE
+from runtime.core.cerebrum.native_loop_helpers import trim_text_protocol_for_native
+from runtime.sensing.gateway.realtime_agent_stream import (
     _agentic_stream_event_to_react_event,
 )
 from runtime.sensing.gateway.tool_bridge import (

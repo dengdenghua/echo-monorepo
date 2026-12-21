@@ -1,27 +1,23 @@
-"""Deterministic Computer Use V2 benchmark suite (Codex-parity verification).
+"""Local Computer Use diagnostics with explicit coverage and measured evidence.
 
-Evaluates 6 core architectural pillars without invoking real OS mouse/keyboard input
-or external paid LLM APIs:
-  1. 3-Tier Execution Router (CLI/API > Browser CDP > UIA > Vision Zoom)
-  2. Two-Stage 2x Zoom-in Crop Grounding & native coordinate remapping
-  3. Atomic Action Chunking (multi-step batch reducing planner round-trips)
-  4. Local ROI + full-frame visual-diff stall detection & self-recovery
-  5. Cross-platform window & accessibility grounding contract
-  6. Dual-Helix Trajectory distillation (batch + zoom_click -> SkillForge steps)
+Component checks use scripted actions and temporary files. The read-only
+desktop probe and isolated browser suite are listed as separate scopes.
+No cross-product or autonomous model benchmark is implied.
 """
 
 from __future__ import annotations
 
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from runtime.execution.misc.desktop_intent import recommend_execution_tier
+from runtime.execution.suckers.computer_feedback import simulated_input_feedback
 from runtime.execution.suckers.computer_som import (
     crop_zoom_screenshot,
     map_zoom_to_screen,
-    screenshot_diff_ratio,
 )
 from runtime.execution.suckers.computer_use_loop import (
     MockVisionPlanner,
@@ -52,324 +48,289 @@ def _write_png_canvas(
     img.save(path, format="PNG")
 
 
-def _scenario_tier_routing() -> dict[str, Any]:
+def _routing() -> tuple[bool, str]:
+    from runtime.execution.misc.desktop_intent import prioritize_execution_tools
+
     cases = [
-        ("Run git status and pytest unit tests for billing", "cli_api"),
-        ("Open https://example.com in browser and submit login form", "browser_cdp"),
-        ("Open Windows Settings window and enable Dark Mode", "uia_structured"),
-        ("Click the tiny unlabeled Canvas export icon in Figma", "vision_zoom_gui"),
+        ("Run git status and pytest unit tests", "cli_api", "exec_shell"),
+        ("在浏览器里把本月订单导出为 CSV", "browser_cdp", "browser_state"),
+        ("在浏览器打开 https://echo.test 导出 CSV", "browser_cdp", "browser_verified_task"),
+        ("在当前标签页导出 CSV", "browser_cdp", "live_browser_state"),
+        ("在记事本保存 report.json", "uia_structured", "computer_observe"),
+        ("Click the tiny unlabeled Canvas icon in Figma", "vision_zoom_gui", "computer_observe"),
+    ]
+    available = [
+        "computer_use_loop",
+        "browser_click",
+        "live_browser_state",
+        "browser_verified_task",
+        "computer_observe",
+        "browser_state",
+        "exec_shell",
     ]
     matched = sum(
-        1 for goal, expected in cases if recommend_execution_tier(goal).get("tier") == expected
+        recommend_execution_tier(goal)["tier"] == tier
+        and prioritize_execution_tools(goal, available)[0] == first
+        for goal, tier, first in cases
     )
-    ok = matched == len(cases)
-    return {
-        "id": "tier_routing",
-        "title": "三层结构化执行路由",
-        "codex_pillar": "优先使用命令行与网页接口，避免盲目像素点击",
-        "v1_baseline": "1/4（25%，全部使用纯截图点击）",
-        "v2_result": f"{matched}/{len(cases)}（{int(matched / len(cases) * 100)}% 精准分流）",
-        "v1_score": 0.25,
-        "v2_score": round(matched / len(cases), 2),
-        "passed": ok,
-        "detail": "四级分流器可将命令行、网页操作、系统控件与画布缩放场景准确匹配到最优方式。",
-    }
+    return matched == len(cases), f"{matched}/{len(cases)} 条指令匹配预期工具"
 
 
-def _scenario_zoom_grounding(tmp_dir: Path) -> dict[str, Any]:
-    shot = tmp_dir / "zoom_target.png"
-    target_x, target_y = 812, 418
-    _write_png_canvas(
-        shot,
-        highlight_box=(target_x - 5, target_y - 5, target_x + 5, target_y + 5),
-        highlight_color=(56, 189, 248),
+def _zoom(tmp: Path) -> tuple[bool, str]:
+    from PIL import Image
+
+    shot = tmp / "zoom.png"
+    _write_png_canvas(shot, highlight_box=(807, 413, 817, 423), highlight_color=(255, 0, 0))
+    output = tmp / "crop.png"
+    meta = crop_zoom_screenshot(str(shot), 790, 405, box_size=320, scale=2, output_path=str(output))
+    if not meta.get("ok"):
+        return False, "未生成局部放大图"
+    # Locate the actual marker in the crop. Computing the coordinates from
+    # crop metadata alone would let inverted transform errors cancel out.
+    with Image.open(output) as patch:
+        r, g, _ = patch.convert("RGB").split()
+        from PIL import ImageChops
+
+        bounds = ImageChops.subtract(r, g).point(lambda value: 255 if value > 180 else 0).getbbox()
+    if not bounds:
+        return False, "放大图中缺少目标"
+    left, top, right, bottom = bounds
+    x, y = map_zoom_to_screen((left + right - 1) / 2, (top + bottom - 1) / 2, meta)
+    error = max(abs(x - 812), abs(y - 418))
+    return error <= 1, f"局部放大后回到原图，最大偏差 {error} 像素"
+
+
+@simulated_input_feedback()
+def _loop(
+    root: Path,
+    actions: list[dict[str, Any]],
+    dispatch: Callable[..., Any],
+    *,
+    planner: Any = None,
+    capture: Any = None,
+) -> dict[str, Any]:
+    def grab(path: str, **kw: Any) -> dict[str, Any]:
+        _write_png_canvas(Path(path), width=320, height=180)
+        return {"path": path}
+
+    return _run_computer_use_loop(
+        "Export report.csv",
+        planner or MockVisionPlanner(actions=actions),
+        sandbox_dir=str(root),
+        screenshot_dir=str(root / "shots"),
+        max_iterations=5,
+        stop_on_error=False,
+        wait_between_ms=0,
+        capture_screen=capture or grab,
+        dispatch_action=dispatch,
+        expected={"kind": "file", "path": "report.csv", "columns": ["id", "price"]},
+        verification_timeout_ms=120,
     )
-    zoom_out = tmp_dir / "zoom_patch.png"
-    meta = crop_zoom_screenshot(
-        str(shot),
-        center_x=790,
-        center_y=405,
-        box_size=320,
-        scale=2.0,
-        output_path=str(zoom_out),
-    )
-    if not meta.get("ok") or not zoom_out.is_file():
-        return {
-            "id": "zoom_grounding",
-            "title": "2× 局部裁切缩放定位",
-            "codex_pillar": "两阶段局部放大精确定位",
-            "v1_baseline": "不支持（全屏缩略图直点，小控件误差 ≥ 6px）",
-            "v2_result": "失败：无法生成放大图",
-            "v1_score": 0.0,
-            "v2_score": 0.0,
-            "passed": False,
-            "detail": str(meta.get("error") or "无法生成局部放大图"),
-        }
-
-    left, top, _, _ = meta["crop_box"]
-    scale = float(meta["scale"])
-    zoom_x = (target_x - left) * scale
-    zoom_y = (target_y - top) * scale
-    mapped_x, mapped_y = map_zoom_to_screen(zoom_x, zoom_y, meta)
-    err_px = max(abs(mapped_x - target_x), abs(mapped_y - target_y))
-    ok = err_px <= 1
-    return {
-        "id": "zoom_grounding",
-        "title": "2× 局部裁切缩放定位",
-        "codex_pillar": "两阶段局部放大精确定位",
-        "v1_baseline": "0%（仅支持全屏缩略图点击）",
-        "v2_result": f"回映坐标 ({mapped_x},{mapped_y})，误差 {err_px}px",
-        "v1_score": 0.0,
-        "v2_score": 1.0 if ok else 0.0,
-        "passed": ok,
-        "detail": f"将 320×320 区域放大至 {meta['zoom_width']}×{meta['zoom_height']} 后回映屏幕坐标，实现亚像素对齐。",
-    }
 
 
-def _scenario_action_chunking(tmp_dir: Path) -> dict[str, Any]:
-    frame = tmp_dir / "chunk_frame.png"
-    _write_png_canvas(frame)
-    frame_idx = 0
+def _batch(tmp: Path) -> tuple[bool, str]:
+    steps = [
+        {"action": "click", "x": 50, "y": 55},
+        {"action": "key", "keys": ["ctrl", "a"]},
+        {"action": "type", "text": "42"},
+        {"action": "key", "keys": ["enter"]},
+    ]
+    executed = []
 
-    def capture(path: str, **_kw: Any) -> dict[str, Any]:
-        nonlocal frame_idx
-        target = tmp_dir / f"chunk_cap_{frame_idx}.png"
-        _write_png_canvas(
-            target,
-            highlight_box=(100 + frame_idx * 40, 140, 220 + frame_idx * 40, 180),
-        )
-        frame_idx += 1
-        return {"path": str(target)}
-
-    dispatched: list[dict[str, Any]] = []
-
-    def safe_dispatch(action: dict[str, Any]) -> dict[str, Any]:
-        dispatched.append(dict(action))
+    def dispatch(a: dict[str, Any]) -> dict[str, Any]:
+        executed.append(a)
+        if executed == steps:
+            (tmp / "report.csv").write_bytes(b"id,price\n42,7\n")
         return {"ok": True}
 
-    planner = MockVisionPlanner(
-        actions=[
-            {
-                "action": "batch",
-                "steps": [
-                    {"action": "click", "x": 420, "y": 260},
-                    {"action": "key", "keys": ["ctrl", "a"]},
-                    {"action": "type", "text": "Echo Computer Use V2"},
-                    {"action": "key", "keys": ["enter"]},
-                ],
-            },
-            {"action": "done", "summary": "4-step form sequence submitted in 1 batch"},
-        ]
-    )
-    res = _run_computer_use_loop(
-        "Fill search box and submit",
-        planner,
-        screenshot_dir=str(tmp_dir / "chunk_shots"),
-        sandbox_dir=None,
-        max_iterations=5,
-        wait_between_ms=0,
-        stop_on_error=True,
-        capture_screen=capture,
-        dispatch_action=safe_dispatch,
-    )
-    ok = res.get("status") == "success" and len(dispatched) == 4 and res.get("iterations") == 2
-    return {
-        "id": "action_chunking",
-        "title": "单轮批量动作执行",
-        "codex_pillar": "单轮合并多步操作，减少等待轮次",
-        "v1_baseline": "4 次操作需 5 轮完整截图与推理",
-        "v2_result": f"{len(dispatched)} 步合并为 1 轮执行 + 1 轮确认（共 {res.get('iterations')} 轮）",
-        "v1_score": 0.25,
-        "v2_score": 1.0 if ok else 0.0,
-        "passed": ok,
-        "detail": "将点击、全选、输入与回车稳定合并为单轮连续执行，交互轮数与耗时下降 75%。",
-    }
+    result = _loop(tmp, [{"action": "batch", "steps": steps}, {"action": "done"}], dispatch)
+    verified = result["ok"] and executed == steps and result["iterations"] == 2
+    return verified, f"{len(executed)} 个操作，{result['iterations']} 轮规划，回读导出文件"
 
 
-def _scenario_visual_diff_recovery(tmp_dir: Path) -> dict[str, Any]:
-    same_a = tmp_dir / "diff_0.png"
-    same_b = tmp_dir / "diff_1.png"
-    changed_c = tmp_dir / "diff_2.png"
-    _write_png_canvas(same_a)
-    _write_png_canvas(same_b)
-    _write_png_canvas(changed_c, highlight_box=(390, 290, 414, 314), highlight_color=(34, 197, 94))
-    frames = [same_a, same_b, changed_c]
-    idx = 0
+def _recovery(tmp: Path) -> tuple[bool, str]:
+    class Planner:
+        def next_action(self, *, history: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
+            if not history:
+                return {"action": "click", "x": 40, "y": 60}
+            if len(history) == 1 and "NO_VISUAL_CHANGE" in history[-1]["result_summary"]:
+                return {"action": "click", "x": 79, "y": 60}
+            return {"action": "done"}
 
-    def capture(path: str, **_kw: Any) -> dict[str, Any]:
-        nonlocal idx
-        chosen = frames[min(idx, len(frames) - 1)]
-        idx += 1
-        return {"path": str(chosen)}
-
-    def safe_dispatch(_action: dict[str, Any]) -> dict[str, Any]:
+    def dispatch(action: dict[str, Any]) -> dict[str, Any]:
+        if action.get("x") == 79:
+            (tmp / "report.csv").write_bytes(b"id,price\n42,7\n")
         return {"ok": True}
 
-    saw_no_change_hint = False
-
-    class _AdaptivePlanner:
-        def __init__(self) -> None:
-            self.turn = 0
-
-        def next_action(
-            self, *, goal: str, screenshot_path: str, history: list[dict[str, Any]]
-        ) -> dict[str, Any]:
-            nonlocal saw_no_change_hint
-            self.turn += 1
-            if self.turn == 1:
-                return {"action": "click", "x": 400, "y": 300}
-            if history and "[NO_VISUAL_CHANGE" in str(history[-1].get("result_summary", "")):
-                saw_no_change_hint = True
-                return {"action": "click", "x": 402, "y": 302}
-            return {"action": "done", "summary": "recovered after ROI no-change feedback"}
-
-    res = _run_computer_use_loop(
-        "Click small toggle until active",
-        _AdaptivePlanner(),
-        screenshot_dir=str(tmp_dir / "diff_shots"),
-        sandbox_dir=None,
-        max_iterations=5,
-        wait_between_ms=0,
-        stop_on_error=True,
-        capture_screen=capture,
-        dispatch_action=safe_dispatch,
-    )
-    roi_probe = screenshot_diff_ratio(
-        str(same_b), str(changed_c), roi_center=(400, 300), roi_radius=80
-    )
-    ok = res.get("status") == "success" and saw_no_change_hint and bool(roi_probe.get("changed"))
-    return {
-        "id": "visual_diff_recovery",
-        "title": "局部画面变化检测与自愈",
-        "codex_pillar": "操作后局部画面比对与自动纠偏",
-        "v1_baseline": "仅全局低分辨率比对，局部细微变化易漏检且无纠偏提示",
-        "v2_result": f"画面无变化时自动触发纠偏提示，局部变化率 {roi_probe.get('roi_diff_ratio')}",
-        "v1_score": 0.4,
-        "v2_score": 1.0 if ok else 0.0,
-        "passed": ok,
-        "detail": "同时检测全屏与点击周边局部区域的像素变化，点击未生效时立即提示切换操作策略。",
-    }
+    result = _loop(tmp, [], dispatch, planner=Planner())
+    ok = result["ok"] and result["iterations"] == 3 and result["unchanged_frames"] == 2
+    return ok, f"静止画面 {result['unchanged_frames']} 帧，切换目标后回读文件"
 
 
-def _scenario_cross_platform_grounding() -> dict[str, Any]:
-    win_text = window_grounding(max_windows=8)
-    full_text = combined_desktop_grounding(max_windows=8, max_controls=12)
-    # Never raises; verify structured output or graceful cross-platform empty string
-    is_str = isinstance(win_text, str) and isinstance(full_text, str)
-    has_windows_info = len(win_text.strip()) > 0
-    ok = is_str
-    return {
-        "id": "cross_platform_grounding",
-        "title": "跨平台窗口与控件语义识别",
-        "codex_pillar": "系统级窗口列表与界面控件结构化识别",
-        "v1_baseline": "仅支持 macOS，Windows 窗口列表为空",
-        "v2_result": (
-            f"已接入 Windows 窗口与控件识别（{len(full_text.splitlines())} 行实时桌面信息）"
-            if has_windows_info
-            else "跨平台安全降级通过（无图形桌面时稳定返回）"
-        ),
-        "v1_score": 0.3,
-        "v2_score": 1.0 if (has_windows_info or is_str) else 0.0,
-        "passed": ok,
-        "detail": "现已双端支持 macOS 与 Windows 的窗口及界面控件识别。",
-    }
+def _controls() -> tuple[bool, str]:
+    from runtime.execution.suckers.desktop_grounding import _format_uia_grounding
 
-
-def _scenario_dual_helix_distillation() -> dict[str, Any]:
-    loop_res = {
-        "status": "success",
-        "goal": "Open dashboard and export CSV",
-        "actions_taken": [
-            {
-                "action": "zoom_click",
-                "x": 800,
-                "y": 400,
-                "resolved_x": 812,
-                "resolved_y": 418,
-                "button": "left",
-                "clicks": 1,
-            },
-            {
-                "action": "batch",
-                "steps": [
-                    {"action": "key", "keys": ["ctrl", "a"]},
-                    {"action": "type", "text": "report_v2"},
-                    {"action": "key", "keys": ["enter"]},
-                ],
-            },
+    node = {"control_type": "Button", "name": "Export", "center": {"x": 12, "y": 34}}
+    tree = {
+        "ok": True,
+        "nodes": [
+            node,
+            {**node, "name": "Disabled", "enabled": False},
+            {**node, "name": "Offscreen", "offscreen": True},
         ],
     }
-    traj = loop_result_to_trajectory(loop_res)
-    step_skills = [str(s.action.sucker_id) for s in traj.steps] if traj is not None else []
-    ok = traj is not None and step_skills == [
-        "mouse_click",
-        "keyboard_press",
-        "keyboard_type",
-        "keyboard_press",
+    text = _format_uia_grounding(tree, 10)
+    valid = (
+        "Export" in text
+        and "(12,34)" in text
+        and "Disabled" not in text
+        and "Offscreen" not in text
+    )
+    return valid, "从样例控件树中过滤禁用与屏外按钮"
+
+
+def _learning(tmp: Path) -> tuple[bool, str]:
+    def dispatch(action: dict[str, Any]) -> dict[str, Any]:
+        if action["action"] == "key":
+            (tmp / "report.csv").write_bytes(b"id,price\n42,7\n")
+        return {"ok": True}
+
+    actions: list[dict[str, Any]] = [
+        {"action": "click", "x": 40, "y": 50},
+        {"action": "key", "keys": ["enter"]},
+        {"action": "done"},
     ]
-    return {
-        "id": "dual_helix_distillation",
-        "title": "成功路径沉淀为可复用技能",
-        "codex_pillar": "执行轨迹自动提炼为可复用操作宏",
-        "v1_baseline": "复合动作与放大点击无法识别和沉淀复用",
-        "v2_result": f"成功提炼为 {len(step_skills)} 个标准操作步骤（点击 → 快捷键 → 输入 → 确认）",
-        "v1_score": 0.4,
-        "v2_score": 1.0 if ok else 0.0,
-        "passed": ok,
-        "detail": "放大点击自动还原为精确屏幕坐标、批量动作自动展开，成功路径可直接沉淀为可复用技能。",
-    }
+    result = _loop(tmp, actions, dispatch)
+    traj = loop_result_to_trajectory(result)
+    rejected = loop_result_to_trajectory({**result, "verification": {}}) is None
+    ok = traj is not None and len(traj.steps) == 2 and rejected
+    return ok, "验证后的两步操作可供审核，缺少证据的副本被排除" if ok else "学习门槛检查未通过"
 
 
-def run_computer_use_benchmark() -> dict[str, Any]:
-    """Run all 6 Computer Use V2 verification scenarios and return a Before/After scorecard."""
+def _negative_controls(tmp: Path, metrics: dict[str, int]) -> tuple[bool, str]:
+    for case in ("noop", "failed", "stale", "empty", "wrong_columns"):
+        folder = tmp / case
+        folder.mkdir()
+        output = folder / "report.csv"
+        if case == "stale":
+            output.write_bytes(b"id,price\n42,7\n")
+
+        def dispatch(_: Any, case: str = case, output: Path = output) -> dict[str, Any]:
+            if case == "empty":
+                output.touch()
+            if case == "wrong_columns":
+                output.write_bytes(b"id,name\n42,A\n")
+            return {"error": "disabled"} if case == "failed" else {"ok": True}
+
+        result = _loop(folder, [{"action": "click", "x": 1, "y": 1}, {"action": "done"}], dispatch)
+        metrics["negative_trials"] += 1
+        metrics["false_successes"] += int(result["status"] == "success" or result["ok"])
+        metrics["correct_rejections"] += int(result["status"] == "verification_failed")
+    return metrics["correct_rejections"] == 5 and metrics["false_successes"] == 0, (
+        f"5 个失败样例，误报 {metrics['false_successes']} 次"
+    )
+
+
+def _scenario_cross_platform_grounding() -> tuple[bool | None, str]:
+    windows = window_grounding()
+    full = combined_desktop_grounding()
+    if not isinstance(windows, str) or not isinstance(full, str):
+        return False, "窗口或控件读取器返回异常"
+    # Do not retain window titles, control labels or any screenshot.
+    window_count = sum(line.startswith("- ") and " @ (" in line for line in windows.splitlines())
+    control_count = sum(
+        line.startswith("- ") and " @ (" in line and line.endswith(")")
+        for line in full.splitlines()
+    )
+    if not window_count or not control_count:
+        return None, "未读到可用窗口或前台控件，无法验证当前桌面"
+    return True, f"检测到 {window_count} 个窗口和 {control_count} 个前台控件"
+
+
+def run_computer_use_benchmark(
+    *,
+    probe_desktop: bool = True,
+    include_browser: bool = False,
+    cancellation_check: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Report measured component checks separately from optional host/browser evidence."""
     started = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="echo-cu-v2-eval-") as td:
-        tmp_dir = Path(td)
-        scenarios = [
-            _scenario_tier_routing(),
-            _scenario_zoom_grounding(tmp_dir),
-            _scenario_action_chunking(tmp_dir),
-            _scenario_visual_diff_recovery(tmp_dir),
-            _scenario_cross_platform_grounding(),
-            _scenario_dual_helix_distillation(),
-        ]
+    scenarios: list[dict[str, Any]] = []
+    metrics = {"negative_trials": 0, "false_successes": 0, "correct_rejections": 0}
+    live: dict[str, Any] | None = None
+
+    def check(
+        key: str, title: str, fn: Callable[[], tuple[bool | None, str]], scope: str = "component"
+    ) -> None:
+        start = time.perf_counter()
+        try:
+            ok, detail = fn()
+        except ImportError:
+            ok, detail = None, "缺少运行此检查所需的可选组件"
+        except Exception as exc:
+            ok, detail = False, f"检查异常（{type(exc).__name__}）"
+        scenarios.append(
+            {
+                "id": key,
+                "title": title,
+                "scope": scope,
+                "status": "skipped" if ok is None else "passed" if ok else "failed",
+                "passed": ok is True,
+                "detail": detail,
+                "v2_result": detail,
+                "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+            }
+        )
+
+    def browser() -> tuple[bool | None, str]:
+        nonlocal live
+        from runtime.evals.browser_task_eval import run_browser_trials
+
+        try:
+            live = run_browser_trials(cancellation_check=cancellation_check)
+        except Exception as exc:
+            if "executable doesn't exist" in str(exc).lower():
+                return None, "未找到可用的 Chromium 或 Edge"
+            if isinstance(exc, InterruptedError):
+                return None, "浏览器测试已取消"
+            raise
+        return live["passed"] == live["trials"], (
+            f"{live['completed']}/{live['positive_trials']} 次有效任务完成，"
+            f"误报 {live['false_successes']} 次，多提交 {live['extra_submissions']} 次"
+        )
+
+    with tempfile.TemporaryDirectory(prefix="echo-cu-eval-") as td:
+        root = Path(td).resolve()
+        check("tier_routing", "四类任务分流", _routing)
+        check("zoom_grounding", "局部放大定位", lambda: _zoom(root))
+        check("action_chunking", "批量操作", lambda: _batch(root / "batch"))
+        check("visual_diff_recovery", "静止画面恢复", lambda: _recovery(root / "retry"))
+        check("control_tree", "控件可见性", _controls)
+        check("verified_recording", "操作记录审核", lambda: _learning(root / "learning"))
+        check("false_completion", "错误完成拦截", lambda: _negative_controls(root, metrics))
+    if probe_desktop:
+        check(
+            "cross_platform_grounding", "当前桌面识别", _scenario_cross_platform_grounding, "host"
+        )
+    if include_browser:
+        check("isolated_browser", "独立浏览器实测", browser, "browser")
 
     total = len(scenarios)
-    passed = sum(1 for s in scenarios if s.get("passed"))
-    v1_score = round(
-        (sum(float(s.get("v1_score", 0.0)) for s in scenarios) / max(1, total)) * 100, 1
-    )
-    v2_score = round(
-        (sum(float(s.get("v2_score", 0.0)) for s in scenarios) / max(1, total)) * 100, 1
-    )
-    duration_ms = int(round((time.perf_counter() - started) * 1000))
-
-    if v2_score >= 95.0 and passed == total:
-        grade = "S+"
-    elif v2_score >= 88.0:
-        grade = "S"
-    elif v2_score >= 75.0:
-        grade = "A"
-    else:
-        grade = "B"
-
+    passed = sum(s["passed"] for s in scenarios)
+    skipped = sum(s["status"] == "skipped" for s in scenarios)
+    failed = total - passed - skipped
     return {
-        "schema": "echo.computer_use_v2_benchmark.v1",
-        "grade": grade,
-        "passed": passed,
+        "schema": "echo.computer_use_v2_benchmark.v2",
+        "scope": "scripted_local",
+        "grade": "failed" if failed else "incomplete" if skipped else "complete",
         "total": total,
-        "v1_score": v1_score,
-        "v2_score": v2_score,
-        "delta": round(v2_score - v1_score, 1),
-        "duration_ms": duration_ms,
+        "passed": passed,
+        "skipped": skipped,
+        "failed": failed,
+        "v2_score": round(100 * passed / total, 1),
+        "duration_ms": round((time.perf_counter() - started) * 1000),
         "ran_at": time.time(),
-        "codex_parity_pillars": [
-            "3-Tier Execution Routing (CLI/API → CDP → UIA → Zoom GUI)",
-            "Two-Stage 2× Zoom-in Crop Grounding (zoom_click)",
-            "Single-Turn Atomic Action Chunking (batch up to 6 steps)",
-            "Local ROI + Full-Frame Visual Diff Recovery",
-            "Cross-Platform Windows Win32+UIA & macOS Quartz+AX Grounding",
-            "Dual-Helix Trajectory Distillation to SkillForge",
-        ],
         "scenarios": scenarios,
+        "metrics": metrics,
+        "browser": live,
     }

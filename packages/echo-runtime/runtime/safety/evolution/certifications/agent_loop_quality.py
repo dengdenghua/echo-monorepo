@@ -110,9 +110,10 @@ CHECKS: tuple[AgentLoopCheck, ...] = (
         id="mixed_mode_completion",
         title="Mixed browser and code completion evidence",
         paths=(
-            "runtime/core/cerebrum/react_guards.py",
-            "runtime/core/cerebrum/react_browser_guards.py",
-            "tests/test_react_guard_browser.py",
+            "runtime/core/cerebrum/loop_guards.py",
+            "runtime/core/cerebrum/browser_guards.py",
+            "tests/test_guard_model_aware_routing.py",
+            "tests/test_realtime_native_tool_loop.py",
         ),
         required_terms=(
             "mixed-mode completion guard",

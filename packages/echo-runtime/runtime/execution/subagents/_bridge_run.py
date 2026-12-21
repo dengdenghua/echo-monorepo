@@ -115,66 +115,14 @@ class _SubagentCall(_SubagentResult):
             pass  # budget check failure is non-fatal
         return None
 
-    def run(self) -> dict[str, Any]:
-        """Announce the child, admit it under the caps, run it and finish it."""
-        # Bridge caps and slot accounting are read on the bridge module at use
-        # time, like the original globals, so replacements made there apply.
-        from . import bridge as _bridge
-
-        self._announce_spawn()
-
-        # Cancellation propagation.
-        #
-        # A subagent runs inside the caller's turn, so if the user
-        # interrupts the parent turn (or the parent's token gets cancelled
-        # for any reason), the subagent's ReAct loop should stop too.
-        # We create a linked child source and install it on the worker
-        # thread via ``scoped_cancellation`` so every ``current_cancellation_token()``
-        # call inside the subagent sees the inherited signal.
-        from runtime.safety.approval.cancellation import (
-            CancellationSource,
-            CancellationToken,
-            current_cancellation_token,
-            scoped_cancellation,
-        )
-
-        # The worker methods enter this context manager; bind it per call as
-        # the original closures did.
-        self.scoped_cancellation = scoped_cancellation
-
-        _parent_token = current_cancellation_token()
-        self._child_source = CancellationSource()
-        self.timeout_seconds = child_timeout_seconds(self.session, self.timeout_seconds)
-
-        # Auto-retry wrapper. When the first call hits the round cap with
-        # partial output, give it ONE more shot with a continuation prompt
-        # that includes the partial work so the agent can finish from where
-        # it left off rather than restart. This recovers ~80% of "almost
-        # done" scenarios that previously surfaced as a bare 400 to the user.
-        #
-        # We do NOT retry generic failures (router error / tool exception)
-        # because those are likely deterministic — retrying would just burn
-        # more budget without changing the outcome.
-        self._retry_disabled = (
-            self.isolate
-            or self.handoff is not None
-            or bool((self.context or {}).get("disable_auto_retry", False))
-        )
-
-        cost_rejection = self._cost_ceiling_rejection()
-        if cost_rejection is not None:
-            return cost_rejection
-
-        # Concurrency guard: hold both an in-process slot and a durable SQLite
-        # lease. The durable gate applies the same root/global limits across app
-        # workers and survives a restart; stale process leases expire safely.
-        if not _bridge._acquire_subagent_slot(self._subagent_root_id):
+    def _acquire_governance_capacity(self, bridge: Any) -> tuple[str | None, dict[str, Any] | None]:
+        if not bridge._acquire_subagent_slot(self._subagent_root_id):
             _reject = {
                 "status": "rejected",
                 "error": (
                     f"subagent concurrency cap reached "
-                    f"(global {_bridge.MAX_ACTIVE_SUBAGENTS}, subtree "
-                    f"{_bridge.MAX_ACTIVE_SUBAGENTS_PER_ROOT}) — refused to spawn '{self.agent_id}'"
+                    f"(global {bridge.MAX_ACTIVE_SUBAGENTS}, subtree "
+                    f"{bridge.MAX_ACTIVE_SUBAGENTS_PER_ROOT}) — refused to spawn '{self.agent_id}'"
                 ),
                 "agent_id": self.agent_id,
                 "role": self._role_label,
@@ -191,26 +139,25 @@ class _SubagentCall(_SubagentResult):
             }
             _log.warning(
                 "subagent spawn refused (cap %d reached) · agent_id=%s role=%s",
-                _bridge.MAX_ACTIVE_SUBAGENTS,
+                bridge.MAX_ACTIVE_SUBAGENTS,
                 self.agent_id,
                 self._role_label,
             )
-            return self._augment(_reject)
+            return None, self._augment(_reject)
 
-        _governance_lease: dict[str, Any] | None = None
         try:
             from runtime.execution.subagents.governance import governance_store
 
-            _governance_lease = governance_store().acquire(
+            lease = governance_store().acquire(
                 self._subagent_root_id,
                 depth=self._child_depth,
-                global_limit=_bridge.MAX_ACTIVE_SUBAGENTS,
-                root_limit=_bridge.MAX_ACTIVE_SUBAGENTS_PER_ROOT,
+                global_limit=bridge.MAX_ACTIVE_SUBAGENTS,
+                root_limit=bridge.MAX_ACTIVE_SUBAGENTS_PER_ROOT,
                 owner_id=f"{os.getpid()}:{uuid.uuid4().hex}",
             )
         except Exception as exc:  # noqa: BLE001 — governance failure must not widen access
-            _bridge._release_subagent_slot(self._subagent_root_id)
-            return self._augment(
+            bridge._release_subagent_slot(self._subagent_root_id)
+            return None, self._augment(
                 {
                     "status": "rejected",
                     "error": f"durable subagent governance unavailable: {type(exc).__name__}",
@@ -226,19 +173,17 @@ class _SubagentCall(_SubagentResult):
                     "governance_error": "governance_unavailable",
                 }
             )
-        if _governance_lease is None:
-            _bridge._release_subagent_slot(self._subagent_root_id)
+        if lease is None:
+            bridge._release_subagent_slot(self._subagent_root_id)
             try:
-                _governance_snapshot = governance_store().snapshot(self._subagent_root_id)
+                snapshot = governance_store().snapshot(self._subagent_root_id)
             except Exception:  # noqa: BLE001
-                _governance_snapshot = {}
-            _governance_reason = str(
-                _governance_snapshot.get("trip_reason") or "concurrency_exhausted"
-            )
-            return self._augment(
+                snapshot = {}
+            reason = str(snapshot.get("trip_reason") or "concurrency_exhausted")
+            return None, self._augment(
                 {
                     "status": "rejected",
-                    "error": f"durable subagent governance refused spawn: {_governance_reason}",
+                    "error": f"durable subagent governance refused spawn: {reason}",
                     "agent_id": self.agent_id,
                     "role": self._role_label,
                     "codename": self._codename,
@@ -248,18 +193,164 @@ class _SubagentCall(_SubagentResult):
                     "rounds_completed": 0,
                     "iteration_count": 0,
                     "files_touched": [],
-                    "governance_error": _governance_reason,
-                    "governance": _governance_snapshot,
+                    "governance_error": reason,
+                    "governance": snapshot,
                 }
             )
-
-        _lease_id = str(_governance_lease["lease_id"])
+        lease_id = str(lease["lease_id"])
         try:
             self._gov_tokens_before = int(
                 governance_store().snapshot(self._subagent_root_id).get("tokens_used", 0)
             )
         except Exception:  # noqa: BLE001
             self._gov_tokens_before = None
+        return lease_id, None
+
+    def _emit_terminal_event_and_payload(
+        self,
+        *,
+        status: str,
+        error: str,
+        rounds: int,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        elapsed = max(0.0, time.time() - self._spawn_started_at)
+        event = {
+            "type": "subagent_finished",
+            "agent_id": self.agent_id,
+            "requested_agent_id": self._requested_agent_id,
+            "parent_tool_use_id": self._parent_tool_use_id or None,
+            "role": self._role_label,
+            "codename": self._codename,
+            "avatar": self._avatar,
+            **(
+                {"avatar_url": self._market_avatar_url, "identity_source": self._identity_source}
+                if extra and extra.get("cancelled")
+                else {}
+            ),
+            "ok": False,
+            "duration_s": round(elapsed, 2),
+            "iteration_count": rounds,
+            "files_touched": list(self._files_touched),
+            "error": error,
+            "status": status,
+            **(extra or {}),
+        }
+        _attach_trace_fields(event, self._trace_context)
+        _safe_emit(self.event_emitter, event)
+        _safe_journal_emit(event)
+        _publish_bus_lifecycle("subagent_finished", event, self.session)
+        return _attach_trace_fields(
+            {
+                "status": status,
+                **({"retry_allowed": False} if self.isolate or self.handoff is not None else {}),
+                "error": error,
+                **(extra or {}),
+                "agent_id": self.agent_id,
+                "role": self._role_label,
+                "codename": self._codename,
+                "avatar": self._avatar,
+                "output": "",
+                "success": False,
+                "rounds_completed": rounds,
+                "iteration_count": rounds,
+                "files_touched": list(self._files_touched),
+            },
+            self._trace_context,
+        )
+
+    def _run_monitored_worker(self, release_capacity: Any) -> tuple[dict[str, Any], bool]:
+        slot_release_deferred = False
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        future = executor.submit(self._execute_worker)
+
+        def _defer_slot_until_worker_finishes() -> None:
+            nonlocal slot_release_deferred
+            if self.handoff is not None:
+                future.add_done_callback(lambda _future: self._reconcile_handoff())
+            if slot_release_deferred or future.done():
+                return
+            slot_release_deferred = True
+            future.add_done_callback(lambda _future: release_capacity())
+
+        deadline = (
+            time.monotonic() + self.timeout_seconds if self.timeout_seconds is not None else None
+        )
+        try:
+            while True:
+                if self._child_source.is_cancelled:
+                    future.cancel()
+                    _defer_slot_until_worker_finishes()
+                    reason = self._child_source.token.reason or "parent cancelled"
+                    return (
+                        self._emit_terminal_event_and_payload(
+                            status="cancelled",
+                            error=f"subagent cancelled: {reason}",
+                            rounds=self._rounds_state["max_round"],
+                            extra={"cancelled": True, "cancellation_reason": reason},
+                        ),
+                        slot_release_deferred,
+                    )
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise concurrent.futures.TimeoutError
+                wait_for = 0.05 if remaining is None else min(0.05, remaining)
+                try:
+                    result = future.result(timeout=wait_for)
+                except concurrent.futures.TimeoutError:
+                    continue
+                if self._child_source.is_cancelled:
+                    continue
+                return self._augment(result), slot_release_deferred
+        except concurrent.futures.TimeoutError:
+            self._child_source.cancel(reason="subagent timeout")
+            future.cancel()
+            _defer_slot_until_worker_finishes()
+            rounds = self._rounds_state["max_round"]
+            _log.warning(
+                "subagent %s timed out after %ss (rounds_completed=%d)",
+                self.agent_id,
+                self.timeout_seconds,
+                rounds,
+            )
+            return (
+                self._emit_terminal_event_and_payload(
+                    status="timeout",
+                    error=f"subagent timed out after {self.timeout_seconds}s",
+                    rounds=rounds,
+                ),
+                slot_release_deferred,
+            )
+        finally:
+            executor.shutdown(wait=False)
+
+    def run(self) -> dict[str, Any]:
+        """Announce the child, admit it under the caps, run it and finish it."""
+        from . import bridge as _bridge
+
+        self._announce_spawn()
+        from runtime.safety.approval.cancellation import (
+            CancellationSource,
+            CancellationToken,
+            current_cancellation_token,
+            scoped_cancellation,
+        )
+
+        self.scoped_cancellation = scoped_cancellation
+        _parent_token = current_cancellation_token()
+        self._child_source = CancellationSource()
+        self.timeout_seconds = child_timeout_seconds(self.session, self.timeout_seconds)
+        self._retry_disabled = (
+            self.isolate
+            or self.handoff is not None
+            or bool((self.context or {}).get("disable_auto_retry", False))
+        )
+        if (cost_rejection := self._cost_ceiling_rejection()) is not None:
+            return cost_rejection
+        lease_id, rejection = self._acquire_governance_capacity(_bridge)
+        if rejection is not None or lease_id is None:
+            return rejection or {}
+
         _lease_stop = threading.Event()
         _capacity_release_lock = threading.Lock()
         _capacity_released = False
@@ -275,21 +366,18 @@ class _SubagentCall(_SubagentResult):
             try:
                 from runtime.execution.subagents.governance import governance_store
 
-                governance_store().release(_lease_id)
+                governance_store().release(lease_id)
             except Exception as exc:  # noqa: BLE001
                 _log.error("subagent governance lease release failed: %s", exc)
 
         def _renew_governance_lease() -> None:
             try:
-                from runtime.execution.subagents.governance import (
-                    governance_store,
-                    lease_seconds,
-                )
+                from runtime.execution.subagents.governance import governance_store, lease_seconds
 
                 interval = max(0.25, min(30.0, float(lease_seconds()) / 3.0))
                 while not _lease_stop.wait(interval):
-                    if not governance_store().renew(_lease_id):
-                        _log.error("subagent governance lease expired · lease_id=%s", _lease_id)
+                    if not governance_store().renew(lease_id):
+                        _log.error("subagent governance lease expired · lease_id=%s", lease_id)
                         self._child_source.cancel(reason="subagent governance lease expired")
                         return
             except Exception as exc:  # noqa: BLE001
@@ -298,185 +386,20 @@ class _SubagentCall(_SubagentResult):
 
         threading.Thread(
             target=_renew_governance_lease,
-            name=f"subagent-governance-{_lease_id[:8]}",
+            name=f"subagent-governance-{lease_id[:8]}",
             daemon=True,
         ).start()
         _unlink_parent = _parent_token.on_cancelled(self._cancel_child)
+        slot_release_deferred = False
         try:
-            slot_release_deferred = False
-            # Preserve the direct-call path for non-request callers that have no
-            # cancellable parent. Live turns use a worker even without an explicit
-            # timeout, allowing the caller to return promptly when the user
-            # redirects while a non-cooperative child is still unwinding.
             monitor_parent = _parent_token is not CancellationToken.none()
             if self.timeout_seconds is None and not monitor_parent:
                 return self._augment(self._execute_worker())
-
-            # Monitored path: run in a thread so we can enforce both a wall-clock
-            # limit and parent cancellation.
-            # We use shutdown(wait=False) to avoid blocking forever if the worker
-            # thread is stuck (Python threads cannot be killed cleanly).
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            future = executor.submit(self._execute_worker)
-
-            def _defer_slot_until_worker_finishes() -> None:
-                """Keep the global slot occupied while a timed-out thread unwinds.
-
-                ``future.cancel()`` cannot stop a thread that already started.
-                Releasing the slot in that case lets a retry spawn alongside the
-                old worker, so two generations can write the same workspace.
-                The callback is safe when the future has already completed:
-                ``add_done_callback`` invokes it synchronously in that case.
-                """
-                nonlocal slot_release_deferred
-                if self.handoff is not None:
-                    # Cancellation cannot reclaim files from a still-running
-                    # worker. The callback also runs if it just finished.
-                    future.add_done_callback(lambda _future: self._reconcile_handoff())
-                if slot_release_deferred or future.done():
-                    return
-                slot_release_deferred = True
-                future.add_done_callback(lambda _future: _release_subagent_capacity())
-
-            deadline = (
-                time.monotonic() + self.timeout_seconds
-                if self.timeout_seconds is not None
-                else None
-            )
-            try:
-                while True:
-                    # Cancellation wins over a simultaneously arriving success:
-                    # this is the generation fence that keeps late child output
-                    # out of the redirected parent turn.
-                    if self._child_source.is_cancelled:
-                        future.cancel()
-                        _defer_slot_until_worker_finishes()
-                        reason = self._child_source.token.reason or "parent cancelled"
-                        elapsed = max(0.0, time.time() - self._spawn_started_at)
-                        _cancel_event = {
-                            "type": "subagent_finished",
-                            "agent_id": self.agent_id,
-                            "requested_agent_id": self._requested_agent_id,
-                            "parent_tool_use_id": self._parent_tool_use_id or None,
-                            "role": self._role_label,
-                            "codename": self._codename,
-                            "avatar": self._avatar,
-                            "avatar_url": self._market_avatar_url,
-                            "identity_source": self._identity_source,
-                            "ok": False,
-                            "duration_s": round(elapsed, 2),
-                            "iteration_count": self._rounds_state["max_round"],
-                            "files_touched": list(self._files_touched),
-                            "error": f"subagent cancelled: {reason}",
-                            "status": "cancelled",
-                            "cancelled": True,
-                            "cancellation_reason": reason,
-                        }
-                        _attach_trace_fields(_cancel_event, self._trace_context)
-                        _safe_emit(self.event_emitter, _cancel_event)
-                        _safe_journal_emit(_cancel_event)
-                        _publish_bus_lifecycle("subagent_finished", _cancel_event, self.session)
-                        return _attach_trace_fields(
-                            {
-                                "status": "cancelled",
-                                **(
-                                    {"retry_allowed": False}
-                                    if self.isolate or self.handoff is not None
-                                    else {}
-                                ),
-                                "error": f"subagent cancelled: {reason}",
-                                "cancelled": True,
-                                "cancellation_reason": reason,
-                                "agent_id": self.agent_id,
-                                "role": self._role_label,
-                                "codename": self._codename,
-                                "avatar": self._avatar,
-                                "output": "",
-                                "success": False,
-                                "rounds_completed": self._rounds_state["max_round"],
-                                "iteration_count": self._rounds_state["max_round"],
-                                "files_touched": list(self._files_touched),
-                            },
-                            self._trace_context,
-                        )
-
-                    remaining = None if deadline is None else deadline - time.monotonic()
-                    if remaining is not None and remaining <= 0:
-                        raise concurrent.futures.TimeoutError
-                    wait_for = 0.05 if remaining is None else min(0.05, remaining)
-                    try:
-                        result = future.result(timeout=wait_for)
-                    except concurrent.futures.TimeoutError:
-                        continue
-                    if self._child_source.is_cancelled:
-                        continue
-                    return self._augment(result)
-            except concurrent.futures.TimeoutError:
-                # Signal cancellation to the subagent so any poll-aware loop
-                # (ReAct, subprocess waits) unwinds gracefully. ``future.cancel``
-                # only works if the task hasn't started — the token gives us
-                # co-operative shutdown even on running tasks.
-                self._child_source.cancel(reason="subagent timeout")
-                future.cancel()
-                _defer_slot_until_worker_finishes()
-                rounds = self._rounds_state["max_round"]
-                _log.warning(
-                    "subagent %s timed out after %ss (rounds_completed=%d)",
-                    self.agent_id,
-                    self.timeout_seconds,
-                    rounds,
-                )
-                # Emit the subagent_finished lifecycle event for the timeout
-                # path too — frontend needs to mark the tile as failed.
-                elapsed = max(0.0, time.time() - self._spawn_started_at)
-                _timeout_event = {
-                    "type": "subagent_finished",
-                    "agent_id": self.agent_id,
-                    "requested_agent_id": self._requested_agent_id,
-                    "parent_tool_use_id": self._parent_tool_use_id or None,
-                    "role": self._role_label,
-                    "codename": self._codename,
-                    "avatar": self._avatar,
-                    "ok": False,
-                    "duration_s": round(elapsed, 2),
-                    "iteration_count": rounds,
-                    "files_touched": list(self._files_touched),
-                    "error": f"subagent timed out after {self.timeout_seconds}s",
-                    "status": "timeout",
-                }
-                _attach_trace_fields(_timeout_event, self._trace_context)
-                _safe_emit(self.event_emitter, _timeout_event)
-                _safe_journal_emit(_timeout_event)
-                _publish_bus_lifecycle("subagent_finished", _timeout_event, self.session)
-                return _attach_trace_fields(
-                    {
-                        "status": "timeout",
-                        **(
-                            {"retry_allowed": False}
-                            if self.isolate or self.handoff is not None
-                            else {}
-                        ),
-                        "error": f"subagent timed out after {self.timeout_seconds}s",
-                        "agent_id": self.agent_id,
-                        "role": self._role_label,
-                        "codename": self._codename,
-                        "avatar": self._avatar,
-                        "output": "",
-                        "success": False,
-                        "rounds_completed": rounds,
-                        "iteration_count": rounds,
-                        "files_touched": list(self._files_touched),
-                    },
-                    self._trace_context,
-                )
-            finally:
-                executor.shutdown(wait=False)
+            result, slot_release_deferred = self._run_monitored_worker(_release_subagent_capacity)
+            return result
         finally:
             _unlink_parent()
             self._reconcile_handoff()
-            # A monitored worker that timed out/cancelled while already running
-            # owns the slot until its thread actually exits.  This prevents a
-            # retry from running concurrently with the old generation.
             if not slot_release_deferred:
                 _release_subagent_capacity()
 

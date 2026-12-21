@@ -140,7 +140,7 @@ def _fanout_member_context(ctx: dict[str, Any]) -> tuple[dict[str, Any], str]:
     member_context["context_steward_managed"] = True
     member_context["share_history"] = False
 
-    from runtime.core.cerebrum._react_context_code import (
+    from runtime.core.cerebrum._loop_context_code import (
         _build_code_agent_mode_prompt,
         _build_personal_agent_mode_prompt,
         _build_workflow_preset_prompt,

@@ -104,6 +104,15 @@ class ProjectEngineReviewMixin:
                     self._plan_execute.reset_review_counter(ms.id)
                 events.append(f"milestone_replanned:{ms.id}")
             return True
+        if decision.action == "replan_project" and decision.revised_milestones:
+            saved_project, _saved_milestones = self.store.replan_project_milestones(
+                project.id,
+                decision.revised_milestones,
+                reason=decision.reason or reason,
+            )
+            project.milestone_ids = list(saved_project.milestone_ids)
+            events.append(f"project_replanned:{project.id}")
+            return True
         return False
 
     def _maybe_run_scheduled_review(
@@ -138,6 +147,14 @@ class ProjectEngineReviewMixin:
             )
             ms.task_ids = list(saved_ms.task_ids)
             events.append(f"milestone_replanned:{ms.id}")
+        elif decision.action == "replan_project" and decision.revised_milestones:
+            saved_project, _saved_milestones = self.store.replan_project_milestones(
+                project.id,
+                decision.revised_milestones,
+                reason=decision.reason or "scheduled_review",
+            )
+            project.milestone_ids = list(saved_project.milestone_ids)
+            events.append(f"project_replanned:{project.id}")
         elif decision.action == "block":
             ms.status = "blocked"
             self.store.save_milestone(project.id, ms)
@@ -222,7 +239,10 @@ class ProjectEngineReviewMixin:
             if ms.spec.get("requires_owner_acceptance"):
                 from runtime.projectos.acceptance import delivery_accepted
 
-                if not delivery_accepted(self.store, project.id, ms, tasks):
+                if not delivery_accepted(self.store, project.id, ms, tasks) and not (
+                    project.autonomy_mode == "autopilot"
+                    and self._try_autopilot_accept(project, ms, tasks, events)
+                ):
                     events.append(f"awaiting_owner_acceptance:{ms.id}")
                     return
             ms.status = "done"
@@ -319,6 +339,8 @@ class ProjectEngineReviewMixin:
             )
 
         context["record_project_usage"] = observe_usage
+        context["model_tier_preset"] = getattr(project, "model_tier_preset", "balanced")
+        context["autonomy_mode"] = getattr(project, "autonomy_mode", "governed")
         if self._plan_execute is not None and self._plan_execute.config.planner_model:
             context.setdefault("planner_model", self._plan_execute.config.planner_model)
         if self._plan_execute is not None and self._plan_execute.config.executor_model:
@@ -340,3 +362,75 @@ class ProjectEngineReviewMixin:
         ):
             context["workspace_path"] = ms.spec["workspace_path"]
         return context
+
+    def _try_autopilot_initiation(self: Any, project: Project, events: list[str]) -> bool:
+        from runtime.projectos.owner_decisions import (
+            OwnerDecisionError,
+            approve_initiation,
+            governance_view,
+        )
+
+        view = governance_view(self.store, project).get("initiation") or {}
+        if not view.get("required") or not view.get("staffing_available"):
+            return False
+        fingerprint = str(view.get("fingerprint") or "")
+        if not fingerprint:
+            return False
+        try:
+            approve_initiation(
+                self.store,
+                project.id,
+                actor="autopilot",
+                expected_fingerprint=fingerprint,
+                source="autopilot",
+            )
+        except OwnerDecisionError:
+            return False
+        events.append(f"autopilot_initiation_approved:{project.id}")
+        return True
+
+    def _try_auto_authorize_phase(
+        self: Any, project: Project, ms: Milestone, events: list[str]
+    ) -> bool:
+        from runtime.projectos.governance import phase_agents_of, phase_fingerprint
+        from runtime.projectos.owner_decisions import OwnerDecisionError, authorize_phase
+
+        if not phase_agents_of(ms):
+            return False
+        try:
+            authorize_phase(
+                self.store,
+                project.id,
+                ms.id,
+                actor=str(project.autonomy_mode or "autopilot"),
+                expected_fingerprint=phase_fingerprint(ms),
+                source=str(project.autonomy_mode or "autopilot"),
+            )
+        except OwnerDecisionError:
+            return False
+        events.append(f"autopilot_phase_authorized:{ms.id}")
+        return True
+
+    def _try_autopilot_accept(
+        self: Any, project: Project, ms: Milestone, tasks: list[Task], events: list[str]
+    ) -> bool:
+        from runtime.projectos.acceptance import delivery_fingerprint, has_delivery_content
+        from runtime.projectos.owner_decisions import OwnerDecisionError, accept_delivery
+
+        if any(t.team_mode in TEAM_MODES_HUMAN for t in tasks):
+            return False
+        if not tasks or any(not has_delivery_content(t.output) for t in tasks):
+            return False
+        try:
+            accept_delivery(
+                self.store,
+                project.id,
+                ms.id,
+                actor="autopilot",
+                expected_fingerprint=delivery_fingerprint(ms, tasks),
+                source="autopilot",
+            )
+        except OwnerDecisionError:
+            return False
+        events.append(f"autopilot_delivery_accepted:{ms.id}")
+        return True

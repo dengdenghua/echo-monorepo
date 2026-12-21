@@ -203,7 +203,7 @@ def _recent_tool_calls_from_state(state: dict[str, Any]) -> list[dict[str, Any]]
     if not isinstance(steps, list):
         return []
     try:
-        from runtime.core.cerebrum.react_parsing import _parse_action
+        from runtime.core.cerebrum.loop_parsing import _parse_action
     except Exception:  # noqa: BLE001
         _parse_action = None
     out: list[dict[str, Any]] = []

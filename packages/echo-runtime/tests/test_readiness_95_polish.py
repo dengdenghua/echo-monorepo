@@ -11,8 +11,7 @@ import pytest
 
 from runtime.adapters.channels import weixin_bot
 from runtime.adapters.channels.weixin_bot import WeixinBotChannel, WeixinBotError
-from runtime.core.cerebrum._react_model_stream_helpers import _is_context_limit_error
-from runtime.core.cerebrum.react_repeat_tool_guards import _normalize_tool_args
+from runtime.core.cerebrum.repeat_tool_guards import _normalize_tool_args
 from runtime.execution.engine_packages import installer as installer_module
 from runtime.execution.engine_packages import releases
 from runtime.execution.engine_packages.installer import (
@@ -243,12 +242,7 @@ def test_anthropic_router_wires_message_prefix_cache_in_call_and_stream():
         assert payload["messages"][-1]["content"] == "latest prompt"
 
 
-def test_context_limit_error_and_repeat_arg_canonicalization():
-    assert _is_context_limit_error(RuntimeError("prompt is too long: 210000 tokens"))
-    assert _is_context_limit_error(RuntimeError("request_too_large"))
-    assert _is_context_limit_error(RuntimeError("上下文长度超过模型上限"))
-    assert not _is_context_limit_error(ValueError("invalid temperature value"))
-
+def test_repeat_arg_canonicalization():
     a = _normalize_tool_args('{"b": 2, "a":   "hello   world"}')
     b = _normalize_tool_args({"a": "hello world", "b": 2})
     assert a == b

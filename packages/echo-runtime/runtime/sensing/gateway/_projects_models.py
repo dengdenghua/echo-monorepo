@@ -40,11 +40,21 @@ ProjectCategory = Annotated[
 
 
 class PlanBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
     name: str = Field(min_length=1)
     goal: str = Field(min_length=1)
     ai_budget_usd: AiBudgetUsd = None
     icon: ProjectIconId = None
     category: ProjectCategory = None
+    autonomy_mode: str = Field(
+        default="governed",
+        validation_alias=AliasChoices("autonomy_mode", "autonomyMode"),
+    )
+    model_tier_preset: str = Field(
+        default="balanced",
+        validation_alias=AliasChoices("model_tier_preset", "modelTierPreset"),
+    )
 
 
 class ProjectGroupAgentBody(BaseModel):
@@ -80,6 +90,14 @@ class ProjectGroupBody(BaseModel):
     )
     icon: ProjectIconId = None
     category: ProjectCategory = None
+    autonomy_mode: str = Field(
+        default="governed",
+        validation_alias=AliasChoices("autonomy_mode", "autonomyMode"),
+    )
+    model_tier_preset: str = Field(
+        default="balanced",
+        validation_alias=AliasChoices("model_tier_preset", "modelTierPreset"),
+    )
 
 
 class MoveThreadBody(BaseModel):
@@ -106,6 +124,9 @@ class TaskInterventionBody(BaseModel):
     background: bool = False
     assigned_agent: str | None = None
     assigned_role: str | None = None
+    team_mode: str | None = None
+    execution_depth: str | None = None
+    steering_note: str | None = None
     output: Any = None
     reason: str = ""
     reset_attempts: bool = True
@@ -119,17 +140,33 @@ class ProjectCancelBody(BaseModel):
 
 
 class FromGroupBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
     name: str = Field(min_length=1)
     goal: str = Field(min_length=1)
     run: bool = False
     max_ticks: int = Field(default=DEFAULT_RUN_MAX_TICKS, ge=1, le=HARD_MAX_RUN_TICKS)
     ai_budget_usd: AiBudgetUsd = None
+    autonomy_mode: str = Field(
+        default="governed",
+        validation_alias=AliasChoices("autonomy_mode", "autonomyMode"),
+    )
+    model_tier_preset: str = Field(
+        default="balanced",
+        validation_alias=AliasChoices("model_tier_preset", "modelTierPreset"),
+    )
 
 
 class OwnerDecisionBody(BaseModel):
     """An owner decision on exactly what was shown (``governance`` fingerprints)."""
 
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
     expected_fingerprint: str = Field(min_length=1, max_length=128)
+    auto_run: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("auto_run", "autoRun"),
+    )
 
 
 class InitiationApprovalBody(OwnerDecisionBody):
@@ -139,6 +176,21 @@ class InitiationApprovalBody(OwnerDecisionBody):
 
 class ProjectBudgetBody(OwnerDecisionBody):
     ai_budget_usd: AiBudgetUsd
+
+
+class ProjectPolicyBody(BaseModel):
+    """Update autonomy mode or planner/executor tier preset on an active project."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    autonomy_mode: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("autonomy_mode", "autonomyMode"),
+    )
+    model_tier_preset: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("model_tier_preset", "modelTierPreset"),
+    )
 
 
 class DetachFromGroupBody(BaseModel):

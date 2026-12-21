@@ -864,10 +864,15 @@ def create_task_runs_router(
 
 
 def _task_run_payload(task: Any) -> dict[str, Any]:
-    return {
+    from runtime.platform.process._task_approval_identity import approval_request_version
+
+    payload: dict[str, Any] = {
         "task_run": task.model_dump(mode="json"),
         "lease_health": task_lease_health(task),
     }
+    if getattr(task, "status", None) == TaskRunStatus.WAITING_APPROVAL:
+        payload["approval_version"] = approval_request_version(task)
+    return payload
 
 
 __all__ = [

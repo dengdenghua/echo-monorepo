@@ -374,18 +374,6 @@ def test_go_manifest_precheck_runs_before_go_commands(tmp_path: Path, monkeypatc
     assert "build" in [check["name"] for check in profile.checks]
 
 
-def test_auto_diagnostics_skips_missing_tool_output() -> None:
-    from runtime.core.cerebrum.react_execution import _output_indicates_missing_tool
-
-    assert _output_indicates_missing_tool("/usr/bin/python3: No module named mypy")
-    assert _output_indicates_missing_tool("sh: tsc: command not found")
-    assert _output_indicates_missing_tool("npm error could not determine executable to run")
-    assert not _output_indicates_missing_tool(
-        "error TS2345: Argument of type 'string' is not assignable"
-    )
-    assert not _output_indicates_missing_tool("app.py:3: SyntaxError")
-
-
 def test_environment_gap_classifier_distinguishes_tool_and_dependency() -> None:
     assert classify_environment_gap("sh: tsc: command not found") == "environment_missing_tool"
     assert (

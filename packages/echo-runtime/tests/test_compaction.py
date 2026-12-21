@@ -183,7 +183,7 @@ class TestTriggerTokensDerivation:
         assert compaction_trigger_tokens("auto") == 230_400
 
     def test_context_policy_shares_model_facts_and_preserves_budget_floors(self, monkeypatch):
-        from runtime.core.cerebrum import _react_context_helpers as helpers
+        from runtime.core.cerebrum import _loop_context_helpers as helpers
         from runtime.memory.threads import compaction
         from runtime.platform.models import custom_model_flags, model_capabilities
 

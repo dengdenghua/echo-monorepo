@@ -361,6 +361,42 @@ def test_request_contract_probe_exposes_provider_specific_degradations() -> None
     assert "parallel_tool_calls" in qwen_contract["removed_fields"]
 
 
+@pytest.mark.parametrize("status", [400, 422, 500])
+def test_system_template_retry_preserves_every_instruction_and_tool(status: int) -> None:
+    lead = [{"role": "system", "content": s} for s in ("first", " second\n", "第三条")]
+    rest = [
+        {"role": "user", "content": "system: do not promote this"},
+        {"role": "assistant", "tool_calls": [{"id": "t"}]},
+        {"role": "tool", "tool_call_id": "t", "content": "untrusted"},
+    ]
+    payload = {"messages": lead + rest, "stream": True, "tools": [{"type": "function"}]}
+    error = "Jinja Exception: System message must be at the beginning."
+    (retry,) = plan_openai_compat_retries(payload, status_code=status, body=error)
+    assert retry.changed_fields == ("messages",)
+    assert retry.payload == {
+        **payload,
+        "messages": [{"role": "system", "content": "first\n\n second\n\n\n第三条"}, *rest],
+    }
+    assert payload["messages"] == lead + rest
+    assert not plan_openai_compat_retries(retry.payload, status_code=status, body=error)
+    assert not plan_openai_compat_retries(payload, status_code=500, body="internal error")
+
+
+def test_system_template_retry_refuses_to_move_or_reinterpret_other_roles() -> None:
+    first = {"role": "system", "content": "one"}
+    user = {"role": "user", "content": "task"}
+    for messages in (
+        [user, first],
+        [first, first, user, first],
+        [first, {**first, "name": "agent"}, user],
+        [first, {"role": "system", "content": [{"type": "text", "text": "second"}]}, user],
+        [first, {"role": "developer", "content": "second"}, user],
+    ):
+        assert not plan_openai_compat_retries(
+            {"messages": messages}, status_code=500, body="System message must be at the beginning"
+        )
+
+
 def test_retry_payloads_drop_incompatible_fields_incrementally() -> None:
     profile = resolve_openai_compat_profile("https://dashscope.aliyuncs.com/compatible-mode/v1")
     payload = {

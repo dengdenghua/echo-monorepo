@@ -77,6 +77,9 @@ def configure_computer_vision(registry: Any, planner: Any, *, journal: Any = Non
     plugin = runtime.hub.get_plugin("computer_control")
     if plugin is not None and plugin.active:
         plugin.register_vision_loop()
+    browser = runtime.hub.get_plugin("browser_control")
+    if browser is not None and browser.active and hasattr(browser, "register_research"):
+        browser.register_research()
 
 
 def reconcile_automation_plugins(registry: Any, caps: Any) -> dict[str, list[str]] | None:

@@ -9,6 +9,8 @@ retrieval, persistent terminal, and IM channels routers.
 from __future__ import annotations
 
 import logging
+import os
+import socket
 from typing import Any
 
 from runtime.execution.model_services import native_model_services
@@ -25,6 +27,52 @@ def _ctx_auth_kwargs(ctx: AppContext) -> dict[str, Any]:
         "jwt_issuer": ctx.jwt_issuer,
         "jwt_audience": ctx.jwt_audience,
     }
+
+
+def _resolve_tentacle_host_meta(app: Any) -> tuple[int, str, str, str]:
+    """Resolve HTTP port, role, host name, and optional remote URL for LAN discovery."""
+    server_port = int(
+        getattr(app.state, "server_port", 0) or os.environ.get("PORT", "8000") or 8000
+    )
+    is_os = os.environ.get("ECHO_APPLIANCE_MODE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    } or os.environ.get("ECHO_OS_MODE", "").strip().lower() in {"1", "true", "yes"}
+    host_role = "echo-os" if is_os else "echo-ai"
+    host_name = str(
+        os.environ.get("ECHO_HOST_NAME")
+        or socket.gethostname()
+        or ("ECHO OS" if host_role == "echo-os" else "ECHO AI")
+    ).strip()[:64]
+    remote_url = os.environ.get("ECHO_REMOTE_ACCESS_URL", "").strip()
+    return server_port, host_role, host_name, remote_url
+
+
+def _mount_tentacle_routers(
+    ctx: AppContext,
+    coordinator: Any,
+    ws_port: int,
+    auth_token: str,
+    meta: tuple[int, str, str, str],
+) -> None:
+    """Mount Tentacle fleet + enriched QR join routers onto ``ctx.app``."""
+    from runtime.sensing.gateway.tentacle_join_router import create_tentacle_join_router
+    from runtime.tentacle.dashboard import create_tentacle_router
+
+    auth_kw = _ctx_auth_kwargs(ctx)
+    ctx.app.include_router(create_tentacle_router(coordinator, **auth_kw))
+    ctx.app.include_router(
+        create_tentacle_join_router(
+            ws_port=ws_port,
+            auth_token=auth_token,
+            http_port=meta[0],
+            role=meta[1],
+            host_name=meta[2],
+            remote_url=meta[3] or None,
+            **auth_kw,
+        )
+    )
 
 
 def mount_collaboration(
@@ -91,11 +139,7 @@ def mount_collaboration(
             _tentacle_ws_port = 8765
 
         try:
-            from runtime.sensing.gateway.tentacle_join_router import (
-                create_tentacle_join_router,
-            )
             from runtime.tentacle.coordinator import TentacleCoordinator
-            from runtime.tentacle.dashboard import create_tentacle_router
             from runtime.tentacle.mobile.cerebrum_adapter import make_stack_decision_engine
             from runtime.tentacle.team_bridge import (
                 get_or_create_tentacle_token,
@@ -110,6 +154,7 @@ def mount_collaboration(
             # device actions rather than crashing). This is the decision engine that
             # turns a team task's natural-language goal into device tool calls.
             _tentacle_engine = make_stack_decision_engine(stack)
+            _meta = _resolve_tentacle_host_meta(app)
 
             _tentacle_coordinator = TentacleCoordinator(
                 host="0.0.0.0",  # nosec B104 — tentacle WS server, intentional LAN bind
@@ -117,6 +162,10 @@ def mount_collaboration(
                 dashboard_port=None,
                 decision_engine=_tentacle_engine,
                 auth_token=_tentacle_token,
+                http_port=_meta[0],
+                host_role=_meta[1],
+                host_name=_meta[2],
+                remote_url=_meta[3] or None,
             )
             # Per-device credentials (default ON; ECHO_TENTACLE_PER_DEVICE_AUTH=0
             # restores the shared-token-only hub). The shared join token stays
@@ -139,26 +188,8 @@ def mount_collaboration(
                         "tentacle per-device credentials unavailable; shared-token mode only",
                         exc_info=True,
                     )
-            app.include_router(
-                create_tentacle_router(
-                    _tentacle_coordinator,
-                    identity_store=ctx.identity_store,
-                    require_auth=ctx.require_auth,
-                    jwt_secret=ctx.jwt_secret,
-                    jwt_issuer=ctx.jwt_issuer,
-                    jwt_audience=ctx.jwt_audience,
-                )
-            )
-            app.include_router(
-                create_tentacle_join_router(
-                    ws_port=_tentacle_ws_port,
-                    auth_token=_tentacle_token,
-                    identity_store=ctx.identity_store,
-                    require_auth=ctx.require_auth,
-                    jwt_secret=ctx.jwt_secret,
-                    jwt_issuer=ctx.jwt_issuer,
-                    jwt_audience=ctx.jwt_audience,
-                )
+            _mount_tentacle_routers(
+                ctx, _tentacle_coordinator, _tentacle_ws_port, _tentacle_token, _meta
             )
             app.state.tentacle_coordinator = _tentacle_coordinator
             set_active_coordinator(_tentacle_coordinator)

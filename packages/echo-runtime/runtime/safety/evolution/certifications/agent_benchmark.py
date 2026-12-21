@@ -264,18 +264,18 @@ BENCHMARK_CASES: tuple[AgentBenchmarkCase, ...] = (
         weight=11,
         paths=(
             "runtime/core/cerebrum/react_loop.py",
-            "runtime/core/cerebrum/react_loop_impl.py",
-            # Check the retry cutoff and the actual guard call after the loop split.
-            "runtime/core/cerebrum/_react_phase_6c_helpers.py",
-            "runtime/core/cerebrum/react_final_answer_guards_soft.py",
-            "runtime/core/cerebrum/react_guards.py",
+            "runtime/sensing/gateway/_tool_bridge_loop_decisions.py",
+            "runtime/core/cerebrum/loop_guards.py",
+            "runtime/core/cerebrum/browser_guards.py",
             "runtime/safety/sandboxing/container_sandbox.py",
-            "tests/test_react_guard_registry.py",
+            "tests/test_guard_model_aware_routing.py",
+            "tests/test_guard_killswitch.py",
             "tests/test_container_sandbox.py",
         ),
         required_terms=(
-            "return evaluate_guards(",
-            "consecutive_format_violations < state.wiring.format_violation_bail_at",
+            "def evaluate_guards(",
+            "_guard_terminal_evidence",
+            "_guard_native_calls",
             "sys.stdin.read",
             "test_write_file_uses_docker_exec_stdin_without_shell",
         ),
@@ -289,7 +289,7 @@ BENCHMARK_CASES: tuple[AgentBenchmarkCase, ...] = (
         paths=(
             "runtime/memory/cowork/store.py",
             "runtime/core/cerebrum/llm_planner.py",
-            "runtime/core/cerebrum/react_loop_controls.py",
+            "runtime/core/cerebrum/loop_controls.py",
             "tests/test_dispatcher_context_capability.py",
             "tests/test_context_pressure.py",
             "tests/test_llm_planner.py",
@@ -380,9 +380,10 @@ BENCHMARK_CASES: tuple[AgentBenchmarkCase, ...] = (
             # the _drive_* assertions below read it from here now.
             "runtime/sensing/gateway/realtime_cerebrum.py",
             "runtime/core/cerebrum/react_loop.py",
-            "runtime/core/cerebrum/react_guards.py",
+            "runtime/core/cerebrum/loop_guards.py",
             "tests/test_realtime_cerebrum.py",
-            "tests/test_react_loop.py",
+            "tests/test_realtime_native_tool_loop.py",
+            "tests/test_react_three_phase_migration.py",
         ),
         required_terms=(
             "_drive_codex_app_server",

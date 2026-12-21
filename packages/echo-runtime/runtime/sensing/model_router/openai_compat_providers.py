@@ -348,6 +348,38 @@ def retry_payloads_after_openai_compat_error(
     ]
 
 
+def _merge_leading_system_messages(payload: dict[str, Any]) -> list[OpenAICompatRetryPayload]:
+    """Some chat templates require a single leading system block.
+
+    Combine only adjacent, plain system strings. Never move a later
+    instruction past a user/tool turn, change a role or drop metadata.
+    """
+    messages = payload.get("messages")
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        return []
+    parts: list[str] = []
+    for index, message in enumerate(messages):
+        if message.get("role") != "system":
+            continue
+        if (
+            index != len(parts)
+            or set(message) != {"role", "content"}
+            or not isinstance(message["content"], str)
+        ):
+            return []
+        parts.append(message["content"])
+    if len(parts) < 2:
+        return []
+    first = {"role": "system", "content": "\n\n".join(parts)}
+    return [
+        OpenAICompatRetryPayload(
+            payload={**payload, "messages": [first, *messages[len(parts) :]]},
+            reason="merge_leading_system_messages",
+            changed_fields=("messages",),
+        )
+    ]
+
+
 def plan_openai_compat_retries(
     payload: dict[str, Any],
     *,
@@ -355,6 +387,11 @@ def plan_openai_compat_retries(
     body: str = "",
     profile: OpenAICompatProviderProfile = GENERIC_OPENAI_PROFILE,
 ) -> list[OpenAICompatRetryPayload]:
+    if (
+        status_code in (400, 422, 500)
+        and "system message must be at the beginning" in (body or "").lower()
+    ):
+        return _merge_leading_system_messages(payload)
     if status_code not in (400, 422):
         return []
 

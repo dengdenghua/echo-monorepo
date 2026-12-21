@@ -4,10 +4,6 @@ import threading
 import time
 from uuid import uuid4
 
-from runtime.core.cerebrum.react_execution import (
-    _tool_event_extras_from_beak_step,
-    _verification_kind_from_command,
-)
 from runtime.execution.suckers import Skill, SkillRegistry
 from runtime.execution.suckers.builtins import register_builtins
 from runtime.execution.tool_engine import ToolExecutor
@@ -21,22 +17,11 @@ from runtime.platform.models import (
     ArmId,
     Budget,
     BudgetLimits,
-    CostEntry,
-    ExecutionResult,
     SkillId,
-    Step,
     TaskId,
-    ToolCall,
 )
 from runtime.platform.process.session import Session
 from runtime.safety.auth import TrustEngine
-
-
-def test_verification_command_classifier_rejects_probe_only_commands() -> None:
-    assert _verification_kind_from_command("ruff check runtime/foo.py") == "lint"
-    assert _verification_kind_from_command("python -m pytest tests -q") == "test"
-    assert _verification_kind_from_command("ruff --version") is None
-    assert _verification_kind_from_command("pytest --collect-only") is None
 
 
 def _executor(journal, handler, *, affinity: list[str]) -> ToolExecutor:
@@ -103,31 +88,6 @@ def test_host_tool_contract_cannot_be_widened_by_session(tmp_path):
     assert not called
     assert step.result.status == "failed"
     assert "host execution contract" in str(step.result.model_dump())
-
-
-def test_successful_file_tool_emits_structured_evidence() -> None:
-    call = ToolCall(caller="test", sucker_id=SkillId("grep_text"), args={"pattern": "x"})
-    step = Step(
-        step_id=1,
-        node_id="read",
-        action=call,
-        result=ExecutionResult(
-            call_id=call.call_id,
-            status="success",
-            output={"matches": [{"path": "runtime/protocol/items.py", "line": 1}]},
-            cost=CostEntry(),
-        ),
-    )
-
-    assert _tool_event_extras_from_beak_step(step, "grep_text")["evidence"] == [
-        {
-            "kind": "file",
-            "title": "items.py",
-            "uri": "runtime/protocol/items.py",
-            "status": "observed",
-            "origin": "tool",
-        }
-    ]
 
 
 def test_committed_effect_replays_without_running_handler_again():
@@ -250,10 +210,6 @@ def test_dangling_side_effect_intent_fails_closed_after_restart():
         "reason": result.result.output["error"],
         "fencing_token": 0,
     }
-    assert (
-        _tool_event_extras_from_beak_step(result, "durable_tool")["effect_receipt"]
-        == result.result.output["effect_receipt"]
-    )
     assert calls == 0
 
 
@@ -468,9 +424,6 @@ def test_write_handler_reports_file_changes_through_the_executor(tmp_path):
     assert len(changes) == 1
     assert changes[0]["path"] == str(target)
     assert changes[0]["op"] == "create"
-
-    extras = _tool_event_extras_from_beak_step(executed, "write_text_file")
-    assert extras["file_changes"] == changes
     assert target.read_text(encoding="utf-8") == "hello\n"
 
 
@@ -497,49 +450,3 @@ def test_file_tool_cannot_write_through_active_sync_lock(tmp_path):
     assert "File is busy or cannot be locked" in result.result.output["error"]
     assert not called
     assert target.read_text() == "original"
-
-
-def test_tool_end_drops_malformed_file_change_entries() -> None:
-    call = ToolCall(caller="test", sucker_id=SkillId("write_text_file"), args={})
-    step = Step(
-        step_id=1,
-        node_id="write",
-        action=call,
-        result=ExecutionResult(
-            call_id=call.call_id,
-            status="success",
-            output={
-                "file_changes": [
-                    {"path": "D:/echo-ai/ok.md", "op": "update", "diff": "@@ -1 +1 @@"},
-                    {"path": "D:/echo-ai/nope.md", "op": "rename"},
-                    {"path": "", "op": "create"},
-                    "not-a-dict",
-                    {"op": "create"},
-                ]
-            },
-            cost=CostEntry(),
-        ),
-    )
-
-    extras = _tool_event_extras_from_beak_step(step, "write_text_file")
-
-    assert extras["file_changes"] == [
-        {"path": "D:/echo-ai/ok.md", "op": "update", "diff": "@@ -1 +1 @@"}
-    ]
-
-
-def test_tool_end_without_file_changes_omits_the_key() -> None:
-    call = ToolCall(caller="test", sucker_id=SkillId("write_text_file"), args={})
-    step = Step(
-        step_id=1,
-        node_id="write",
-        action=call,
-        result=ExecutionResult(
-            call_id=call.call_id,
-            status="success",
-            output={"path": "D:/echo-ai/ok.md"},
-            cost=CostEntry(),
-        ),
-    )
-
-    assert "file_changes" not in _tool_event_extras_from_beak_step(step, "write_text_file")

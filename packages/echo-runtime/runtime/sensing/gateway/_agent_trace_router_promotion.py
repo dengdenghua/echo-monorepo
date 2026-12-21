@@ -45,7 +45,7 @@ def _promotion_applier(deps: RouterDeps, scope=None):
     )
 
 
-def register_promotion_endpoints(router, deps: RouterDeps) -> None:
+def _register_review_promotion_routes(router, deps: RouterDeps) -> None:
     @router.post("/api/agent-trace/review-queue/promotions/plan")
     def api_agent_trace_review_queue_promotion_plan(
         request: Request,
@@ -145,8 +145,6 @@ def register_promotion_endpoints(router, deps: RouterDeps) -> None:
                     "promotion_plan": plan,
                 },
             )
-        # In single-user local dev there may be no identity store; the boundary
-        # is explicit here so audit actor is never accepted from request JSON.
         override_actor = actor or "local_operator"
         result = applier.apply(
             item_id=body.get("item_id"),
@@ -174,16 +172,15 @@ def register_promotion_endpoints(router, deps: RouterDeps) -> None:
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         return _promotion_applier(deps, _scope_for_request(request)).audit(
-            item_id=item_id,
-            target=target,
-            limit=limit,
-            offset=offset,
+            item_id=item_id, target=target, limit=limit, offset=offset
         )
 
     @router.get("/api/agent-trace/review-queue/promotions/audit/summary")
     def api_agent_trace_review_queue_promotion_audit_summary(request: Request) -> dict[str, Any]:
         return _promotion_applier(deps, _scope_for_request(request)).audit_summary()
 
+
+def _register_policy_and_audit_routes(router, deps: RouterDeps) -> None:
     @router.get("/api/agent-trace/policy-review/rule-drafts")
     def api_agent_trace_policy_review_rule_drafts(
         request: Request,
@@ -249,22 +246,16 @@ def register_promotion_endpoints(router, deps: RouterDeps) -> None:
         return result
 
     @router.get("/api/agent-trace/review-queue/promotions/audit/export")
-    def api_agent_trace_review_queue_promotion_audit_export(
-        request: Request,
-    ) -> dict[str, Any]:
+    def api_agent_trace_review_queue_promotion_audit_export(request: Request) -> dict[str, Any]:
         deps.auth(request, force=True)
-        from runtime.safety.evolution.governance_audit import (
-            export_governance_audit_bundle,
-        )
+        from runtime.safety.evolution.governance_audit import export_governance_audit_bundle
 
         return export_governance_audit_bundle(
             audit_path=deps.promotion_audit_path or _default_promotion_audit_path(),
         )
 
     @router.get("/api/agent-trace/review-queue/promotions/audit/rotation")
-    def api_agent_trace_governance_audit_rotation_status(
-        request: Request,
-    ) -> dict[str, Any]:
+    def api_agent_trace_governance_audit_rotation_status(request: Request) -> dict[str, Any]:
         deps.auth(request, force=True)
         from runtime.safety.evolution.governance_audit_rotation import (
             governance_audit_rotation_status,
@@ -321,3 +312,8 @@ def register_promotion_endpoints(router, deps: RouterDeps) -> None:
             actor=actor,
             audit_path=deps.promotion_audit_path or _default_promotion_audit_path(),
         )
+
+
+def register_promotion_endpoints(router, deps: RouterDeps) -> None:
+    _register_review_promotion_routes(router, deps)
+    _register_policy_and_audit_routes(router, deps)

@@ -103,10 +103,7 @@ def _review_compat(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
-    store = plugin._require_store
-    api = plugin._api
-
+def _register_narrative_resource_routes(router: APIRouter, store: Any, api: Any) -> None:
     @router.put("/projects/{project_id}")
     def update_project(project_id: str, body: ProjectUpdate) -> Any:
         return api(lambda: store().update_project(project_id, body))
@@ -191,6 +188,8 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
     def update_context_pack(project_id: str, record_id: str, body: ContextPackUpdate) -> Any:
         return api(lambda: store().update_context_pack(project_id, record_id, body))
 
+
+def _register_governance_routes(router: APIRouter, store: Any, api: Any) -> None:
     @router.get("/projects/{project_id}/pipelines")
     def list_pipelines(project_id: str) -> Any:
         return api(lambda: _items(store().list_pipeline_runs(project_id)))
@@ -253,10 +252,7 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
         source = "authenticated_principal" if principal else "client_asserted"
         return api(
             lambda: store().create_review_vote(
-                project_id,
-                review_id,
-                effective,
-                actor_source=source,
+                project_id, review_id, effective, actor_source=source
             )
         )
 
@@ -290,22 +286,14 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
         principal = _principal(request)
         effective = body.model_copy(update={"committed_by": principal} if principal else {})
         source = "authenticated_principal" if principal else "client_asserted"
-        return api(
-            lambda: store().create_canon_commit(
-                project_id,
-                effective,
-                actor_source=source,
-            )
-        )
+        return api(lambda: store().create_canon_commit(project_id, effective, actor_source=source))
 
     @router.get("/projects/{project_id}/canon-commits/{commit_id}")
     def get_canon_commit(project_id: str, commit_id: str) -> Any:
         return api(lambda: store().get_canon_commit(project_id, commit_id))
 
-    # Native workbench compatibility aliases. These intentionally call the
-    # same store methods as the canonical routes, so no governance rule can
-    # diverge between the UI and other API clients.
 
+def _register_compat_alias_routes(router: APIRouter, store: Any, api: Any) -> None:
     @router.get("/projects/{project_id}/arcs")
     def compat_list_arcs(project_id: str, branch_id: str | None = Query(default=None)) -> Any:
         return api(lambda: _items(store().list_story_arcs(project_id, branch_id)))
@@ -364,11 +352,7 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
         source = "authenticated_principal" if principal else "client_asserted"
 
         def operation() -> dict[str, Any]:
-            review = store().create_review_request(
-                project_id,
-                effective,
-                actor_source=source,
-            )
+            review = store().create_review_request(project_id, effective, actor_source=source)
             return _review_compat(store().review_detail(project_id, review.id))
 
         return api(operation)
@@ -391,10 +375,7 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
     def compat_list_review_votes(project_id: str, review_id: str) -> Any:
         return api(lambda: _items(store().list_review_votes(project_id, review_id)))
 
-    @router.post(
-        "/projects/{project_id}/review-requests/{review_id}/votes",
-        status_code=201,
-    )
+    @router.post("/projects/{project_id}/review-requests/{review_id}/votes", status_code=201)
     def compat_create_review_vote(
         project_id: str,
         review_id: str,
@@ -406,12 +387,7 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
         source = "authenticated_principal" if principal else "client_asserted"
 
         def operation() -> dict[str, Any]:
-            store().create_review_vote(
-                project_id,
-                review_id,
-                effective,
-                actor_source=source,
-            )
+            store().create_review_vote(project_id, review_id, effective, actor_source=source)
             return _review_compat(store().review_detail(project_id, review_id))
 
         return api(operation)
@@ -432,12 +408,16 @@ def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None
             message=body.rationale,
         )
         return api(
-            lambda: store().create_canon_commit(
-                project_id,
-                commit_body,
-                actor_source=source,
-            )
+            lambda: store().create_canon_commit(project_id, commit_body, actor_source=source)
         )
+
+
+def register_v2_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
+    store = plugin._require_store
+    api = plugin._api
+    _register_narrative_resource_routes(router, store, api)
+    _register_governance_routes(router, store, api)
+    _register_compat_alias_routes(router, store, api)
 
 
 __all__ = ["register_v2_routes"]

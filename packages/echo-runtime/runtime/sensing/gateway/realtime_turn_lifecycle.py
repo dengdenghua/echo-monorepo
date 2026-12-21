@@ -68,7 +68,7 @@ from runtime.execution.engines import (  # noqa: F401 - live dependency of extra
     EngineSelectionError,
     ExecutionPhase,
 )
-from runtime.sensing.gateway._realtime_react_stream_helpers import (
+from runtime.sensing.gateway._realtime_agent_stream_helpers import (
     _should_use_direct_text_path,  # noqa: F401 - re-export; used by _realtime_turn_start_phases
 )
 from runtime.sensing.gateway._realtime_turn_dispatch import (

@@ -173,6 +173,246 @@ class CloudCatalogInstallMixin:
             copied = self._copy_bundled_skills(target, safe)
         return copied
 
+    def _extract_plugin_package_dir(
+        self,
+        *,
+        tmp: Path,
+        plugin_id: str,
+        safe: str,
+        plugin_kind: str,
+        member_prefix: str,
+    ) -> tuple[Path, bool]:
+        """Extract or copy a candidate plugin package directory into `tmp` and validate it."""
+        # Source checkouts normally exercise the same marketplace download
+        # path as packaged builds. Opt in to local source packages only
+        # when developing the packaging flow itself.
+        dev_source = (
+            _support.REPO / "extensions" / "workbench-apps" / safe
+            if plugin_kind == "workbench"
+            else _support.REPO / "extensions" / "codex-plugins" / safe
+        )
+        dev_install = (
+            plugin_kind in {"workbench", "codex"}
+            and (_support.REPO / ".git").exists()
+            and dev_source.is_dir()
+            and os.environ.get("ECHO_MARKETPLACE_DEV_SOURCES") == "1"
+        )
+        if dev_install:
+            extracted = Path(tmp) / safe
+            remote_backend = {"narrative_studio": "narrative_studio"}.get(safe)
+            if plugin_kind == "workbench" and remote_backend:
+                backend_source = Path(__file__).resolve().parent / "bundled" / remote_backend
+                if not backend_source.is_dir():
+                    raise KeyError(f"{safe} runtime source is unavailable")
+                shutil.copytree(
+                    backend_source,
+                    extracted,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+                )
+                shutil.copytree(dev_source, extracted, dirs_exist_ok=True)
+            else:
+                shutil.copytree(dev_source, extracted)
+        else:
+            extracted = self._extract_member(self._archive_path(), member_prefix, Path(tmp), safe)
+        if extracted is None:
+            raise KeyError(f"plugin not found in content pack: {plugin_id}")
+        if any(child.is_symlink() for child in extracted.rglob("*")):
+            raise ValueError(f"plugin contains symlinks: {plugin_id}")
+        return extracted, dev_install
+
+    def _install_workbench_package_with_deps(
+        self,
+        *,
+        extracted: Path,
+        target: Path,
+        dest: Path,
+        safe: str,
+        dev_install: bool,
+        dependency_chain: tuple[str, ...],
+        installed_dependencies: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Resolve workbench dependencies recursively and commit the workbench package."""
+        candidate = WorkbenchPackageStore(extracted.parent).load_manifest(safe)
+        try:
+            for dependency in candidate.dependencies:
+                dependency_path = dest / dependency
+                if dependency_path.is_dir():
+                    WorkbenchPackageStore(dest, require_integrity=True).load_manifest(dependency)
+                    continue
+                dependency_item = next(
+                    (
+                        item
+                        for item in self.items()
+                        if item.get("kind") == "workbench" and item.get("plugin") == dependency
+                    ),
+                    None,
+                )
+                if dependency_item is None:
+                    raise KeyError(f"workbench dependency is unavailable: {dependency}")
+                dependency_result = self.install_plugin(
+                    dependency,
+                    plugin_kind="workbench",
+                    enabled=True,
+                    _dependency_chain=(*dependency_chain, safe),
+                )
+                installed_dependencies.extend(
+                    list(dependency_result.get("installed_dependencies") or [])
+                )
+                installed_dependencies.append(
+                    {
+                        "plugin_id": dependency,
+                        "runtime_plugin": dependency_result.get("runtime_plugin"),
+                        "transaction_id": dependency_result.get("transaction_id"),
+                    }
+                )
+            return self._commit_workbench_package(
+                extracted,
+                target=target,
+                dest=dest,
+                plugin_id=safe,
+                require_trusted=not dev_install,
+            )
+        except Exception:
+            self._rollback_dependency_installs(installed_dependencies)
+            raise
+
+    def _install_marketplace_package_with_deps(
+        self,
+        *,
+        extracted: Path,
+        target: Path,
+        dest: Path,
+        plugin_id: str,
+        safe: str,
+        plugin_kind: str,
+        dependency_chain: tuple[str, ...],
+        installed_dependencies: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Verify publisher trust, install missing marketplace dependencies, and commit."""
+        catalog_item = next(
+            (
+                item
+                for item in self.items()
+                if str(item.get("plugin") or item.get("id") or "") == safe
+            ),
+            None,
+        )
+        if catalog_item is None:
+            raise KeyError(f"plugin is missing from the trusted catalog: {plugin_id}")
+        require_trusted = not (_support.REPO / ".git").exists()
+        expected_version = str(catalog_item.get("version") or "").strip() or None
+        try:
+            # Resolve only declarations covered by this package's verified publisher
+            # signature; roll back any newly introduced generation on commit failure.
+            candidate_trust = verify_marketplace_package_trust(
+                extracted,
+                package_kind=plugin_kind,
+                plugin_id=safe,
+                expected_version=expected_version,
+                require_trusted=require_trusted,
+            )
+            for dependency in candidate_trust.get("dependencies") or []:
+                dependency_id = str(dependency)
+                if self._marketplace_dependency_ready(dependency_id, require_trusted):
+                    continue
+                dependency_item = next(
+                    (
+                        item
+                        for item in self.items()
+                        if str(item.get("plugin") or item.get("id") or "") == dependency_id
+                        and item.get("kind") in {"plugin", "connector"}
+                    ),
+                    None,
+                )
+                if dependency_item is None:
+                    raise KeyError(f"marketplace dependency is unavailable: {dependency_id}")
+                dependency_kind = (
+                    "codex" if dependency_item.get("kind") == "plugin" else "connector"
+                )
+                dependency_result = self.install_plugin(
+                    dependency_id,
+                    plugin_kind=dependency_kind,
+                    _dependency_chain=(*dependency_chain, safe),
+                )
+                installed_dependencies.extend(
+                    list(dependency_result.get("installed_dependencies") or [])
+                )
+                installed_dependencies.append(
+                    {
+                        "plugin_id": dependency_id,
+                        "kind": dependency_kind,
+                        "transaction_id": dependency_result.get("transaction_id"),
+                    }
+                )
+            transaction = self._commit_marketplace_package(
+                extracted,
+                target=target,
+                dest=dest,
+                plugin_id=safe,
+                package_kind=plugin_kind,
+                expected_version=expected_version,
+                require_trusted=require_trusted,
+            )
+            return transaction, transaction["trust"]
+        except Exception:
+            self._rollback_dependency_installs(installed_dependencies)
+            raise
+
+    def _marketplace_dependency_ready(self, dependency_id: str, require_trusted: bool) -> bool:
+        """Return whether an installed codex or connector dependency already passes trust checks."""
+        candidates = (
+            ("codex", self.PLUGIN_INSTALL_ROOT / "codex" / dependency_id),
+            ("codex", self.CODEX_CACHE_ROOT / dependency_id),
+            ("connector", self.PLUGIN_INSTALL_ROOT / "connector" / dependency_id),
+        )
+        for dependency_kind, dependency_path in candidates:
+            if not dependency_path.is_dir() or dependency_path.is_symlink():
+                continue
+            try:
+                verify_marketplace_package_trust(
+                    dependency_path,
+                    package_kind=dependency_kind,
+                    plugin_id=dependency_id,
+                    require_trusted=require_trusted,
+                )
+                return True
+            except (FileNotFoundError, ValueError):
+                continue
+        return False
+
+    def _finalize_workbench_install(
+        self,
+        *,
+        safe: str,
+        dest: Path,
+        enabled: bool,
+        restore_data: bool,
+        recovery_id: str | None,
+        transaction: dict[str, Any] | None,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """Load workbench manifest, optionally restore data, and persist activation state."""
+        manifest = WorkbenchPackageStore(dest).load_manifest(safe)
+        data_result: dict[str, Any] | None = None
+        if restore_data:
+            try:
+                data_result = self._workbench_data_store().restore(
+                    safe,
+                    manifest.data_paths,
+                    recovery_id=recovery_id,
+                )
+            except Exception:
+                if transaction is not None:
+                    self.rollback_plugin(
+                        safe,
+                        plugin_kind="workbench",
+                        transaction_id=str(transaction["transaction_id"]),
+                    )
+                raise
+        state = self._workbench_package_state()
+        state[safe] = bool(enabled)
+        atomic_write_json(self._workbench_package_state_path(), state, sort_keys=True)
+        return manifest.runtime_plugin, data_result
+
     def _install_plugin_unlocked(
         self,
         plugin_id: str,
@@ -210,7 +450,6 @@ class CloudCatalogInstallMixin:
             chain = " -> ".join((*_dependency_chain, safe))
             dependency_kind = "workbench" if plugin_kind == "workbench" else "marketplace"
             raise ValueError(f"cyclic {dependency_kind} dependency: {chain}")
-        member_prefix = f"plugins/{plugin_kind}"
         dest = Path(dest_root or (self.PLUGIN_INSTALL_ROOT / plugin_kind))
         dest.mkdir(parents=True, exist_ok=True)
         target = dest / safe
@@ -218,218 +457,49 @@ class CloudCatalogInstallMixin:
         marketplace_trust: dict[str, Any] | None = None
         installed_dependencies: list[dict[str, Any]] = []
         with tempfile.TemporaryDirectory(prefix="echo-plugin-") as tmp:
-            # Source checkouts normally exercise the same marketplace download
-            # path as packaged builds. Opt in to local source packages only
-            # when developing the packaging flow itself.
-            dev_source = (
-                _support.REPO / "extensions" / "workbench-apps" / safe
-                if plugin_kind == "workbench"
-                else _support.REPO / "extensions" / "codex-plugins" / safe
+            extracted, dev_install = self._extract_plugin_package_dir(
+                tmp=Path(tmp),
+                plugin_id=plugin_id,
+                safe=safe,
+                plugin_kind=plugin_kind,
+                member_prefix=f"plugins/{plugin_kind}",
             )
-            dev_install = (
-                plugin_kind in {"workbench", "codex"}
-                and (_support.REPO / ".git").exists()
-                and dev_source.is_dir()
-                and os.environ.get("ECHO_MARKETPLACE_DEV_SOURCES") == "1"
-            )
-            if dev_install:
-                extracted = Path(tmp) / safe
-                remote_backend = {
-                    "narrative_studio": "narrative_studio",
-                }.get(safe)
-                if plugin_kind == "workbench" and remote_backend:
-                    backend_source = Path(__file__).resolve().parent / "bundled" / remote_backend
-                    if not backend_source.is_dir():
-                        raise KeyError(f"{safe} runtime source is unavailable")
-                    shutil.copytree(
-                        backend_source,
-                        extracted,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
-                    )
-                    shutil.copytree(dev_source, extracted, dirs_exist_ok=True)
-                else:
-                    shutil.copytree(dev_source, extracted)
-            else:
-                extracted = self._extract_member(
-                    self._archive_path(), member_prefix, Path(tmp), safe
-                )
-            if extracted is None:
-                raise KeyError(f"plugin not found in content pack: {plugin_id}")
-            if any(child.is_symlink() for child in extracted.rglob("*")):
-                raise ValueError(f"plugin contains symlinks: {plugin_id}")
             if plugin_kind == "workbench":
-                candidate = WorkbenchPackageStore(extracted.parent).load_manifest(safe)
-                try:
-                    for dependency in candidate.dependencies:
-                        dependency_path = dest / dependency
-                        if dependency_path.is_dir():
-                            WorkbenchPackageStore(
-                                dest,
-                                require_integrity=True,
-                            ).load_manifest(dependency)
-                            continue
-                        dependency_item = next(
-                            (
-                                item
-                                for item in self.items()
-                                if item.get("kind") == "workbench"
-                                and item.get("plugin") == dependency
-                            ),
-                            None,
-                        )
-                        if dependency_item is None:
-                            raise KeyError(f"workbench dependency is unavailable: {dependency}")
-                        dependency_result = self.install_plugin(
-                            dependency,
-                            plugin_kind="workbench",
-                            enabled=True,
-                            _dependency_chain=(*_dependency_chain, safe),
-                        )
-                        installed_dependencies.extend(
-                            list(dependency_result.get("installed_dependencies") or [])
-                        )
-                        installed_dependencies.append(
-                            {
-                                "plugin_id": dependency,
-                                "runtime_plugin": dependency_result.get("runtime_plugin"),
-                                "transaction_id": dependency_result.get("transaction_id"),
-                            }
-                        )
-                    transaction = self._commit_workbench_package(
-                        extracted,
-                        target=target,
-                        dest=dest,
-                        plugin_id=safe,
-                        require_trusted=not dev_install,
-                    )
-                except Exception:
-                    self._rollback_dependency_installs(installed_dependencies)
-                    raise
-            else:
-                catalog_item = next(
-                    (
-                        item
-                        for item in self.items()
-                        if str(item.get("plugin") or item.get("id") or "") == safe
-                    ),
-                    None,
+                transaction = self._install_workbench_package_with_deps(
+                    extracted=extracted,
+                    target=target,
+                    dest=dest,
+                    safe=safe,
+                    dev_install=dev_install,
+                    dependency_chain=_dependency_chain,
+                    installed_dependencies=installed_dependencies,
                 )
-                if catalog_item is None:
-                    raise KeyError(f"plugin is missing from the trusted catalog: {plugin_id}")
-                require_trusted = not (_support.REPO / ".git").exists()
-                try:
-                    # Resolve only declarations covered by this package's
-                    # verified publisher signature. Missing dependencies are
-                    # installed disabled, and every newly introduced
-                    # generation is rolled back if the parent cannot commit.
-                    candidate_trust = verify_marketplace_package_trust(
-                        extracted,
-                        package_kind=plugin_kind,
-                        plugin_id=safe,
-                        expected_version=str(catalog_item.get("version") or "").strip() or None,
-                        require_trusted=require_trusted,
-                    )
-                    for dependency in candidate_trust.get("dependencies") or []:
-                        dependency_id = str(dependency)
-                        candidates = (
-                            (
-                                "codex",
-                                self.PLUGIN_INSTALL_ROOT / "codex" / dependency_id,
-                            ),
-                            ("codex", self.CODEX_CACHE_ROOT / dependency_id),
-                            (
-                                "connector",
-                                self.PLUGIN_INSTALL_ROOT / "connector" / dependency_id,
-                            ),
-                        )
-                        ready = False
-                        for dependency_kind, dependency_path in candidates:
-                            if not dependency_path.is_dir() or dependency_path.is_symlink():
-                                continue
-                            try:
-                                verify_marketplace_package_trust(
-                                    dependency_path,
-                                    package_kind=dependency_kind,
-                                    plugin_id=dependency_id,
-                                    require_trusted=require_trusted,
-                                )
-                            except (FileNotFoundError, ValueError):
-                                continue
-                            ready = True
-                            break
-                        if ready:
-                            continue
-                        dependency_item = next(
-                            (
-                                item
-                                for item in self.items()
-                                if str(item.get("plugin") or item.get("id") or "") == dependency_id
-                                and item.get("kind") in {"plugin", "connector"}
-                            ),
-                            None,
-                        )
-                        if dependency_item is None:
-                            raise KeyError(
-                                f"marketplace dependency is unavailable: {dependency_id}"
-                            )
-                        dependency_kind = (
-                            "codex" if dependency_item.get("kind") == "plugin" else "connector"
-                        )
-                        dependency_result = self.install_plugin(
-                            dependency_id,
-                            plugin_kind=dependency_kind,
-                            _dependency_chain=(*_dependency_chain, safe),
-                        )
-                        installed_dependencies.extend(
-                            list(dependency_result.get("installed_dependencies") or [])
-                        )
-                        installed_dependencies.append(
-                            {
-                                "plugin_id": dependency_id,
-                                "kind": dependency_kind,
-                                "transaction_id": dependency_result.get("transaction_id"),
-                            }
-                        )
-                    transaction = self._commit_marketplace_package(
-                        extracted,
-                        target=target,
-                        dest=dest,
-                        plugin_id=safe,
-                        package_kind=plugin_kind,
-                        expected_version=str(catalog_item.get("version") or "").strip() or None,
-                        require_trusted=require_trusted,
-                    )
-                    marketplace_trust = transaction["trust"]
-                except Exception:
-                    self._rollback_dependency_installs(installed_dependencies)
-                    raise
+            else:
+                transaction, marketplace_trust = self._install_marketplace_package_with_deps(
+                    extracted=extracted,
+                    target=target,
+                    dest=dest,
+                    plugin_id=plugin_id,
+                    safe=safe,
+                    plugin_kind=plugin_kind,
+                    dependency_chain=_dependency_chain,
+                    installed_dependencies=installed_dependencies,
+                )
         marketplace_transaction = transaction if plugin_kind in {"codex", "connector"} else None
         copied = self._commit_plugin_skills(
             plugin_kind, safe, dest, target, marketplace_transaction
         )
-        data_result: dict[str, Any] | None = None
         runtime_plugin: str | None = None
+        data_result: dict[str, Any] | None = None
         if plugin_kind == "workbench":
-            manifest = WorkbenchPackageStore(dest).load_manifest(safe)
-            runtime_plugin = manifest.runtime_plugin
-            if restore_data:
-                try:
-                    data_result = self._workbench_data_store().restore(
-                        safe,
-                        manifest.data_paths,
-                        recovery_id=recovery_id,
-                    )
-                except Exception:
-                    if transaction is not None:
-                        self.rollback_plugin(
-                            safe,
-                            plugin_kind="workbench",
-                            transaction_id=str(transaction["transaction_id"]),
-                        )
-                    raise
-            state = self._workbench_package_state()
-            state[safe] = bool(enabled)
-            atomic_write_json(self._workbench_package_state_path(), state, sort_keys=True)
+            runtime_plugin, data_result = self._finalize_workbench_install(
+                safe=safe,
+                dest=dest,
+                enabled=enabled,
+                restore_data=restore_data,
+                recovery_id=recovery_id,
+                transaction=transaction,
+            )
         return {
             "installed": True,
             "plugin_id": plugin_id,

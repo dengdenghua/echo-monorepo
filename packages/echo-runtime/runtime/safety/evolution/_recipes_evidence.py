@@ -76,6 +76,8 @@ def _produce_computer_activity_evidence(
     from runtime.execution.suckers.computer_use_loop import _run_computer_use_loop
 
     planner_paths: list[str] = []
+    read_digests: list[str] = []
+    requested_paths: list[str] = []
 
     class _PathContractPlanner:
         def next_action(
@@ -88,6 +90,7 @@ def _produce_computer_activity_evidence(
             del goal, history
             planner_paths.append(screenshot_path)
             image = Path(screenshot_path).read_bytes()
+            read_digests.append(hashlib.sha256(image).hexdigest())
             return {
                 "action": "done",
                 "summary": f"read {len(image)} screenshot bytes",
@@ -100,6 +103,7 @@ def _produce_computer_activity_evidence(
             captured.parent.mkdir(parents=True)
 
             def _capture(**_kwargs: Any) -> dict[str, Any]:
+                requested_paths.append(str(_kwargs["path"]))
                 # Minimal valid PNG signature plus deterministic payload; the
                 # contract under test is durable path handoff, not pixel CV.
                 captured.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 256)
@@ -121,9 +125,15 @@ def _produce_computer_activity_evidence(
             )
             captured_bytes = captured.read_bytes()
             used_path = planner_paths[0] if planner_paths else ""
+            # This probe tests path handoff only. A read without a desktop
+            # effect correctly remains unverified as an automation task.
             ok = (
-                result.get("status") == "success"
-                and used_path == str(captured)
+                result.get("status") == "unverified"
+                and result.get("verification", {}).get("code") == "no_effect_attempted"
+                and read_digests == [hashlib.sha256(captured_bytes).hexdigest()]
+                and planner_paths == [str(captured)]
+                and len(requested_paths) == 1
+                and requested_paths[0] != used_path
                 and result.get("screenshots") == [str(captured)]
             )
             return [
@@ -132,7 +142,7 @@ def _produce_computer_activity_evidence(
                     "schema": "echo.computer_screenshot_path_contract.v1",
                     "ok": ok,
                     "historical_reason": reason,
-                    "requested_path": "iter_000.png",
+                    "requested_path": requested_paths[0] if requested_paths else "",
                     "captured_path": str(captured),
                     "planner_path": used_path,
                     "captured_path_is_authoritative": used_path == str(captured),

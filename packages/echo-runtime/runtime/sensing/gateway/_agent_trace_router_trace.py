@@ -21,7 +21,7 @@ from ._agent_trace_router_stores import (
 )
 
 
-def register_trace_endpoints(router, deps: RouterDeps) -> None:
+def _register_trace_task_run_routes(router, deps: RouterDeps) -> None:
     @router.get("/api/agent-trace/stats")
     def api_agent_trace_stats(
         request: Request,
@@ -69,14 +69,6 @@ def register_trace_endpoints(router, deps: RouterDeps) -> None:
         task_id: str | None = Query(default=None, max_length=256),
         agent_id: str | None = Query(default=None, max_length=256),
     ) -> dict[str, Any]:
-        """Return the provider-neutral execution read model for one turn.
-
-        The trace is assembled from the tenant-scoped append-only event store,
-        so consumers never need to infer lifecycle state from provider/UI
-        payloads.  A missing turn is a 404 rather than an empty ``running``
-        trace; this avoids presenting a nonexistent execution as active.
-        """
-
         trace = _get_store(store=deps.store, db_path=deps.db_path).execution_trace(
             turn_id=turn_id,
             thread_id=thread_id,
@@ -136,6 +128,8 @@ def register_trace_endpoints(router, deps: RouterDeps) -> None:
             raise HTTPException(404, "task run not found")
         return {"review": review}
 
+
+def _register_trace_replay_and_timeline_routes(router, deps: RouterDeps) -> None:
     @router.get("/api/agent-trace/task-runs/{task_id}/replay-case")
     def api_agent_trace_task_run_replay_case(request: Request, task_id: str) -> dict[str, Any]:
         replay_case = _get_store(store=deps.store, db_path=deps.db_path).task_run_replay_case(
@@ -245,3 +239,8 @@ def register_trace_endpoints(router, deps: RouterDeps) -> None:
             experience_records=ledger.records_for_task(task_id, scope=scope),
         )
         return {"timeline": timeline}
+
+
+def register_trace_endpoints(router, deps: RouterDeps) -> None:
+    _register_trace_task_run_routes(router, deps)
+    _register_trace_replay_and_timeline_routes(router, deps)

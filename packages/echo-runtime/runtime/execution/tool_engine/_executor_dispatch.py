@@ -13,6 +13,7 @@ from runtime.execution.misc.file_write_leases import (
     acquire_file_write_lease,
     verify_file_unchanged_since_read,
 )
+from runtime.execution.native_checkpoint import native_execution
 from runtime.execution.tool_engine._executor_fileops import _extract_path
 from runtime.execution.tool_engine._executor_helpers import (
     _READ_BEFORE_WRITE_TOOLS,
@@ -189,8 +190,7 @@ def _invoke_skill_handler_with_coordination(
     immunity: TrustEngine,
     skill: Any,
     args: dict[str, Any],
-    caller: str,
-    effect_side: bool,
+    allow_retry: bool,
     lease_target: Path | None,
     write_session: Any,
     executed_flag: list[bool],
@@ -227,7 +227,7 @@ def _invoke_skill_handler_with_coordination(
         return _call_handler_with_transient_retry(
             _invoke_captured_handler,
             args,
-            allow_retry=(caller != "react_loop" or not effect_side),
+            allow_retry=allow_retry,
             timeout_s=getattr(skill, "timeout_s", None),
         )
 
@@ -334,11 +334,11 @@ def _dispatch_skill_handler(
             or "mcp" in skill_affinities
             or str(sucker_id).lower().startswith(("mcp_", "mcp__"))
         )
-        if (
-            caller == "react_loop"
-            and effect_receipt_index is not None
-            and not should_refresh_read_result(skill)
-        ):
+        execution = native_execution.get()
+        durable = caller == "react_loop" or (
+            caller == "agentic" and execution is not None and execution.task_id == task_id
+        )
+        if durable and effect_receipt_index is not None and not should_refresh_read_result(skill):
             effect_resolution = effect_receipt_index.begin(
                 task_id=task_id,
                 step_id=step_id,
@@ -415,8 +415,7 @@ def _dispatch_skill_handler(
             immunity=immunity,
             skill=skill,
             args=scoped_args,
-            caller=caller,
-            effect_side=effect_side,
+            allow_retry=not durable or not effect_side,
             lease_target=lease_target,
             write_session=write_session,
             executed_flag=executed_flag,

@@ -8,10 +8,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from runtime.core.cerebrum._react_prompt_assembly_guidance import _assemble_core_guidance
-from runtime.core.cerebrum._react_prompt_assembly_state import _AssemblyState
 from runtime.execution.tool_engine.session_metadata import project_tool_session_metadata
-from runtime.platform.models import ParsedIntent
 from runtime.platform.process.task_supervisor import TaskSupervisor, TaskSupervisorStore
 from runtime.protocol import AgentMessageItem, Turn, TurnParams, TurnStatus, UserMessageItem
 from runtime.sensing.gateway.realtime_turn_outcome import (
@@ -69,53 +66,6 @@ def test_turn_final_answer_and_record_finished_persist_result_summary(tmp_path) 
     failed_record = supervisor.store.get("task_echo_ui_failed")
     assert failed_record is not None
     assert "result_summary" not in failed_record.metadata
-
-
-def _make_assembly_state(
-    *, user_context: dict[str, Any], metadata: dict[str, Any] | None = None
-) -> _AssemblyState:
-    return _AssemblyState(
-        intent=ParsedIntent(
-            raw="汇总测试",
-            intent_type="task",
-            normalized_goal="汇总测试",
-            user_context=user_context,
-        ),
-        agent=None,
-        stack=None,
-        executor=None,
-        approval_provider=None,
-        resume_task_id=None,
-        planning_mode=False,
-        tools_active=True,
-        native_mode=True,
-        no_tool_turn=False,
-        strict_explicit_reads=False,
-        camouflage_suffix="",
-        max_iterations=10,
-        max_tokens_budget=None,
-        max_usd_budget=None,
-        user_context=user_context,
-        metadata=metadata or {},
-    )
-
-
-def test_core_guidance_injects_desktop_ephemeral_ui_only_when_supported() -> None:
-    plain_state = _make_assembly_state(user_context={"mode": "chat"})
-    _assemble_core_guidance(plain_state)
-    assert all("<desktop-ephemeral-ui>" not in part for part in plain_state.system_parts)
-
-    desktop_state = _make_assembly_state(
-        user_context={"mode": "code", "ephemeral_ui_supported": True}
-    )
-    _assemble_core_guidance(desktop_state)
-    joined = "\n".join(desktop_state.system_parts)
-    assert "<desktop-ephemeral-ui>" in joined
-    assert "```echo-ui" in joined
-
-    nested_state = _make_assembly_state(user_context={}, metadata={"ephemeral_ui_supported": True})
-    _assemble_core_guidance(nested_state)
-    assert any("<desktop-ephemeral-ui>" in part for part in nested_state.system_parts)
 
 
 def test_session_metadata_and_task_runs_router_propagate_ephemeral_ui_flag(tmp_path) -> None:

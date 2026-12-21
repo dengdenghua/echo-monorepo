@@ -49,6 +49,9 @@ Community hooks live in ``~/.echo/hooks/*.py`` or project
 from __future__ import annotations
 
 from .events import (
+    AfterModelEvent,
+    BeforeCompactEvent,
+    BeforeModelEvent,
     HookEvent,
     NotificationEvent,
     PermissionDeniedEvent,
@@ -69,6 +72,9 @@ from .registry import (
     register_hook,
 )
 from .runner import (
+    dispatch_after_model,
+    dispatch_before_compact,
+    dispatch_before_model,
     dispatch_notification,
     dispatch_permission_denied,
     dispatch_permission_request,
@@ -96,6 +102,9 @@ __all__ = [
     "PostToolUseFailureEvent",
     "PermissionRequestEvent",
     "PermissionDeniedEvent",
+    "BeforeModelEvent",
+    "AfterModelEvent",
+    "BeforeCompactEvent",
     # Registry
     "HookDecision",
     "HookRegistry",
@@ -113,4 +122,7 @@ __all__ = [
     "dispatch_subagent_stop",
     "dispatch_permission_request",
     "dispatch_permission_denied",
+    "dispatch_before_model",
+    "dispatch_after_model",
+    "dispatch_before_compact",
 ]

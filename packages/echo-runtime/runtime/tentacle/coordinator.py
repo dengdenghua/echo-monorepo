@@ -132,12 +132,22 @@ class TentacleCoordinator:
         dashboard_jwt_issuer: str | None = None,
         dashboard_jwt_audience: str | None = None,
         procedure_checkpoint_dir: Path | None = None,
+        http_port: int | None = None,
+        host_name: str = "ECHO OS",
+        host_role: str = "echo-os",
+        remote_url: str | None = None,
     ) -> None:
         from .discovery import DeviceDiscovery
 
         self.discovery = DeviceDiscovery()
         self.transfer_journal_path = app_paths().data_dir / "tentacle" / "transfers.sqlite3"
         self._discovery_host = host
+        self._discovery_http_port = (
+            int(http_port) if http_port is not None and int(http_port) > 0 else None
+        )
+        self._discovery_host_name = str(host_name or "ECHO OS")[:64]
+        self._discovery_host_role = str(host_role or "echo-os").strip().lower()
+        self._discovery_remote_url = str(remote_url or "").strip()
         self.pool = TentaclePool()
         self.telemetry = TelemetryHub()
         self.device_executor = DeviceActionExecutor(
@@ -208,6 +218,10 @@ class TentacleCoordinator:
         await self.discovery.start(
             self._discovery_host,
             ws_port=getattr(self.ws_server, "port", 8765),
+            http_port=self._discovery_http_port,
+            host_name=self._discovery_host_name,
+            role=self._discovery_host_role,
+            remote_url=self._discovery_remote_url or None,
         )
         logger.info("TentacleCoordinator started (ws port=%d)", self.ws_server.port)
 

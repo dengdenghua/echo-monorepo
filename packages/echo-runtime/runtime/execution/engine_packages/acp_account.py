@@ -28,6 +28,7 @@ _LOGIN_INSTRUCTIONS: dict[str, str] = {
     "pi": "已打开 Pi CLI，请在终端输入 /login，选择 Google AI Ultra 等官方账号完成授权后点刷新状态。",
     "zcode": "已打开 ZCode CLI，请按终端提示完成登录，完成后点刷新状态。",
     "hermes": "正在打开 Hermes 登录窗口，可选择 Google AI Ultra 等官方 OAuth 账号完成授权，完成后点刷新状态。",
+    "minimax-code": "正在打开 MiniMax Code 登录窗口（mcode login），完成浏览器授权后关闭窗口并点刷新状态。",
     "opencode-v2": "正在打开 OpenCode v2 登录窗口，请选择 Google AI Ultra plan（个人 Ultra 账号）完成浏览器授权，完成后点刷新状态。",
 }
 
@@ -110,6 +111,19 @@ MANAGED_ACP_AUTH_POLICIES: dict[str, ManagedAcpAuthPolicy] = {
             ("~/.hermes/config.yaml", "nonempty"),
         ),
         hint_zh="支持 hermes login OAuth 绑定 Google AI Ultra（独立月度额度）等账号，或配置 OPENROUTER_API_KEY。",
+    ),
+    "minimax-code": ManagedAcpAuthPolicy(
+        engine_id="minimax-code",
+        oauth_supported=True,
+        api_key_env="MINIMAX_API_KEY",
+        extra_envs=(),
+        api_key_placeholder="sk-...",
+        auth_files=(
+            ("~/.minimax/auth.json", "json_nonempty"),
+            ("~/.minimax/credentials.json", "json_nonempty"),
+            ("~/.minimax/config.yaml", "nonempty"),
+        ),
+        hint_zh="支持 MiniMax 官方账号登录（mcode login，含 Coding Plan / Token Plan），或配置 MINIMAX_API_KEY。",
     ),
     "opencode-v2": ManagedAcpAuthPolicy(
         engine_id="opencode-v2",
@@ -419,6 +433,16 @@ def _build_login_powershell_command(engine_id: str) -> str:
         if uv_bin:
             return _ps_call([uv_bin, "tool", "run", "hermes-agent", "login"])
         raise RuntimeError("请先安装 Hermes 或 uv，再发起 OAuth 登录。")
+
+    if engine_id == "minimax-code":
+        if exe:
+            args = (
+                [node, exe, "login"]
+                if exe.lower().endswith((".js", ".mjs", ".cjs"))
+                else [exe, "login"]
+            )
+            return _ps_call(args)
+        raise RuntimeError("请先点击 安装 MiniMax Code，再发起官方账号登录。")
 
     if engine_id == "opencode-v2":
         if exe:

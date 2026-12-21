@@ -421,10 +421,11 @@ def test_workflow_skill_registers_and_runs() -> None:
     )
 
     registry = SkillRegistry()
-    assert register_workflow_skills(registry) == 1
+    assert register_workflow_skills(registry) == 2
     skill = registry.get("workflow")
     assert skill is not None
     assert skill.trusted_source == "skill://public/workflow"
+    assert registry.get("run_code_query") is not None
 
     set_workflow_engine(_engine())
     try:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from runtime.sensing.gateway.realtime_react_stream import _model_error_reply
+from runtime.sensing.gateway.realtime_agent_stream import _model_error_reply
 
 
 def test_model_error_reply_explains_chatgpt_login_expiry() -> None:

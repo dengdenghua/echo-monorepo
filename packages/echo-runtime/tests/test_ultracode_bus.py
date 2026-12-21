@@ -17,7 +17,7 @@ import pytest
 
 from runtime.execution.suckers import delegation_budget as db
 from runtime.execution.suckers import delegation_skills as ds
-from runtime.sensing.gateway.realtime_react_stream import _apply_orchestration_grant
+from runtime.sensing.gateway.realtime_agent_stream import _apply_orchestration_grant
 
 
 @pytest.fixture(autouse=True)
@@ -158,7 +158,7 @@ def test_emitter_exception_never_breaks_run(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def _deep_prompt() -> str:
-    from runtime.core.cerebrum._react_context_code import (
+    from runtime.core.cerebrum._loop_context_code import (
         _build_workflow_preset_prompt,
     )
 
@@ -231,7 +231,7 @@ def test_deep_prompt_degrades_when_skill_is_gated_out() -> None:
 
 
 def test_other_presets_do_not_inherit_the_fan_out_mandate() -> None:
-    from runtime.core.cerebrum._react_context_code import (
+    from runtime.core.cerebrum._loop_context_code import (
         _build_workflow_preset_prompt as build,
     )
 
@@ -247,74 +247,3 @@ def test_other_presets_do_not_inherit_the_fan_out_mandate() -> None:
         assert body, f"{preset} must still render a contract"
         assert "默认就要编排" not in body, f"{preset} must not mandate fan-out"
     assert build("nope") == ""
-
-
-# ── the delegation block must not contradict the preset ──────────
-#
-# The preset prompt is only half the story. ``<agent-auto-delegation-guidance>``
-# lands ~14 lines BELOW it in the same system prompt, and its default text used
-# to open with "Current mode is single-agent Agent/ReAct", tell the model that
-# simple or sequential work should be done alone, and cap fan-out at "exactly
-# one call_agent_parallel batch for the current turn". A live run proved the
-# nearest concrete instruction wins: preset present, tool in the spec, zero
-# spawns. These pin the deep variant, and pin that the default variant is
-# unchanged for every other turn.
-
-
-class _PresetOnlyState:
-    """The builder reads exactly one field, so don't fabricate the other 15.
-
-    ``_AssemblyState`` needs a whole react turn's worth of required args
-    (intent, stack, executor, budgets...). Constructing all of them here would
-    couple this test to fields the function never touches.
-    """
-
-    def __init__(self, preset: str | None) -> None:
-        self.workflow_preset_value = preset
-
-
-def _delegation_block(preset: str | None) -> str:
-    from runtime.core.cerebrum._react_prompt_assembly_guidance import (
-        _build_auto_delegation_guidance,
-    )
-
-    return _build_auto_delegation_guidance(_PresetOnlyState(preset))  # type: ignore[arg-type]
-
-
-def test_delegation_block_does_not_call_deep_single_agent() -> None:
-    body = _delegation_block("audit.deep")
-
-    assert "single agent" in body or "NOT a single agent" in body
-    assert "Current mode is single-agent" not in body
-    # The one-batch cap directly contradicts "chain multiple orchestrations".
-    assert "exactly one" not in body
-    # And the preset above stays authoritative on width.
-    assert "authoritative" in body
-
-
-def test_delegation_block_forbids_reading_first_under_deep() -> None:
-    body = _delegation_block("audit.deep")
-
-    assert "Fan out DURING the understanding phase" in body
-    assert "Workers carry their own tools" in body
-    # "do it yourself for simple work" is the default-variant licence that let
-    # the model defer indefinitely; under deep mode it must be the exception.
-    assert "Simple or sequential work: do it yourself" not in body
-
-
-def test_default_delegation_block_is_unchanged_for_other_turns() -> None:
-    for preset in (None, "", "audit.review", "plan.mode", "develop.iterate"):
-        body = _delegation_block(preset)
-        assert "Current mode is single-agent Agent/ReAct" in body, preset
-        assert "Simple or sequential work: do it yourself" in body, preset
-        assert "exactly one `call_agent_parallel` batch" in body, preset
-        assert "NOT a single agent" not in body, preset
-
-
-def test_both_delegation_variants_keep_the_synthesis_hygiene() -> None:
-    """Widening the fan-out must not drop the "you still own the answer" rules."""
-    for preset in ("audit.deep", "audit.review"):
-        body = _delegation_block(preset)
-        assert "synthesize the outputs" in body, preset
-        assert "Never finish with raw worker logs" in body, preset
-        assert "</agent-auto-delegation-guidance>" in body, preset

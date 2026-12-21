@@ -210,7 +210,7 @@ def _conversation_messages_for_model(intent: ParsedIntent) -> list[Any]:
                 continue
             if isinstance(msg.content, str):
                 try:
-                    from runtime.core.cerebrum._react_context_attachments import (
+                    from runtime.core.cerebrum._loop_context_attachments import (
                         _build_user_message_content,
                     )
 

@@ -6,7 +6,7 @@ import json
 import threading
 from datetime import datetime
 
-from runtime.core.cerebrum.react_types import ReActResult
+from runtime.core.cerebrum.loop_types import ReActResult
 from runtime.execution.loops._controller_helpers import (
     _PRODUCT_LOOP_MODES,
     _loop_mode_contract,
@@ -184,10 +184,10 @@ class LoopControllerAttemptMixin:
     ) -> ReActResult | None:
         if self.stack is None:
             raise RuntimeError("loop controller stack is not available")
-        from runtime.core.cerebrum.react_loop import run_react_loop
+        from runtime.execution.agent_loop import run_unified_agent_loop
         from runtime.platform.models import ParsedIntent
 
-        runner = self.react_runner or run_react_loop
+        runner = self.react_runner or run_unified_agent_loop
         thread_id = run.thread_id or run.run_id
         user_context = {
             "objective": run.goal,
@@ -318,7 +318,7 @@ class LoopControllerAttemptMixin:
                     "thread_id": thread_id,
                 }
                 if self.react_runner is None:
-                    from runtime.core.cerebrum.react_step_evaluator import (
+                    from runtime.core.cerebrum.step_evaluator import (
                         build_runtime_step_evaluator,
                     )
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from runtime.core.cerebrum.react_types import ReActResult
+from runtime.core.cerebrum.loop_types import ReActResult
 from runtime.execution.loops.controller import LoopController
 from runtime.execution.loops.models import LoopMode, LoopPolicy, LoopRun, LoopRunStatus
 from runtime.execution.loops.store import LoopRunStore

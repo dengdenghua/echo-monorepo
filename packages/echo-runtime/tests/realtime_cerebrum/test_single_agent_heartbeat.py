@@ -22,7 +22,7 @@ def _install_slow_stream(
     monkeypatch: pytest.MonkeyPatch, *, stall_s: float, interval_s: float
 ) -> None:
     import runtime.core.cerebrum.react_loop as rl
-    import runtime.sensing.gateway.realtime_react_stream_drive_steps as drive_rs
+    import runtime.sensing.gateway.realtime_agent_stream_drive_steps as drive_rs
 
     # Fire the keepalive almost immediately so the test stays sub-second.
     # Patch the constant where the consumer loop actually reads it — the

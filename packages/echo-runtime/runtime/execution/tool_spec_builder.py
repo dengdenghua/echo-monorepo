@@ -14,6 +14,7 @@ re-exports it for the gateway's streaming path.
 from __future__ import annotations
 
 import inspect
+import os
 import re
 from copy import deepcopy
 from functools import lru_cache
@@ -73,6 +74,7 @@ _CODE_MODE_CORE_PRIORITY: frozenset[str] = frozenset(
         "apply_patch",
         "glob_files",
         "grep_text",
+        "run_code_query",
         "lsp_definition",
         "lsp_references",
         "lsp_document_symbols",
@@ -429,6 +431,7 @@ def _select_tool_spec_names(
     max_skills: int,
     user_context: dict[str, Any] | None,
     goal: str,
+    prefix_stable: bool = False,
 ) -> tuple[list[str], list[Any], bool]:
     """Order, prioritize, and budget filtered skill names for Anthropic specs."""
     mode = context_mode(user_context)
@@ -461,6 +464,12 @@ def _select_tool_spec_names(
     forced_set: set[str] = set()
     activation_priority = set(activation.priority_skills)
     workflow_preset = str((user_context or {}).get("workflow_preset") or "").strip().lower()
+    workflow_mode = str((user_context or {}).get("workflow_mode") or "").strip().lower()
+    _is_orchestrator_turn = bool(
+        (user_context or {}).get("orchestrator_mode") is True
+        or workflow_mode == "orchestrator"
+        or workflow_preset in {"orchestrator", "orchestrator.mode"}
+    )
     personal_mode = str((user_context or {}).get("personal_mode") or "").strip().lower()
     _delegation_intent = bool(_CODE_DELEGATION_INTENT_RE.search(goal or ""))
     _slim_code_catalog = bool(
@@ -468,13 +477,18 @@ def _select_tool_spec_names(
         and not workflow_preset
         and not personal_mode
         and not group_members
+        and not _is_orchestrator_turn
         and not _CODE_EXTENDED_INTENT_RE.search(goal or "")
+    )
+    _orchestrator_priority = frozenset(
+        {"workflow", "run_code_query", "call_agent", "call_agent_parallel", "todo_write"}
     )
     _priority_pool = _CODE_MODE_CORE_PRIORITY if _slim_code_catalog else PRIORITY_SKILLS
     for name in all_names:
         if (
             name in _priority_pool
             or name in activation_priority
+            or (_is_orchestrator_turn and name in _orchestrator_priority)
             or (_delegation_intent and name == "call_agent_parallel")
             or (workflow_preset == "audit.ultracode" and name == "run_orchestration")
             or (personal_mode == "research" and name == "deep-research")
@@ -496,7 +510,7 @@ def _select_tool_spec_names(
         name for name in all_names if name not in forced_set and name not in _slim_excluded
     ]
     tokens = _goal_tokens(goal)
-    if tokens and len(candidates) + len(forced) > budget:
+    if not prefix_stable and tokens and len(candidates) + len(forced) > budget:
         # Tool search: when the registry outgrows the budget, keep the
         # skills most relevant to the current goal instead of the first N
         # in registration order. MCP tools-as-skills rank by their real
@@ -576,6 +590,18 @@ def _build_tool_spec_entries(
     return specs
 
 
+def _canonicalize_tool_spec_schema(value: Any) -> Any:
+    """Recursively sort schema mapping keys so serialized tool specs stay byte-stable."""
+    if isinstance(value, dict):
+        return {
+            str(key): _canonicalize_tool_spec_schema(value[key])
+            for key in sorted(value, key=lambda item: str(item))
+        }
+    if isinstance(value, list):
+        return [_canonicalize_tool_spec_schema(item) for item in value]
+    return value
+
+
 def build_anthropic_tool_specs(
     registry: Any,
     *,
@@ -584,6 +610,7 @@ def build_anthropic_tool_specs(
     user_context: dict[str, Any] | None = None,
     goal: str = "",
     tool_ceiling: frozenset[str] | None = None,
+    prefix_stable: bool | None = None,
 ) -> list[ToolSpec]:
     """Translate an Echo ``SkillRegistry`` into a list of
     ``ToolSpec`` the Anthropic ``tools`` param can accept.
@@ -611,6 +638,11 @@ def build_anthropic_tool_specs(
     is genuinely a tool the lead agent should be able to call,
     so it's now in the catalog · see ``delegation_skills.py``.
     """
+    freeze_prefix = (
+        os.environ.get("ECHO_FREEZE_TOOL_PREFIX", "").strip() == "1"
+        if prefix_stable is None
+        else bool(prefix_stable)
+    )
     all_names = _filter_tool_spec_names(
         registry,
         agent=agent,
@@ -626,10 +658,39 @@ def build_anthropic_tool_specs(
         max_skills=max_skills,
         user_context=user_context,
         goal=goal,
+        prefix_stable=freeze_prefix,
     )
-    return _build_tool_spec_entries(
+    specs = _build_tool_spec_entries(
         registry,
         selected,
         group_members=group_members,
         slim_code_catalog=slim_code_catalog,
     )
+    if not freeze_prefix:
+        # Constrain this turn's deep copy only. The host independently
+        # validates the user's request, permissions and live checkpoint.
+        for spec in specs:
+            if spec.name in ("browser_research", "browser_office_report"):
+                from runtime.execution.suckers.research_intent import bind_research_schema
+
+                bind_research_schema(spec.input_schema, spec.name, goal, user_context)
+            elif spec.name == "computer_use_loop":
+                from runtime.execution.misc.desktop_intent import is_desktop_continuation
+
+                props = spec.input_schema.get("properties", {})
+                if not is_desktop_continuation(goal):
+                    props.pop("resume", None)
+                elif "resume" in props and is_desktop_continuation(goal, explicit=True):
+                    required = spec.input_schema.setdefault("required", [])
+                    for key in ("expected", "resume"):
+                        if key in props and key not in required:
+                            required.append(key)
+        return specs
+    return [
+        ToolSpec(
+            name=spec.name,
+            description=spec.description,
+            input_schema=_canonicalize_tool_spec_schema(spec.input_schema),
+        )
+        for spec in sorted(specs, key=lambda item: str(item.name))
+    ]

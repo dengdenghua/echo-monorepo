@@ -10,6 +10,18 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from runtime.execution.turn_governance import strip_control_tags_outside_fences
+
+_DSML_FULL_TAG_RE = re.compile(
+    r"^(</?)([|｜][^<>\n]{0,16}DSML[^<>\n]*)(>)",
+    re.IGNORECASE,
+)
+_DSML_CONTAINER_NAME_RE = re.compile(
+    r"(function_calls|tool_calls|calls|invoke)\b",
+    re.IGNORECASE,
+)
+_DSML_PARTIAL_PREFIX_RE = re.compile(r"^<(?:|/|/?[|｜][^<>\n]{0,48})$")
+
 
 class CodeBuddyError(RuntimeError):
     """An engine failure safe to display without raw upstream output."""
@@ -241,6 +253,95 @@ def failure_message(detail: str) -> str:
 
 
 @dataclass
+class _StreamingDsmlFilter:
+    """Suppress unexecuted DSML tool-call markup during token streaming."""
+
+    _pending: str = ""
+    _suppressing_tag: str | None = None
+    _saw_dsml: bool = False
+    _fence: str = ""
+    _at_line_start: bool = True
+
+    def _advance_fence_state(self, emitted: str) -> None:
+        for line in emitted.splitlines(keepends=True):
+            if self._at_line_start:
+                marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+                if marker:
+                    tok = marker.group(1)
+                    if not self._fence:
+                        self._fence = tok
+                    elif tok[0] == self._fence[0] and len(tok) >= len(self._fence):
+                        self._fence = ""
+            self._at_line_start = line.endswith(("\n", "\r"))
+
+    def feed(self, delta: str) -> str:
+        if not delta:
+            return ""
+        self._pending += delta
+        out: list[str] = []
+        while self._pending:
+            if self._suppressing_tag is not None:
+                close_re = re.compile(
+                    rf"</[|｜][^<>\n]{{0,16}}DSML[^<>\n]{{0,16}}{self._suppressing_tag}\s*>",
+                    re.IGNORECASE,
+                )
+                close_match = close_re.search(self._pending)
+                if close_match is None:
+                    self._pending = self._pending[-64:]
+                    break
+                self._pending = self._pending[close_match.end() :]
+                self._suppressing_tag = None
+                continue
+            if self._fence:
+                nl = self._pending.find("\n")
+                if nl == -1:
+                    break
+                line = self._pending[: nl + 1]
+                self._pending = self._pending[nl + 1 :]
+                out.append(line)
+                self._advance_fence_state(line)
+                continue
+            lt = self._pending.find("<")
+            if lt == -1:
+                out.append(self._pending)
+                self._advance_fence_state(self._pending)
+                self._pending = ""
+                break
+            if lt > 0:
+                prefix = self._pending[:lt]
+                out.append(prefix)
+                self._advance_fence_state(prefix)
+                self._pending = self._pending[lt:]
+            tag_match = _DSML_FULL_TAG_RE.match(self._pending)
+            if tag_match is not None:
+                self._saw_dsml = True
+                is_closing = tag_match.group(1) == "</"
+                body = tag_match.group(2)
+                self._pending = self._pending[tag_match.end() :]
+                if not is_closing:
+                    name_match = _DSML_CONTAINER_NAME_RE.search(body)
+                    if name_match is not None:
+                        self._suppressing_tag = name_match.group(1).lower()
+                continue
+            if len(self._pending) < 64 and _DSML_PARTIAL_PREFIX_RE.match(self._pending):
+                break
+            out.append(self._pending[0])
+            self._advance_fence_state(self._pending[0])
+            self._pending = self._pending[1:]
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._suppressing_tag is not None:
+            self._pending = ""
+            return ""
+        tail = self._pending
+        self._pending = ""
+        if tail:
+            self._advance_fence_state(tail)
+        return tail
+
+
+@dataclass
 class CodeBuddyEvents:
     tool_names: dict[str, str] = field(default_factory=dict)
     tool_aliases: dict[str, str] = field(default_factory=dict, init=False)
@@ -256,6 +357,7 @@ class CodeBuddyEvents:
     compaction_count: int = 0
     compacting: bool = False
     model: str = "auto"
+    _dsml_filter: _StreamingDsmlFilter = field(default_factory=_StreamingDsmlFilter, init=False)
 
     def __post_init__(self) -> None:
         owners: dict[str, str] = {}
@@ -302,7 +404,8 @@ class CodeBuddyEvents:
                     else:
                         self.partial += value
                     self.text += value
-                    return [{"type": "text_delta", "delta": value}]
+                    filtered = self._dsml_filter.feed(value)
+                    return [{"type": "text_delta", "delta": filtered}] if filtered else []
             return []
         if kind in {"assistant", "user"}:
             return self._message(message)
@@ -358,7 +461,9 @@ class CodeBuddyEvents:
                     self.partial = ""
             if novel:
                 self.text += novel
-                events.append({"type": "text_delta", "delta": novel})
+                filtered = self._dsml_filter.feed(novel)
+                if filtered:
+                    events.append({"type": "text_delta", "delta": filtered})
         for block in content:
             if block.get("type") == "tool_use":
                 call_id, native = str(block.get("id") or ""), str(block.get("name") or "")
@@ -407,7 +512,25 @@ class CodeBuddyEvents:
         events = []
         if not self.text.strip() and isinstance(message.get("result"), str):
             self.text = message["result"]
-            events.append({"type": "text_delta", "delta": self.text})
+            filtered = self._dsml_filter.feed(self.text)
+            tail = self._dsml_filter.flush()
+            combined = filtered + tail
+            if combined:
+                events.append({"type": "text_delta", "delta": combined})
+        else:
+            tail = self._dsml_filter.flush()
+            if tail:
+                events.append({"type": "text_delta", "delta": tail})
+        cleaned = strip_control_tags_outside_fences(self.text)
+        if (
+            (self._dsml_filter._saw_dsml or cleaned != self.text.strip())
+            and not cleaned
+            and not self.tools
+        ):
+            raise CodeBuddyError(
+                "模型输出了未执行的内部工具调用标签（DSML），未返回有效回答；请重试或切换其他模型。"
+            )
+        self.text = cleaned
         if not self.text.strip():
             raise CodeBuddyError("CodeBuddy 没有返回回答。")
         self.completed = True
@@ -460,6 +583,7 @@ class CodeBuddyAcpEvents:
     usage_by_message: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     completed: bool = False
     model: str = "auto"
+    _dsml_filter: _StreamingDsmlFilter = field(default_factory=_StreamingDsmlFilter, init=False)
 
     def __post_init__(self) -> None:
         owners: dict[str, str] = {}
@@ -513,7 +637,8 @@ class CodeBuddyAcpEvents:
             delta = _extract_acp_chunk_text(update.get("content"))
             if delta:
                 self.text += delta
-                return [{"type": "text_delta", "delta": delta}]
+                filtered = self._dsml_filter.feed(delta)
+                return [{"type": "text_delta", "delta": filtered}] if filtered else []
             return []
         if kind == "tool_call":
             return self._tool_call(update)
@@ -614,6 +739,17 @@ class CodeBuddyAcpEvents:
             raise CodeBuddyError(failure_message(detail))
         if self.tools.keys() - self.ended:
             raise CodeBuddyError("CodeBuddy 仍有未完成的工具调用，本轮未完成。")
+        trailing = self._dsml_filter.flush()
+        cleaned = strip_control_tags_outside_fences(self.text)
+        if (
+            (self._dsml_filter._saw_dsml or cleaned != self.text.strip())
+            and not cleaned
+            and not self.tools
+        ):
+            raise CodeBuddyError(
+                "模型输出了未执行的内部工具调用标签（DSML），未返回有效回答；请重试或切换其他模型。"
+            )
+        self.text = cleaned
         if not self.text.strip():
             raise CodeBuddyError("CodeBuddy 没有返回回答。")
         self.completed = True
@@ -638,14 +774,18 @@ class CodeBuddyAcpEvents:
         meta = result.get("_meta")
         if isinstance(meta, dict) and isinstance(meta.get("codebuddy.ai/requestId"), str):
             receipt["request_id"] = meta["codebuddy.ai/requestId"]
-        return [
+        events: list[dict[str, Any]] = []
+        if trailing:
+            events.append({"type": "text_delta", "delta": trailing})
+        events.append(
             {
                 "type": "react_completed",
                 "success": True,
                 "terminated_reason": "completed",
                 "completion_receipt": receipt,
             }
-        ]
+        )
+        return events
 
     def _reported_turn_usage(self, result: dict[str, Any]) -> dict[str, Any] | None:
         # session/load may replay earlier calls. Attribute only the completed request.

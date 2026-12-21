@@ -1,7 +1,7 @@
 import pytest
 
 from runtime.protocol.items import TurnParams
-from runtime.sensing.gateway._realtime_react_stream_helpers import _should_use_direct_text_path
+from runtime.sensing.gateway._realtime_agent_stream_helpers import _should_use_direct_text_path
 from runtime.sensing.gateway.realtime_turn_routing import (
     looks_like_plain_chat,
     looks_like_tool_intent,

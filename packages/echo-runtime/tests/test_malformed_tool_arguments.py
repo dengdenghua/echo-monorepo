@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from runtime.core.cerebrum.react_native import step_from_tool_calls
-from runtime.core.cerebrum.react_types import _native_tool_calls_missing_required_args
+from runtime.core.cerebrum.loop_types import _native_tool_calls_missing_required_args
+from runtime.core.cerebrum.native_loop_helpers import step_from_tool_calls
 from runtime.execution.suckers import Skill, SkillRegistry
 from runtime.execution.tool_engine.native_tool_execution import execute_native_tool_call
 from runtime.execution.tool_engine.tool_protocol import normalize_tool_call

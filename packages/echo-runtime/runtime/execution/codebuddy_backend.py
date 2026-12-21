@@ -333,6 +333,7 @@ async def _acquire_codebuddy_session(
                     cwd=session_cwd,
                     mcp_servers=mcp_servers,
                 )
+                client.clear_stale_updates()
                 sid = str(session.get("sessionId") or prev_sid).strip()
                 if sid:
                     return client, cleanup, sid, session, True
@@ -345,6 +346,7 @@ async def _acquire_codebuddy_session(
             cwd=session_cwd,
             mcp_servers=mcp_servers,
         )
+        client.clear_stale_updates()
         sid = str(session.get("sessionId") or resume_session_id).strip()
         if not sid:
             raise CodeBuddyError("CodeBuddy 没有返回有效的 ACP 会话标识。")

@@ -116,52 +116,21 @@ def _public_share_base_url(value: str | None) -> str:
     return base
 
 
-def create_cloud_edge_router(
+def _make_auth_helpers(
     *,
-    db_path: str | Path,
-    token_secret: str | None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    principal_resolver: Callable[[Request], Any] | None = None,
-    operator_resolver: Callable[[Request], Any] | None = None,
-    public_share_base_url: str | None = None,
-    share_ttl_seconds: int = DEFAULT_SHARE_TTL_SECONDS,
-    share_max_per_owner: int = DEFAULT_SHARE_MAX_PER_OWNER,
-    share_max_snapshot_bytes: int = DEFAULT_SHARE_MAX_SNAPSHOT_BYTES,
-    share_max_total_bytes: int = DEFAULT_SHARE_MAX_TOTAL_BYTES,
-    share_relay_key: str | None = None,
-    share_relay_tenant_id: str = "default",
-    share_relay_owner_id: str = "admin",
-) -> APIRouter:
-    """Create the cloud edge router.
-
-    Management APIs use the host account identity. Device APIs live outside
-    the legacy control-plane prefix and authenticate with short-lived tokens.
-    """
-
-    router = APIRouter(tags=["cloud-edge"])
-    store = CloudEdgeStore(
-        db_path,
-        share_ttl_seconds=share_ttl_seconds,
-        share_max_per_owner=share_max_per_owner,
-        share_max_snapshot_bytes=share_max_snapshot_bytes,
-        share_max_total_bytes=share_max_total_bytes,
-    )
-    signing_secret = str(token_secret or "").strip()
-    public_base_url = _public_share_base_url(public_share_base_url)
-    relay_key = str(share_relay_key or "").strip()
-    relay_tenant_id = str(share_relay_tenant_id).strip()
-    relay_owner_id = str(share_relay_owner_id).strip()
-    if relay_key and len(relay_key) < 32:
-        raise ValueError("share_relay_key must contain at least 32 characters")
-    if relay_key and signing_secret and secrets.compare_digest(relay_key, signing_secret):
-        raise ValueError("share_relay_key must be independent from the device token secret")
-    if relay_key and (not relay_tenant_id or not relay_owner_id):
-        raise ValueError("share relay tenant and owner must be non-empty")
-
+    store: CloudEdgeStore,
+    signing_secret: str,
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+    principal_resolver: Callable[[Request], Any] | None,
+    operator_resolver: Callable[[Request], Any] | None,
+    relay_key: str,
+    relay_tenant_id: str,
+    relay_owner_id: str,
+) -> tuple[Any, Any, Any, Any, Any]:
     def enabled() -> None:
         if len(signing_secret) < 32:
             raise HTTPException(503, "cloud edge is disabled: configure a strong token secret")
@@ -250,6 +219,15 @@ def create_cloud_edge_router(
             raise HTTPException(401, "device token binding mismatch")
         return claims
 
+    return enabled, principal, operator, share_actor, device_claims
+
+
+def _make_share_ops(
+    *,
+    store: CloudEdgeStore,
+    enabled: Any,
+    public_base_url: str,
+) -> tuple[Any, Any, Any, Any]:
     def create_share(
         body: CreateThreadShareBody,
         *,
@@ -318,6 +296,21 @@ def create_cloud_edge_router(
         response.headers.update(_PUBLIC_NO_STORE_HEADERS)
         return record
 
+    return create_share, list_shares, revoke_share, resolve_share
+
+
+def _register_account_routes(
+    router: APIRouter,
+    *,
+    store: CloudEdgeStore,
+    signing_secret: str,
+    principal: Any,
+    operator: Any,
+    share_actor: Any,
+    create_share: Any,
+    list_shares: Any,
+    revoke_share: Any,
+) -> None:
     @router.get("/api/cloud-edge/status")
     def status() -> dict[str, Any]:
         return {"enabled": len(signing_secret) >= 32, "token_ttl_seconds": 900}
@@ -464,6 +457,19 @@ def create_cloud_edge_router(
             },
         )
 
+
+def _register_edge_device_routes(
+    router: APIRouter,
+    *,
+    store: CloudEdgeStore,
+    signing_secret: str,
+    enabled: Any,
+    device_claims: Any,
+    create_share: Any,
+    list_shares: Any,
+    revoke_share: Any,
+    resolve_share: Any,
+) -> None:
     @router.post("/edge/v1/enroll")
     def enroll(body: EnrollBody) -> dict[str, Any]:
         enabled()
@@ -610,6 +616,94 @@ def create_cloud_edge_router(
         response.headers["Deprecation"] = "true"
         return resolve_share(token, response)
 
+
+def create_cloud_edge_router(
+    *,
+    db_path: str | Path,
+    token_secret: str | None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    principal_resolver: Callable[[Request], Any] | None = None,
+    operator_resolver: Callable[[Request], Any] | None = None,
+    public_share_base_url: str | None = None,
+    share_ttl_seconds: int = DEFAULT_SHARE_TTL_SECONDS,
+    share_max_per_owner: int = DEFAULT_SHARE_MAX_PER_OWNER,
+    share_max_snapshot_bytes: int = DEFAULT_SHARE_MAX_SNAPSHOT_BYTES,
+    share_max_total_bytes: int = DEFAULT_SHARE_MAX_TOTAL_BYTES,
+    share_relay_key: str | None = None,
+    share_relay_tenant_id: str = "default",
+    share_relay_owner_id: str = "admin",
+) -> APIRouter:
+    """Create the cloud edge router.
+
+    Management APIs use the host account identity. Device APIs live outside
+    the legacy control-plane prefix and authenticate with short-lived tokens.
+    """
+
+    router = APIRouter(tags=["cloud-edge"])
+    store = CloudEdgeStore(
+        db_path,
+        share_ttl_seconds=share_ttl_seconds,
+        share_max_per_owner=share_max_per_owner,
+        share_max_snapshot_bytes=share_max_snapshot_bytes,
+        share_max_total_bytes=share_max_total_bytes,
+    )
+    signing_secret = str(token_secret or "").strip()
+    public_base_url = _public_share_base_url(public_share_base_url)
+    relay_key = str(share_relay_key or "").strip()
+    relay_tenant_id = str(share_relay_tenant_id).strip()
+    relay_owner_id = str(share_relay_owner_id).strip()
+    if relay_key and len(relay_key) < 32:
+        raise ValueError("share_relay_key must contain at least 32 characters")
+    if relay_key and signing_secret and secrets.compare_digest(relay_key, signing_secret):
+        raise ValueError("share_relay_key must be independent from the device token secret")
+    if relay_key and (not relay_tenant_id or not relay_owner_id):
+        raise ValueError("share relay tenant and owner must be non-empty")
+
+    enabled, principal, operator, share_actor, device_claims = _make_auth_helpers(
+        store=store,
+        signing_secret=signing_secret,
+        identity_store=identity_store,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+        principal_resolver=principal_resolver,
+        operator_resolver=operator_resolver,
+        relay_key=relay_key,
+        relay_tenant_id=relay_tenant_id,
+        relay_owner_id=relay_owner_id,
+    )
+    create_share, list_shares, revoke_share, resolve_share = _make_share_ops(
+        store=store,
+        enabled=enabled,
+        public_base_url=public_base_url,
+    )
+    _register_account_routes(
+        router,
+        store=store,
+        signing_secret=signing_secret,
+        principal=principal,
+        operator=operator,
+        share_actor=share_actor,
+        create_share=create_share,
+        list_shares=list_shares,
+        revoke_share=revoke_share,
+    )
+    _register_edge_device_routes(
+        router,
+        store=store,
+        signing_secret=signing_secret,
+        enabled=enabled,
+        device_claims=device_claims,
+        create_share=create_share,
+        list_shares=list_shares,
+        revoke_share=revoke_share,
+        resolve_share=resolve_share,
+    )
     return router
 
 

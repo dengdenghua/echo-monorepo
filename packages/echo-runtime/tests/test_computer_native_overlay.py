@@ -308,7 +308,16 @@ def test_composite_annotations_route_through_echo_shell_sidecar_file(
 
     annotations = [
         {"id": "ann_1", "kind": "note", "x": 120, "y": 140, "text": "先看这里", "ttl_ms": 9000},
-        {"id": "ann_2", "kind": "arrow", "x": 520, "y": 320, "from_x": 450, "from_y": 260, "text": "点击导出", "ttl_ms": 5000},
+        {
+            "id": "ann_2",
+            "kind": "arrow",
+            "x": 520,
+            "y": 320,
+            "from_x": 450,
+            "from_y": 260,
+            "text": "点击导出",
+            "ttl_ms": 5000,
+        },
     ]
     assert computer_feedback.publish_composite_annotations(annotations) is True
     assert fb_file.is_file()
@@ -329,7 +338,9 @@ def test_composite_annotations_route_through_echo_shell_sidecar_file(
         def close(self) -> None:
             return None
 
-    ctrl = NativeOverlayController(surface=_SidecarSurface(), screen_size_reader=lambda: (1920, 1080))
+    ctrl = NativeOverlayController(
+        surface=_SidecarSurface(), screen_size_reader=lambda: (1920, 1080)
+    )
     marker = poll_feedback_file_once(fb_file, session, ctrl, now_ms=raw["at"] + 10)
     assert ":composite:2" in marker
     assert len(shown) == 1
@@ -337,7 +348,9 @@ def test_composite_annotations_route_through_echo_shell_sidecar_file(
     assert len(shown[0]["items"]) == 2
 
     # Same marker does not trigger a duplicate repaint.
-    marker2 = poll_feedback_file_once(fb_file, session, ctrl, last_id_phase=marker, now_ms=raw["at"] + 20)
+    marker2 = poll_feedback_file_once(
+        fb_file, session, ctrl, last_id_phase=marker, now_ms=raw["at"] + 20
+    )
     assert marker2 == marker
     assert len(shown) == 1
 

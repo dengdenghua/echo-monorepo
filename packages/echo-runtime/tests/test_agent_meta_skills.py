@@ -909,26 +909,6 @@ def test_use_capability_rejects_args_under_wrong_key() -> None:
     assert "args" in result["error"]
 
 
-# ══════════════════════════════════════════════════════════════════
-# P2 regression — silent no-op observation detector.
-# ══════════════════════════════════════════════════════════════════
-
-
-def test_observation_is_noop_detects_empty_count() -> None:
-    from runtime.core.cerebrum.react_action_outcomes import _observation_is_noop
-
-    assert _observation_is_noop('{"ok": true, "count": 0, "todos": []}')
-    assert _observation_is_noop('{"ok": true, "count": 0, "results": []}')
-
-
-def test_observation_is_noop_ignores_non_empty_results() -> None:
-    from runtime.core.cerebrum.react_action_outcomes import _observation_is_noop
-
-    assert not _observation_is_noop('{"ok": true, "count": 2, "todos": [{"x": 1}]}')
-    assert not _observation_is_noop("file contents here")
-    assert not _observation_is_noop("")
-
-
 def test_execute_skill_and_use_capability_fence_and_taint_untrusted_outputs() -> None:
     from runtime.platform.process.session import Session, session_scope
     from runtime.safety.validation.prompt_injection import (

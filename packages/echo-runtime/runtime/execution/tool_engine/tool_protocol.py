@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -275,8 +276,6 @@ def render_tool_output(
         rendered = output
     else:
         try:
-            import json
-
             rendered = json.dumps(output, ensure_ascii=False, default=str)
         except (TypeError, ValueError):
             rendered = repr(output)
@@ -329,12 +328,75 @@ def normalize_tool_result(
     normalized_call = normalize_tool_call(call, origin=origin)
     if is_error is None:
         is_error = status != "success" or output_signals_error(output)
+    display = output
+    from runtime.execution.misc.computer_evidence import VERIFIED_TOOLS
+
+    if normalized_call.name in VERIFIED_TOOLS:
+        from runtime.execution.misc.computer_evidence import (
+            RESEARCH_TOOLS,
+            automation_receipt,
+            has_verified_outcome,
+            model_receipt,
+        )
+
+        if not is_error and not has_verified_outcome(normalized_call.name, output):
+            is_error = True
+        display = model_receipt(output)
+        if not is_error and normalized_call.name in RESEARCH_TOOLS:
+            from runtime.execution.suckers.research_comparison import matches_call
+
+            if not matches_call(normalized_call.arguments, automation_receipt(display)):
+                display = {
+                    "ok": False,
+                    "status": "unverified",
+                    "reason": "comparison_scope_mismatch",
+                }
+                is_error = True
+        if not is_error and normalized_call.name == "browser_office_report":
+            details = automation_receipt(display)["verification"]["details"]
+            mismatch = normalized_call.arguments.get("review", False) is not (
+                "editor_review" in details
+            )
+            if mismatch or normalized_call.arguments.get("slides", False) is not (
+                "delivery" in details
+            ):
+                display = {
+                    "ok": False,
+                    "status": "unverified",
+                    "reason": "review_scope_mismatch"
+                    if mismatch
+                    else "presentation_scope_mismatch",
+                }
+                is_error = True
+        if normalized_call.name in RESEARCH_TOOLS and is_error and output is None:
+            # A rejection has no skill output. Give the model a safe, terminal
+            # stop code without copying hook text, local paths or exception data.
+            display = {
+                "ok": False,
+                "status": "unverified",
+                "reason": "execution_blocked"
+                if status == "immune_reject"
+                else "research_executor_failed",
+            }
+        if normalized_call.name in RESEARCH_TOOLS and not is_error:
+            # A middle-pruned JSON object cannot act as a receipt. The bounded
+            # research index fits the normal gateway limit. Respect any smaller
+            # caller budget without leaving a truncated success signal.
+            if not has_verified_outcome(normalized_call.name, display):
+                is_error = True
+            elif max_chars is not None and 0 <= max_chars < len(
+                json.dumps(display, ensure_ascii=False)
+            ):
+                display = {"ok": False, "status": "unverified", "reason": "receipt_limit"}
+                is_error = True
+            else:
+                prune_middle = spill_oversized = False
     return NormalizedToolResult(
         id=normalized_call.id,
         name=normalized_call.name,
         output=output,
         rendered=render_tool_output(
-            output,
+            display,
             max_chars=max_chars,
             prune_middle=prune_middle,
             prune_policy=prune_policy,

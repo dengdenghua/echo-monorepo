@@ -60,6 +60,12 @@ from runtime.safety.approval.approval_gate import (
 from runtime.sensing.gateway._event_bridge_tool_items import (
     _file_change_item_from_tool_evt as _file_change_item_from_tool_evt,
 )
+from runtime.sensing.gateway._realtime_agent_stream_helpers import (
+    _agentic_stream_event_to_react_event as _agentic_stream_event_to_react_event,
+)
+from runtime.sensing.gateway._realtime_agent_stream_helpers import (
+    _should_use_native_tool_loop as _should_use_native_tool_loop,
+)
 from runtime.sensing.gateway._realtime_cerebrum_project_os import (
     _drive_project_os,
 )
@@ -102,11 +108,12 @@ from runtime.sensing.gateway._realtime_cerebrum_thread import (
     _snapshot_to_thread_store,
     _wrap_with_policy,
 )
-from runtime.sensing.gateway._realtime_react_stream_helpers import (
-    _agentic_stream_event_to_react_event as _agentic_stream_event_to_react_event,
-)
-from runtime.sensing.gateway._realtime_react_stream_helpers import (
-    _should_use_native_tool_loop as _should_use_native_tool_loop,
+from runtime.sensing.gateway.realtime_agent_stream import (
+    _apply_react_event,
+    _drive_react,
+    _drive_reflection_fast_path,
+    _should_use_reflection_fast_path,
+    _try_reflex_reply,
 )
 
 # ── Split-module compat re-exports ────────────────────────────
@@ -119,13 +126,6 @@ from runtime.sensing.gateway.realtime_event_bridge import (
     _ReactBridgeState,
 )
 from runtime.sensing.gateway.realtime_gateway import EventEmitter, RealtimeRuntime
-from runtime.sensing.gateway.realtime_react_stream import (
-    _apply_react_event,
-    _drive_react,
-    _drive_reflection_fast_path,
-    _should_use_reflection_fast_path,
-    _try_reflex_reply,
-)
 from runtime.sensing.gateway.realtime_team_stream import (
     _drive_group_fanout,
     _drive_swarm_mesh,

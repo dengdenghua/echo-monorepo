@@ -430,143 +430,99 @@ def _emit_sub_tool_event(
         pass
 
 
-def _emit_subagent_lifecycle_event(
-    kind: str,
-    payload: dict[str, Any] | None,
+def _bounded_lifecycle_value(value: Any, limit: int) -> Any:
+    return str(value)[:limit] if isinstance(value, str) else value
+
+
+def _json_with_bounded_text_field(
+    data: dict[str, Any],
     *,
-    publish_bus: bool = True,
-) -> None:
-    """Best-effort push of a sub-agent lifecycle event to the genome
-    journal so the realtime gateway / observability panel can render
-    a sub-agent tile from the moment the agent spawns instead of
-    waiting for its first ``sub_tool_*`` event.
-
-    ``kind`` is ``"subagent_spawned"`` or ``"subagent_finished"``.
-    ``payload`` mirrors the dict the bridge fires through its
-    ``event_emitter`` (codename, avatar, role, prompt_preview, ok,
-    duration_s, iteration_count, files_touched, error, status).
-
-    Convention
-    ----------
-    Reuses the existing ``SubToolStartEvent`` / ``SubToolEndEvent``
-    journal-event shape — same wire used by ``_emit_sub_tool_event``
-    above — but stamps the ``tool_name`` with one of the
-    ``ItemMarker`` magic strings (``__subagent_spawned__`` /
-    ``__subagent_finished__``). Subscribers that don't care about
-    lifecycle simply ignore the marker; the realtime gateway uses it
-    to synthesise an ``McpToolCallItem`` the frontend's
-    ``mcpItemToLiveEvent`` recognises and renders as a lifecycle tile.
-
-    Silently no-ops when no session / journal is bound, so unit tests
-    calling the bridge directly stay green. Empty / malformed
-    payloads are tolerated — the helper coerces missing fields to
-    safe defaults rather than raising.
-    """
+    text_field: str,
+    limit: int,
+) -> str:
+    """Serialize valid JSON while giving the large text field spare room."""
     import json as _json
 
+    original = str(data.get(text_field) or "")
+    base = dict(data)
+    base[text_field] = ""
+    try:
+        encoded = _json.dumps(base, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return "{}"
+    if len(encoded) > limit:
+        return "{}"
+    low, high = 0, len(original)
+    best = encoded
+    while low <= high:
+        middle = (low + high) // 2
+        candidate = dict(base)
+        candidate[text_field] = original[:middle]
+        rendered = _json.dumps(candidate, ensure_ascii=False, default=str)
+        if len(rendered) <= limit:
+            best = rendered
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
+
+
+def _publish_lifecycle_to_bus(kind: str, payload: dict[str, Any]) -> None:
+    """Mirror subagent spawn/completion events onto the runtime event bus."""
+    bus_role = str(payload.get("role") or payload.get("agent_id") or "")
+    if kind == "subagent_spawned":
+        _publish_to_bus(
+            "sub_started",
+            {
+                "role": bus_role,
+                "codename": payload.get("codename") or "",
+                "avatar": payload.get("avatar") or "",
+                "prompt_preview": (payload.get("prompt_preview") or "")[:200],
+                "started_at": payload.get("started_at"),
+            },
+        )
+    elif kind == "subagent_finished":
+        bus_type = (
+            "sub_concluded" if payload.get("ok") and not payload.get("error") else "sub_failed"
+        )
+        _publish_to_bus(
+            bus_type,
+            {
+                "role": bus_role,
+                "codename": (_current_subagent_codename() or payload.get("codename") or ""),
+                "ok": bool(payload.get("ok")),
+                "error": payload.get("error") or "",
+                "duration_s": payload.get("duration_s"),
+                "iteration_count": payload.get("iteration_count"),
+                "files_touched": payload.get("files_touched") or 0,
+                "status": payload.get("status") or "",
+                "output": payload.get("output") or "",
+            },
+        )
+
+
+def _write_lifecycle_journal_event(
+    journal: Any,
+    kind: str,
+    payload: dict[str, Any],
+    meta: dict[str, Any],
+) -> None:
+    """Construct and write the genome journal event for a subagent lifecycle transition."""
     from runtime.protocol.items import ItemMarker
 
-    payload = payload or {}
-    try:
-        from runtime.platform.process.session import current_session
-
-        sess = current_session()
-    except (ImportError, TypeError, AttributeError, OSError):  # noqa: BLE001
-        return
-    if sess is None:
-        return
-    meta = getattr(sess, "metadata", None) or {}
-    if not isinstance(meta, dict):
-        return
-    journal = meta.get("journal")
-    if journal is None:
-        try:
-            stack = meta.get("stack")
-            if stack is not None:
-                journal = getattr(stack, "journal", None)
-        except (AttributeError, TypeError):  # noqa: BLE001
-            journal = None
-    if journal is None:
-        return
-
-    if publish_bus:
-        # Mirror onto the event bus; the bridge publishes its own session.
-        _bus_role = str(payload.get("role") or payload.get("agent_id") or "")
-        if kind == "subagent_spawned":
-            _publish_to_bus(
-                "sub_started",
-                {
-                    "role": _bus_role,
-                    "codename": payload.get("codename") or "",
-                    "avatar": payload.get("avatar") or "",
-                    "prompt_preview": (payload.get("prompt_preview") or "")[:200],
-                    "started_at": payload.get("started_at"),
-                },
-            )
-        elif kind == "subagent_finished":
-            _bus_type = (
-                "sub_concluded" if payload.get("ok") and not payload.get("error") else "sub_failed"
-            )
-            _publish_to_bus(
-                _bus_type,
-                {
-                    "role": _bus_role,
-                    "codename": (_current_subagent_codename() or payload.get("codename") or ""),
-                    "ok": bool(payload.get("ok")),
-                    "error": payload.get("error") or "",
-                    "duration_s": payload.get("duration_s"),
-                    "iteration_count": payload.get("iteration_count"),
-                    "files_touched": payload.get("files_touched") or 0,
-                    "status": payload.get("status") or "",
-                    "output": payload.get("output") or "",
-                },
-            )
     role_id = str(payload.get("role") or payload.get("agent_id") or "")
     parent_id = payload.get("parent_tool_use_id") or meta.get("_active_parent_tool_use_id") or None
     task_id_obj = meta.get("task_id")
 
-    def _bounded(value: Any, limit: int) -> Any:
-        return str(value)[:limit] if isinstance(value, str) else value
-
-    def _json_with_bounded_text_field(
-        data: dict[str, Any],
-        *,
-        text_field: str,
-        limit: int,
-    ) -> str:
-        """Serialize valid JSON while giving the large text field spare room."""
-        original = str(data.get(text_field) or "")
-        base = dict(data)
-        base[text_field] = ""
-        try:
-            encoded = _json.dumps(base, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            return "{}"
-        if len(encoded) > limit:
-            return "{}"
-        low, high = 0, len(original)
-        best = encoded
-        while low <= high:
-            middle = (low + high) // 2
-            candidate = dict(base)
-            candidate[text_field] = original[:middle]
-            rendered = _json.dumps(candidate, ensure_ascii=False, default=str)
-            if len(rendered) <= limit:
-                best = rendered
-                low = middle + 1
-            else:
-                high = middle - 1
-        return best
-
     args_preview = _json_with_bounded_text_field(
         {
-            "codename": _bounded(payload.get("codename"), 96),
-            "avatar": _bounded(payload.get("avatar"), 32),
-            "role": _bounded(payload.get("role"), 96),
-            "agent_id": _bounded(payload.get("agent_id"), 96),
-            "requested_agent_id": _bounded(payload.get("requested_agent_id"), 96),
-            "role_display_name": _bounded(payload.get("role_display_name"), 96),
-            "role_description": _bounded(payload.get("role_description"), 120),
+            "codename": _bounded_lifecycle_value(payload.get("codename"), 96),
+            "avatar": _bounded_lifecycle_value(payload.get("avatar"), 32),
+            "role": _bounded_lifecycle_value(payload.get("role"), 96),
+            "agent_id": _bounded_lifecycle_value(payload.get("agent_id"), 96),
+            "requested_agent_id": _bounded_lifecycle_value(payload.get("requested_agent_id"), 96),
+            "role_display_name": _bounded_lifecycle_value(payload.get("role_display_name"), 96),
+            "role_description": _bounded_lifecycle_value(payload.get("role_description"), 120),
             "prompt_preview": payload.get("prompt_preview"),
             "use_cheap_model": payload.get("use_cheap_model"),
             "started_at": payload.get("started_at"),
@@ -582,7 +538,7 @@ def _emit_subagent_lifecycle_event(
 
         session_id = str(payload.get("session_id") or "")
         if kind == "subagent_spawned":
-            ev = SubToolStartEvent(
+            ev: Any = SubToolStartEvent(
                 session_id=session_id,
                 task_id=task_id_obj,
                 agent_id=str(payload.get("requested_agent_id") or payload.get("agent_id") or ""),
@@ -598,17 +554,19 @@ def _emit_subagent_lifecycle_event(
         elif kind == "subagent_finished":
             output_preview = _json_with_bounded_text_field(
                 {
-                    "codename": _bounded(payload.get("codename"), 96),
-                    "avatar": _bounded(payload.get("avatar"), 32),
-                    "role": _bounded(payload.get("role"), 96),
-                    "agent_id": _bounded(payload.get("agent_id"), 96),
-                    "requested_agent_id": _bounded(payload.get("requested_agent_id"), 96),
+                    "codename": _bounded_lifecycle_value(payload.get("codename"), 96),
+                    "avatar": _bounded_lifecycle_value(payload.get("avatar"), 32),
+                    "role": _bounded_lifecycle_value(payload.get("role"), 96),
+                    "agent_id": _bounded_lifecycle_value(payload.get("agent_id"), 96),
+                    "requested_agent_id": _bounded_lifecycle_value(
+                        payload.get("requested_agent_id"), 96
+                    ),
                     "ok": payload.get("ok"),
                     "duration_s": payload.get("duration_s"),
                     "iteration_count": payload.get("iteration_count"),
                     "files_touched": payload.get("files_touched"),
-                    "error": _bounded(payload.get("error"), 1000),
-                    "status": _bounded(payload.get("status"), 64),
+                    "error": _bounded_lifecycle_value(payload.get("error"), 1000),
+                    "status": _bounded_lifecycle_value(payload.get("status"), 64),
                     "output": payload.get("output"),
                 },
                 text_field="output",
@@ -640,3 +598,38 @@ def _emit_subagent_lifecycle_event(
         journal.write(ev)
     except (OSError, TypeError, ValueError):  # noqa: BLE001
         pass
+
+
+def _emit_subagent_lifecycle_event(
+    kind: str,
+    payload: dict[str, Any] | None,
+    *,
+    publish_bus: bool = True,
+) -> None:
+    """Best-effort push of a sub-agent lifecycle event to the genome journal."""
+    payload = payload or {}
+    try:
+        from runtime.platform.process.session import current_session
+
+        sess = current_session()
+    except (ImportError, TypeError, AttributeError, OSError):  # noqa: BLE001
+        return
+    if sess is None:
+        return
+    meta = getattr(sess, "metadata", None) or {}
+    if not isinstance(meta, dict):
+        return
+    journal = meta.get("journal")
+    if journal is None:
+        try:
+            stack = meta.get("stack")
+            if stack is not None:
+                journal = getattr(stack, "journal", None)
+        except (AttributeError, TypeError):  # noqa: BLE001
+            journal = None
+    if journal is None:
+        return
+
+    if publish_bus:
+        _publish_lifecycle_to_bus(kind, payload)
+    _write_lifecycle_journal_event(journal, kind, payload, meta)

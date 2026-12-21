@@ -18,7 +18,7 @@ from runtime.core.cerebrum.deliverable_rendering import (
     strip_deliverables_section,
     unique_paths,
 )
-from runtime.core.cerebrum.react_prompt_contracts import (
+from runtime.core.cerebrum.prompt_contracts import (
     DELIVERABLE_HEADING,
     deliverable_label_is_canonical,
     extract_deliverables,

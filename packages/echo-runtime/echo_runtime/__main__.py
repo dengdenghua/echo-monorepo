@@ -18,14 +18,22 @@ from .materialize import sync_skills
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="echo_runtime", description="echo-runtime 资产消费端(registry → 落地)")
+    ap = argparse.ArgumentParser(
+        prog="echo_runtime", description="echo-runtime 资产消费端(registry → 落地)"
+    )
     ap.add_argument("command", choices=["list", "sync", "bootstrap", "lockfile"])
     ap.add_argument("slugs", nargs="*", help="sync: 技能 slug 列表")
     ap.add_argument("--skills-dir", default="skills/public", help="落地目录(默认 ./skills/public)")
-    ap.add_argument("--lockfile", default="skills.lock.json", help="bootstrap/lockfile: lockfile 路径")
+    ap.add_argument(
+        "--lockfile", default="skills.lock.json", help="bootstrap/lockfile: lockfile 路径"
+    )
     ap.add_argument("--base", default=DEFAULT_BASE, help=f"registry 基址(默认 {DEFAULT_BASE})")
-    ap.add_argument("--mobile", action="store_true", help="list: 只显示适合手机(platforms 含 mobile)的")
-    ap.add_argument("--allow-code", action="store_true", help="sync: 允许落地 code-kind(默认只 data-kind)")
+    ap.add_argument(
+        "--mobile", action="store_true", help="list: 只显示适合手机(platforms 含 mobile)的"
+    )
+    ap.add_argument(
+        "--allow-code", action="store_true", help="sync: 允许落地 code-kind(默认只 data-kind)"
+    )
     ap.add_argument("--force", action="store_true", help="bootstrap: 已存在也重新拉")
     a = ap.parse_args(argv)
 
@@ -35,8 +43,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if a.command == "bootstrap":
-        synced, present, errors = bootstrap_skills(a.lockfile, a.skills_dir, base_url=a.base, force=a.force)
-        print(f"bootstrap:同步 {len(synced)} · 已有 {len(present)} · 失败 {len(errors)}(lockfile={a.lockfile})")
+        synced, present, errors = bootstrap_skills(
+            a.lockfile, a.skills_dir, base_url=a.base, force=a.force
+        )
+        print(
+            f"bootstrap:同步 {len(synced)} · 已有 {len(present)} · 失败 {len(errors)}(lockfile={a.lockfile})"
+        )
         for slug, why in errors:
             print(f"✗ {slug}:{why}", file=sys.stderr)
         return 1 if errors else 0
@@ -53,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if not a.slugs:
         ap.error("sync 需要至少一个 slug(如:python -m echo_runtime sync brainstorming)")
-    ok, skipped, errors = sync_skills(a.slugs, Path(a.skills_dir), base_url=a.base, allow_code=a.allow_code)
+    ok, skipped, errors = sync_skills(
+        a.slugs, Path(a.skills_dir), base_url=a.base, allow_code=a.allow_code
+    )
     for slug, info in ok:
         print(f"✓ {slug} → {info}")
     for slug, why in skipped:

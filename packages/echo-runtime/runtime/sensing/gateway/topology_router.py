@@ -80,6 +80,73 @@ def _topology_payload(topology: TeamTopology) -> dict[str, Any]:
     return payload
 
 
+def _promote_proposal_blocking(
+    idx: int,
+    *,
+    actor: str | None,
+    agent_registry: Any,
+) -> dict[str, Any]:
+    proposals = merged_topology_proposals(
+        _load_proposals(),
+        registry=load_registry(),
+        review_queue_path=app_paths().review_queue_path,
+        subagent_policy_path=app_paths().subagent_policy_path,
+    )["proposals"]
+    if idx < 0 or idx >= len(proposals):
+        raise HTTPException(404, f"proposal index out of range: {idx}")
+    raw = proposals[idx]
+    try:
+        proposal = Proposal(
+            kind=str(raw["kind"]),
+            base_topology=str(raw["base_topology"]),
+            bucket=str(raw.get("bucket") or "default"),
+            detail=raw.get("detail") or {},
+            confidence=float(raw.get("confidence") or 0.0),
+            rationale=str(raw.get("rationale") or ""),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(400, f"malformed proposal: {exc}") from exc
+    forge = TopologyForge(
+        agent_registry=agent_registry,
+        subagent_policy_path=app_paths().subagent_policy_path,
+    )
+    result = forge.promote(proposal, approver=actor)
+    return {
+        "accepted": result.accepted,
+        "reason": result.reason,
+        "new_topology": (
+            _topology_payload(result.new_topology) if result.new_topology is not None else None
+        ),
+    }
+
+
+def _retire_topology_entry(fingerprint: str, actor: str | None) -> dict[str, Any]:
+    registry = load_registry()
+    target: TeamTopology | None = registry.get(fingerprint)
+    if target is None:
+        raise HTTPException(404, "topology not found")
+    try:
+        from runtime.safety.gene_locks import LockViolation, MutationKind, gate_mutation
+
+        gate_mutation(
+            kind=MutationKind.PROMOTE_TOPOLOGY,
+            target=f"retire:{fingerprint}",
+            autonomous=actor is None,
+            approver=actor,
+        )
+    except LockViolation as lv:
+        raise HTTPException(409, f"gene_locks blocked: {lv}") from lv
+    except (ImportError, AttributeError, OSError):  # noqa: BLE001 — gene_locks unavailable; proceed with unlocked unregister
+        pass
+    registry.pop(fingerprint, None)
+    save_registry(registry)
+    return {
+        "retired": fingerprint,
+        "remaining": len(registry),
+        "topology": _topology_payload(target),
+    }
+
+
 def create_topology_router(
     *,
     identity_store: Any = None,
@@ -95,13 +162,6 @@ def create_topology_router(
     router = APIRouter(tags=["organizations"])
 
     def _auth(request: Any, *, force: bool = False) -> str | None:
-        """Resolve actor; mutation endpoints force-auth when identity is configured.
-
-        ``force`` only enforces authentication once an identity store is wired
-        (shared deployment). In local/single-user mode (no identity store,
-        ``require_auth=False``) mutations degrade to an anonymous actor so the
-        control plane stays usable; the caller treats ``None`` as autonomous.
-        """
         effective_auth = require_auth or (force and identity_store is not None)
         try:
             from runtime.sensing.gateway.openai_gateway import _resolve_actor
@@ -134,8 +194,6 @@ def create_topology_router(
             jwt_audience=jwt_audience,
         )
 
-    # ── GET /api/organizations/topologies ─────────────────
-
     @router.get("/api/organizations/topologies")
     def list_topologies(request: Request) -> dict[str, Any]:
         _auth(request)  # AUTH-OK: actor-agnostic — topology registry is global
@@ -154,8 +212,6 @@ def create_topology_router(
             raise HTTPException(404, "topology not found")
         return _topology_payload(t)
 
-    # ── GET /api/organizations/topology-proposals ─────────
-
     @router.get("/api/organizations/topology-proposals")
     def list_proposals(request: Request) -> dict[str, Any]:
         _auth(request)  # AUTH-OK: actor-agnostic — proposals are global
@@ -167,63 +223,18 @@ def create_topology_router(
             subagent_policy_path=app_paths().subagent_policy_path,
         )
 
-    # ── POST .../proposals/{idx}/promote ──────────────────
-
     @router.post(
         "/api/organizations/topology-proposals/{idx}/promote",
         dependencies=[Depends(_operator_dep)],
     )
-    async def promote_proposal(
-        idx: int,
-        request: Request,
-    ) -> dict[str, Any]:
-        # Mutation: force-auth regardless of global require_auth.
+    async def promote_proposal(idx: int, request: Request) -> dict[str, Any]:
         actor = _auth(request, force=True)
-
-        def _do_promote_blocking() -> dict[str, Any]:
-            # Sync file IO (proposals, registry, review/subagent policy
-            # paths) plus the forge promotion run are offloaded to the
-            # thread pool so the event loop stays responsive.
-            proposals = merged_topology_proposals(
-                _load_proposals(),
-                registry=load_registry(),
-                review_queue_path=app_paths().review_queue_path,
-                subagent_policy_path=app_paths().subagent_policy_path,
-            )["proposals"]
-            if idx < 0 or idx >= len(proposals):
-                raise HTTPException(404, f"proposal index out of range: {idx}")
-            raw = proposals[idx]
-            try:
-                proposal = Proposal(
-                    kind=str(raw["kind"]),
-                    base_topology=str(raw["base_topology"]),
-                    bucket=str(raw.get("bucket") or "default"),
-                    detail=raw.get("detail") or {},
-                    confidence=float(raw.get("confidence") or 0.0),
-                    rationale=str(raw.get("rationale") or ""),
-                )
-            except (KeyError, TypeError, ValueError) as exc:
-                raise HTTPException(400, f"malformed proposal: {exc}") from exc
-            forge = TopologyForge(
-                agent_registry=agent_registry,
-                subagent_policy_path=app_paths().subagent_policy_path,
-            )
-            # The actor's identity becomes the approver — promoting via
-            # an authenticated UI counts as human-signed (HATCHLING).
-            result = forge.promote(proposal, approver=actor)
-            return {
-                "accepted": result.accepted,
-                "reason": result.reason,
-                "new_topology": (
-                    _topology_payload(result.new_topology)
-                    if result.new_topology is not None
-                    else None
-                ),
-            }
-
-        return await asyncio.to_thread(_do_promote_blocking)
-
-    # ── GET /api/organizations/topology-performance ───────
+        return await asyncio.to_thread(
+            _promote_proposal_blocking,
+            idx,
+            actor=actor,
+            agent_registry=agent_registry,
+        )
 
     @router.get("/api/organizations/topology-performance")
     def list_performance(
@@ -242,44 +253,13 @@ def create_topology_router(
         _auth(request)  # AUTH-OK: actor-agnostic — promotion lift is global
         return compute_topology_promotion_lift(limit=limit)
 
-    # ── POST .../topologies/{fp}/retire ───────────────────
-
     @router.post(
         "/api/organizations/topologies/{fingerprint}/retire",
         dependencies=[Depends(_operator_dep)],
     )
     def retire_topology(fingerprint: str, request: Request) -> dict[str, Any]:
-        # Mutation: force-auth.
         actor = _auth(request, force=True)
-        registry = load_registry()
-        target: TeamTopology | None = registry.get(fingerprint)
-        if target is None:
-            raise HTTPException(404, "topology not found")
-        # Use the gene-lock gate so PANIC freezes retirement too.
-        try:
-            from runtime.safety.gene_locks import (
-                LockViolation,
-                MutationKind,
-                gate_mutation,
-            )
-
-            gate_mutation(
-                kind=MutationKind.PROMOTE_TOPOLOGY,
-                target=f"retire:{fingerprint}",
-                autonomous=actor is None,
-                approver=actor,
-            )
-        except LockViolation as lv:
-            raise HTTPException(409, f"gene_locks blocked: {lv}") from lv
-        except (ImportError, AttributeError, OSError):  # noqa: BLE001 — gene_locks unavailable; proceed with unlocked unregister
-            pass
-        registry.pop(fingerprint, None)
-        save_registry(registry)
-        return {
-            "retired": fingerprint,
-            "remaining": len(registry),
-            "topology": _topology_payload(target),
-        }
+        return _retire_topology_entry(fingerprint, actor)
 
     return router
 

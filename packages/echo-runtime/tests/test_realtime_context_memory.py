@@ -547,7 +547,7 @@ def test_tool_note_is_self_anchoring_across_provider_translation(tmp_path) -> No
 
 
 def test_compacted_summary_stays_pinned_when_history_exceeds_max_messages(tmp_path) -> None:
-    from runtime.core.cerebrum._react_context_project import _load_project_rules
+    from runtime.core.cerebrum._loop_context_project import _load_project_rules
     from runtime.memory.threads.compaction import CompactionPolicy, compact
 
     thread_id = "thread-compacted-pin"

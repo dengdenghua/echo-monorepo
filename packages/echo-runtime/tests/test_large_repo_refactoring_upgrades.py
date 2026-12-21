@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -70,7 +68,7 @@ def _make_full_code_registry() -> SkillRegistry:
 
 
 def test_p0_code_nav_lsp_patch_in_priority_pools_and_multimodule_exposes_parallel() -> None:
-    from runtime.core.cerebrum._react_context_helpers import _format_skill_catalog
+    from runtime.core.cerebrum._loop_context_helpers import _format_skill_catalog
     from runtime.execution.tool_spec_builder import build_anthropic_tool_specs
 
     registry = _make_full_code_registry()
@@ -245,92 +243,6 @@ def test_p0_apply_patch_codex_and_unified_transactional_and_rollback(
     assert (tmp_path / "pkg" / "added.py").read_text(encoding="utf-8") == "X = 10\nY = 20\n"
 
 
-def test_p0_parallel_dispatch_allows_disjoint_writes_and_serializes_same_file(
-    monkeypatch: Any,
-) -> None:
-    from runtime.core.cerebrum import react_parallel_dispatch as dispatch
-
-    def _executor(*names: str) -> SimpleNamespace:
-        avail = set(names)
-        return SimpleNamespace(
-            registry=SimpleNamespace(
-                has=lambda name: name in avail,
-                get=lambda _name: SimpleNamespace(affinity=[]),
-            )
-        )
-
-    def _run_batch(actions: list[str], exec_ns: SimpleNamespace) -> list[dict[str, Any]]:
-        gen = dispatch._dispatch_parallel_actions(
-            actions,
-            stack=SimpleNamespace(),
-            executor=exec_ns,
-            iteration=1,
-            react_task_id="t-parallel-writes",
-            agent=None,
-            intent=SimpleNamespace(),
-            parallel_batch_timeout_s=5.0,
-        )
-        while True:
-            try:
-                next(gen)
-            except StopIteration as stop:
-                return stop.value[1]
-
-    both_active = threading.Barrier(2, timeout=0.6)
-    max_concurrent = {"n": 0}
-    cur_lock = threading.Lock()
-    active_count = {"n": 0}
-
-    def _concurrent_writer(_stack: Any, action: str, **_kwargs: Any) -> tuple[str, None]:
-        with cur_lock:
-            active_count["n"] += 1
-            max_concurrent["n"] = max(max_concurrent["n"], active_count["n"])
-        try:
-            both_active.wait()
-            time.sleep(0.02)
-            return f"ok:{action}", None
-        finally:
-            with cur_lock:
-                active_count["n"] -= 1
-
-    monkeypatch.setattr(dispatch, "_execute_action_via_beak", _concurrent_writer)
-    results = _run_batch(
-        [
-            'edit_file({"path":"a.py","old_string":"x","new_string":"y"})',
-            'edit_file({"path":"b.py","old_string":"x","new_string":"y"})',
-        ],
-        _executor("edit_file"),
-    )
-    assert max_concurrent["n"] == 2
-    assert len(results) == 2
-    assert all(r["ok"] is True for r in results)
-
-    # Same-file batch MUST stay serial
-    order_log: list[str] = []
-
-    def _serial_checker(_stack: Any, action: str, **_kwargs: Any) -> tuple[str, None]:
-        with cur_lock:
-            assert active_count["n"] == 0, "same-file edits must run serially"
-            active_count["n"] += 1
-        try:
-            time.sleep(0.02)
-            order_log.append(action)
-            return "ok", None
-        finally:
-            with cur_lock:
-                active_count["n"] -= 1
-
-    monkeypatch.setattr(dispatch, "_execute_action_via_beak", _serial_checker)
-    _run_batch(
-        [
-            'edit_file({"path":"same.py","old_string":"a","new_string":"b"})',
-            'edit_file({"path":"same.py","old_string":"b","new_string":"c"})',
-        ],
-        _executor("edit_file"),
-    )
-    assert len(order_log) == 2
-
-
 def test_p1_repo_map_extracts_symbols_respects_empty_and_caches(tmp_path: Any) -> None:
     from runtime.core.cerebrum._repo_map import build_repo_map
 
@@ -371,14 +283,11 @@ def test_p1_repo_map_extracts_symbols_respects_empty_and_caches(tmp_path: Any) -
     assert cached == rendered
 
 
-def test_p1_superseded_read_eviction_and_code_iteration_checkpoint() -> None:
-    from runtime.core.cerebrum._react_execution_phase6g import _auto_extend_iteration_limit
-    from runtime.core.cerebrum._react_micro_compaction import (
+def test_p1_superseded_read_eviction() -> None:
+    from runtime.core.cerebrum._micro_compaction import (
         evict_superseded_file_reads,
         micro_compact_messages,
     )
-    from runtime.core.cerebrum.react_loop_state import _LoopState
-    from runtime.core.cerebrum.react_types import ReActStep
 
     big_file = "line\n" * 120
     # Native tool_use/tool_result superseded by later apply_patch on foo.py
@@ -443,27 +352,6 @@ def test_p1_superseded_read_eviction_and_code_iteration_checkpoint() -> None:
     compacted_txt, saved_txt = micro_compact_messages(text_msgs, protect_tail=4)
     assert saved_txt > 300
     assert "Superseded read of pkg/bar.py — newer edit" in compacted_txt[2]["content"]
-
-    # Code mode allows up to 4 auto extensions and injects <refactor-checkpoint>
-    state = _LoopState()
-    state.mode.is_code_mode = True
-    state.iteration.iteration_base_limit = 30
-    state.iteration.iteration_limit = 30
-    state.iteration.progress_summary = "updated 3 files cleanly"
-    state.convo.working_set = {"pkg/a.py": {}, "pkg/b.py": {}}
-    state.convo.steps = [
-        ReActStep(iteration=1, action='read_file({"path":"a.py"})', observation="ok"),
-        ReActStep(iteration=2, action='edit_file({"path":"a.py"})', observation="ok"),
-        ReActStep(iteration=3, action='exec_shell({"command":"pytest"})', observation="1 passed"),
-    ]
-    cur = 30
-    for expected in (45, 60, 75, 90):
-        cur = _auto_extend_iteration_limit(state, cur)
-        assert cur == expected
-    # 5th attempt hits cap=4 -> stays 90
-    assert _auto_extend_iteration_limit(state, cur) == 90
-    assert "<refactor-checkpoint>" in state.convo.messages[-1].content
-    assert "pkg/a.py, pkg/b.py" in state.convo.messages[-1].content
 
 
 def test_p2_gemini_and_openai_prompt_caching(monkeypatch: Any) -> None:
@@ -617,61 +505,14 @@ def test_gap_windows_mxc_resolves_venv_trampoline_and_pythonpath(
 
 
 def test_gap_code_mode_prompt_diet_and_native_dedup() -> None:
-    from runtime.core.cerebrum.react_native import trim_text_protocol_for_native
-    from runtime.core.cerebrum.react_prompt_assembly import _assemble_prompt_and_messages
-    from runtime.core.cerebrum.react_types import REACT_SYSTEM_PROMPT_BASE
-    from runtime.platform.models import ParsedIntent
-    from runtime.platform.models.llm import ModelResponse, ModelRouter
+    from runtime.core.cerebrum.loop_types import REACT_SYSTEM_PROMPT_BASE
+    from runtime.core.cerebrum.native_loop_helpers import trim_text_protocol_for_native
 
     trimmed = trim_text_protocol_for_native(REACT_SYSTEM_PROMPT_BASE)
     assert "## 协议" not in trimmed
     assert "## 多工具并发" not in trimmed
     assert "## 工具选择" in trimmed
     assert "收到工具结果后若还要继续调用工具" in trimmed
-
-    class _DummyRouter(ModelRouter):
-        def call(self, req):
-            return ModelResponse(text="Final Answer: ok")
-
-    reg = _make_full_code_registry()
-    stack = SimpleNamespace(
-        executor=SimpleNamespace(registry=reg),
-        planner=SimpleNamespace(router=_DummyRouter()),
-        memory=None,
-        journal=None,
-        metadata={},
-    )
-    intent = ParsedIntent(
-        raw="在当前目录修改 pricing.py 并运行 pytest",
-        intent_type="task",
-        normalized_goal="在当前目录修改 pricing.py 并运行 pytest",
-        user_context={"mode": "code"},
-    )
-    asm = _assemble_prompt_and_messages(
-        intent=intent,
-        agent=None,
-        stack=stack,
-        executor=stack.executor,
-        approval_provider=None,
-        resume_task_id=None,
-        planning_mode=False,
-        tools_active=True,
-        native_mode=True,
-        no_tool_turn=False,
-        strict_explicit_reads=False,
-        camouflage_suffix="",
-        max_iterations=30,
-        max_tokens_budget=0,
-        max_usd_budget=0.0,
-    )
-    sys_text = asm.messages[0].content
-    assert "可用工具 (skill):" not in sys_text
-    assert "可用工具已通过原生 tools schema 绑定" in sys_text
-    assert "<agent-auto-delegation-guidance>" not in sys_text
-    assert "## 子 agent" not in sys_text
-    assert "## 跨会话记忆" not in sys_text
-    assert asm.file_inspection_tools_visible is True
-    assert asm.todo_protocol_visible is True
 
 
 def test_gap_swe_code_eval_deterministic_suite_passes() -> None:
@@ -682,17 +523,13 @@ def test_gap_swe_code_eval_deterministic_suite_passes() -> None:
     assert all(r.passed for r in results), [r for r in results if not r.passed]
 
 
-def test_gap_mxc_unwraps_pytest_ruff_uv_run_and_pure_code_steers_apply_patch(
+def test_gap_mxc_unwraps_pytest_ruff_uv_run(
     monkeypatch: Any,
     tmp_path: Any,
 ) -> None:
     import sys
     from pathlib import Path
 
-    from runtime.core.cerebrum._react_prompt_assembly_sections import (
-        _trim_base_prompt_for_pure_code,
-    )
-    from runtime.core.cerebrum.react_types import REACT_SYSTEM_PROMPT_BASE
     from runtime.safety.sandboxing.windows_mxc import _resolve_mxc_python
 
     fake_base = tmp_path / "base_py"
@@ -712,7 +549,3 @@ def test_gap_mxc_unwraps_pytest_ruff_uv_run_and_pure_code_steers_apply_patch(
     rw_ruff, _ = _resolve_mxc_python(["ruff", "check", "."])
     assert Path(rw_ruff[0]).resolve() == base_py.resolve()
     assert rw_ruff[1:] == ["-m", "ruff", "check", "."]
-
-    steered = _trim_base_prompt_for_pure_code(REACT_SYSTEM_PROMPT_BASE)
-    assert "apply_patch" in steered
-    assert "propose_patch" not in steered

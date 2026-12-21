@@ -115,6 +115,12 @@ def team_execute_for_group(
     This is the seam that lets 项目模式 reuse the cluster/swarm engines we
     optimized instead of running every project task single-agent.
     """
+    from runtime.projectos._group_execution_helpers import (
+        call_group_team_agent,
+        resolve_group_team_host_session,
+        run_group_cluster_task,
+    )
+
     members = [{"name": mid, "display_name": mid} for mid, _ in roster]
     ids = [mid for mid, _ in roster]
 
@@ -126,169 +132,20 @@ def team_execute_for_group(
         execution_context: dict[str, Any] | None = None,
         role_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if agent_caller is not None:
-            return agent_caller(agent_id, prompt, timeout_s)
-        from runtime.execution.subagents import call_subagent
-
-        project_context = dict(execution_context or {})
-        host_parent = project_context.pop("_host_execution_session", None)
-        thread_id = str(project_context.get("thread_id") or "")
-        actor = str(project_context.get("owner_id") or project_context.get("actor") or "")
-        tenant_id = str(project_context.get("tenant_id") or "")
-        project_id = str(project_context.get("project_id") or "")
-        task_id = str(project_context.get("task_id") or "")
-        workspace_path = project_context.get("workspace_path")
-        inherited_metadata = project_context.get("runtime_session_metadata")
-        runtime_session_metadata = (
-            dict(inherited_metadata) if isinstance(inherited_metadata, dict) else {}
+        return call_group_team_agent(
+            agent_id,
+            prompt,
+            timeout_s,
+            agent_caller=agent_caller,
+            subagent_runner=subagent_runner,
+            execution_context=execution_context,
+            role_context=role_context,
         )
-        runtime_session_metadata.update(
-            {
-                "source": "projectos_team_task",
-                "project_id": project_id,
-                "task_id": task_id,
-                "tenant_id": tenant_id,
-            }
-        )
-        if isinstance(workspace_path, str) and workspace_path:
-            runtime_session_metadata.setdefault("workspace_path", workspace_path)
-            runtime_session_metadata.setdefault("mode", "code")
-        dispatch_context: dict[str, Any] = dict(role_context or {})
-        dispatch_context.pop("_host_execution_session", None)
-        dispatch_context.pop("_host_cancellation_token", None)
-        dispatch_context.update(
-            {
-                "source": "projectos_team_task",
-                "task_id": task_id,
-                "projectos": {
-                    key: value for key, value in project_context.items() if not callable(value)
-                },
-                "runtime_session_metadata": runtime_session_metadata,
-            }
-        )
-        # Each parallel member has its own receipt state. A sibling receipt
-        # must not suppress this member's missing-usage fallback.
-        usage_received = []
-        report_usage = project_context.get("record_project_usage")
-        if callable(report_usage):
-
-            def record_member_usage(result):
-                report_usage(result)
-                usage_received.append(True)
-
-            dispatch_context["record_project_usage"] = record_member_usage
-        if thread_id:
-            dispatch_context["thread_id"] = thread_id
-        if actor:
-            dispatch_context["actor"] = actor
-        if tenant_id:
-            dispatch_context["tenant_id"] = tenant_id
-        if isinstance(workspace_path, str) and workspace_path:
-            dispatch_context["workspace_path"] = workspace_path
-        # Group fan-out and TeamRunner use worker threads. Carry the host task
-        # explicitly so every member inherits its permission ceiling, shared
-        # lease tables and absolute deadline after ContextVars stop propagating.
-        from runtime.execution.host_boundary import (
-            create_host_execution_boundary,
-            inherit_host_execution_session,
-        )
-        from runtime.execution.subagents.execution_context import parent_execution_task
-        from runtime.platform.process.session import Session
-
-        if actor and not tenant_id:
-            tenant_id = f"legacy:{actor}"
-            runtime_session_metadata["tenant_id"] = tenant_id
-            dispatch_context["tenant_id"] = tenant_id
-        project_thread_id = thread_id or f"projectos-team-{uuid4().hex}"
-        if isinstance(host_parent, Session) and parent_execution_task(host_parent) is not None:
-            project_session = inherit_host_execution_session(
-                host_parent,
-                thread_id=project_thread_id,
-                actor_id=actor or None,
-                tenant_id=tenant_id or None,
-                metadata=runtime_session_metadata,
-            )
-        else:
-            if workspace_path:
-                runtime_session_metadata.setdefault("mode", "code")
-            project_session = create_host_execution_boundary(
-                task_id=f"projectos-team-{task_id or uuid4().hex}",
-                thread_id=project_thread_id,
-                goal=prompt,
-                timeout_s=float(timeout_s),
-                actor_id=actor or None,
-                tenant_id=tenant_id or None,
-                metadata=runtime_session_metadata,
-            ).session
-        call_kwargs: dict[str, Any] = {
-            "context": dispatch_context,
-            "session": project_session,
-            "timeout_s": timeout_s,
-            "timeout_seconds": float(timeout_s),
-        }
-        if subagent_runner is not None:
-            call_kwargs["runner"] = subagent_runner
-        try:
-            result = call_subagent(agent_id, prompt, **call_kwargs)
-            if callable(report_usage) and not usage_received:
-                report_usage(result)
-            return {
-                "success": bool(result.get("success")),
-                "output": str(result.get("output") or result.get("parsed") or ""),
-                "error": result.get("error"),
-            }
-        except Exception as exc:  # noqa: BLE001 — isolate one member's failure
-            return {
-                "success": False,
-                "output": "",
-                "error": f"{type(exc).__name__}: {exc}",
-            }
-
-    def _run(task: Task, context: dict[str, Any]) -> Any:
-        prompt = task.goal
-        milestone_goal = context.get("milestone_goal")
-        if milestone_goal:
-            prompt = f"Milestone: {milestone_goal}\nTask: {task.goal}"
-        execution_context = {**context, "task_id": task.id}
-        from runtime.execution.host_boundary import create_host_execution_boundary
-        from runtime.execution.subagents.execution_context import parent_execution_task
-        from runtime.platform.process.session import current_session
-
-        parent = current_session()
-        if parent is None or parent_execution_task(parent) is None:
-            actor = str(context.get("owner_id") or context.get("actor") or "")
-            tenant_id = str(context.get("tenant_id") or "")
-            if actor and not tenant_id:
-                tenant_id = f"legacy:{actor}"
-            thread_id = str(context.get("thread_id") or "") or f"projectos-{uuid4().hex}"
-            raw_metadata = context.get("runtime_session_metadata")
-            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
-            if context.get("workspace_path"):
-                metadata.setdefault("mode", "code")
-                metadata.setdefault("workspace_path", str(context["workspace_path"]))
-            parent = create_host_execution_boundary(
-                task_id=f"projectos-team-{task.id}-{uuid4().hex}",
-                thread_id=thread_id,
-                goal=prompt,
-                timeout_s=900.0,
-                actor_id=actor or None,
-                tenant_id=tenant_id or None,
-                metadata=metadata,
-            ).session
-        execution_context["_host_execution_session"] = parent
-        if task.team_mode in TEAM_MODES_HUMAN:
-            # Defence in depth: the engine already refuses to route human nodes
-            # here, but this bridge is callable on its own. Never let the AI team
-            # engines stand in for a person.
-            raise RuntimeError("human task must not run on the AI team engine")
-        if task.team_mode == "swarm":
-            return _run_swarm(prompt, execution_context)
-        return _run_cluster(task, prompt, execution_context)
 
     def _run_swarm(prompt: str, execution_context: dict[str, Any]) -> str:
         from runtime.execution.agents.group_fanout import run_group_fanout
 
-        def _scoped_call(agent_id: str, prompt: str, timeout_s: int = 300):
+        def _scoped_call(agent_id: str, prompt: str, timeout_s: int = 300) -> dict[str, Any]:
             return _call_agent(
                 agent_id,
                 prompt,
@@ -308,61 +165,32 @@ def team_execute_for_group(
         )
         return _compose_swarm_output(result, prompt)
 
-    def _run_cluster(
-        task: Task,
-        prompt: str,
-        execution_context: dict[str, Any],
-    ) -> str:
-        if not ids:
-            raise RuntimeError("project cluster task needs at least one roster member")
-        from runtime.safety.organization import (
-            AgentSpec,
-            CoordinationProtocol,
-            Role,
-            TeamTopology,
+    def _run(task: Task, context: dict[str, Any]) -> Any:
+        prompt = task.goal
+        milestone_goal = context.get("milestone_goal")
+        if milestone_goal:
+            prompt = f"Milestone: {milestone_goal}\nTask: {task.goal}"
+        execution_context = {**context, "task_id": task.id}
+        execution_context["_host_execution_session"] = resolve_group_team_host_session(
+            task=task,
+            prompt=prompt,
+            context=context,
         )
-        from runtime.safety.organization.team_runner import TeamRunner
-
-        pool_id = ids[0]
-        synth_id = task.assigned_agent or pool_id
-        topology = TeamTopology(
-            name="project-cluster",
-            protocol=CoordinationProtocol.PARALLEL,
-            agents={
-                # The assigned (best-fit) member leads: plans the task, then
-                # merges the pool into the deliverable. Same agent runs both
-                # roles (plan → pool → synthesize), which is the "cluster" feel.
-                Role.PLANNER: AgentSpec(agent_id=synth_id),
-                # The whole roster is the researcher pool (one replica per member).
-                Role.RESEARCHER: AgentSpec(agent_id=pool_id, parallel_replicas=len(ids)),
-                Role.SYNTHESIZER: AgentSpec(agent_id=synth_id),
-            },
+        if task.team_mode in TEAM_MODES_HUMAN:
+            # Defence in depth: the engine already refuses to route human nodes
+            # here, but this bridge is callable on its own. Never let the AI team
+            # engines stand in for a person.
+            raise RuntimeError("human task must not run on the AI team engine")
+        if task.team_mode == "swarm":
+            return _run_swarm(prompt, execution_context)
+        return run_group_cluster_task(
+            task=task,
+            prompt=prompt,
+            ids=ids,
+            execution_context=execution_context,
+            call_agent=_call_agent,
+            compose_cluster_output=_compose_cluster_output,
         )
-
-        def _role_caller(
-            *,
-            agent_id: str,
-            prompt: str,
-            context: dict[str, Any] | None = None,
-            timeout_seconds: int | None = None,
-            use_cheap_model: bool = False,
-            event_emitter: Callable[[dict[str, Any]], None] | None = None,
-        ) -> dict[str, Any]:
-            role = (context or {}).get("team_role")
-            idx = (context or {}).get("team_replica_index")
-            actual = agent_id
-            if role == "researcher" and isinstance(idx, int) and 1 <= idx <= len(ids):
-                actual = ids[idx - 1]
-            return _call_agent(
-                actual,
-                prompt,
-                timeout_s=timeout_seconds or 300,
-                execution_context=execution_context,
-                role_context=context,
-            )
-
-        runner = TeamRunner(role_caller=_role_caller, timeout_seconds=900)
-        return _compose_cluster_output(runner.run(topology, prompt), prompt)
 
     return _run
 
@@ -705,10 +533,21 @@ def _task_action_specs(project_id: str, task: Task) -> list[dict[str, Any]]:
     return [specs[action] for action in _task_available_actions(task.status)]
 
 
-def _plan_options(origin: str, roster: list[str], ai_budget_usd: float | None) -> dict[str, Any]:
+def _plan_options(
+    origin: str,
+    roster: list[str],
+    ai_budget_usd: float | None,
+    *,
+    autonomy_mode: str = "governed",
+    model_tier_preset: str = "balanced",
+) -> dict[str, Any]:
     """A new ``app`` project is planned governed: the group roster staffs every
     phase and the project waits for the owner's initiation approval."""
-    options: dict[str, Any] = {"origin": origin} if origin else {}
+    options: dict[str, Any] = {
+        **({"origin": origin} if origin else {}),
+        **({"autonomy_mode": autonomy_mode} if autonomy_mode != "governed" else {}),
+        **({"model_tier_preset": model_tier_preset} if model_tier_preset != "balanced" else {}),
+    }
     if origin == PROJECT_ORIGIN_APP:
         options["milestone_spec"] = governed_milestone_spec(roster, ai_budget_usd=ai_budget_usd)
     return options
@@ -794,6 +633,8 @@ def run_project_from_group(
     ai_budget_usd: float | None = None,
     scope: TenantScope | None = None,
     require_initiation_approval: bool = False,
+    autonomy_mode: str = "governed",
+    model_tier_preset: str = "balanced",
 ) -> dict[str, Any]:
     """Attach a Project OS project to a cowork group and optionally run it.
 
@@ -872,7 +713,16 @@ def run_project_from_group(
         candidate_id = f"P-{uuid4().hex[:8]}"
         try:
             candidate = engine.plan(
-                name, goal, project_id=candidate_id, **_plan_options(origin, roster, ai_budget_usd)
+                name,
+                goal,
+                project_id=candidate_id,
+                **_plan_options(
+                    origin,
+                    roster,
+                    ai_budget_usd,
+                    autonomy_mode=autonomy_mode,
+                    model_tier_preset=model_tier_preset,
+                ),
             )
         except Exception as plan_error:
             return _attach_recovery_state(

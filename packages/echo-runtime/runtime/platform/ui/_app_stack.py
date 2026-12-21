@@ -246,6 +246,113 @@ def _wire_cowork_runtime(
     return cowork_runtime
 
 
+def _wire_stack_llm_consumers(
+    app: Any,
+    stack: Any,
+    *,
+    agent_registry: Any,
+) -> None:
+    """Attach auxiliary LLM router to deep_evolution, skill_library, web_fetch, and vision."""
+    router, default_model = native_model_services(stack)
+    if router is None:
+        return
+    from runtime.execution.auxiliary_models import AuxiliaryModelRouter
+
+    auxiliary_router = AuxiliaryModelRouter(stack, router)
+    try:
+        from runtime.memory.learning.deep_evolution import set_evolve_router
+
+        set_evolve_router(auxiliary_router, default_model=default_model)
+    except (ImportError, AttributeError, TypeError) as exc:
+        logging.getLogger(__name__).debug("deep_evolution router skipped: %s", exc)
+    _start_evolution_auto_trigger(app, stack, agent_registry=agent_registry)
+    try:
+        from runtime.memory.skills_lib.skill_library import set_skill_router
+
+        set_skill_router(auxiliary_router, default_model=default_model)
+    except (ImportError, AttributeError, TypeError) as exc:
+        logging.getLogger(__name__).debug("skill_library router skipped: %s", exc)
+    try:
+        from runtime.execution.suckers.web_skills import set_web_fetch_router
+
+        set_web_fetch_router(router, default_model=default_model)
+    except (ImportError, AttributeError, TypeError) as exc:
+        logging.getLogger(__name__).debug("web_fetch router skipped: %s", exc)
+    try:
+        from runtime.execution.suckers.computer_use_loop import ModelRouterVisionPlanner
+        from runtime.platform.plugins.automation import configure_computer_vision
+
+        configure_computer_vision(
+            stack.executor.registry,
+            ModelRouterVisionPlanner.for_host(router, default_model),
+            journal=stack.journal,
+        )
+    except Exception as cul_exc:  # noqa: BLE001
+        logging.getLogger(__name__).debug("computer_use_loop not wired: %s", cul_exc)
+
+
+def _wire_stack_thread_store(
+    app: Any,
+    state: Any,
+    paths: Any,
+    journal_path: Any,
+) -> tuple[Any, Path, Path]:
+    """Create ThreadStateStore, bind it to history skills, and schedule shutdown cleanup."""
+    from runtime.memory.threads import ThreadStateStore
+
+    inferred_thread_store_path: Path | None = None
+    journal_backing_path = getattr(state.journal, "_path", None)
+    if isinstance(journal_backing_path, Path):
+        inferred_thread_store_path = journal_backing_path.with_name("threads.jsonl")
+        thread_upload_root = journal_backing_path.with_name("thread_uploads")
+        thread_workspace_root = journal_backing_path.with_name("workspaces")
+    elif isinstance(journal_path, Path):
+        inferred_thread_store_path = journal_path.with_name("threads.jsonl")
+        thread_upload_root = journal_path.with_name("thread_uploads")
+        thread_workspace_root = journal_path.with_name("workspaces")
+    else:
+        inferred_thread_store_path = paths.threads_path
+        thread_upload_root = paths.data_dir / "thread_uploads"
+        thread_workspace_root = paths.data_dir / "workspaces"
+
+    per_agent_base = (
+        inferred_thread_store_path.parent.parent
+        if isinstance(inferred_thread_store_path, Path)
+        else None
+    )
+    try:
+        dated_layout = feature_flags.is_on("sessions.dated_layout")
+        index_enabled = feature_flags.is_on("sessions.index_enabled")
+    except Exception:  # noqa: BLE001 — flags optional; keep store defaults
+        dated_layout, index_enabled = False, True
+    thread_store = ThreadStateStore(
+        per_agent_base=per_agent_base,
+        dated_layout=dated_layout,
+        index_enabled=index_enabled,
+    )
+    app.state.thread_store = thread_store
+    try:
+        from runtime.execution.suckers.history_skill import set_default_thread_store
+
+        set_default_thread_store(thread_store)
+    except Exception as exc:  # noqa: BLE001 — skill module optional
+        logging.getLogger(__name__).debug("history_skill wiring skipped: %s", exc)
+
+    def _close_thread_store(store: ThreadStateStore = thread_store) -> None:
+        try:
+            from runtime.execution.suckers import history_skill
+
+            if history_skill._DEFAULT_STORE is store:  # noqa: SLF001
+                history_skill.set_default_thread_store(None)
+        except Exception as exc:  # noqa: BLE001 — skill module optional
+            logging.getLogger(__name__).debug("history_skill teardown skipped: %s", exc)
+        with contextlib.suppress(Exception):
+            store.close()
+
+    app.router.add_event_handler("shutdown", _close_thread_store)
+    return thread_store, thread_upload_root, thread_workspace_root
+
+
 def wire_stack(
     ctx: AppContext,
     *,
@@ -264,8 +371,6 @@ def wire_stack(
     thread_workspace_root: Path | None = None
     _stack_mcp_servers: Any = None
     if stack is not None:
-        # Keep the execution stack on the same streaming journal the API layer
-        # subscribes to, so runtime observers see live task events.
         if getattr(stack, "journal", None) is not state.journal:
             stack.journal = state.journal
         if getattr(getattr(stack, "executor", None), "journal", None) is not state.journal:
@@ -286,135 +391,22 @@ def wire_stack(
                     "pause_control: %d stale task(s) recovered from journal",
                     _recovered,
                 )
-        except (
-            ImportError,
-            AttributeError,
-            TypeError,
-        ):  # best-effort · stale-task recovery is optional, startup proceeds either way
-            pass
+        except (ImportError, AttributeError, TypeError) as exc:
+            logging.getLogger(__name__).debug("pause recovery skipped: %s", exc)
 
-        # Wire the feature-flag registry to the on-disk override
-        # file. Subsequent ``feature_flags.is_on(...)`` calls will
-        # honor edits to ``data/feature_flags.json`` after a
-        # ``POST /api/feature-flags/reload`` (or process restart).
         with contextlib.suppress(ImportError, AttributeError, TypeError, OSError):
             feature_flags.configure(app_paths().feature_flags_path)
 
         _start_background_schedulers(ctx, agent_registry=agent_registry)
 
-        # ─── Ephemeral subagent runner · chat/code mode ───
-        # Ephemeral roles (reviewer / researcher / debugger /
-        # architect / security-review / explorer) are isolated
-        # subagent turns, not SkillRegistry entries. This runner
-        # composes a system prompt from role persona + caller
-        # conversation + caller memory and runs one LLM turn.
         try:
             from runtime.execution.ephemeral_roles import make_host_ephemeral_runner
             from runtime.execution.suckers.ephemeral_agents import set_ephemeral_role_runner
 
             set_ephemeral_role_runner(make_host_ephemeral_runner(stack))
             if getattr(stack, "is_llm_planner", False):
-                router, default_model = native_model_services(stack)
-                if router is not None:
-                    from runtime.execution.auxiliary_models import AuxiliaryModelRouter
-
-                    auxiliary_router = AuxiliaryModelRouter(stack, router)
-                    # Wire the same router into the deep evolution
-                    # module so `deep_reflect` and `deep_evolve`
-                    # skills can fire LLM judgments. Same router
-                    # works · these are LLM-as-judge calls so any
-                    # provider that supports basic chat is fine.
-                    try:
-                        from runtime.memory.learning.deep_evolution import (
-                            set_evolve_router,
-                        )
-
-                        set_evolve_router(
-                            auxiliary_router,
-                            default_model=default_model,
-                        )
-                    except (
-                        ImportError,
-                        AttributeError,
-                        TypeError,
-                    ):  # best-effort · deep_reflect / deep_evolve will return clean error
-                        pass
-                    _start_evolution_auto_trigger(app, stack, agent_registry=agent_registry)
-                    # Same router for the Kimi-style skill library
-                    # (learn_skill_from_text / apply_skill).
-                    try:
-                        from runtime.memory.skills_lib.skill_library import (
-                            set_skill_router,
-                        )
-
-                        set_skill_router(
-                            auxiliary_router,
-                            default_model=default_model,
-                        )
-                    except (
-                        ImportError,
-                        AttributeError,
-                        TypeError,
-                    ):  # best-effort · skills will return clean "router not wired" error
-                        pass
-                    # web_fetch performs a focused LLM pass over extracted
-                    # page text. Share the active planner router, while using
-                    # separate provider keys so deployments may later select
-                    # a cheaper default model independently.
-                    try:
-                        from runtime.execution.suckers.web_skills import (
-                            set_web_fetch_router,
-                        )
-
-                        set_web_fetch_router(
-                            router,
-                            default_model=default_model,
-                        )
-                    except (
-                        ImportError,
-                        AttributeError,
-                        TypeError,
-                    ):  # best-effort · web_fetch returns a clean error
-                        pass
-                    # ─── Computer-use vision loop · autonomous desktop ───
-                    # register_computer_use_loop needs a VisionPlanner built
-                    # from the router, so it can't go through the _CATALOG
-                    # group registrars (which take only a registry). Wire it
-                    # here, mirroring the other router consumers. The skill is
-                    # non-atomic (agents opt in via allowlist, e.g. the
-                    # desktop_operator_arm) and pyautogui-gated at exec time;
-                    # without this it was registered only by the demo server,
-                    # so the arm's ``computer_use_loop`` reference never resolved.
-                    try:
-                        from runtime.execution.suckers.computer_use_loop import (
-                            ModelRouterVisionPlanner,
-                        )
-                        from runtime.execution.suckers.desktop_grounding import (
-                            combined_grounding,
-                        )
-                        from runtime.platform.plugins.automation import configure_computer_vision
-
-                        configure_computer_vision(
-                            stack.executor.registry,
-                            ModelRouterVisionPlanner(
-                                router=router,
-                                model=default_model or "claude-sonnet-4-6",
-                                # Best-effort semantic grounding: on-screen
-                                # window list + frontmost-app actionable AX
-                                # controls (role/label @ center). "" on
-                                # non-macOS / no perms — pure-pixel fallback.
-                                grounding=combined_grounding,
-                            ),
-                            journal=stack.journal,
-                        )
-                    except Exception as _cul_exc:  # noqa: BLE001
-                        logging.getLogger(__name__).debug(
-                            "computer_use_loop not wired: %s",
-                            _cul_exc,
-                        )
+                _wire_stack_llm_consumers(app, stack, agent_registry=agent_registry)
         except (ImportError, AttributeError, TypeError, OSError) as exc:
-            # Non-fatal · sub-agent delegation stays in
-            # "not configured" state · rest of app boots normally.
             logging.getLogger("runtime.platform.ui.app").warning(
                 "ephemeral-role runner wiring failed (%s: %s) · "
                 "ephemeral subagent roles will return not-configured",
@@ -422,23 +414,13 @@ def wire_stack(
                 exc,
             )
 
-        # ─── Subagent registry · .claude/agents/*.md ───
-        # Project-scoped definitions in
-        # ``<project>/.claude/agents/*.md`` and user-scoped in
-        # ``~/.claude/agents/*.md``. Each markdown file is one
-        # subagent (frontmatter `name` / `description` / `tools` /
-        # `model` + body = system prompt). Loaded ONCE at boot ·
-        # editing a file requires a restart for now (hot reload is
-        # a future improvement).
         try:
             from runtime.execution.subagents import (
                 load_subagent_registry,
                 set_subagent_registry,
             )
 
-            _sa_registry = load_subagent_registry(
-                project_root=ctx.project_root,
-            )
+            _sa_registry = load_subagent_registry(project_root=ctx.project_root)
             set_subagent_registry(_sa_registry)
             if _sa_registry.all_names():
                 logging.getLogger("runtime.platform.ui.app").info(
@@ -446,7 +428,6 @@ def wire_stack(
                     len(_sa_registry.all_names()),
                     ", ".join(_sa_registry.all_names()),
                 )
-            # call_agent was registered before this loader ran; refresh it.
             _refresh_delegation_catalog(stack)
         except (ImportError, AttributeError, TypeError, OSError) as exc:
             logging.getLogger("runtime.platform.ui.app").warning(
@@ -455,78 +436,12 @@ def wire_stack(
                 type(exc).__name__,
                 exc,
             )
-        from runtime.memory.threads import ThreadStateStore
 
-        inferred_thread_store_path: Path | None = None
-        journal_backing_path = getattr(state.journal, "_path", None)
-        if isinstance(journal_backing_path, Path):
-            inferred_thread_store_path = journal_backing_path.with_name("threads.jsonl")
-            thread_upload_root = journal_backing_path.with_name("thread_uploads")
-            thread_workspace_root = journal_backing_path.with_name("workspaces")
-        elif isinstance(journal_path, Path):
-            inferred_thread_store_path = journal_path.with_name("threads.jsonl")
-            thread_upload_root = journal_path.with_name("thread_uploads")
-            thread_workspace_root = journal_path.with_name("workspaces")
-        else:
-            inferred_thread_store_path = _paths.threads_path
-            thread_upload_root = _paths.data_dir / "thread_uploads"
-            thread_workspace_root = _paths.data_dir / "workspaces"
-        # Per-agent thread routing: each thread's history lives under
-        # ``agents/<agent_id>/sessions/<thread_id>.jsonl``. Repo root =
-        # parent of data/ (same dir as `agents/`, `runtime/`).
-        _per_agent_base: Path | None = None
-        if isinstance(inferred_thread_store_path, Path):
-            _per_agent_base = inferred_thread_store_path.parent.parent
-        # Session-layout feature flags. Defaults (dated_layout off,
-        # index_enabled on) match ThreadStateStore's own defaults, so this is
-        # behaviour-preserving — it just lets the flags actually reach the
-        # store instead of being registered-but-inert.
-        try:
-            _dated_layout = feature_flags.is_on("sessions.dated_layout")
-            _index_enabled = feature_flags.is_on("sessions.index_enabled")
-        except Exception:  # noqa: BLE001 — flags optional; keep store defaults
-            _dated_layout, _index_enabled = False, True
-        thread_store = ThreadStateStore(
-            per_agent_base=_per_agent_base,
-            dated_layout=_dated_layout,
-            index_enabled=_index_enabled,
+        thread_store, thread_upload_root, thread_workspace_root = _wire_stack_thread_store(
+            app, state, _paths, journal_path
         )
-        app.state.thread_store = thread_store
-        # Hand the live store to the history_search / history_read skills so
-        # they query the same in-memory state the gateway serves, instead of
-        # building a second read-only store off disk.
-        try:
-            from runtime.execution.suckers.history_skill import set_default_thread_store
+        _stack_mcp_servers = getattr(getattr(stack, "config", None), "mcp_servers", None)
 
-            set_default_thread_store(thread_store)
-        except Exception:  # noqa: BLE001 — skill module optional
-            pass
-
-        def _close_thread_store(store: ThreadStateStore = thread_store) -> None:
-            # Release the FTS5 search.db connection (Windows keeps the file
-            # locked while it is open) and drop the process-global skill
-            # reference so it cannot outlive this app.
-            try:
-                from runtime.execution.suckers import history_skill
-
-                if history_skill._DEFAULT_STORE is store:  # noqa: SLF001
-                    history_skill.set_default_thread_store(None)
-            except Exception:  # noqa: BLE001 — skill module optional
-                pass
-            with contextlib.suppress(Exception):
-                store.close()
-
-        app.router.add_event_handler("shutdown", _close_thread_store)
-        # Defer: feed stack.config.mcp_servers into the mcp_router
-        # factory so the router owns the initial-seed logic instead
-        # of doing it twice (once here, once inside the factory).
-        _stack_mcp_servers = getattr(
-            getattr(stack, "config", None),
-            "mcp_servers",
-            None,
-        )
-
-    # Claude-style subagents · independent from SkillRegistry.
     if subagent_registry is None:
         try:
             from runtime.execution.subagents import load_subagent_registry
@@ -538,8 +453,8 @@ def wire_stack(
         from runtime.execution.subagents import set_subagent_registry
 
         set_subagent_registry(subagent_registry)
-    except (ImportError, AttributeError, TypeError):  # best-effort · subagent dispatch is optional
-        pass
+    except (ImportError, AttributeError, TypeError) as exc:
+        logging.getLogger(__name__).debug("subagent registry bind skipped: %s", exc)
 
     cowork_runtime = _wire_cowork_runtime(stack, _paths, app, thread_store, thread_workspace_root)
 

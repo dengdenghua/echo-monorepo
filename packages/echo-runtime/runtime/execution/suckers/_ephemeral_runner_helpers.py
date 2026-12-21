@@ -78,7 +78,7 @@ def _try_run_react_loop(
     if not (ctx.get("react_loop_subagent") and ctx.get("react_stack") is not None):
         return False, ""
 
-    from runtime.execution.subagents.react_drive import (
+    from runtime.execution.subagents.loop_drive import (
         dispatch_is_restricted,
         run_subagent_react_loop,
     )

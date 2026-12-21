@@ -12,7 +12,7 @@ stay intact. This test pins that classification.
 
 from __future__ import annotations
 
-import runtime.sensing.gateway._realtime_react_stream_drive as drive_rs
+import runtime.sensing.gateway._realtime_agent_stream_drive as drive_rs
 
 
 def test_coalescable_deltas_classified_true() -> None:

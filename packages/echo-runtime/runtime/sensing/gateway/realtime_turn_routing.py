@@ -297,6 +297,15 @@ def looks_like_contextual_tool_followup(
         return False
     if looks_like_tool_intent(g):
         return True
+    # A cancelled tool can leave no assistant message. The last user turn
+    # may identify the task, but only the service can authorize resume.
+    if conversation_messages:
+        from runtime.execution.misc.desktop_intent import previous_research_goal
+        from runtime.execution.misc.desktop_request import desktop_request
+
+        history = {"conversation_messages": conversation_messages}
+        if previous_research_goal(g, history) or desktop_request(g, history):
+            return True
     last_assistant = _last_assistant_message_text(conversation_messages or [])
     if not last_assistant or not _CONTEXT_TOOL_OFFER_RE.search(last_assistant):
         return False

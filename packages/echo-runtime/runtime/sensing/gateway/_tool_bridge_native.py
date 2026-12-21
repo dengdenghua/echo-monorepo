@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from runtime.execution.model_backoff import model_events_with_backoff
 from runtime.sensing.model_router.models import ModelRequest, ToolCall
 
 _NATIVE_STREAM_DEADLINE = object()
@@ -117,7 +118,7 @@ def _iter_native_model_stream_with_deadline(
                 else contextlib.nullcontext()
             )
             with scope:
-                for event in router.call_stream(request):
+                for event in model_events_with_backoff(lambda: router.call_stream(request)):
                     if stop_event.is_set():
                         break
                     _put("event", event)

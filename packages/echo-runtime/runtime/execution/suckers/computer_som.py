@@ -22,25 +22,50 @@ _PAIR_RE = re.compile(r"\(?\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)?")
 
 
 def _flatten_uia_elements(node: dict[str, Any], out: list[dict[str, Any]], cap: int) -> None:
-    if len(out) >= cap or not isinstance(node, dict):
+    if not isinstance(node, dict):
         return
     center = node.get("center")
     rect = node.get("rect")
+    # Presentation limits never discard known private field boundaries.
+    # A private node without a rectangle must also survive so the privacy
+    # pass can reject the frame, not silently send it without a mask.
+    if node.get("is_password"):
+        out.append(
+            {
+                "index": len(out) + 1,
+                "name": "",
+                "automation_id": "",
+                "control_type": "Edit",
+                "enabled": False,
+                "is_password": True,
+                "center": {},
+                "rect": rect,
+            }
+        )
+        return
     name = str(node.get("name") or "").strip()
     ctrl_type = str(node.get("control_type") or "").replace("Control", "").strip()
-    if isinstance(center, dict) and "x" in center and "y" in center and (name or ctrl_type):
+    if (
+        len(out) < cap
+        and isinstance(center, dict)
+        and "x" in center
+        and "y" in center
+        and (name or ctrl_type)
+    ):
         out.append(
             {
                 "index": len(out) + 1,
                 "name": name[:60],
+                "automation_id": str(node.get("automation_id") or "")[:120],
+                "enabled": bool(node.get("enabled", True)),
+                "offscreen": bool(node.get("offscreen", False)),
+                "is_password": bool(node.get("is_password", False)),
                 "control_type": ctrl_type[:24] or "Control",
                 "center": {"x": int(center["x"]), "y": int(center["y"])},
                 "rect": rect if isinstance(rect, dict) else None,
             }
         )
     for child in node.get("children") or []:
-        if len(out) >= cap:
-            break
         _flatten_uia_elements(child, out, cap)
 
 
@@ -51,7 +76,7 @@ def build_uia_grounding_prompt(*, max_elements: int = 30) -> tuple[str, list[dic
             root="foreground",
             max_depth=4,
             max_nodes=120,
-            max_children=25,
+            max_children=120,
             include_offscreen=False,
         )
     except (OSError, RuntimeError, ValueError, TypeError):
@@ -61,14 +86,29 @@ def build_uia_grounding_prompt(*, max_elements: int = 30) -> tuple[str, list[dic
         return "", []
     elements: list[dict[str, Any]] = []
     _flatten_uia_elements(root, elements, max(1, min(max_elements, 60)))
+    return format_uia_elements(elements), elements
+
+
+def format_uia_elements(elements: list[dict[str, Any]], *, coordinates: bool = True) -> str:
     if not elements:
-        return "", []
-    lines = ["Interactive UIA elements (native screen coordinates):"]
+        return ""
+    lines = [
+        "Interactive UIA elements (native screen coordinates):"
+        if coordinates
+        else "Interactive UIA elements (use the number after #):"
+    ]
     for elem in elements:
-        cx, cy = elem["center"]["x"], elem["center"]["y"]
-        label = elem["name"] or "<unnamed>"
-        lines.append(f"[#{elem['index']}] {elem['control_type']} '{label}' @({cx},{cy})")
-    return "\n".join(lines), elements
+        if elem.get("is_password") or (
+            not coordinates and (not elem.get("enabled", True) or elem.get("offscreen"))
+        ):
+            continue
+        label = " ".join(str(elem.get("name") or "<unnamed>").split())[:60]
+        kind = elem.get("control_type", "Control")
+        line = f"[#{elem['index']}] {kind} '{label}'"
+        if coordinates:
+            line += f" @({elem['center']['x']},{elem['center']['y']})"
+        lines.append(line)
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def screenshot_dimensions(screenshot_path: str) -> tuple[int, int]:
@@ -120,6 +160,15 @@ def _clamp_box(
     return left, top, left + w, top + h
 
 
+def _mask_native_pixels(image: Any, regions: list[dict[str, Any]] | None) -> None:
+    if regions:
+        from PIL import ImageDraw
+
+        mask = ImageDraw.Draw(image)
+        for region in regions:
+            mask.rectangle(region["rect"], fill=(11, 15, 25))
+
+
 def crop_zoom_screenshot(
     screenshot_path: str,
     center_x: int,
@@ -128,6 +177,7 @@ def crop_zoom_screenshot(
     box_size: int = 320,
     scale: float = 2.0,
     output_path: str | None = None,
+    private_regions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Crop a region around ``(center_x, center_y)`` and zoom it for precision VLM grounding.
 
@@ -159,6 +209,9 @@ def crop_zoom_screenshot(
         orig_w,
         orig_h,
     )
+    # The foreground can move while the model plans. Cover the *captured*
+    # pixels in native coordinates before cropping, resizing or saving them.
+    _mask_native_pixels(img, private_regions)
     patch = img.crop((left, top, right, bottom))
     crop_w, crop_h = patch.size
     zoom_w = max(1, int(round(crop_w * zoom_scale)))
@@ -310,20 +363,28 @@ def prepare_vision_screenshot(
     elements: list[dict[str, Any]] | None = None,
     *,
     max_edge: int = 1280,
+    private_regions: list[dict[str, Any]] | None = None,
 ) -> tuple[bytes, float, float]:
     """Downscale large screenshots cleanly and optionally draw Set-of-Mark indices."""
     raw_bytes = Path(screenshot_path).read_bytes()
     try:
         from PIL import Image, ImageDraw
     except ImportError:
+        if private_regions:
+            raise OSError("cannot mask private regions") from None
         return raw_bytes, 1.0, 1.0
 
     try:
         with Image.open(io.BytesIO(raw_bytes)) as opened:
             img = opened.convert("RGB")
     except (OSError, ValueError):
+        if private_regions:
+            raise OSError("cannot mask private regions") from None
         return raw_bytes, 1.0, 1.0
 
+    # Cover the source before filtering so a resize cannot blend sensitive
+    # pixels into the unmasked border.
+    _mask_native_pixels(img, private_regions)
     orig_w, orig_h = img.size
     if orig_w <= 0 or orig_h <= 0:
         return raw_bytes, 1.0, 1.0
@@ -340,11 +401,22 @@ def prepare_vision_screenshot(
     if elements:
         draw = ImageDraw.Draw(img)
         for elem in elements[:30]:
+            if elem.get("is_password"):
+                continue
             center = elem.get("center") or {}
             cx = int(round(int(center.get("x", -1)) * (new_w / orig_w)))
             cy = int(round(int(center.get("y", -1)) * (new_h / orig_h)))
             if 0 <= cx < new_w and 0 <= cy < new_h:
                 tag = str(elem.get("index", ""))
+                # Keep the center of a wide, text-bearing button readable.
+                # Client crops and full desktop images have different origins.
+                from .computer_privacy_mask import _valid_rect
+
+                if rect := _valid_rect(elem.get("_client_box", elem.get("rect"))):
+                    left = round(rect[0] * new_w / orig_w)
+                    right = round(rect[2] * new_w / orig_w)
+                    if 0 <= left <= cx < right <= new_w and right - left >= 100:
+                        cx = left + 14
                 box = [
                     max(0, cx - 10),
                     max(0, cy - 10),
@@ -388,19 +460,26 @@ def resolve_element_id_action(
         kind == "click" and "element_id" in action and "x" not in action
     ):
         return action
-    try:
-        eid = int(action["element_id"])
-    except (KeyError, TypeError, ValueError):
+    raw_id = action.get("element_id")
+    if isinstance(raw_id, str) and re.fullmatch("[1-9][0-9]{0,3}", raw_id):
+        raw_id = int(raw_id)
+    if type(raw_id) is not int or not 1 <= raw_id <= 10000:
         return {"action": "fail", "reason": "click_element requires integer element_id"}
-    match = next((el for el in (elements or []) if int(el.get("index", -1)) == eid), None)
-    if match is None or not isinstance(match.get("center"), dict):
+    eid = raw_id
+    matches = [el for el in (elements or []) if el.get("index") == eid]
+    if len(matches) != 1 or not isinstance(matches[0].get("center"), dict):
         return {"action": "fail", "reason": f"unknown element_id: {eid}"}
+    match = matches[0]
+    if match.get("is_password") or match.get("offscreen") or not match.get("enabled", True):
+        return {"action": "fail", "reason": "control is not interactive"}
+    if any(type(match["center"].get(axis)) is not int for axis in ("x", "y")):
+        return {"action": "fail", "reason": "invalid control coordinates"}
     return {
         "action": "click",
         "x": int(match["center"]["x"]),
         "y": int(match["center"]["y"]),
         "button": str(action.get("button") or "left"),
-        "clicks": int(action.get("clicks") or 1),
+        "clicks": action.get("clicks", 1),
         "element_id": eid,
     }
 
@@ -424,6 +503,10 @@ def normalize_grounder_action(
     if not isinstance(action, dict):
         return action
     if action.get("action") == "batch" and isinstance(action.get("steps"), list):
+        if any(
+            not isinstance(step, dict) or step.get("action") == "batch" for step in action["steps"]
+        ):
+            return {"action": "fail", "reason": "malformed or nested batch"}
         normalized_steps = [
             normalize_grounder_action(
                 step,
@@ -434,14 +517,26 @@ def normalize_grounder_action(
                 elements=elements,
             )
             for step in action["steps"]
-            if isinstance(step, dict)
         ]
         return {"action": "batch", "steps": normalized_steps}
     resolved = resolve_element_id_action(action, elements)
     if resolved is not action and resolved.get("element_id") is not None:
+        if elements:
+            from .computer_use_guard import control_identity
+
+            target = next(
+                el for el in elements if int(el.get("index", -1)) == resolved["element_id"]
+            )
+            if target.get("name") or target.get("automation_id"):
+                resolved["_control_identity"] = control_identity(target)
         return resolved
 
-    out = dict(resolved)
+    # Only a fresh resolution above can supply a trusted control identity.
+    out = {
+        k: v
+        for k, v in resolved.items()
+        if k not in ("_control_identity", "resolved_x", "resolved_y")
+    }
     coord_space = str(out.pop("coord_space", "") or "").strip().lower()
     box = out.pop("box_2d", None)
     if isinstance(box, (list, tuple)) and len(box) == 4:

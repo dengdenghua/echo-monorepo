@@ -364,8 +364,38 @@ def create_workspace_api_router(
             file_updates.notify(workspace_id)
 
     router = APIRouter(tags=["workspace-api"])
+    ctx = {
+        "store": store,
+        "leases": leases,
+        "backend_registry": backend_registry,
+        "auth_dep": _auth_dep,
+        "principal": _principal,
+        "scoped_store": _scoped_store,
+        "workspace_access": _workspace_access,
+        "network_restricted": _network_restricted,
+        "require_public_mount_host": _require_public_mount_host,
+        "test_connection": _test_connection,
+        "notify": _notify,
+        "require_auth": require_auth,
+    }
+    _register_workspace_crud_routes(router, ctx)
+    _register_lease_routes(router, leases, _auth_dep, _principal, store, _notify)
+    _register_workspace_health_routes(router, ctx)
+    return router
 
-    # ─── Workspace CRUD ────────────────────────────────────────────────────
+
+def _register_workspace_crud_routes(router: APIRouter, ctx: dict[str, Any]) -> None:
+    store = ctx["store"]
+    backend_registry = ctx["backend_registry"]
+    _auth_dep = ctx["auth_dep"]
+    _principal = ctx["principal"]
+    _scoped_store = ctx["scoped_store"]
+    _workspace_access = ctx["workspace_access"]
+    _network_restricted = ctx["network_restricted"]
+    _require_public_mount_host = ctx["require_public_mount_host"]
+    _test_connection = ctx["test_connection"]
+    _notify = ctx["notify"]
+    require_auth = ctx["require_auth"]
 
     @router.post("/api/workspaces", dependencies=[Depends(_auth_dep)])
     async def create_workspace(request: Request, body: CreateWorkspaceBody) -> dict[str, Any]:
@@ -388,11 +418,8 @@ def create_workspace_api_router(
             and _requires_server_operator(body.mount_type, body.mount_options)
             and (principal is None or not principal.roles.intersection({"admin", "operator"}))
         ):
-            # Reject before probing or persisting: an ordinary user must not
-            # map arbitrary runtime-host directories into a workspace.
             raise HTTPException(403, "admin or operator role required for server-local mounts")
         if _network_restricted(principal):
-            # SSRF guard: resolve and validate right before the probe connects.
             await _require_public_mount_host(body.mount_type, body.mount_target, body.mount_options)
         ok, detail = await _test_connection(body.mount_type, body.mount_target, body.mount_options)
         if not ok:
@@ -415,9 +442,7 @@ def create_workspace_api_router(
                 tenant_id=principal.tenant_id if principal is not None else "",
             )
         except ValueError as exc:
-            raise _bad_request(exc) from exc
-        # Pre-warm the backend cache so the first health/list_dir call
-        # doesn't pay the connection cost.
+            raise HTTPException(400, str(exc)) from exc
         with contextlib.suppress(Exception):  # noqa: BLE001 — pre-warm is best-effort
             backend_registry.get_or_create(ws.id, ws.mount_type, ws.mount_target, ws.mount_options)
         return {"workspace": ws.to_public_dict()}
@@ -468,8 +493,6 @@ def create_workspace_api_router(
         _notify(workspace_id)
         return {"ok": True, "workspace_id": workspace_id}
 
-    # ─── Members ───────────────────────────────────────────────────────────
-
     @router.get(
         "/api/workspaces/{workspace_id}/members",
         dependencies=[Depends(_auth_dep)],
@@ -495,7 +518,7 @@ def create_workspace_api_router(
         try:
             member = _scoped_store(request).add_member(workspace_id, body.member_id, role=body.role)
         except ValueError as exc:
-            raise _bad_request(exc) from exc
+            raise HTTPException(400, str(exc)) from exc
         _notify(workspace_id)
         return {"member": member.to_dict()}
 
@@ -515,9 +538,13 @@ def create_workspace_api_router(
         _notify(workspace_id)
         return {"ok": True, "member_id": member_id}
 
-    _register_lease_routes(router, leases, _auth_dep, _principal, store, _notify)
 
-    # ─── Health ────────────────────────────────────────────────────────────
+def _register_workspace_health_routes(router: APIRouter, ctx: dict[str, Any]) -> None:
+    backend_registry = ctx["backend_registry"]
+    _auth_dep = ctx["auth_dep"]
+    _workspace_access = ctx["workspace_access"]
+    _network_restricted = ctx["network_restricted"]
+    _require_public_mount_host = ctx["require_public_mount_host"]
 
     @router.get(
         "/api/workspaces/{workspace_id}/execution-directory",
@@ -542,8 +569,6 @@ def create_workspace_api_router(
         _require_flag()
         ws, principal = _workspace_access(request, workspace_id)
         if _network_restricted(principal):
-            # Re-resolve on every probe so a host that later rebinds to an
-            # internal address is not probed on an ordinary user's behalf.
             await _require_public_mount_host(ws.mount_type, ws.mount_target, ws.mount_options)
         try:
             backend = backend_registry.get_or_create(
@@ -572,8 +597,6 @@ def create_workspace_api_router(
             "ok": ok,
             "detail": "" if ok else "mount unreachable",
         }
-
-    return router
 
 
 def _register_lease_routes(

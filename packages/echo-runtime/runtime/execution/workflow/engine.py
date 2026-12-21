@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -26,6 +27,8 @@ from .meta import validate_meta
 from .protocol import (
     AgentStartRequest,
     AgentStartResult,
+    ToolCallRequest,
+    ToolCallResult,
     WorkerInit,
     decode_worker_message,
     encode_host_message,
@@ -125,6 +128,102 @@ class WorkflowObserver:
 
 
 ChildDispatcher = Callable[[AgentStartRequest], Awaitable[AgentStartResult]]
+ToolDispatcher = Callable[[ToolCallRequest], Awaitable[ToolCallResult]]
+
+PTC_READ_ONLY_TOOLS: frozenset[str] = frozenset(
+    {
+        "read_file",
+        "read_file_range",
+        "glob_files",
+        "grep_text",
+        "list_cwd",
+        "file_stats",
+        "tree",
+        "code_analyze",
+        "code_search",
+        "code_find_symbol",
+        "web_fetch",
+    }
+)
+
+
+def make_registry_tool_dispatcher(
+    registry: Any,
+    *,
+    allowed_tools: frozenset[str] = PTC_READ_ONLY_TOOLS,
+    max_output_chars: int = 120_000,
+) -> ToolDispatcher:
+    """Create a host-authorized read-only tool dispatcher for workflow PTC."""
+
+    async def _dispatch(request: ToolCallRequest) -> ToolCallResult:
+        name = str(request.get("name") or "").strip()
+        if name not in allowed_tools:
+            return {
+                "ok": False,
+                "fatal": True,
+                "error": f"tool '{name}' is not in the read-only PTC allowlist",
+            }
+        try:
+            enabled = bool(registry.is_enabled(name))
+            skill = registry.get(name) if enabled else None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            skill = None
+        handler = getattr(skill, "handler", None)
+        if skill is None or not callable(handler):
+            return {
+                "ok": False,
+                "fatal": False,
+                "error": f"tool '{name}' is unavailable",
+            }
+        raw_args = request.get("arguments")
+        call_args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
+        try:
+            sig = inspect.signature(handler)
+            if "sandbox_dir" in sig.parameters and "sandbox_dir" not in call_args:
+                from runtime.platform.process.session import current_session
+
+                sess = current_session()
+                workspace = (
+                    sess.metadata.get("workspace_path")
+                    if sess is not None and isinstance(sess.metadata, dict)
+                    else None
+                )
+                if workspace:
+                    call_args["sandbox_dir"] = workspace
+        except (TypeError, ValueError) as exc:
+            _logger.debug("handler signature unavailable for PTC tool %s: %s", name, exc)
+        try:
+            if inspect.iscoroutinefunction(handler):
+                raw_out = await handler(**call_args)
+            else:
+                raw_out = await asyncio.to_thread(handler, **call_args)
+                if inspect.isawaitable(raw_out):
+                    raw_out = await raw_out
+        except Exception as exc:  # noqa: BLE001 — tool failures surface to script as None/non-fatal
+            return {
+                "ok": False,
+                "fatal": False,
+                "error": str(exc) or exc.__class__.__name__,
+            }
+        if isinstance(raw_out, (str, int, float, bool)) or raw_out is None:
+            out: Any = raw_out
+        elif isinstance(raw_out, (dict, list)):
+            try:
+                serialized = json.dumps(raw_out, ensure_ascii=False)
+                out = (
+                    raw_out
+                    if len(serialized) <= max_output_chars
+                    else serialized[:max_output_chars]
+                )
+            except (TypeError, ValueError):
+                out = str(raw_out)
+        else:
+            out = str(raw_out)
+        if isinstance(out, str) and len(out) > max_output_chars:
+            out = out[:max_output_chars]
+        return {"ok": True, "output": out}
+
+    return _dispatch
 
 
 async def _default_child_dispatcher(
@@ -142,10 +241,21 @@ async def _default_child_dispatcher(
     machinery is an infrastructure fault (``fatal=True`` → AGENT_START).
     """
     from runtime.execution.subagents import call_subagent
+    from runtime.platform.process.session import current_session
 
     context: dict[str, Any] | None = None
     if request.get("model"):
         context = {"model_name": request["model"]}
+    else:
+        sess = current_session()
+        meta = getattr(sess, "metadata", None) if sess is not None else None
+        exec_model = (
+            str(meta.get("_orchestrator_executor_model") or "").strip()
+            if isinstance(meta, dict)
+            else ""
+        )
+        if exec_model:
+            context = {"model_name": exec_model}
     try:
         outcome = await asyncio.to_thread(
             call_subagent,
@@ -197,15 +307,30 @@ class WorkflowEngine:
         run_timeout_ms: int = 1_800_000,
         observer: WorkflowObserver | None = None,
         child_dispatch: ChildDispatcher | None = None,
+        tool_dispatch: ToolDispatcher | None = None,
+        max_total_tools: int = 64,
+        allowed_tools: frozenset[str] = PTC_READ_ONLY_TOOLS,
+        allow_agents: bool = True,
+        worker_pool: Any | None = None,
     ) -> None:
-        if max_total_agents < 1:
+        if allow_agents and max_total_agents < 1:
             raise WorkflowError(
                 "workflow maxTotalAgents must be a positive integer",
+                "INVALID_ARGUMENT",
+            )
+        if not allow_agents and max_total_agents < 0:
+            raise WorkflowError(
+                "workflow maxTotalAgents must be non-negative",
                 "INVALID_ARGUMENT",
             )
         if max_items_per_call < 1:
             raise WorkflowError(
                 "workflow maxItemsPerCall must be a positive integer",
+                "INVALID_ARGUMENT",
+            )
+        if max_total_tools < 0:
+            raise WorkflowError(
+                "workflow maxTotalTools must be non-negative",
                 "INVALID_ARGUMENT",
             )
         self._subagent_agent_id = subagent_agent_id
@@ -223,6 +348,11 @@ class WorkflowEngine:
             _default_child_dispatcher,
             default_agent_id=self._subagent_agent_id,
         )
+        self._tool_dispatch = tool_dispatch
+        self._max_total_tools = int(max_total_tools)
+        self._allowed_tools = frozenset(allowed_tools)
+        self._allow_agents = bool(allow_agents)
+        self._worker_pool = worker_pool
 
     def start(
         self,
@@ -283,12 +413,17 @@ class WorkflowEngine:
                 "maxTotalAgents": ceiling,
                 "maxConcurrentAgents": concurrent,
                 "maxItemsPerCall": self._max_items_per_call,
+                "maxTotalTools": self._max_total_tools,
+                "allowedTools": sorted(self._allowed_tools),
+                "allowAgents": self._allow_agents,
             },
             dispatch=self._child_dispatch,
+            tool_dispatch=self._tool_dispatch,
             sync_timeout_ms=self._sync_timeout_ms,
             dispose_grace_ms=self._dispose_grace_ms,
             run_timeout_ms=self._run_timeout_ms,
             observer=observer or self._observer,
+            worker_pool=self._worker_pool,
         )
         run._spawn()  # noqa: SLF001 — same-package construction handshake
         self._emit(self._observer.on_start, info)
@@ -316,11 +451,15 @@ class WorkflowRun:
         dispose_grace_ms: int,
         run_timeout_ms: int,
         observer: WorkflowObserver,
+        tool_dispatch: ToolDispatcher | None = None,
+        worker_pool: Any | None = None,
     ) -> None:
         self._engine = engine
         self._info = info
         self._worker_init = worker_init
         self._dispatch = dispatch
+        self._tool_dispatch = tool_dispatch
+        self._worker_pool = worker_pool
         self._sync_timeout_ms = sync_timeout_ms
         self._dispose_grace_ms = dispose_grace_ms
         self._run_timeout_ms = max(0, int(run_timeout_ms))
@@ -333,7 +472,9 @@ class WorkflowRun:
         self._cancelled = False
         self._cancel_reason: str | None = None
         self._host_started = 0
+        self._host_tools_called = 0
         self._in_flight: dict[int, asyncio.Task[Any]] = {}
+        self._in_flight_tools: dict[int, asyncio.Task[Any]] = {}
         self._first_line_received = False
         self._sync_timer: asyncio.TimerHandle | None = None
         self._grace_timer: asyncio.TimerHandle | None = None
@@ -363,22 +504,26 @@ class WorkflowRun:
         self._loop = asyncio.get_running_loop()
         self._result_future = self._loop.create_future()
         try:
-            from runtime.platform.process.tree import spawn_in_job
+            acquired = self._worker_pool.acquire() if self._worker_pool is not None else None
+            if acquired is not None:
+                self._launch, self._proc = acquired
+            else:
+                from runtime.platform.process.tree import spawn_in_job
 
-            self._launch = prepare_worker_launch(worker_env())
-            # Audit T-10: the worker runs in its own session (pid == pgid)
-            # so terminating it later kills the whole process group —
-            # subagent children the worker spawned do not outlive the run.
-            # On Windows the tree is also bound to a kill-on-close Job
-            # Object, which holds even if this backend process dies.
-            self._proc = spawn_in_job(
-                self._launch.argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=self._launch.env,
-                cwd=self._launch.cwd,
-            )
+                self._launch = prepare_worker_launch(worker_env())
+                # Audit T-10: the worker runs in its own session (pid == pgid)
+                # so terminating it later kills the whole process group —
+                # subagent children the worker spawned do not outlive the run.
+                # On Windows the tree is also bound to a kill-on-close Job
+                # Object, which holds even if this backend process dies.
+                self._proc = spawn_in_job(
+                    self._launch.argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=self._launch.env,
+                    cwd=self._launch.cwd,
+                )
         except (OSError, WorkflowSandboxUnavailable) as exc:
             if self._launch is not None:
                 self._launch.close()
@@ -480,6 +625,7 @@ class WorkflowRun:
                     "error",
                     error=f"workflow worker exited before settling{detail}",
                     agents_started=self._host_started,
+                    tools_called=self._host_tools_called,
                 )
             )
 
@@ -520,6 +666,12 @@ class WorkflowRun:
             self._in_flight[int(seq)] = self._loop.create_task(
                 self._dispatch_agent(int(seq), request)
             )
+        elif kind == "tool-request":
+            seq, tool_req = rest  # type: ignore[misc]
+            self._host_tools_called += 1
+            self._in_flight_tools[int(seq)] = self._loop.create_task(
+                self._dispatch_tool(int(seq), tool_req)
+            )
         elif kind == "result":
             stop_reason, value, agents_started, error = rest  # type: ignore[misc]
             self._settle(
@@ -528,8 +680,42 @@ class WorkflowRun:
                     stop_reason,
                     error=error,
                     agents_started=int(agents_started),
+                    tools_called=self._host_tools_called,
                 )
             )
+
+    async def _dispatch_tool(self, seq: int, request: ToolCallRequest) -> None:
+        """Execute one read-only host tool request for a PTC workflow script."""
+        if self._cancelled:
+            self._send_host_message(
+                (
+                    "tool-response",
+                    seq,
+                    {"ok": False, "fatal": False, "error": "workflow run cancelled"},
+                )
+            )
+            return
+        if self._tool_dispatch is None:
+            self._in_flight_tools.pop(seq, None)
+            self._send_host_message(
+                (
+                    "tool-response",
+                    seq,
+                    {"ok": False, "fatal": True, "error": "host tool dispatcher not configured"},
+                )
+            )
+            return
+        try:
+            result = await self._tool_dispatch(request)
+        except Exception as exc:  # noqa: BLE001 — infrastructure fault
+            result = {
+                "ok": False,
+                "fatal": True,
+                "error": str(exc) or exc.__class__.__name__,
+            }
+        finally:
+            self._in_flight_tools.pop(seq, None)
+        self._send_host_message(("tool-response", seq, result))
 
     async def _dispatch_agent(self, seq: int, request: AgentStartRequest) -> None:
         """Start one child, announce it, and reply with its outcome."""
@@ -591,6 +777,14 @@ class WorkflowRun:
                     {"ok": False, "error": self._cancel_reason, "stop_reason": "cancelled"},
                 )
             )
+        for seq in list(self._in_flight_tools):
+            self._send_host_message(
+                (
+                    "tool-response",
+                    seq,
+                    {"ok": False, "fatal": False, "error": self._cancel_reason},
+                )
+            )
         if not self._settled:
             self._grace_timer = self._loop.call_later(
                 self._dispose_grace_ms / 1000.0,
@@ -607,6 +801,7 @@ class WorkflowRun:
                 "cancelled",
                 error=self._cancel_reason or "workflow cancelled",
                 agents_started=self._host_started,
+                tools_called=self._host_tools_called,
             )
         )
 
@@ -713,6 +908,7 @@ class WorkflowRun:
                 stop_reason=result.stop_reason,
                 error=result.error,
                 agents_started=result.agents_started,
+                tools_called=result.tools_called,
             ),
         )
 
@@ -725,8 +921,11 @@ class WorkflowRun:
 
 __all__ = [
     "ChildDispatcher",
+    "PTC_READ_ONLY_TOOLS",
+    "ToolDispatcher",
     "WorkflowEngine",
     "WorkflowObserver",
     "WorkflowRun",
     "_default_child_dispatcher",
+    "make_registry_tool_dispatcher",
 ]

@@ -47,11 +47,9 @@ def _register(registry: SkillRegistry, skill: Skill) -> None:
     registry.register(skill, replace=True)
 
 
-def register_memory_skills(registry: SkillRegistry) -> int:
+def _register_core_memory_skills(registry: SkillRegistry) -> int:
     """Register remember / recall / note_user / diary_write."""
-
-    _register(
-        registry,
+    skills = [
         Skill(
             name="remember",
             description=(
@@ -81,10 +79,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="recall",
             description=(
@@ -112,10 +106,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="note_user",
             description=(
@@ -142,10 +132,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="diary_write",
             description=(
@@ -165,10 +151,15 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
+    ]
+    for skill in skills:
+        _register(registry, skill)
+    return len(skills)
 
-    _register(
-        registry,
+
+def _register_soul_skills(registry: SkillRegistry) -> int:
+    """Register SOUL.md update, history, and rollback skills."""
+    skills = [
         Skill(
             name="update_soul",
             description=(
@@ -201,10 +192,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="list_soul_history",
             description=(
@@ -233,11 +220,43 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
+        Skill(
+            name="revert_soul",
+            description=(
+                "Roll your SOUL.md back N snapshots. Use this when "
+                "you notice a recently-added lesson is causing "
+                "regressions (over-cautious behavior, conflicting "
+                "guidance, wrong tool choice, etc). The CURRENT "
+                "state is snapshotted first under reason "
+                "'pre-revert-<reason>' so the rollback is itself "
+                "reversible.\n"
+                "Args: {steps_back?: int (default 1), "
+                "reason?: string (why you're reverting · "
+                "stored as the snapshot tag)}."
+            ),
+            affinity=["memory", "self_evolution", "soul"],
+            cost_profile="low",
+            trusted_source="skill://private/revert_soul",
+            handler=_revert_soul,
+            tests=[
+                SkillTestCase(
+                    name="no_session_raises",
+                    tier="golden",
+                    args={"steps_back": 1, "reason": "test"},
+                    expect=SkillExpect(raises="RuntimeError"),
+                ),
+            ],
+        ),
+    ]
+    for skill in skills:
+        _register(registry, skill)
+    return len(skills)
 
-    # ── self-evaluation skills (Phase B1) ─────────────────
-    _register(
-        registry,
+
+def _register_self_evolution_skills(registry: SkillRegistry) -> int:
+    """Register self-evaluation and self-evolution skills."""
+    skills = [
+        # ── self-evaluation skills (Phase B1) ─────────────────
         Skill(
             name="recall_scores",
             description=(
@@ -262,10 +281,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="deep_reflect",
             description=(
@@ -294,10 +309,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="deep_evolve",
             description=(
@@ -329,10 +340,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="analyze_soul_impact",
             description=(
@@ -360,10 +367,6 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
-
-    _register(
-        registry,
         Skill(
             name="auto_regression_check",
             description=(
@@ -394,45 +397,19 @@ def register_memory_skills(registry: SkillRegistry) -> int:
                 ),
             ],
         ),
-    )
+    ]
+    for skill in skills:
+        _register(registry, skill)
+    return len(skills)
 
-    _register(
-        registry,
-        Skill(
-            name="revert_soul",
-            description=(
-                "Roll your SOUL.md back N snapshots. Use this when "
-                "you notice a recently-added lesson is causing "
-                "regressions (over-cautious behavior, conflicting "
-                "guidance, wrong tool choice, etc). The CURRENT "
-                "state is snapshotted first under reason "
-                "'pre-revert-<reason>' so the rollback is itself "
-                "reversible.\n"
-                "Args: {steps_back?: int (default 1), "
-                "reason?: string (why you're reverting · "
-                "stored as the snapshot tag)}."
-            ),
-            affinity=["memory", "self_evolution", "soul"],
-            cost_profile="low",
-            trusted_source="skill://private/revert_soul",
-            handler=_revert_soul,
-            tests=[
-                SkillTestCase(
-                    name="no_session_raises",
-                    tier="golden",
-                    args={"steps_back": 1, "reason": "test"},
-                    expect=SkillExpect(raises="RuntimeError"),
-                ),
-            ],
-        ),
-    )
 
-    # ── count of the always-registered skills above ───────
-    # remember / recall / note_user / diary_write /
-    # update_soul / list_soul_history / revert_soul /
-    # recall_scores / analyze_soul_impact /
-    # auto_regression_check / deep_reflect / deep_evolve
-    total = 12
+def register_memory_skills(registry: SkillRegistry) -> int:
+    """Register remember / recall / note_user / diary_write."""
+    total = (
+        _register_core_memory_skills(registry)
+        + _register_soul_skills(registry)
+        + _register_self_evolution_skills(registry)
+    )
 
     # KG query · on-demand knowledge graph lookup
     try:

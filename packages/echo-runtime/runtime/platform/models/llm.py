@@ -56,6 +56,7 @@ class Message(BaseModel):
     # cannot be reconstructed as terminal answers. Generic providers may
     # ignore this optional metadata.
     phase: MessagePhase | None = None
+    cache_volatile: bool = Field(default=False, exclude=True)
 
 
 ModelStrength = Literal["default", "strong"]

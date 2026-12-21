@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from runtime.core.cerebrum._react_micro_compaction import evict_superseded_file_reads
+from runtime.core.cerebrum._micro_compaction import evict_superseded_file_reads
 from runtime.core.cerebrum._repo_map import build_repo_map
 from runtime.evals._swe_code_eval_fixtures import (
     FIXTURE_1_INITIAL as _FIXTURE_1_INITIAL,
@@ -347,8 +347,8 @@ def _case_red_verification_auto_salvage() -> SweTaskResult:
     """6. red_verification_auto_salvage."""
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
-        from runtime.core.cerebrum.react_auto_verify import _try_auto_verification_salvage
-        from runtime.core.cerebrum.react_types import ReActStep
+        from runtime.core.cerebrum.auto_verify import _try_auto_verification_salvage
+        from runtime.core.cerebrum.loop_types import ReActStep
 
         red_steps = [
             ReActStep(
@@ -409,7 +409,7 @@ def _case_red_verification_auto_salvage() -> SweTaskResult:
 def _case_custom_model_native_tooluse_and_gemini_schema() -> SweTaskResult:
     """7. custom_model_native_tooluse_and_gemini_schema."""
     t0 = time.perf_counter()
-    from runtime.core.cerebrum.react_native import model_supports_tool_use
+    from runtime.core.cerebrum.native_loop_helpers import model_supports_tool_use
     from runtime.sensing.model_router.gemini_router import _sanitize_gemini_schema
     from runtime.sensing.model_router.provider import ProviderCapabilities
 
@@ -551,7 +551,7 @@ def _case_interactive_shell_repl_session() -> SweTaskResult:
 def _case_native_tool_schema_budget_diet() -> SweTaskResult:
     """10. native_tool_schema_budget_diet."""
     t0 = time.perf_counter()
-    from runtime.core.cerebrum.react_native import require_public_update_on_tool_specs
+    from runtime.core.cerebrum.native_loop_helpers import require_public_update_on_tool_specs
     from runtime.execution.suckers import SkillRegistry
     from runtime.execution.suckers.write_skills import (
         register_code_quality_skills,
@@ -862,15 +862,57 @@ def _print_table(results: list[SweTaskResult]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Multi-file SWE-style eval for Echo Native Engine")
-    parser.add_argument("--mode", choices=("deterministic", "live"), default="deterministic")
+    parser.add_argument(
+        "--mode",
+        choices=("deterministic", "extended", "pareto", "live", "live-ab"),
+        default="deterministic",
+    )
     parser.add_argument("--base-url", default="http://127.0.0.1:18310")
     parser.add_argument("--model", default="gemini-3.5-flash-lite")
+    parser.add_argument("--engines", default="echo")
     parser.add_argument("--task", default="")
     parser.add_argument("--inter-task-delay", type=float, default=20.0)
     parser.add_argument("--json-out", "--output", dest="json_out", default="")
     args = parser.parse_args()
 
-    if args.mode == "deterministic":
+    if args.mode == "extended":
+        from runtime.evals.swe_pareto_benchmark import run_extended_swe_suite
+
+        ext_results = run_extended_swe_suite(task_filter=args.task)
+        results = [
+            SweTaskResult(
+                name=r.name,
+                passed=r.passed,
+                detail=r.detail,
+                duration_ms=r.duration_ms,
+                pytest_ok=r.pytest_ok,
+                extra=r.extra,
+            )
+            for r in ext_results
+        ]
+    elif args.mode in ("pareto", "live-ab"):
+        from runtime.evals.swe_pareto_benchmark import (
+            render_pareto_markdown,
+            run_deterministic_pareto_eval,
+            run_live_ab_pareto,
+        )
+
+        if args.mode == "pareto":
+            report = run_deterministic_pareto_eval(task_filter=args.task)
+            ok = report.all_tasks_passed and (report.cache_weighted_savings_ratio or 0) > 0
+        else:
+            engines = [e.strip() for e in args.engines.split(",") if e.strip()] or ["echo"]
+            report = run_live_ab_pareto(engines=engines, model=args.model, task_filter=args.task)
+            ok = report.all_tasks_passed
+        print(render_pareto_markdown(report))
+        if args.json_out:
+            out_path = Path(args.json_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        return 0 if ok else 1
+    elif args.mode == "deterministic":
         results = run_deterministic_suite()
     else:
         results = asyncio.run(

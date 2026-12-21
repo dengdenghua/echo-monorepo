@@ -127,73 +127,32 @@ def _run_stdio_bridge_command(args: Any) -> int:
     return run_mcp_command(args)
 
 
-def _main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for ``echo-ai``.
-
-    Argparse construction lives in ``runtime._cli_parser``; the individual
-    ``run_*`` command handlers live in ``runtime._cli_commands``. This file
-    wires them together and dispatches the parsed subcommand.
-    """
-    argv = _normalize_cli_argv(list(sys.argv[1:] if argv is None else argv))
-    parser = _build_parser()
-    args = parser.parse_args(argv)
-
-    # Apply language setting
-    if args.lang is not None:
-        set_lang(args.lang)
-    color = not args.no_color
-
-    if args.command == "code":
-        from runtime.cli_code import list_code_sessions, run_code_command
-
-        if args.list_sessions:
-            return list_code_sessions(args)
-        return run_code_command(args, color=color)
-
-    if args.command in {"mcp", "acp"}:
-        return _run_stdio_bridge_command(args)
-
+def _dispatch_demo_command(args: Any, *, color: bool) -> int | None:
+    """Dispatch showcase demo subcommands; return None when unhandled."""
     if args.command == "bugfix-demo":
         from demos.bugfix_demo import run_demo as _bugfix
 
-        result = _bugfix(
-            workdir=args.workdir,
-            color=color and not args.no_color,
-            verbose=True,
-        )
+        result = _bugfix(workdir=args.workdir, color=color and not args.no_color, verbose=True)
         return 0 if result["success"] else 1
-
     if args.command == "bugfix-demo-v2":
         from demos.bugfix_demo_v2 import run_demo_v2 as _bugfix_v2
 
-        result = _bugfix_v2(
-            workdir=args.workdir,
-            color=color and not args.no_color,
-        )
+        result = _bugfix_v2(workdir=args.workdir, color=color and not args.no_color)
         return 0 if result["success"] else 1
-
     if args.command == "reflection-demo":
         from demos.reflection_demo import run_demo as _reflect
 
         result = _reflect(
-            workdir=args.workdir,
-            runs=args.runs,
-            color=color and not args.no_color,
-            verbose=True,
+            workdir=args.workdir, runs=args.runs, color=color and not args.no_color, verbose=True
         )
         return 0 if result["success"] else 1
-
     if args.command == "evolution-demo":
         from demos.evolution_demo import run_demo as _evolve
 
         result = _evolve(
-            workdir=args.workdir,
-            runs=args.runs,
-            color=color and not args.no_color,
-            verbose=True,
+            workdir=args.workdir, runs=args.runs, color=color and not args.no_color, verbose=True
         )
         return 0 if result["success"] else 1
-
     if args.command == "demo":
         return _cli_handler("run_goal")(
             "list files in current dir and read README.md and count its words",
@@ -205,7 +164,27 @@ def _main(argv: list[str] | None = None) -> int:
                 "text": "demo-words-placeholder",
             },
         )
+    if args.command == "tour":
+        from .tour import run_tour
 
+        return run_tour(
+            chapters=args.chapters or None,
+            pause=not args.no_pause,
+            color=color,
+        )
+    return None
+
+
+def _dispatch_runtime_command(args: Any, *, color: bool) -> int | None:
+    """Dispatch interactive/daemon runtime subcommands; return None when unhandled."""
+    if args.command == "code":
+        from runtime.cli_code import list_code_sessions, run_code_command
+
+        if args.list_sessions:
+            return list_code_sessions(args)
+        return run_code_command(args, color=color)
+    if args.command in {"mcp", "acp"}:
+        return _run_stdio_bridge_command(args)
     if args.command == "run":
         if args.config is not None:
             return _cli_handler("run_goal_from_config")(
@@ -232,126 +211,6 @@ def _main(argv: list[str] | None = None) -> int:
             max_workers=args.max_workers,
             learn_from=args.learn_from,
         )
-
-    if args.command == "bench":
-        return _cli_handler("run_bench")(
-            tasks=args.tasks,
-            delay_ms=args.delay_ms,
-            workers=args.workers,
-            color=color,
-        )
-
-    if args.command == "intel":
-        return _cli_handler("run_intel")(
-            queries=args.queries,
-            fetch_top=args.fetch_top,
-            max_results=args.max_results,
-            journal_file=args.journal_file,
-            color=color,
-        )
-
-    if args.command == "project":
-        from runtime.cli_project import run_project_command
-
-        return run_project_command(args, color=color)
-
-    if args.command == "kg":
-        return _cli_handler("run_kg")(
-            from_journal=args.from_journal,
-            subject=args.subject,
-            predicate=args.predicate,
-            object_=args.object_,
-            neighbors=args.neighbors,
-            limit=args.limit,
-            color=color,
-        )
-
-    if args.command == "backup":
-        return _cli_handler("run_backup")(
-            output=args.output,
-            base_dir=args.base_dir,
-            components=args.components,
-            color=color,
-        )
-
-    if args.command == "restore":
-        return _cli_handler("run_restore")(
-            input_path=args.input,
-            base_dir=args.base_dir,
-            components=args.components,
-            overwrite=args.overwrite,
-            color=color,
-        )
-
-    if args.command == "export":
-        return _cli_handler("run_export")(
-            output=args.output,
-            base_dir=args.base_dir,
-            components=args.components,
-            color=color,
-        )
-
-    if args.command == "wiki":
-        return _cli_handler("run_wiki")(
-            from_journal=args.from_journal,
-            output_dir=args.output_dir,
-            color=color,
-        )
-
-    if args.command == "reflect":
-        return _cli_handler("run_reflect")(
-            from_journal=args.from_journal,
-            verbose=args.verbose,
-            skip=set(args.skip),
-            color=color,
-        )
-
-    if args.command == "status":
-        return _cli_handler("run_status")(color=color)
-
-    if args.command == "quickstart":
-        return _cli_handler("run_quickstart")(
-            output=args.output,
-            non_interactive=args.non_interactive,
-            force=args.force,
-            host=args.host,
-            port=args.port,
-            serve=args.serve,
-            learn_interval_s=args.learn_interval,
-            color=color,
-        )
-
-    if args.command == "setup":
-        return _cli_handler("run_setup")(
-            output=args.output,
-            non_interactive=args.non_interactive,
-            color=color,
-        )
-
-    if args.command == "doctor":
-        return _cli_handler("run_doctor")(
-            config_path=args.config,
-            color=color,
-        )
-
-    if args.command == "skills":
-        return _cli_handler("run_skills")(args, color=color)
-
-    if args.command == "bb":
-        return _cli_handler("run_bb")(args)
-
-    if args.command == "plugins":
-        return _cli_handler("run_plugins")(args, color=color)
-
-    if args.command == "tour":
-        from .tour import run_tour
-
-        return run_tour(
-            chapters=args.chapters or None,
-            pause=not args.no_pause,
-            color=color,
-        )
-
     if args.command == "ui":
         return _cli_handler("run_ui")(
             host=args.host,
@@ -359,17 +218,6 @@ def _main(argv: list[str] | None = None) -> int:
             uds=getattr(args, "uds", None),
             journal_path=args.journal,
         )
-
-    if args.command == "migrate":
-        from runtime.cli_migrate import run_migrate
-
-        return run_migrate(
-            sources=args.source,
-            apply=args.apply or args.activate,  # --activate implies --apply
-            activate=args.activate,
-            kinds=args.kinds,
-        )
-
     if args.command == "loop":
         return _cli_handler("run_loop")(
             goal=args.goal,
@@ -379,7 +227,6 @@ def _main(argv: list[str] | None = None) -> int:
             intent_type=args.intent,
             color=color,
         )
-
     if args.command == "serve":
         return _cli_handler("run_serve")(
             config_path=args.config,
@@ -392,7 +239,114 @@ def _main(argv: list[str] | None = None) -> int:
             mutator_model=args.mutator_model,
             color=color,
         )
+    if args.command == "resume":
+        return _cli_handler("run_resume")(
+            task_id=args.task_id,
+            journal_path=args.journal,
+            goal=args.goal,
+            config_path=args.config,
+            intent_type=args.intent,
+            dry_run=args.dry_run,
+            color=color,
+        )
+    return None
 
+
+def _dispatch_ops_command(args: Any, *, color: bool) -> int | None:
+    """Dispatch data, config, evaluation, and tooling subcommands."""
+    if args.command == "bench":
+        return _cli_handler("run_bench")(
+            tasks=args.tasks, delay_ms=args.delay_ms, workers=args.workers, color=color
+        )
+    if args.command == "intel":
+        return _cli_handler("run_intel")(
+            queries=args.queries,
+            fetch_top=args.fetch_top,
+            max_results=args.max_results,
+            journal_file=args.journal_file,
+            color=color,
+        )
+    if args.command == "project":
+        from runtime.cli_project import run_project_command
+
+        return run_project_command(args, color=color)
+    if args.command == "kg":
+        return _cli_handler("run_kg")(
+            from_journal=args.from_journal,
+            subject=args.subject,
+            predicate=args.predicate,
+            object_=args.object_,
+            neighbors=args.neighbors,
+            limit=args.limit,
+            color=color,
+        )
+    if args.command == "backup":
+        return _cli_handler("run_backup")(
+            output=args.output,
+            base_dir=args.base_dir,
+            components=args.components,
+            color=color,
+        )
+    if args.command == "restore":
+        return _cli_handler("run_restore")(
+            input_path=args.input,
+            base_dir=args.base_dir,
+            components=args.components,
+            overwrite=args.overwrite,
+            color=color,
+        )
+    if args.command == "export":
+        return _cli_handler("run_export")(
+            output=args.output,
+            base_dir=args.base_dir,
+            components=args.components,
+            color=color,
+        )
+    if args.command == "wiki":
+        return _cli_handler("run_wiki")(
+            from_journal=args.from_journal, output_dir=args.output_dir, color=color
+        )
+    if args.command == "reflect":
+        return _cli_handler("run_reflect")(
+            from_journal=args.from_journal,
+            verbose=args.verbose,
+            skip=set(args.skip),
+            color=color,
+        )
+    if args.command == "status":
+        return _cli_handler("run_status")(color=color)
+    if args.command == "quickstart":
+        return _cli_handler("run_quickstart")(
+            output=args.output,
+            non_interactive=args.non_interactive,
+            force=args.force,
+            host=args.host,
+            port=args.port,
+            serve=args.serve,
+            learn_interval_s=args.learn_interval,
+            color=color,
+        )
+    if args.command == "setup":
+        return _cli_handler("run_setup")(
+            output=args.output, non_interactive=args.non_interactive, color=color
+        )
+    if args.command == "doctor":
+        return _cli_handler("run_doctor")(config_path=args.config, color=color)
+    if args.command == "skills":
+        return _cli_handler("run_skills")(args, color=color)
+    if args.command == "bb":
+        return _cli_handler("run_bb")(args)
+    if args.command == "plugins":
+        return _cli_handler("run_plugins")(args, color=color)
+    if args.command == "migrate":
+        from runtime.cli_migrate import run_migrate
+
+        return run_migrate(
+            sources=args.source,
+            apply=args.apply or args.activate,
+            activate=args.activate,
+            kinds=args.kinds,
+        )
     if args.command == "optimize":
         return _cli_handler("run_optimize")(
             goal=args.goal,
@@ -408,21 +362,8 @@ def _main(argv: list[str] | None = None) -> int:
             export_path=args.export,
             color=color,
         )
-
-    if args.command == "resume":
-        return _cli_handler("run_resume")(
-            task_id=args.task_id,
-            journal_path=args.journal,
-            goal=args.goal,
-            config_path=args.config,
-            intent_type=args.intent,
-            dry_run=args.dry_run,
-            color=color,
-        )
-
     if args.command == "bundle":
         return _cli_handler("run_bundle")(args, color=color)
-
     if args.command == "guard-health":
         from runtime.cli_guard_health import run_guard_health
 
@@ -435,7 +376,28 @@ def _main(argv: list[str] | None = None) -> int:
             min_precision=args.min_precision,
             tuning_threshold=args.tuning_threshold,
         )
+    return None
 
+
+def _main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for ``echo-ai``.
+
+    Argparse construction lives in ``runtime._cli_parser``; the individual
+    ``run_*`` command handlers live in ``runtime._cli_commands``. This file
+    wires them together and dispatches the parsed subcommand.
+    """
+    argv = _normalize_cli_argv(list(sys.argv[1:] if argv is None else argv))
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.lang is not None:
+        set_lang(args.lang)
+    color = not args.no_color
+
+    for dispatcher in (_dispatch_runtime_command, _dispatch_demo_command, _dispatch_ops_command):
+        rc = dispatcher(args, color=color)
+        if rc is not None:
+            return rc
     return 2
 
 

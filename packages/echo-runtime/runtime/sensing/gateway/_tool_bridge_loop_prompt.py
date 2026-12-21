@@ -10,11 +10,14 @@ afterwards; names defined in ``_tool_bridge_loop`` itself (``_logger``,
 from __future__ import annotations
 
 import contextlib
+import os
+import re
+from typing import Any
 from uuid import uuid4
 
 from runtime.core.cerebrum.capability_router import activate_capabilities
-from runtime.core.cerebrum.react_native import require_public_update_on_tool_specs
-from runtime.core.cerebrum.react_prompt_contracts import (
+from runtime.core.cerebrum.native_loop_helpers import require_public_update_on_tool_specs
+from runtime.core.cerebrum.prompt_contracts import (
     STATIC_TURN_CONTRACTS,
     irreversible_turn_note_for,
 )
@@ -23,7 +26,14 @@ from runtime.core.cerebrum.todo_protocol import (
     render_todo_protocol_guidance,
     should_require_todo_protocol,
 )
+from runtime.execution.tool_engine._broker_catalog import (
+    deferred_description_char_budget,
+    deferred_discovery_tool_spec,
+    deferred_tool_threshold,
+    partition_tiered_specs,
+)
 from runtime.execution.tool_spec_builder import build_anthropic_tool_specs
+from runtime.platform.models.llm import ToolSpec
 from runtime.sensing.model_router.models import Message
 
 from ._tool_bridge_policy import (
@@ -43,14 +53,19 @@ from ._tool_bridge_session import (
 
 def _insert_volatile_system_message(messages: list[Message], message: Message) -> None:
     """Append a per-turn volatile system note after the static system prefix."""
+    volatile_msg = (
+        message
+        if getattr(message, "cache_volatile", False)
+        else message.model_copy(update={"cache_volatile": True})
+    )
     for idx, existing in enumerate(messages):
         if getattr(existing, "role", None) != "system":
-            messages.insert(idx, message)
+            messages.insert(idx, volatile_msg)
             return
-    messages.append(message)
+    messages.append(volatile_msg)
 
 
-def _base_conversation_messages(*, intent, agent, __file__):
+def _base_conversation_messages(*, intent, agent, __file__, selector_extras=None):
     """Conversation thread plus team roster and the agent's live SOUL prompt."""
     from .openai_gateway import (
         _conversation_messages_for_model,
@@ -104,12 +119,58 @@ def _base_conversation_messages(*, intent, agent, __file__):
             soul_text = compose_runtime_soul(agent)
         except (ImportError, AttributeError):  # noqa: BLE001 — compose_runtime_soul unavailable; proceed without soul prefix
             pass
-        messages.insert(0, Message(role="system", content=soul_text))
+        persona = Message(role="system", content=soul_text)
+        messages.insert(0, persona)
+        if selector_extras is not None:
+            selector_extras.append(persona)
     return _profile_memories_payload, messages
 
 
-def _insert_capability_assertions(*, messages, stack):
+_META_CAPABILITY_INTENT_RE = re.compile(
+    r"(?:remember|recall|soul|evolv|reflect|skill.?lib|template|"
+    r"记住|回忆|演化|模板|复盘)",
+    re.IGNORECASE,
+)
+
+
+def _render_compact_code_capabilities(registry: object) -> str:
+    """Return a concise static capability line for pure coding turns."""
+    has_fn = getattr(registry, "has", None)
+    if not callable(has_fn):
+        return ""
+    notes: list[str] = []
+    try:
+        if any(has_fn(n) for n in ("remember", "recall", "note_user")):
+            notes.append("persistent memory (`remember`/`recall`/`note_user`)")
+        if has_fn("call_agent"):
+            notes.append("subagent delegation (`call_agent`)")
+        if has_fn("learn_skill_from_text"):
+            notes.append("learned templates (`list_learned_skills`/`apply_skill`)")
+        if has_fn("update_soul"):
+            notes.append("SOUL self-evolution (`update_soul`/`revert_soul`)")
+    except (AttributeError, TypeError, KeyError):
+        return ""
+    if not notes:
+        return ""
+    return (
+        "CAPABILITIES (compact code mode):\n"
+        "- Additional enabled capabilities: "
+        + ", ".join(notes)
+        + ". Call these tools directly when explicitly requested instead of claiming unavailability."
+    )
+
+
+def _insert_capability_assertions(*, messages, stack, intent=None):
     """Anti-denial system notes for memory, delegation, skill-library and SOUL tools."""
+    registry = getattr(getattr(stack, "executor", None), "registry", None)
+    if intent is not None and context_mode(getattr(intent, "user_context", None)) == "code":
+        goal_text = str(getattr(intent, "normalized_goal", "") or getattr(intent, "raw", "") or "")
+        if not _META_CAPABILITY_INTENT_RE.search(goal_text):
+            compact = _render_compact_code_capabilities(registry)
+            if compact:
+                messages.insert(0, Message(role="system", content=compact))
+            return
+
     try:
         _has_mem = any(stack.executor.registry.has(n) for n in ("remember", "recall", "note_user"))
     except (AttributeError, TypeError, KeyError):
@@ -279,7 +340,7 @@ def _insert_capability_assertions(*, messages, stack):
 
 
 def _insert_profile_and_memory_sections(
-    *, _profile_memories_payload, intent, messages, agent, stack, _logger
+    *, _profile_memories_payload, intent, messages, agent, stack, _logger, selector_extras=None
 ):
     """Profile memories and MemoryHub recall; fall back to the bare goal."""
     from runtime.memory.users.profile import render_profile_memories
@@ -331,7 +392,10 @@ def _insert_profile_and_memory_sections(
         _logger.debug("memory hub prompt injection failed", exc_info=True)
         memory_section = ""
     if memory_section:
-        _insert_volatile_system_message(messages, Message(role="system", content=memory_section))
+        recall = Message(role="system", content=memory_section, cache_volatile=True)
+        _insert_volatile_system_message(messages, recall)
+        if selector_extras is not None:
+            selector_extras.append(recall)
 
     if not messages:
         messages.append(
@@ -422,7 +486,9 @@ def _insert_turn_contract_sections(*, intent, stack, agent, messages):
     return _intent_user_context, _browser_required_evidence
 
 
-def _insert_task_contract_sections(*, intent, messages, _intent_user_context, stack):
+def _insert_task_contract_sections(
+    *, intent, messages, _intent_user_context, stack, optional_todo_notes=None
+):
     """Code/evidence/security contracts, the todo checklist note, realtime contract."""
     _code_change_task = _is_code_change_task(intent)
     # Reviews/analyses are read-only, but a prose-only answer is still a
@@ -436,6 +502,7 @@ def _insert_task_contract_sections(*, intent, messages, _intent_user_context, st
                 "read_file",
                 "grep_text",
                 "glob_files",
+                "run_code_query",
                 "edit_file",
                 "write_text_file",
                 "multi_edit_file",
@@ -445,6 +512,13 @@ def _insert_task_contract_sections(*, intent, messages, _intent_user_context, st
             )
             if stack.executor.registry.has(name)
         ]
+        ptc_hint = (
+            "- When inspecting 3+ files or cross-filtering grep/glob results, prefer "
+            "a single `run_code_query` script with `await parallel([lambda: tool(...)])` "
+            "to filter locally and return only the compact summary.\n"
+            if stack.executor.registry.has("run_code_query")
+            else ""
+        )
         messages.insert(
             0,
             Message(
@@ -456,7 +530,8 @@ def _insert_task_contract_sections(*, intent, messages, _intent_user_context, st
                     + ". Do not claim tools are unavailable and do not merely "
                     "draft a patch in prose; call the tools to change the scoped "
                     "workspace.\n"
-                    "- Inspect an existing file with `read_file` before using "
+                    + ptc_hint
+                    + "- Inspect an existing file with `read_file` before using "
                     "an edit/write tool on it. Prefer native file tools over "
                     "shell-generated source code.\n"
                     "- After changing implementation or tests, run the focused "
@@ -556,6 +631,8 @@ def _insert_task_contract_sections(*, intent, messages, _intent_user_context, st
                 ),
             ),
         )
+        if not _todo_protocol_required and optional_todo_notes is not None:
+            optional_todo_notes.append(messages[0])
 
     messages.insert(
         0,
@@ -615,6 +692,44 @@ def _build_native_session(*, _intent_user_context, intent, stack, agent, sub_eve
     return _session_obj
 
 
+def _apply_native_deferred_tiering(
+    tool_specs: list[Any],
+) -> tuple[list[Any], dict[str, dict[str, Any]]]:
+    """Tier large native tool catalogs into upfront specs + ``echo_discover_tools``."""
+    threshold = deferred_tool_threshold()
+    if threshold <= 0 or not tool_specs:
+        return tool_specs, {}
+    wire_specs = [
+        {
+            "type": "function",
+            "name": str(getattr(spec, "name", "") or ""),
+            "description": str(getattr(spec, "description", "") or ""),
+            "inputSchema": dict(getattr(spec, "input_schema", None) or {}),
+        }
+        for spec in tool_specs
+        if getattr(spec, "name", None)
+    ]
+    upfront_wire, deferred_map = partition_tiered_specs(
+        wire_specs,
+        threshold=threshold,
+        max_description_chars=deferred_description_char_budget(),
+    )
+    if not deferred_map:
+        return tool_specs, {}
+    upfront_names = {item["name"] for item in upfront_wire}
+    upfront_specs = [spec for spec in tool_specs if getattr(spec, "name", "") in upfront_names]
+    disc_wire = deferred_discovery_tool_spec(deferred_map)
+    upfront_specs.append(
+        ToolSpec(
+            name=str(disc_wire["name"]),
+            description=str(disc_wire["description"]),
+            input_schema=dict(disc_wire["inputSchema"]),
+        )
+    )
+    upfront_specs.sort(key=lambda spec: str(getattr(spec, "name", "")))
+    return upfront_specs, deferred_map
+
+
 def _resolve_native_tool_specs(
     *,
     model,
@@ -625,6 +740,7 @@ def _resolve_native_tool_specs(
     _code_change_task,
     max_tool_rounds,
     messages,
+    session_obj=None,
 ):
     """Effective model, filtered tool specs, and the round-budget / workspace notes."""
     effective_model = (
@@ -632,18 +748,65 @@ def _resolve_native_tool_specs(
         if model and model not in ("echo-ai", "", "auto")
         else getattr(stack.planner, "planner_model", None) or "echo-ai"
     )
+    freeze_env = os.environ.get("ECHO_FREEZE_TOOL_PREFIX", "").strip()
+    if freeze_env == "0":
+        freeze_prefix = False
+    elif freeze_env == "1":
+        freeze_prefix = True
+    else:
+        freeze_prefix = context_mode(_intent_user_context) == "code" or bool(_code_change_task)
+        if freeze_prefix and not _code_change_task:
+            # A bound project sets mode=code even for a single office job.
+            # Its exact URL, outputs and one-use resume fields belong to the
+            # current turn. A cached coding catalog can't describe them.
+            from runtime.execution.misc.desktop_request import desktop_request
+            from runtime.sensing.gateway._research_answer import collection_request
 
+            goal = intent.normalized_goal
+            if collection_request(goal, _intent_user_context) or desktop_request(
+                goal, _intent_user_context
+            ):
+                freeze_prefix = False
+
+    threshold = deferred_tool_threshold()
+    build_kwargs: dict[str, Any] = {
+        "agent": agent,
+        "user_context": _intent_user_context,
+        "goal": intent.normalized_goal,
+        "prefix_stable": freeze_prefix,
+    }
+    if threshold > 0:
+        build_kwargs["max_skills"] = max(256, threshold * 4)
     tool_specs = build_anthropic_tool_specs(
         stack.executor.registry,
-        agent=agent,
-        user_context=_intent_user_context,
-        goal=intent.normalized_goal,
+        **build_kwargs,
     )
+    raw_allowlist = _intent_user_context.get("tool_allowlist")
+    if isinstance(raw_allowlist, (list, tuple, set, frozenset)) and raw_allowlist:
+        allowed_names = {str(item).strip() for item in raw_allowlist if str(item).strip()}
+        if allowed_names:
+            tool_specs = [spec for spec in tool_specs if getattr(spec, "name", "") in allowed_names]
     tool_specs, workspace_contract = _filter_tool_specs_for_workspace_contract(
         tool_specs,
         intent.normalized_goal,
         user_context=_intent_user_context,
     )
+    if not freeze_prefix and any(s.name == "computer_use_loop" for s in tool_specs):
+        from runtime.execution.misc.desktop_request import desktop_request
+
+        if desktop_request(intent.normalized_goal, _intent_user_context):
+            # Rank only already-authorized tools, before catalog clipping.
+            priority = ("computer_use_loop", "computer_observe", "computer_list_windows")
+            tool_specs = sorted(
+                tool_specs,
+                key=lambda s: priority.index(s.name) if s.name in priority else len(priority),
+            )
+    tool_specs, deferred_catalog = _apply_native_deferred_tiering(tool_specs)
+    if session_obj is not None and isinstance(getattr(session_obj, "metadata", None), dict):
+        if deferred_catalog:
+            session_obj.metadata["_native_deferred_tool_catalog"] = deferred_catalog
+        else:
+            session_obj.metadata.pop("_native_deferred_tool_catalog", None)
     evidence_tool_specs = tool_specs
     if bool(_intent_user_context.get("realtime_public_orientation")):
         base_tool_specs = tool_specs
@@ -702,6 +865,18 @@ def _resolve_native_tool_specs(
                     "edit, general shell, formatting, memory-write, and "
                     "self-modification tools have been removed. Do not create or "
                     "modify local files; switch to develop before applying fixes."
+                ),
+            ),
+        )
+    if bool(_intent_user_context.get("planning_mode")):
+        _insert_volatile_system_message(
+            messages,
+            Message(
+                role="system",
+                content=(
+                    "PLAN-FIRST CONTRACT:\n"
+                    "Inspect relevant files and confirm the concrete plan before "
+                    "making code edits or destructive changes."
                 ),
             ),
         )

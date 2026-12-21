@@ -6,6 +6,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -15,6 +16,96 @@ from runtime.execution.misc.parallel_runner import (
     TaskStatus,
     create_parallel_task_router,
 )
+
+
+@pytest.mark.parametrize(
+    ("output", "expected", "reason"),
+    [
+        (
+            [("error", {"kind": "budget_exceeded", "message": "out of budget"}, None)],
+            TaskStatus.FAILED,
+            "out of budget",
+        ),
+        ([("text", "partial only", None)], TaskStatus.FAILED, "incomplete_native_turn"),
+        (
+            [("error", {"kind": "cancelled", "message": "user requested stop"}, None)],
+            TaskStatus.CANCELLED,
+            "",
+        ),
+        (
+            [("stats", {"disposition": "blocked_on_user"}, None), ("done", "", "continue?")],
+            TaskStatus.FAILED,
+            "paused",
+        ),
+        ([("done", "", "complete")], TaskStatus.COMPLETED, ""),
+    ],
+)
+def test_parallel_task_reports_native_terminal_outcome(
+    monkeypatch, output, expected, reason
+) -> None:
+    from runtime.platform.config import builder
+
+    router = SimpleNamespace(
+        call_stream=lambda _: None,
+        capabilities=SimpleNamespace(supports_tool_use=True),
+    )
+    stack = SimpleNamespace(planner=SimpleNamespace(router=router), executor=object())
+    monkeypatch.setattr(builder, "_NATIVE_LOOP_DRIVER", lambda *a, **kw: iter(output))
+    monkeypatch.setenv("ECHO_NATIVE_TOOL_LOOP", "1")
+    runner = ParallelTaskRunner(max_workers=1, stack=stack)
+    try:
+        task = runner.submit(ParallelTask(prompt="test"))
+        deadline = time.monotonic() + 5
+        while task.finished_at is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert task.to_dict()["status"] == expected.value
+        assert task.error == reason
+    finally:
+        runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status", "error"),
+    [
+        ("completed", "completed", ""),
+        ("budget_exceeded", "failed", "budget_exceeded"),
+        ("model_error", "failed", "model_error"),
+        ("none", "failed", "runner_returned_none"),
+        ("cancelled", "cancelled", ""),
+        ("exception", "failed", "worker failed"),
+    ],
+)
+def test_task_query_and_history_agree_after_worker_finishes(
+    monkeypatch, outcome, status, error
+) -> None:
+    from runtime.core.cerebrum.loop_types import ReActResult
+
+    def run(**_kwargs):
+        if outcome == "exception":
+            raise RuntimeError("worker failed")
+        if outcome == "none":
+            return None
+        return ReActResult(
+            final_answer="done" if outcome == "completed" else "",
+            success=outcome == "completed",
+            terminated_reason=outcome,
+        )
+
+    monkeypatch.setattr("runtime.execution.agent_loop.run_unified_agent_loop", run)
+    app = FastAPI()
+    app.include_router(create_parallel_task_router(stack=SimpleNamespace()))
+    with TestClient(app) as client:
+        task_id = client.post("/api/tasks/submit", json={"prompt": "test"}).json()["id"]
+        deadline = time.monotonic() + 5
+        while True:
+            entry = client.get(f"/api/tasks/{task_id}").json()
+            if entry["finished_at"] is not None:
+                break
+            assert time.monotonic() < deadline, "worker failed to finish"
+            time.sleep(0.01)
+        assert entry["status"] == status
+        assert entry["error"] == error
+        assert client.get("/api/tasks").json()["tasks"] == [entry]
 
 
 def test_cancel_stops_inflight_task_and_keeps_cancelled(monkeypatch) -> None:

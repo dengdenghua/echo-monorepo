@@ -39,4 +39,5 @@ def _append_pending_steering(ctx: _NativeLoopContext) -> None:
     from runtime.core.cerebrum.live_steering import append_live_steering_messages
 
     append_live_steering_messages(ctx.messages, ctx._pending_steering)
+    ctx._automation_steered = True
     ctx._pending_steering.clear()

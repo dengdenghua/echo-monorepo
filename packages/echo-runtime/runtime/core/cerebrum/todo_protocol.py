@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.core.cerebrum.work_mode import SWARM_ALIASES
 
 _FOLLOWUP_EXECUTION_RE = re.compile(
@@ -93,7 +93,7 @@ def _is_read_only_analysis_goal(text: str) -> bool:
     """
     # Lazy import to avoid circular dependency: react_goal_analysis imports
     # from todo_protocol at module level.
-    from runtime.core.cerebrum.react_goal_analysis import _goal_requests_code_mutation
+    from runtime.core.cerebrum.goal_analysis import _goal_requests_code_mutation
 
     # A short execution confirmation can include verification language
     # ("立即执行，逐步检查结果"). It is not an inquiry. Match an imperative

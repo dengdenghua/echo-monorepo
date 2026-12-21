@@ -76,7 +76,7 @@ def turn_requires_vision(turn: Turn, intent: ParsedIntent) -> bool:
     blocks = list(getattr(getattr(turn, "params", None), "input", None) or ())
     if not blocks:
         return False
-    from runtime.core.cerebrum._react_context_attachments import (
+    from runtime.core.cerebrum._loop_context_attachments import (
         _image_blocks_from_attachments,
     )
     from runtime.sensing.gateway.realtime_turn_input import _input_attachments

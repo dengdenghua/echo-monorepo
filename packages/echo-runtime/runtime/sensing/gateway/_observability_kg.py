@@ -51,12 +51,66 @@ def _kg_read_scope(request: Request, ctx: ObservabilityContext, *, cross_tenant:
     return _observability_scope(request, ctx, cross_tenant=False)
 
 
-def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
-    """Register the knowledge-graph / knowledge endpoints."""
-    require_fastapi(__name__)
+def _close_kg(kg: Any) -> None:
+    close = getattr(kg, "close", None)
+    if callable(close):
+        with contextlib.suppress(Exception):
+            close()
 
-    journal = ctx.journal
 
+def _model_dump(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        return dump(mode="json")
+    if isinstance(value, dict):
+        return value
+    return None
+
+
+def _source_payload(t: Any) -> dict[str, Any]:
+    source = getattr(t, "source", None)
+    dump = getattr(source, "model_dump", None)
+    if callable(dump):
+        return dump(mode="json")
+    return {}
+
+
+def _triple_payload(t: Any) -> dict[str, Any]:
+    source = _source_payload(t)
+    return {
+        "triple_id": str(getattr(t, "triple_id", "")),
+        "subject": t.subject,
+        "predicate": t.predicate,
+        "object": t.object,
+        "confidence": t.confidence,
+        "status": getattr(t, "status", "active"),
+        "source": source,
+        "source_label": source.get("source_id") or source.get("source_type") or "",
+        "ts": t.ts.isoformat() if getattr(t, "ts", None) else None,
+        "valid_from": (t.valid_from.isoformat() if getattr(t, "valid_from", None) else None),
+        "valid_until": (t.valid_until.isoformat() if getattr(t, "valid_until", None) else None),
+        "superseded_by": (str(t.superseded_by) if getattr(t, "superseded_by", None) else None),
+    }
+
+
+def _relationship_payload(t: Any) -> dict[str, Any]:
+    source = _source_payload(t)
+    return {
+        "id": str(t.triple_id),
+        "triple_id": str(t.triple_id),
+        "source": t.subject,
+        "target": t.object,
+        "label": t.predicate,
+        "confidence": t.confidence,
+        "status": getattr(t, "status", "active"),
+        "source_ref": source.get("source_id", ""),
+        "ts": t.ts.isoformat() if getattr(t, "ts", None) else None,
+    }
+
+
+def _make_open_synced_kg(journal: Any) -> Any:
     kg_sync_lock = Lock()
     # One sync cache entry per KG file: the process-global graph and each
     # tenant/owner partition refresh independently.
@@ -92,166 +146,141 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
                     entry["expires_at"] = now + kg_sync_ttl_seconds
         return kg, persistent, report
 
-    def _close_kg(kg: Any) -> None:
-        close = getattr(kg, "close", None)
-        if callable(close):
-            with contextlib.suppress(Exception):
-                close()
+    return _open_synced_kg
 
-    def _model_dump(value: Any) -> dict[str, Any] | None:
-        if value is None:
-            return None
-        dump = getattr(value, "model_dump", None)
-        if callable(dump):
-            return dump(mode="json")
-        if isinstance(value, dict):
-            return value
-        return None
 
-    def _source_payload(t: Any) -> dict[str, Any]:
-        source = getattr(t, "source", None)
-        dump = getattr(source, "model_dump", None)
-        if callable(dump):
-            return dump(mode="json")
-        return {}
+def _build_kg_view(
+    open_synced_kg: Any,
+    limit: int = 200,
+    *,
+    scope: Any = None,
+) -> tuple[list, list, dict]:
+    kg, persistent, update_report = open_synced_kg(scope=scope)
+    try:
+        triples = kg.query()[:limit]
+        entity_set: dict[str, dict[str, Any]] = {}
+        rels: list[dict[str, Any]] = []
+        type_counts: dict[str, int] = {}
 
-    def _triple_payload(t: Any) -> dict[str, Any]:
-        source = _source_payload(t)
-        return {
-            "triple_id": str(getattr(t, "triple_id", "")),
-            "subject": t.subject,
-            "predicate": t.predicate,
-            "object": t.object,
-            "confidence": t.confidence,
-            "status": getattr(t, "status", "active"),
-            "source": source,
-            "source_label": source.get("source_id") or source.get("source_type") or "",
-            "ts": t.ts.isoformat() if getattr(t, "ts", None) else None,
-            "valid_from": (t.valid_from.isoformat() if getattr(t, "valid_from", None) else None),
-            "valid_until": (t.valid_until.isoformat() if getattr(t, "valid_until", None) else None),
-            "superseded_by": (str(t.superseded_by) if getattr(t, "superseded_by", None) else None),
-        }
-
-    def _build_kg_view(
-        limit: int = 200,
-        *,
-        scope: Any = None,
-    ) -> tuple[list, list, dict]:
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
-        try:
-            triples = kg.query()[:limit]
-
-            entity_set: dict[str, dict[str, Any]] = {}
-            rels: list[dict[str, Any]] = []
-            type_counts: dict[str, int] = {}
-
-            for t in triples:
-                for val, role in [(t.subject, "subject"), (t.object, "object")]:
-                    current = entity_set.get(val)
-                    if current is None:
-                        current = {
-                            "id": val,
-                            "name": val[:80],
-                            "full_name": val,
-                            "entity_type": role,
-                            "roles": [],
-                            "description": "",
-                            "degree": 0,
-                            "in_degree": 0,
-                            "out_degree": 0,
-                            "confidence_sum": 0.0,
-                            "confidence_count": 0,
-                            "sources": [],
-                            "first_seen": None,
-                            "last_seen": None,
-                        }
-                        entity_set[val] = current
-                    if role not in current["roles"]:
-                        current["roles"].append(role)
-                    if current["entity_type"] != role:
-                        current["entity_type"] = (
-                            "subject" if "subject" in current["roles"] else role
-                        )
-
-                source = _source_payload(t)
-                source_label = source.get("source_id") or source.get("source_type") or ""
-                ts = t.ts.isoformat() if getattr(t, "ts", None) else None
-                subject = entity_set[t.subject]
-                object_ = entity_set[t.object]
-                subject["degree"] += 1
-                subject["out_degree"] += 1
-                object_["degree"] += 1
-                object_["in_degree"] += 1
-                for entity in (subject, object_):
-                    entity["confidence_sum"] += float(t.confidence)
-                    entity["confidence_count"] += 1
-                    if source_label and source_label not in entity["sources"]:
-                        entity["sources"].append(source_label)
-                    if ts and (entity["first_seen"] is None or ts < entity["first_seen"]):
-                        entity["first_seen"] = ts
-                    if ts and (entity["last_seen"] is None or ts > entity["last_seen"]):
-                        entity["last_seen"] = ts
-
-                rels.append(
-                    {
-                        "id": str(t.triple_id),
-                        "triple_id": str(t.triple_id),
-                        "source_name": t.subject,
-                        "target_name": t.object,
-                        "source_label": t.subject[:80],
-                        "target_label": t.object[:80],
-                        "relationship_type": t.predicate,
-                        "confidence": t.confidence,
-                        "status": getattr(t, "status", "active"),
-                        "source": source,
-                        "source_ref": source_label,
-                        "ts": ts,
-                        "valid_from": (
-                            t.valid_from.isoformat() if getattr(t, "valid_from", None) else None
-                        ),
-                        "valid_until": (
-                            t.valid_until.isoformat() if getattr(t, "valid_until", None) else None
-                        ),
+        for t in triples:
+            for val, role in [(t.subject, "subject"), (t.object, "object")]:
+                current = entity_set.get(val)
+                if current is None:
+                    current = {
+                        "id": val,
+                        "name": val[:80],
+                        "full_name": val,
+                        "entity_type": role,
+                        "roles": [],
+                        "description": "",
+                        "degree": 0,
+                        "in_degree": 0,
+                        "out_degree": 0,
+                        "confidence_sum": 0.0,
+                        "confidence_count": 0,
+                        "sources": [],
+                        "first_seen": None,
+                        "last_seen": None,
                     }
-                )
+                    entity_set[val] = current
+                if role not in current["roles"]:
+                    current["roles"].append(role)
+                if current["entity_type"] != role:
+                    current["entity_type"] = "subject" if "subject" in current["roles"] else role
 
-            entities: list[dict[str, Any]] = []
-            for entity in entity_set.values():
-                count = max(1, int(entity.pop("confidence_count", 0) or 0))
-                confidence_sum = float(entity.pop("confidence_sum", 0.0) or 0.0)
-                entity["confidence_avg"] = round(confidence_sum / count, 4)
-                entity["sources"] = entity["sources"][:8]
-                entities.append(entity)
-                etype = str(entity.get("entity_type") or "other")
-                type_counts[etype] = type_counts.get(etype, 0) + 1
+            source = _source_payload(t)
+            source_label = source.get("source_id") or source.get("source_type") or ""
+            ts = t.ts.isoformat() if getattr(t, "ts", None) else None
+            subject = entity_set[t.subject]
+            object_ = entity_set[t.object]
+            subject["degree"] += 1
+            subject["out_degree"] += 1
+            object_["degree"] += 1
+            object_["in_degree"] += 1
+            for entity in (subject, object_):
+                entity["confidence_sum"] += float(t.confidence)
+                entity["confidence_count"] += 1
+                if source_label and source_label not in entity["sources"]:
+                    entity["sources"].append(source_label)
+                if ts and (entity["first_seen"] is None or ts < entity["first_seen"]):
+                    entity["first_seen"] = ts
+                if ts and (entity["last_seen"] is None or ts > entity["last_seen"]):
+                    entity["last_seen"] = ts
 
-            stats = {
-                "total_entities": len(entities),
-                "total_relationships": len(rels),
-                "entity_types": type_counts,
-                "persistent": persistent,
-                "kg_size": kg.count(),
-                "update_report": _model_dump(update_report),
-            }
-            return entities, rels, stats
-        finally:
-            _close_kg(kg)
+            rels.append(
+                {
+                    "id": str(t.triple_id),
+                    "triple_id": str(t.triple_id),
+                    "source_name": t.subject,
+                    "target_name": t.object,
+                    "source_label": t.subject[:80],
+                    "target_label": t.object[:80],
+                    "relationship_type": t.predicate,
+                    "confidence": t.confidence,
+                    "status": getattr(t, "status", "active"),
+                    "source": source,
+                    "source_ref": source_label,
+                    "ts": ts,
+                    "valid_from": (
+                        t.valid_from.isoformat() if getattr(t, "valid_from", None) else None
+                    ),
+                    "valid_until": (
+                        t.valid_until.isoformat() if getattr(t, "valid_until", None) else None
+                    ),
+                }
+            )
 
-    def _relationship_payload(t: Any) -> dict[str, Any]:
-        source = _source_payload(t)
-        return {
-            "id": str(t.triple_id),
-            "triple_id": str(t.triple_id),
-            "source": t.subject,
-            "target": t.object,
-            "label": t.predicate,
-            "confidence": t.confidence,
-            "status": getattr(t, "status", "active"),
-            "source_ref": source.get("source_id", ""),
-            "ts": t.ts.isoformat() if getattr(t, "ts", None) else None,
+        entities: list[dict[str, Any]] = []
+        for entity in entity_set.values():
+            count = max(1, int(entity.pop("confidence_count", 0) or 0))
+            confidence_sum = float(entity.pop("confidence_sum", 0.0) or 0.0)
+            entity["confidence_avg"] = round(confidence_sum / count, 4)
+            entity["sources"] = entity["sources"][:8]
+            entities.append(entity)
+            etype = str(entity.get("entity_type") or "other")
+            type_counts[etype] = type_counts.get(etype, 0) + 1
+
+        stats = {
+            "total_entities": len(entities),
+            "total_relationships": len(rels),
+            "entity_types": type_counts,
+            "persistent": persistent,
+            "kg_size": kg.count(),
+            "update_report": _model_dump(update_report),
         }
+        return entities, rels, stats
+    finally:
+        _close_kg(kg)
 
-    # ─── /api/kg ────────────────────────────────────────────
+
+def _bfs_kg_path(triples: list[Any], *, source: str, target: str, max_hops: int) -> list[Any]:
+    by_entity: dict[str, list[Any]] = {}
+    for t in triples:
+        by_entity.setdefault(t.subject, []).append(t)
+        by_entity.setdefault(t.object, []).append(t)
+    queue: list[tuple[str, list[Any]]] = [(source, [])]
+    seen = {source}
+    while queue:
+        current, so_far = queue.pop(0)
+        if len(so_far) >= max_hops:
+            continue
+        for t in by_entity.get(current, []):
+            other = t.object if t.subject == current else t.subject
+            if other in seen:
+                continue
+            next_path = [*so_far, t]
+            if other == target:
+                return next_path
+            seen.add(other)
+            queue.append((other, next_path))
+    return []
+
+
+def _register_kg_admin_routes(
+    router: Any,
+    ctx: ObservabilityContext,
+    open_synced_kg: Any,
+) -> None:
     @router.get("/api/kg")
     def api_kg(
         request: Request,
@@ -261,7 +290,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _require_global_control(request, ctx, cross_tenant=cross_tenant)
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
             triples = kg.query(subject=subject, predicate=predicate)[:limit]
             return {
@@ -275,14 +304,13 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         finally:
             _close_kg(kg)
 
-    # ─── /api/kg/export + /api/kg/import ───────────────────
     @router.get("/api/kg/export")
     def api_kg_export(
         request: Request,
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _require_global_control(request, ctx, cross_tenant=cross_tenant)
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
             triples = kg.export_triples(active_only=True)
             return {
@@ -306,7 +334,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
             raise HTTPException(400, f"body: {e}") from e
 
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
             obsidian_text = body.get("obsidian")
             if isinstance(obsidian_text, str):
@@ -332,6 +360,12 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         finally:
             _close_kg(kg)
 
+
+def _register_knowledge_routes(
+    router: Any,
+    ctx: ObservabilityContext,
+    open_synced_kg: Any,
+) -> None:
     @router.get("/api/knowledge/graph")
     def api_knowledge_graph(
         request: Request,
@@ -339,7 +373,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _kg_read_scope(request, ctx, cross_tenant=cross_tenant)
-        entities, relationships, stats = _build_kg_view(limit, scope=scope)
+        entities, relationships, stats = _build_kg_view(open_synced_kg, limit, scope=scope)
         return {
             "global_control_plane": _is_global_view(scope),
             "entities": entities,
@@ -357,7 +391,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _kg_read_scope(request, ctx, cross_tenant=cross_tenant)
-        _, _, stats = _build_kg_view(500, scope=scope)
+        _, _, stats = _build_kg_view(open_synced_kg, 500, scope=scope)
         return {"global_control_plane": _is_global_view(scope), **stats}
 
     @router.get("/api/knowledge/neighbors")
@@ -369,7 +403,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _kg_read_scope(request, ctx, cross_tenant=cross_tenant)
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
             triples = kg.neighbors(entity, hops=hops)[:limit]
             nodes: dict[str, dict[str, Any]] = {}
@@ -423,7 +457,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
                 "edges": [],
                 "count": 0,
             }
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
             matches = [
                 t for t in kg.query() if query in f"{t.subject} {t.predicate} {t.object}".casefold()
@@ -432,14 +466,7 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             edges: list[dict[str, Any]] = []
             for t in matches:
                 for val in (t.subject, t.object):
-                    nodes.setdefault(
-                        val,
-                        {
-                            "id": val,
-                            "label": val[:60],
-                            "full_name": val,
-                        },
-                    )
+                    nodes.setdefault(val, {"id": val, "label": val[:60], "full_name": val})
                 edges.append(_relationship_payload(t))
             return {
                 "global_control_plane": _is_global_view(scope),
@@ -461,42 +488,13 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
         cross_tenant: bool = Query(default=False),
     ) -> dict[str, Any]:
         scope = _kg_read_scope(request, ctx, cross_tenant=cross_tenant)
-        kg, persistent, update_report = _open_synced_kg(scope=scope)
+        kg, persistent, update_report = open_synced_kg(scope=scope)
         try:
-            triples = kg.query()
-            by_entity: dict[str, list[Any]] = {}
-            for t in triples:
-                by_entity.setdefault(t.subject, []).append(t)
-                by_entity.setdefault(t.object, []).append(t)
-            queue: list[tuple[str, list[Any]]] = [(source, [])]
-            seen = {source}
-            path: list[Any] = []
-            while queue:
-                current, so_far = queue.pop(0)
-                if len(so_far) >= max_hops:
-                    continue
-                for t in by_entity.get(current, []):
-                    other = t.object if t.subject == current else t.subject
-                    if other in seen:
-                        continue
-                    next_path = [*so_far, t]
-                    if other == target:
-                        path = next_path
-                        queue = []
-                        break
-                    seen.add(other)
-                    queue.append((other, next_path))
+            path = _bfs_kg_path(kg.query(), source=source, target=target, max_hops=max_hops)
             nodes: dict[str, dict[str, str]] = {}
             for t in path:
                 for val in (t.subject, t.object):
-                    nodes.setdefault(
-                        val,
-                        {
-                            "id": val,
-                            "label": val[:60],
-                            "full_name": val,
-                        },
-                    )
+                    nodes.setdefault(val, {"id": val, "label": val[:60], "full_name": val})
             return {
                 "global_control_plane": _is_global_view(scope),
                 "source": source,
@@ -510,6 +508,14 @@ def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
             }
         finally:
             _close_kg(kg)
+
+
+def register_kg_endpoints(router: Any, ctx: ObservabilityContext) -> None:
+    """Register the knowledge-graph / knowledge endpoints."""
+    require_fastapi(__name__)
+    open_synced_kg = _make_open_synced_kg(ctx.journal)
+    _register_kg_admin_routes(router, ctx, open_synced_kg)
+    _register_knowledge_routes(router, ctx, open_synced_kg)
 
 
 __all__ = ["register_kg_endpoints"]

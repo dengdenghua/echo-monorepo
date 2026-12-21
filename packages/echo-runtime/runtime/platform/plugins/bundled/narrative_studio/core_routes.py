@@ -73,13 +73,18 @@ def _revision_identity(request: Request) -> tuple[str, RevisionActorSource]:
     return "local", "client_asserted"
 
 
-def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
-    def record_response(response: Response, operation: Callable[[], Any]) -> Any:
-        value = plugin._api(operation)
-        if isinstance(value, dict) and isinstance(value.get("revision"), int):
-            response.headers["ETag"] = f'"{value["revision"]}"'
-        return value
+def _record_response(
+    plugin: NarrativeStudioPlugin,
+    response: Response,
+    operation: Callable[[], Any],
+) -> Any:
+    value = plugin._api(operation)
+    if isinstance(value, dict) and isinstance(value.get("revision"), int):
+        response.headers["ETag"] = f'"{value["revision"]}"'
+    return value
 
+
+def _register_meta_and_project_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
     @router.get("/status")
     def status() -> dict[str, Any]:
         store = plugin._require_store()
@@ -128,9 +133,6 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
     @router.post("/mcp")
     async def mcp_json_rpc(body: dict[str, Any], request: Request) -> Any:
         actor = _principal(request)
-        # Production authentication is owned by the Echo host.  This
-        # backstop trusts only its server-resolved principal and never
-        # parses a second token or caller-supplied identity field.
         if plugin._host_requires_auth and actor is None:
             raise HTTPException(401, "authenticated Echo principal required")
         result = await plugin._require_mcp_server().handle_request(body, actor=actor)
@@ -174,6 +176,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
     def create_branch(project_id: str, body: BranchCreate) -> dict[str, Any]:
         return plugin._api(lambda: plugin._require_store().create_branch(project_id, body))
 
+
+def _register_chapter_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
     @router.get("/projects/{project_id}/chapters")
     def list_chapters(
         project_id: str, branch_id: str | None = Query(default=None)
@@ -190,21 +194,18 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         response: Response,
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().create_chapter(
-                project_id,
-                body,
-                actor=actor,
-                actor_source=source,
+                project_id, body, actor=actor, actor_source=source
             ),
         )
 
     @router.get("/projects/{project_id}/chapters/{chapter_id}")
     def get_chapter(project_id: str, chapter_id: str, response: Response) -> dict[str, Any]:
-        return record_response(
-            response,
-            lambda: plugin._require_store().get_chapter(project_id, chapter_id),
+        return _record_response(
+            plugin, response, lambda: plugin._require_store().get_chapter(project_id, chapter_id)
         )
 
     @router.put("/projects/{project_id}/chapters/{chapter_id}")
@@ -217,16 +218,15 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         expected_revision: int | None = Query(default=None, ge=1),
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().update_chapter(
                 project_id,
                 chapter_id,
                 body,
                 expected_revision=_expected_revision(
-                    request,
-                    expected_revision,
-                    body.expected_revision,
+                    request, expected_revision, body.expected_revision
                 ),
                 actor=actor,
                 actor_source=source,
@@ -248,7 +248,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         revision: int,
         response: Response,
     ) -> dict[str, Any]:
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().get_chapter_revision(project_id, chapter_id, revision),
         )
@@ -264,16 +265,15 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         expected_revision: int | None = Query(default=None, ge=1),
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().restore_chapter_revision(
                 project_id,
                 chapter_id,
                 revision,
                 expected_revision=_expected_revision(
-                    request,
-                    expected_revision,
-                    body.expected_revision,
+                    request, expected_revision, body.expected_revision
                 ),
                 actor=actor,
                 actor_source=source,
@@ -281,6 +281,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
             ),
         )
 
+
+def _register_scene_and_fact_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
     @router.get("/projects/{project_id}/chapters/{chapter_id}/scenes")
     def list_scenes(project_id: str, chapter_id: str) -> dict[str, Any]:
         return plugin._api(
@@ -296,14 +298,11 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         response: Response,
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().create_scene(
-                project_id,
-                chapter_id,
-                body,
-                actor=actor,
-                actor_source=source,
+                project_id, chapter_id, body, actor=actor, actor_source=source
             ),
         )
 
@@ -314,7 +313,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         scene_id: str,
         response: Response,
     ) -> dict[str, Any]:
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().get_scene_in_chapter(project_id, chapter_id, scene_id),
         )
@@ -330,7 +330,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         expected_revision: int | None = Query(default=None, ge=1),
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().update_scene(
                 project_id,
@@ -338,9 +339,7 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
                 scene_id,
                 body,
                 expected_revision=_expected_revision(
-                    request,
-                    expected_revision,
-                    body.expected_revision,
+                    request, expected_revision, body.expected_revision
                 ),
                 actor=actor,
                 actor_source=source,
@@ -365,7 +364,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         revision: int,
         response: Response,
     ) -> dict[str, Any]:
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().get_scene_revision(
                 project_id, chapter_id, scene_id, revision
@@ -387,7 +387,8 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
         expected_revision: int | None = Query(default=None, ge=1),
     ) -> dict[str, Any]:
         actor, source = _revision_identity(request)
-        return record_response(
+        return _record_response(
+            plugin,
             response,
             lambda: plugin._require_store().restore_scene_revision(
                 project_id,
@@ -395,9 +396,7 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
                 scene_id,
                 revision,
                 expected_revision=_expected_revision(
-                    request,
-                    expected_revision,
-                    body.expected_revision,
+                    request, expected_revision, body.expected_revision
                 ),
                 actor=actor,
                 actor_source=source,
@@ -430,6 +429,12 @@ def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> No
     @router.post("/projects/{project_id}/imports/echo")
     def import_echo(project_id: str, body: EchoImportRequest) -> dict[str, Any]:
         return plugin._api(lambda: plugin._import_echo(project_id, body))
+
+
+def register_core_routes(router: APIRouter, plugin: NarrativeStudioPlugin) -> None:
+    _register_meta_and_project_routes(router, plugin)
+    _register_chapter_routes(router, plugin)
+    _register_scene_and_fact_routes(router, plugin)
 
 
 __all__ = ["register_core_routes"]

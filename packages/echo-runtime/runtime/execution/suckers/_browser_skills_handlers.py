@@ -11,6 +11,9 @@ When this module is loaded, ``browser_skills`` is already in
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from . import browser_skills as _bs
 from .browser_skills import (
     _browser_click,
@@ -25,6 +28,7 @@ from .browser_skills import (
     _browser_upload,
     _browser_wait,
 )
+from .browser_verified_task import make_verified_browser_skill
 from .registry import Skill, SkillRegistry
 from .testing import SkillExpect, SkillTestCase
 
@@ -40,6 +44,7 @@ BROWSER_SKILL_NAMES = [
     "browser_screenshot",
     "browser_find",
     "browser_state",
+    "browser_verified_task",
 ]
 
 # Empty URLs read the current live page. Registration self-tests must exercise
@@ -47,18 +52,9 @@ BROWSER_SKILL_NAMES = [
 _REGISTRATION_INVALID_URL = "file:///registration-check"
 
 
-def register_browser_skills(
-    registry: SkillRegistry,
-    *,
-    verify_tests: bool = True,
-) -> int:
-    if not _bs.PLAYWRIGHT_AVAILABLE:
-        return 0
-
-    def _register(skill: Skill) -> None:
-        registry.register(skill, verify_tests=verify_tests)
-
-    _register(
+def _browser_read_nav_skills() -> list[Skill]:
+    """Return read, extract, navigate, screenshot, find, and state browser skills."""
+    return [
         Skill(
             name="browser_get",
             description=(
@@ -78,9 +74,7 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_extract",
             description=(
@@ -99,13 +93,13 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error", "items"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_navigate",
             description=(
-                "Navigate the persistent agent browser page to a URL and return final URL + status."
+                "在持久浏览器中打开网页，仅返回最终网址和状态。Open a URL in the persistent agent "
+                "browser for interactive use or to check its final URL and status. "
+                "Does not extract data, compare results or produce files."
             ),
             affinity=["web", "browser", "nav"],
             cost_profile="high",
@@ -119,9 +113,64 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
+        Skill(
+            name="browser_screenshot",
+            description="Navigate and save a page screenshot (path_guard enforced).",
+            affinity=["web", "browser", "capture"],
+            cost_profile="high",
+            trusted_source="skill://public/browser_screenshot",
+            handler=_browser_screenshot,
+            tests=[
+                SkillTestCase(
+                    name="missing_path_error",
+                    tier="golden",
+                    args={"url": "https://example.com", "path": ""},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        ),
+        Skill(
+            name="browser_find",
+            description="Navigate to a page and find text, returning match snippets.",
+            affinity=["web", "browser", "find"],
+            cost_profile="high",
+            trusted_source="skill://public/browser_find",
+            handler=_browser_find,
+            tests=[
+                SkillTestCase(
+                    name="missing_text_error",
+                    tier="golden",
+                    args={"url": "https://example.com", "text": ""},
+                    expect=SkillExpect(schema_keys=["error", "matches"]),
+                ),
+            ],
+        ),
+        Skill(
+            name="browser_state",
+            description=(
+                "Return persistent browser state (optionally navigate with url): title, URL, "
+                "viewport, scroll, child-frame text, and visible links/buttons/inputs/headings."
+            ),
+            affinity=["web", "browser", "observe"],
+            cost_profile="high",
+            trusted_source="skill://public/browser_state",
+            handler=_browser_state,
+            tests=[
+                SkillTestCase(
+                    name="unsupported_scheme_returns_error",
+                    tier="golden",
+                    args={"url": _REGISTRATION_INVALID_URL},
+                    expect=SkillExpect(schema_keys=["error"]),
+                ),
+            ],
+        ),
+    ]
+
+
+def _browser_interaction_skills() -> list[Skill]:
+    """Return interactive browser skills (click, type, upload, scroll, wait)."""
+    return [
         Skill(
             name="browser_click",
             description=(
@@ -140,9 +189,7 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_type",
             description=(
@@ -167,9 +214,7 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_upload",
             description=(
@@ -188,9 +233,7 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_scroll",
             description="Navigate and scroll to element or Y coordinate.",
@@ -206,9 +249,7 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
+        ),
         Skill(
             name="browser_wait",
             description=(
@@ -230,63 +271,25 @@ def register_browser_skills(
                     expect=SkillExpect(schema_keys=["error"]),
                 ),
             ],
-        )
-    )
-    _register(
-        Skill(
-            name="browser_screenshot",
-            description="Navigate and save a page screenshot (path_guard enforced).",
-            affinity=["web", "browser", "capture"],
-            cost_profile="high",
-            trusted_source="skill://public/browser_screenshot",
-            handler=_browser_screenshot,
-            tests=[
-                SkillTestCase(
-                    name="missing_path_error",
-                    tier="golden",
-                    args={"url": "https://example.com", "path": ""},
-                    expect=SkillExpect(schema_keys=["error"]),
-                ),
-            ],
-        )
-    )
-    _register(
-        Skill(
-            name="browser_find",
-            description="Navigate to a page and find text, returning match snippets.",
-            affinity=["web", "browser", "find"],
-            cost_profile="high",
-            trusted_source="skill://public/browser_find",
-            handler=_browser_find,
-            tests=[
-                SkillTestCase(
-                    name="missing_text_error",
-                    tier="golden",
-                    args={"url": "https://example.com", "text": ""},
-                    expect=SkillExpect(schema_keys=["error", "matches"]),
-                ),
-            ],
-        )
-    )
-    _register(
-        Skill(
-            name="browser_state",
-            description=(
-                "Return persistent browser state (optionally navigate with url): title, URL, "
-                "viewport, scroll, child-frame text, and visible links/buttons/inputs/headings."
-            ),
-            affinity=["web", "browser", "observe"],
-            cost_profile="high",
-            trusted_source="skill://public/browser_state",
-            handler=_browser_state,
-            tests=[
-                SkillTestCase(
-                    name="unsupported_scheme_returns_error",
-                    tier="golden",
-                    args={"url": _REGISTRATION_INVALID_URL},
-                    expect=SkillExpect(schema_keys=["error"]),
-                ),
-            ],
-        )
-    )
-    return 11
+        ),
+    ]
+
+
+def register_browser_skills(
+    registry: SkillRegistry,
+    *,
+    verify_tests: bool = True,
+    cancellation_check: Callable[[], bool] | None = None,
+    form_planner: Callable[[], Any] | None = None,
+) -> int:
+    if not _bs.PLAYWRIGHT_AVAILABLE:
+        return 0
+
+    skills = [
+        *_browser_read_nav_skills(),
+        *_browser_interaction_skills(),
+        make_verified_browser_skill(cancellation_check, form_planner=form_planner),
+    ]
+    for skill in skills:
+        registry.register(skill, verify_tests=verify_tests)
+    return len(skills)

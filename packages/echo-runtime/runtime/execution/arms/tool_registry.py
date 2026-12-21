@@ -419,53 +419,12 @@ class ToolRegistry:
         """Register a final result observer (dsh ``tools/result``)."""
         return self._register_handler(self._on_result, handler)
 
-    async def call_tool(
+    async def _run_pre_execute_and_approval(
         self,
         tool_name: str,
-        input: dict[str, Any],
-        *,
-        context: ToolCallContext | None = None,
-        approve: Callable[[ToolCallContext], Awaitable[bool]] | None = None,
-        scope: str | None = None,
-    ) -> ToolCallResult:
-        """Call a registered tool by name.
-
-        Args:
-            tool_name: The tool to call.
-            input: Input parameters for the tool.
-            context: Optional call context for event handlers.
-            approve: Optional interactive approver for ``ask`` gates.
-                Absent approval support turns ``ask`` into denial.
-            scope: Optional scope key. The scoped layer shadows the
-                global layer for this call.
-
-        Returns:
-            ToolCallResult with output and timing info.
-
-        Pipeline (dsh four-stage):
-            pre-execute (allow/deny/ask) → will_call (legacy emit) →
-            execute (wrappers + cooperative timeout) → canonical output
-            validation → post-execute (accept/replace/block) →
-            finalize_content (always once) → did_call (legacy emit) →
-            result (emit).
-        """
-        tool = self._resolve_tool(tool_name, scope)
-        if tool is None:
-            return ToolCallResult(
-                tool_name=tool_name,
-                success=False,
-                output=None,
-                error=f"Tool '{tool_name}' is not registered",
-            )
-
-        # Build call context
-        if context is None:
-            context = ToolCallContext(
-                tool_name=tool_name,
-                input=input,
-            )
-
-        # Stage 1 · pre-execute decision chain (dsh tools/pre-execute).
+        context: ToolCallContext,
+        approve: Callable[[ToolCallContext], Awaitable[bool]] | None,
+    ) -> ToolCallResult | None:
         decision = await self._run_pre_execute(context)
         if decision == PreToolDecision.DENY:
             return ToolCallResult(
@@ -474,58 +433,47 @@ class ToolRegistry:
                 output=None,
                 error="Tool call denied by pre-execute policy",
             )
-        if decision == PreToolDecision.ASK:
-            if approve is None:
-                return ToolCallResult(
-                    tool_name=tool_name,
-                    success=False,
-                    output=None,
-                    error="Tool call requires approval but no approver is configured",
-                )
-            granted = False
-            try:
-                granted = bool(await approve(context))
-            except Exception as e:
-                return ToolCallResult(
-                    tool_name=tool_name,
-                    success=False,
-                    output=None,
-                    error=f"Approval gate failed: {e}",
-                )
-            if not granted:
-                return ToolCallResult(
-                    tool_name=tool_name,
-                    success=False,
-                    output=None,
-                    error="Tool call rejected by approval",
-                )
+        if decision != PreToolDecision.ASK:
+            return None
+        if approve is None:
+            return ToolCallResult(
+                tool_name=tool_name,
+                success=False,
+                output=None,
+                error="Tool call requires approval but no approver is configured",
+            )
+        try:
+            granted = bool(await approve(context))
+        except Exception as exc:
+            return ToolCallResult(
+                tool_name=tool_name,
+                success=False,
+                output=None,
+                error=f"Approval gate failed: {exc}",
+            )
+        if not granted:
+            return ToolCallResult(
+                tool_name=tool_name,
+                success=False,
+                output=None,
+                error="Tool call rejected by approval",
+            )
+        return None
 
-        self._call_count += 1
-
-        # Stage 2 · legacy emit hook (backward compatibility).
-        for handler in self._on_will_call:
-            try:
-                await handler(context)
-            except Exception as e:
-                return ToolCallResult(
-                    tool_name=tool_name,
-                    success=False,
-                    output=None,
-                    error=f"Pre-call hook failed: {e}",
-                )
-
-        # Stage 3 · execute (wrappers + cooperative timeout).
+    async def _execute_and_validate_tool(
+        self,
+        tool_name: str,
+        tool: ToolDefinition,
+        context: ToolCallContext,
+        input: dict[str, Any],
+    ) -> ToolCallResult:
         start_time = time.perf_counter()
         try:
-            with trace_stage(
-                "tool.call",
-                tool_name=tool_name,
-            ) as span:
+            with trace_stage("tool.call", tool_name=tool_name) as span:
                 span.set_attribute("echo.tool.input_keys", list(input.keys()))
                 output = await self._run_execute(context, tool, input)
                 elapsed_ms = (time.perf_counter() - start_time) * 1000
                 span.set_attribute("echo.tool.elapsed_ms", elapsed_ms)
-
             result = ToolCallResult(
                 tool_name=tool_name,
                 success=True,
@@ -533,47 +481,51 @@ class ToolRegistry:
                 elapsed_ms=elapsed_ms,
             )
         except TimeoutError:
-            result = ToolCallResult(
+            return ToolCallResult(
                 tool_name=tool_name,
                 success=False,
                 output=None,
                 error=f"Tool '{tool_name}' timed out",
                 elapsed_ms=(time.perf_counter() - start_time) * 1000,
             )
-        except Exception as e:
-            elapsed_ms = (time.perf_counter() - start_time) * 1000
+        except Exception as exc:
             _logger.exception("tool call failed: %s", tool_name)
-            result = ToolCallResult(
+            return ToolCallResult(
                 tool_name=tool_name,
                 success=False,
                 output=None,
-                error=str(e),
-                elapsed_ms=elapsed_ms,
+                error=str(exc),
+                elapsed_ms=(time.perf_counter() - start_time) * 1000,
             )
-
-        # Stage 4 · canonical output validation (dsh output contract).
         if result.success and tool.output_schema is not None:
             try:
                 _validate_output_value(result.output, tool.output_schema)
-            except ValueError as e:
-                result = ToolCallResult(
+            except ValueError as exc:
+                return ToolCallResult(
                     tool_name=tool_name,
                     success=False,
                     output=None,
-                    error=f"Output contract violation: {e}",
+                    error=f"Output contract violation: {exc}",
                     elapsed_ms=result.elapsed_ms,
                 )
+        return result
 
-        # Stage 5 · post-execute decision chain (dsh tools/post-execute).
+    async def _run_post_execute_and_finalize(
+        self,
+        tool_name: str,
+        tool: ToolDefinition,
+        context: ToolCallContext,
+        result: ToolCallResult,
+    ) -> ToolCallResult:
         for handler in self._on_post_execute:
             try:
                 decision = await _maybe_await(handler(context, result))
-            except Exception as e:
+            except Exception as exc:
                 result = ToolCallResult(
                     tool_name=tool_name,
                     success=False,
                     output=None,
-                    error=f"Post-execute gate failed: {e}",
+                    error=f"Post-execute gate failed: {exc}",
                     elapsed_ms=result.elapsed_ms,
                 )
                 break
@@ -586,10 +538,6 @@ class ToolRegistry:
                     elapsed_ms=result.elapsed_ms,
                 )
                 break
-
-        # Stage 6 · last-mile finalization, exactly once per outcome
-        # (including failures), before materialization (dsh
-        # finalizeContent).
         if tool.finalize_content is not None:
             try:
                 finalized = tool.finalize_content(result)
@@ -603,22 +551,56 @@ class ToolRegistry:
                     )
             except Exception:
                 _logger.exception("finalize_content failed for tool: %s", tool_name)
-
-        # Stage 7 · legacy emit hook (backward compatibility).
         for handler in self._on_did_call:
             try:
                 await handler(result)
             except (TypeError, ValueError, RuntimeError):
                 _logger.warning("Post-call hook failed for tool: %s", tool_name)
-
-        # Stage 8 · final result observation (dsh tools/result).
         for handler in self._on_result:
             try:
                 await handler(result)
             except Exception:
                 _logger.exception("Result hook failed for tool: %s", tool_name)
-
         return result
+
+    async def call_tool(
+        self,
+        tool_name: str,
+        input: dict[str, Any],
+        *,
+        context: ToolCallContext | None = None,
+        approve: Callable[[ToolCallContext], Awaitable[bool]] | None = None,
+        scope: str | None = None,
+    ) -> ToolCallResult:
+        """Call a registered tool by name through the 8-stage tool pipeline."""
+        tool = self._resolve_tool(tool_name, scope)
+        if tool is None:
+            return ToolCallResult(
+                tool_name=tool_name,
+                success=False,
+                output=None,
+                error=f"Tool '{tool_name}' is not registered",
+            )
+        if context is None:
+            context = ToolCallContext(tool_name=tool_name, input=input)
+
+        if denied := await self._run_pre_execute_and_approval(tool_name, context, approve):
+            return denied
+
+        self._call_count += 1
+        for handler in self._on_will_call:
+            try:
+                await handler(context)
+            except Exception as exc:
+                return ToolCallResult(
+                    tool_name=tool_name,
+                    success=False,
+                    output=None,
+                    error=f"Pre-call hook failed: {exc}",
+                )
+
+        result = await self._execute_and_validate_tool(tool_name, tool, context, input)
+        return await self._run_post_execute_and_finalize(tool_name, tool, context, result)
 
     async def _run_pre_execute(
         self,

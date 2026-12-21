@@ -279,21 +279,15 @@ class RegenerationScheduler:
         with self._tick_run_lock:
             self._tick_once_locked()
 
-    def _tick_once_locked(self) -> None:
-        with self._lock:
-            self._tick_count += 1
-            n = self._tick_count
-            learning_scope = self._config.learning_scope
-            learning_scope_meta = self._learning_scope_meta()
-        summary: dict[str, Any] = {
-            "tick": n,
-            "ts": time.time(),
-            "learning_scope": learning_scope_meta,
-        }
-        out_dir = Path(self._config.output_dir)
-        journal = self._stack.journal
-
-        # ─── 1. RuleExtractor ────────────────────
+    def _tick_rules_and_memories(
+        self,
+        *,
+        n: int,
+        out_dir: Path,
+        journal: Any,
+        learning_scope: Any,
+        summary: dict[str, Any],
+    ) -> None:
         try:
             from runtime.safety.recovery.rule_extractor import RuleExtractor
 
@@ -325,11 +319,8 @@ class RegenerationScheduler:
             _LOG.warning("RuleExtractor tick failed: %s", exc)
             summary["rules"] = "err"
 
-        # ─── 2. MemoryConsolidator ──────────────
         try:
-            from runtime.safety.recovery.memory_consolidator import (
-                MemoryConsolidator,
-            )
+            from runtime.safety.recovery.memory_consolidator import MemoryConsolidator
 
             consolidator = (
                 MemoryConsolidator(journal=journal, scope=learning_scope)
@@ -337,10 +328,6 @@ class RegenerationScheduler:
                 else MemoryConsolidator(journal=journal)
             )
             memory_report = consolidator.consolidate()
-            # ``ConsolidationReport`` exposes the durable memories through
-            # ``memories_produced``.  Older duck-typed test reports happened
-            # to provide ``memories`` and masked this mismatch, leaving the
-            # real scheduler to persist and inject an empty list forever.
             mem_obj = list(memory_report.memories_produced)
             payload = {
                 "tick": n,
@@ -367,28 +354,33 @@ class RegenerationScheduler:
             _LOG.warning("MemoryConsolidator tick failed: %s", exc)
             summary["memories"] = "err"
 
+    def _tick_workflow_recipe_and_gepa(
+        self,
+        *,
+        n: int,
+        out_dir: Path,
+        journal: Any,
+        learning_scope: Any,
+        summary: dict[str, Any],
+    ) -> None:
         try:
-            from runtime.safety.recovery.workflow_rewriter import (
-                WorkflowRewriter,
-            )
+            from runtime.safety.recovery.workflow_rewriter import WorkflowRewriter
 
             try:
                 with open(out_dir / "learned_rules.json", encoding="utf-8") as fh:
-                    _rl = json.load(fh).get("rules", []) or []
+                    rules_list = json.load(fh).get("rules", []) or []
             except (OSError, json.JSONDecodeError):
-                _rl = []
+                rules_list = []
             rewriter = (
                 WorkflowRewriter(journal=journal, scope=learning_scope)
                 if learning_scope is not None
                 else WorkflowRewriter(journal=journal)
             )
-            workflow_report = rewriter.analyze(rules=_rl)
+            workflow_report = rewriter.analyze(rules=rules_list)
             payload = {
                 "tick": n,
                 "ts": time.time(),
-                "proposals": _to_jsonable(
-                    getattr(workflow_report, "proposals", None) or [],
-                ),
+                "proposals": _to_jsonable(getattr(workflow_report, "proposals", None) or []),
                 "summary": _to_jsonable(
                     {k: v for k, v in vars(workflow_report).items() if k != "proposals"}
                     if hasattr(workflow_report, "__dict__")
@@ -403,11 +395,8 @@ class RegenerationScheduler:
             _LOG.warning("WorkflowRewriter tick failed: %s", exc)
             summary["proposals"] = "err"
 
-        # ─── 4. RecipeEvaluator ─────────────────
         try:
-            from runtime.safety.recovery.recipe_evaluator import (
-                RecipeEvaluator,
-            )
+            from runtime.safety.recovery.recipe_evaluator import RecipeEvaluator
 
             evaluator = (
                 RecipeEvaluator(journal=journal, scope=learning_scope)
@@ -433,61 +422,51 @@ class RegenerationScheduler:
             from runtime.safety.recovery import forge_auto_tick as _fat
 
             _fat.bind_stack(self._stack)
-            # Source of truth is the feature-flag system (env → legacy_env →
-            # file → default); reading os.environ directly ignored runtime
-            # flag changes via feature_flags.json. Default stays disabled.
-            _apply = _ff.is_on("regeneration.gepa_auto_apply")
-            _tr = (
-                _fat.run_tick(apply=_apply, journal=journal, scope=learning_scope)
+            apply_gepa = _ff.is_on("regeneration.gepa_auto_apply")
+            gepa_res = (
+                _fat.run_tick(apply=apply_gepa, journal=journal, scope=learning_scope)
                 if learning_scope is not None
-                else _fat.run_tick(apply=_apply, journal=journal)
+                else _fat.run_tick(apply=apply_gepa, journal=journal)
             )
             payload = {
                 "tick": n,
                 "ts": time.time(),
-                "auto_apply": _apply,
-                "elapsed_s": _tr.elapsed_s,
-                "recipes_scanned": _tr.recipes_scanned,
-                "recipes_promoted": _tr.recipes_promoted,
-                "results": _tr.results,
+                "auto_apply": apply_gepa,
+                "elapsed_s": gepa_res.elapsed_s,
+                "recipes_scanned": gepa_res.recipes_scanned,
+                "recipes_promoted": gepa_res.recipes_promoted,
+                "results": gepa_res.results,
             }
             _atomic_write_json(out_dir / "gepa_proposals.json", payload)
-            summary["gepa_proposals"] = len(_tr.results or [])
-            summary["gepa_promoted"] = _tr.recipes_promoted
+            summary["gepa_proposals"] = len(gepa_res.results or [])
+            summary["gepa_promoted"] = gepa_res.recipes_promoted
         except Exception as exc:
             _LOG.warning("GEPA dry-run tick failed: %s", exc)
             summary["gepa_proposals"] = "err"
 
-        # ─── 6. SkillForge (need registry) ─────────
+    def _tick_forge_and_topology(
+        self,
+        *,
+        n: int,
+        out_dir: Path,
+        journal: Any,
+        learning_scope: Any,
+        summary: dict[str, Any],
+    ) -> None:
         try:
-            registry = getattr(
-                getattr(self._stack, "executor", None),
-                "registry",
-                None,
-            )
+            registry = getattr(getattr(self._stack, "executor", None), "registry", None)
             if registry is not None:
                 from runtime.safety.recovery.skill_forge import SkillForge
 
                 governed_factory = getattr(SkillForge, "for_governed_rollout", None)
                 if not callable(governed_factory):
-                    # Older SkillForge implementations promoted directly into
-                    # the live registry.  Never fall back to that constructor:
-                    # a mixed-version deployment must skip the stage rather
-                    # than silently bypass candidate governance.
                     raise GovernedSkillForgeUnavailable(
                         "SkillForge does not expose for_governed_rollout()",
                     )
                 forge = (
-                    governed_factory(
-                        journal=journal,
-                        registry=registry,
-                        scope=learning_scope,
-                    )
+                    governed_factory(journal=journal, registry=registry, scope=learning_scope)
                     if learning_scope is not None
-                    else governed_factory(
-                        journal=journal,
-                        registry=registry,
-                    )
+                    else governed_factory(journal=journal, registry=registry)
                 )
                 forge_report = forge.run()
                 candidates = getattr(forge_report, "evolution_candidates", None)
@@ -511,24 +490,9 @@ class RegenerationScheduler:
             else:
                 summary["forged"] = "skip(no_registry)"
         except Exception as exc:  # noqa: BLE001
-            _LOG.warning(
-                "SkillForge tick failed (%s): %s",
-                type(exc).__name__,
-                exc,
-            )
-            # Keep the exception type in the summary so recurring patterns
-            # (e.g. a duplicate-name crash loop) are visible without grepping
-            # logs — a bare "err" hid the type.
+            _LOG.warning("SkillForge tick failed (%s): %s", type(exc).__name__, exc)
             summary["forged"] = f"err:{type(exc).__name__}"
 
-        # ─── 7. TopologyEvolver ─────────────────────
-        # Organization-level reflection: read team-topology
-        # performance history and emit ``swap_agent`` /
-        # ``switch_protocol`` / ``adjust_quality_threshold``
-        # proposals to ``topology_proposals.json``. Gated by
-        # ``MutationKind.EVOLVE_TOPOLOGY`` inside ``tick()`` so a
-        # PANIC freeze halts organization evolution alongside the
-        # individual-agent paths above.
         try:
             from runtime.safety.organization.evolver import TopologyEvolver
             from runtime.safety.organization.forge import load_registry
@@ -545,7 +509,13 @@ class RegenerationScheduler:
             _LOG.warning("TopologyEvolver tick failed: %s", exc)
             summary["topology_proposals"] = "err"
 
-        # ─── 8. Evolution Fitness ─────────────────
+    def _tick_fitness_and_canary(
+        self,
+        *,
+        n: int,
+        out_dir: Path,
+        summary: dict[str, Any],
+    ) -> None:
         try:
             from runtime.safety.evolution.fitness import compute_fitness
 
@@ -557,9 +527,7 @@ class RegenerationScheduler:
                     fitness_entries.append(_fitness_entry(agent_id, fitness_report))
                 except Exception as exc:  # noqa: BLE001 — isolate agents within the tick
                     _LOG.warning("Evolution fitness failed for %s: %s", agent_id, exc)
-                    fitness_entries.append(
-                        {"agent_id": agent_id, "error": type(exc).__name__},
-                    )
+                    fitness_entries.append({"agent_id": agent_id, "error": type(exc).__name__})
 
             successful_fitness = [entry for entry in fitness_entries if "error" not in entry]
             worst_fitness = (
@@ -606,10 +574,8 @@ class RegenerationScheduler:
             _LOG.warning("Evolution fitness tick failed: %s", exc)
             summary["evolution_fitness"] = "err"
 
-        # ─── 9. Drift Monitor ───────────────────
         self._record_drift_tick(out_dir, n, summary)
 
-        # ─── 10. Canary Check ───────────────────
         try:
             from runtime.safety.evolution.canary import CanaryManager
 
@@ -629,6 +595,31 @@ class RegenerationScheduler:
         except Exception as exc:
             _LOG.warning("Canary check tick failed: %s", exc)
             summary["evolution_canaries"] = "err"
+
+    def _tick_once_locked(self) -> None:
+        with self._lock:
+            self._tick_count += 1
+            n = self._tick_count
+            learning_scope = self._config.learning_scope
+            learning_scope_meta = self._learning_scope_meta()
+        summary: dict[str, Any] = {
+            "tick": n,
+            "ts": time.time(),
+            "learning_scope": learning_scope_meta,
+        }
+        out_dir = Path(self._config.output_dir)
+        journal = self._stack.journal
+
+        self._tick_rules_and_memories(
+            n=n, out_dir=out_dir, journal=journal, learning_scope=learning_scope, summary=summary
+        )
+        self._tick_workflow_recipe_and_gepa(
+            n=n, out_dir=out_dir, journal=journal, learning_scope=learning_scope, summary=summary
+        )
+        self._tick_forge_and_topology(
+            n=n, out_dir=out_dir, journal=journal, learning_scope=learning_scope, summary=summary
+        )
+        self._tick_fitness_and_canary(n=n, out_dir=out_dir, summary=summary)
 
         with self._lock:
             self._last_summary = summary

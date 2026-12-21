@@ -34,7 +34,7 @@ from runtime.protocol import (
     ServerMethod,
 )
 from runtime.protocol.text_limits import MAX_SUBAGENT_ANSWER_CHARS
-from runtime.sensing.gateway._realtime_react_stream_drive import (
+from runtime.sensing.gateway._realtime_agent_stream_drive import (
     _emit_subagent_lifecycle_item,
     _emit_subagent_progress_item,
     _parse_lifecycle_preview,

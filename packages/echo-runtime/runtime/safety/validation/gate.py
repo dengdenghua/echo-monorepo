@@ -140,6 +140,137 @@ def _trust_signal_enabled(explicit: bool | None) -> bool:
     return False
 
 
+def _check_pii_outbound(
+    message: str,
+    orig_hash: str,
+    clause_overrides: dict[str, str],
+) -> Verdict | None:
+    """Apply PII rewrite/block/journal-override rules for external destinations."""
+    from .profiles import enforces_pii_rewrite
+
+    sanitized, pii_hits = scrub_pii(message)
+    if not pii_hits:
+        return None
+    blocking_hits = [h for h in pii_hits if clause_overrides.get(h.clause_id) == "block"]
+    if blocking_hits:
+        return Verdict(
+            action="block",
+            sanitized_text="",
+            violations=list(pii_hits),
+            reason=(
+                "blocked: override block on clause(s) "
+                + ", ".join(sorted({h.clause_id for h in blocking_hits}))
+            ),
+            original_text_hash=orig_hash,
+        )
+    non_journal_hits = [h for h in pii_hits if clause_overrides.get(h.clause_id) != "journal"]
+    if not non_journal_hits:
+        return Verdict(
+            action="allow",
+            sanitized_text=message,
+            violations=list(pii_hits),
+            reason=(
+                f"audit_only_override: {len(pii_hits)} PII match(es) "
+                "on journal-overridden clause(s)"
+            ),
+            original_text_hash=orig_hash,
+        )
+    if enforces_pii_rewrite():
+        reason = f"rewrote: {len(pii_hits)} PII match(es) · " + ", ".join(
+            sorted({h.description for h in pii_hits})
+        )
+        return Verdict(
+            action="rewrite",
+            sanitized_text=sanitized,
+            violations=list(pii_hits),
+            reason=reason,
+            original_text_hash=orig_hash,
+            sanitized_text_hash=_hash(sanitized),
+        )
+    return Verdict(
+        action="allow",
+        sanitized_text=message,
+        violations=list(pii_hits),
+        reason=f"audit_only: {len(pii_hits)} PII match(es) · profile=lax · not rewritten",
+        original_text_hash=orig_hash,
+    )
+
+
+def _check_llm_judge_outbound(
+    message: str,
+    destination: str,
+    session: Any,
+    orig_hash: str,
+) -> Verdict | None:
+    """Apply semantic LLM judge verdicts when wired, degrading safely on judge error."""
+    import logging
+
+    try:
+        from .judge import get_judge
+        from .profiles import enforces_judge_verdict
+
+        jv = get_judge()(message, destination, session)
+        judge_hard = enforces_judge_verdict()
+        if jv.action == "block":
+            return Verdict(
+                action="block" if judge_hard else "allow",
+                sanitized_text="" if judge_hard else message,
+                violations=[],
+                reason=f"{'judge_block' if judge_hard else 'audit_only_judge_block'}: {jv.reason}",
+                original_text_hash=orig_hash,
+            )
+        if jv.action == "human_gate":
+            return Verdict(
+                action="human_gate" if judge_hard else "allow",
+                sanitized_text=message,
+                violations=[],
+                reason=(
+                    f"{'judge_escalate' if judge_hard else 'audit_only_judge_escalate'}: "
+                    f"{jv.reason}"
+                ),
+                original_text_hash=orig_hash,
+            )
+    except Exception as exc:  # noqa: BLE001 — judge must never crash gate
+        logging.getLogger("runtime.safety.validation.gate").debug(
+            "outbound judge skipped on error: %s", exc
+        )
+    return None
+
+
+def _check_trust_signal_outbound(
+    message: str,
+    orig_hash: str,
+    enable_trust_signal: bool | None,
+    is_owner: bool,
+) -> Verdict | None:
+    """Escalate clean external messages to human_gate when guard trust is suspect."""
+    if not (_trust_signal_enabled(enable_trust_signal) and not is_owner):
+        return None
+    import logging
+
+    try:
+        from .trust_signal import classify_trust_score, fetch_current_trust_score
+
+        score = fetch_current_trust_score()
+        if classify_trust_score(score) == "suspect":
+            return Verdict(
+                action="human_gate",
+                sanitized_text=message,
+                violations=[],
+                reason=(
+                    f"trust_signal_escalate: guard trust {score:.2f} "
+                    "(suspect) — recent security guards firing on "
+                    "real catches; human review recommended"
+                ),
+                original_text_hash=orig_hash,
+            )
+    except Exception as exc:  # noqa: BLE001 — trust signal must not crash gate
+        logging.getLogger("runtime.safety.validation.gate").debug(
+            "outbound trust signal skipped on error: %s", exc
+        )
+    return None
+
+
 def check_outbound(
     message: str,
     destination: str,
@@ -198,31 +329,19 @@ def check_outbound(
     """
     orig_hash = _hash(message)
     clause_overrides = _resolve_overrides(session, overrides)
-
     is_owner = destination in owner_destinations or any(
         destination.startswith(p) for p in owner_destinations
     )
 
-    # ── Pass 1: secrets (Block · never Rewrite) ─────────────
-    # Secret leaks aren't "oopsie-then-scrub" · once an API key
-    # reaches the network the token is compromised. Block is the
-    # only safe action · even for owner destinations (the owner
-    # might paste the log into Slack later).
     secret_hits = scan_secrets(message)
     if secret_hits:
-        # Secrets are hard-floor · ``journal`` override is NOT
-        # honored (would let credentials on the wire · hard no).
-        # We explicitly log an attempt rather than silently
-        # promoting · so misconfiguration gets noticed.
         journal_attempts = [
             h for h in secret_hits if clause_overrides.get(h.clause_id) == "journal"
         ]
         if journal_attempts:
             import logging
 
-            logging.getLogger(
-                "runtime.safety.validation.gate",
-            ).warning(
+            logging.getLogger("runtime.safety.validation.gate").warning(
                 "override 'journal' for %d secret hit(s) IGNORED · "
                 "secrets always block (hard floor)",
                 len(journal_attempts),
@@ -238,12 +357,8 @@ def check_outbound(
             original_text_hash=orig_hash,
         )
 
-    # ── Pass 2: PII (Rewrite to owner-safe · Block to external)
-    # For owner destinations · PII is allowed (their own data).
-    # For external · Rewrite with placeholders so the message
-    # still lands with the intent but without the identifiers.
     if is_owner:
-        pii_hits = scan_pii(message)  # still record for audit
+        pii_hits = scan_pii(message)
         return Verdict(
             action="allow",
             sanitized_text=message,
@@ -252,144 +367,18 @@ def check_outbound(
             original_text_hash=orig_hash,
         )
 
-    from .profiles import enforces_pii_rewrite
+    pii_verdict = _check_pii_outbound(message, orig_hash, clause_overrides)
+    if pii_verdict is not None:
+        return pii_verdict
 
-    sanitized, pii_hits = scrub_pii(message)
-    if pii_hits:
-        # Clause-level "block" override · any hit on an overridden
-        # clause forces a block (even if profile would just scrub).
-        blocking_hits = [h for h in pii_hits if clause_overrides.get(h.clause_id) == "block"]
-        if blocking_hits:
-            return Verdict(
-                action="block",
-                sanitized_text="",
-                violations=list(pii_hits),
-                reason=(
-                    "blocked: override block on clause(s) "
-                    + ", ".join(sorted({h.clause_id for h in blocking_hits}))
-                ),
-                original_text_hash=orig_hash,
-            )
-        # Clause-level "journal" override · if ALL hits are journal-
-        # overridden, downgrade to audit-only allow. Mixed case
-        # (some journal + some not) falls through to the profile's
-        # rewrite behavior on the non-overridden hits.
-        non_journal_hits = [h for h in pii_hits if clause_overrides.get(h.clause_id) != "journal"]
-        if not non_journal_hits and pii_hits:
-            return Verdict(
-                action="allow",
-                sanitized_text=message,
-                violations=list(pii_hits),
-                reason=(
-                    f"audit_only_override: {len(pii_hits)} PII match(es) "
-                    "on journal-overridden clause(s)"
-                ),
-                original_text_hash=orig_hash,
-            )
-        if enforces_pii_rewrite():
-            sanitized_hash = _hash(sanitized)
-            reason = f"rewrote: {len(pii_hits)} PII match(es) · " + ", ".join(
-                sorted({h.description for h in pii_hits})
-            )
-            return Verdict(
-                action="rewrite",
-                sanitized_text=sanitized,
-                violations=list(pii_hits),
-                reason=reason,
-                original_text_hash=orig_hash,
-                sanitized_text_hash=sanitized_hash,
-            )
-        # lax profile · PII allowed through · violations still
-        # recorded so the journal can surface audit reports.
-        return Verdict(
-            action="allow",
-            sanitized_text=message,
-            violations=list(pii_hits),
-            reason=(f"audit_only: {len(pii_hits)} PII match(es) · profile=lax · not rewritten"),
-            original_text_hash=orig_hash,
-        )
+    judge_verdict = _check_llm_judge_outbound(message, destination, session, orig_hash)
+    if judge_verdict is not None:
+        return judge_verdict
 
-    # ── Pass 3: LLM judge (semantic gate for cases regex misses)
-    # Default judge is null · if no judge wired at bootstrap, this
-    # is a no-op. A real judge can upgrade ``allow`` to ``block``
-    # or ``human_gate`` based on content the regex can't reason
-    # about (e.g. ransomware-authoring requests phrased in prose).
-    try:
-        from .judge import get_judge
-        from .profiles import enforces_judge_verdict
+    trust_verdict = _check_trust_signal_outbound(message, orig_hash, enable_trust_signal, is_owner)
+    if trust_verdict is not None:
+        return trust_verdict
 
-        jv = get_judge()(message, destination, session)
-        judge_hard = enforces_judge_verdict()
-        if jv.action == "block":
-            if judge_hard:
-                return Verdict(
-                    action="block",
-                    sanitized_text="",
-                    violations=[],
-                    reason=f"judge_block: {jv.reason}",
-                    original_text_hash=orig_hash,
-                )
-            # normal/lax · audit-only · let the message through
-            # but tag the reason so downstream log pipelines can
-            # surface the would-be block for human review.
-            return Verdict(
-                action="allow",
-                sanitized_text=message,
-                violations=[],
-                reason=f"audit_only_judge_block: {jv.reason}",
-                original_text_hash=orig_hash,
-            )
-        if jv.action == "human_gate":
-            if judge_hard:
-                return Verdict(
-                    action="human_gate",
-                    sanitized_text=message,
-                    violations=[],
-                    reason=f"judge_escalate: {jv.reason}",
-                    original_text_hash=orig_hash,
-                )
-            return Verdict(
-                action="allow",
-                sanitized_text=message,
-                violations=[],
-                reason=f"audit_only_judge_escalate: {jv.reason}",
-                original_text_hash=orig_hash,
-            )
-    except Exception:  # noqa: BLE001 — judge must never crash gate
-        pass
-
-    # ── Pass 4: trust signal (opt-in escalation) ─────────────
-    # When enabled and the destination isn't owner-only, consult
-    # the guard-telemetry-derived trust score. If the agent has
-    # been tripping real security guards repeatedly (suspect
-    # bucket), upgrade ``allow`` to ``human_gate`` so a human
-    # reviews this message. The signal NEVER relaxes — it only
-    # tightens. Owner destinations are exempt because the owner
-    # doesn't need to gate their own surfaces.
-    if _trust_signal_enabled(enable_trust_signal) and not is_owner:
-        try:
-            from .trust_signal import (
-                classify_trust_score,
-                fetch_current_trust_score,
-            )
-
-            score = fetch_current_trust_score()
-            if classify_trust_score(score) == "suspect":
-                return Verdict(
-                    action="human_gate",
-                    sanitized_text=message,
-                    violations=[],
-                    reason=(
-                        f"trust_signal_escalate: guard trust {score:.2f} "
-                        "(suspect) — recent security guards firing on "
-                        "real catches; human review recommended"
-                    ),
-                    original_text_hash=orig_hash,
-                )
-        except Exception:  # noqa: BLE001 — trust signal must not crash gate
-            pass
-
-    # Nothing hit · allow through unchanged.
     return Verdict(
         action="allow",
         sanitized_text=message,

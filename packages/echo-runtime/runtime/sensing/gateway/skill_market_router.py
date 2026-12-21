@@ -116,6 +116,35 @@ def create_skill_market_router(
             "message": result.message,
         }
 
+    @router.post(
+        "/api/skills/market/import-archive",
+        dependencies=[Depends(_admin_dep)],
+    )
+    def import_skill_archive(body: dict[str, Any] | None = None) -> dict[str, Any]:
+        from runtime.platform.plugins._archive_safety import decode_base64_archive
+
+        payload = body or {}
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "request body must be a JSON object")
+        try:
+            archive_bytes = decode_base64_archive(str(payload.get("content_base64") or ""))
+            result = skill_market.import_archive(
+                archive_bytes,
+                filename=str(payload.get("filename") or ""),
+                overwrite=payload.get("overwrite") is True,
+            )
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        if result.status == "failed":
+            raise HTTPException(400, result.message)
+        return {
+            "name": result.name,
+            "version": result.version,
+            "path": result.path,
+            "status": result.status,
+            "message": result.message,
+        }
+
     @router.delete(
         "/api/skills/market/install/{name}",
         dependencies=[Depends(_admin_dep)],

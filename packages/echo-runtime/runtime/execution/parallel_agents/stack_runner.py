@@ -424,6 +424,174 @@ def _run_codex_member(
     return result.output or f"[{agent.display_name} completed via Codex]"
 
 
+def _resolve_stack_runner_agent(
+    agent_registry: Any,
+    subagent_name: str,
+    ctx: dict[str, Any],
+) -> tuple[Any, str, Any]:
+    """Look up ``subagent_name`` in ``agent_registry`` and compose its runtime soul/model."""
+    agent = None
+    if agent_registry is not None and subagent_name:
+        if hasattr(agent_registry, "has") and agent_registry.has(subagent_name):
+            agent = agent_registry.get(subagent_name)
+        elif subagent_name not in ("general-purpose", "general", ""):
+            _log.info(
+                "subagent_name %r not in registry · running in free mode",
+                subagent_name,
+            )
+
+    runtime_soul = ""
+    model = ctx.get("model_name")
+    if agent is not None:
+        try:
+            from runtime.execution.agents.loader import compose_runtime_soul
+
+            runtime_soul = compose_runtime_soul(agent, metadata=ctx or {})
+        except (ImportError, AttributeError):  # noqa: BLE001
+            runtime_soul = agent.soul
+        if not model:
+            model = getattr(agent, "model", None)
+    return agent, runtime_soul, model
+
+
+def _prepare_native_stack_execution(
+    *,
+    planner: Any,
+    agent: Any,
+    runtime_soul: str,
+    model: Any,
+    subagent_name: str,
+    description: str,
+    ctx: dict[str, Any],
+) -> tuple[dict[str, Any], ParsedIntent, Any, dict[str, Any], Any, Any]:
+    """Build planner kwargs, intent, actor, session metadata, thread_id, and emitter."""
+    plan_kwargs: dict[str, Any] = {}
+    try:
+        accepted = set(inspect.signature(planner.plan).parameters.keys())
+    except (TypeError, ValueError):
+        accepted = {"allowed_skills", "soul", "model"}
+    if agent is not None:
+        plan_kwargs["allowed_skills"] = agent.allowed_skill_union() or None
+        if runtime_soul:
+            plan_kwargs["soul"] = runtime_soul
+    if model and model not in ("echo-ai", ""):
+        plan_kwargs["model"] = model
+
+    actor = ctx.get("actor") or ctx.get("file_write_owner")
+    runtime_metadata: dict[str, Any] = (
+        cast(dict[str, Any], ctx.get("runtime_session_metadata"))
+        if isinstance(ctx.get("runtime_session_metadata"), dict)
+        else {}
+    )
+    shared_request = current_execution_request()
+    parent = current_session()
+    if shared_request is not None and parent is not None:
+        runtime_metadata = {**runtime_metadata, **parent.metadata}
+        actor = shared_request.task.actor_id
+    emit_tool_event = ctx.get("emit_tool_event") if callable(ctx.get("emit_tool_event")) else None
+    thread_id = ctx.get("thread_id")
+
+    user_context = {
+        "subagent_name": subagent_name,
+        "parallel": True,
+        **({"thread_id": ctx["thread_id"]} if ctx.get("thread_id") else {}),
+    }
+    for key in (
+        "lead_agent_name",
+        "research_job_id",
+        "research_ephemeral_workers",
+        "research_sources",
+        "research_materials",
+        "research_roles",
+        "research_prefetch_logs",
+        "_inherited_injection_taint",
+    ):
+        if key in ctx:
+            user_context[key] = ctx[key]
+
+    intent = ParsedIntent(
+        raw=description,
+        intent_type="task",
+        normalized_goal=description,
+        user_context=user_context,
+    )
+    safe_kwargs = {k: v for k, v in plan_kwargs.items() if k in accepted}
+    return safe_kwargs, intent, actor, runtime_metadata, thread_id, emit_tool_event
+
+
+def _execute_native_stack_task(
+    *,
+    planner: Any,
+    runtime: Any,
+    agent: Any,
+    subagent_name: str,
+    safe_kwargs: dict[str, Any],
+    intent: ParsedIntent,
+    actor: Any,
+    runtime_metadata: dict[str, Any],
+    thread_id: Any,
+    cancel_event: Any,
+    default_tokens: int,
+    default_usd: float,
+    default_latency_ms: int,
+    default_arm: str,
+    emit_tool_event: Any,
+    summarizer: Callable[[Trajectory], str],
+) -> str:
+    """Plan and run one native subagent task within a scoped ``Session``."""
+    from runtime.core.cerebrum.planner import PlannerError
+
+    parent = current_session()
+    with session_scope(
+        Session(
+            actor=actor,
+            agent=agent,
+            thread_id=thread_id,
+            metadata=runtime_metadata,
+            **({"turn_id": parent.turn_id} if parent is not None else {}),
+        )
+    ):
+        if not runtime_metadata.get("workspace_path"):
+            try:
+                from runtime.platform.process.scope import resolve_execution_scope
+
+                fallback_root = resolve_execution_scope(current_session()).primary_read
+                if fallback_root is not None:
+                    fallback_root.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                _log.warning("subagent fallback workspace unavailable: %s", exc)
+        try:
+            graph = planner.plan(intent, **safe_kwargs)
+        except PlannerError as e:
+            _log.info("planner error for subagent=%s · msg=%s", subagent_name, e)
+            raise RuntimeError(f"planner error: {e}") from e
+
+        if cancel_event is not None and cancel_event.is_set():
+            return ""
+
+        budget = Budget(
+            task_id=graph.task_id,
+            limits=BudgetLimits(
+                tokens=default_tokens,
+                usd=default_usd,
+                latency_ms=default_latency_ms,
+            ),
+        )
+        arm_for_log = agent.agent_id if agent is not None else default_arm
+        traj: Trajectory = runtime.run(
+            graph,
+            budget=budget,
+            caller=f"parallel/{arm_for_log}",
+            arm_id=ArmId(arm_for_log),
+            actor=actor,
+        )
+    _emit_trajectory_tool_events(
+        traj,
+        emit_tool_event=emit_tool_event,
+    )
+    return summarizer(traj)
+
+
 def make_stack_subagent_runner(
     stack: Any,
     *,
@@ -449,29 +617,8 @@ def make_stack_subagent_runner(
         if cancel_event is not None and cancel_event.is_set():
             return ""
 
-        agent = None
-        if agent_registry is not None and subagent_name:
-            if hasattr(agent_registry, "has") and agent_registry.has(subagent_name):
-                agent = agent_registry.get(subagent_name)
-            elif subagent_name not in ("general-purpose", "general", ""):
-                _log.info(
-                    "subagent_name %r not in registry · running in free mode",
-                    subagent_name,
-                )
-
         ctx: dict[str, Any] = context if isinstance(context, dict) else {}
-        runtime_soul = ""
-        model = ctx.get("model_name")
-        if agent is not None:
-            try:
-                from runtime.execution.agents.loader import compose_runtime_soul
-
-                runtime_soul = compose_runtime_soul(agent, metadata=context or {})
-            except (ImportError, AttributeError):  # noqa: BLE001
-                runtime_soul = agent.soul
-            if not model:
-                model = getattr(agent, "model", None)
-
+        agent, runtime_soul, model = _resolve_stack_runner_agent(agent_registry, subagent_name, ctx)
         backend = member_execution_backend(stack, agent)
         explicit_backend = _explicit_role_backend(agent)
         if backend in _EXTERNAL_ROLE_BACKENDS:
@@ -488,9 +635,6 @@ def make_stack_subagent_runner(
                 return external_reply
             backend = fallback_backend or "native"
 
-        # A group-chat bubble is a plain conversational response, not a task
-        # graph. Keep it on a tool-free one-call lane so natural prose is not
-        # rejected for failing the planner's JSON contract.
         if bool(ctx.get("direct_conversation_reply")) and backend == "native":
             if cancel_event is not None and cancel_event.is_set():
                 return ""
@@ -511,134 +655,41 @@ def make_stack_subagent_runner(
                 cancel_event=cancel_event,
             )
 
-        from runtime.core.cerebrum.planner import PlannerError
-
-        plan_kwargs: dict[str, Any] = {}
         planner = getattr(stack, "planner", None)
         runtime = getattr(stack, "runtime", None)
         if planner is None or runtime is None:
             raise ValueError("native task requires a planner and graph runtime")
-        try:
-            _accepted = set(inspect.signature(planner.plan).parameters.keys())
-        except (TypeError, ValueError):
-            _accepted = {"allowed_skills", "soul", "model"}
-        if agent is not None:
-            plan_kwargs["allowed_skills"] = agent.allowed_skill_union() or None
-            if runtime_soul:
-                plan_kwargs["soul"] = runtime_soul
-        if model and model not in ("echo-ai", ""):
-            plan_kwargs["model"] = model
 
-        actor = ctx.get("actor") or ctx.get("file_write_owner")
-        runtime_metadata: dict[str, Any] = (
-            cast(dict[str, Any], ctx.get("runtime_session_metadata"))
-            if isinstance(ctx.get("runtime_session_metadata"), dict)
-            else {}
-        )
-        shared_request = current_execution_request()
-        parent = current_session()
-        if shared_request is not None and parent is not None:
-            # The bridge has already installed a distinct child request and
-            # permission ceiling. Keep its authenticated identity and shared
-            # lease tables when the native planner creates its tool Session.
-            runtime_metadata = {**runtime_metadata, **parent.metadata}
-            actor = shared_request.task.actor_id
-        emit_tool_event = (
-            ctx.get("emit_tool_event") if callable(ctx.get("emit_tool_event")) else None
-        )
-        thread_id = ctx.get("thread_id")
-
-        # 3. Intent
-        user_context = {
-            "subagent_name": subagent_name,
-            "parallel": True,
-            **({"thread_id": ctx["thread_id"]} if ctx.get("thread_id") else {}),
-        }
-        for key in (
-            "lead_agent_name",
-            "research_job_id",
-            "research_ephemeral_workers",
-            "research_sources",
-            "research_materials",
-            "research_roles",
-            "research_prefetch_logs",
-            # Security: carry the spawning parent's prompt-injection taint
-            # into the sub-agent so a tainted parent can't launder a risky
-            # action through delegation. Honored at the sub-agent's
-            # react-loop start (stream_react_loop). MUST stay in this list.
-            "_inherited_injection_taint",
-        ):
-            if key in ctx:
-                user_context[key] = ctx[key]
-
-        intent = ParsedIntent(
-            raw=description,
-            intent_type="task",
-            normalized_goal=description,
-            user_context=user_context,
-        )
-
-        safe_kwargs = {k: v for k, v in plan_kwargs.items() if k in _accepted}
-        with session_scope(
-            Session(
-                actor=actor,
+        safe_kwargs, intent, actor, runtime_metadata, thread_id, emit_tool_event = (
+            _prepare_native_stack_execution(
+                planner=planner,
                 agent=agent,
-                thread_id=thread_id,
-                metadata=runtime_metadata,
-                **({"turn_id": parent.turn_id} if parent is not None else {}),
+                runtime_soul=runtime_soul,
+                model=model,
+                subagent_name=subagent_name,
+                description=description,
+                ctx=ctx,
             )
-        ):
-            # A delegated task without an explicitly selected project is
-            # confined to its thread artifact directory.  That directory is
-            # normally created by the realtime workspace lifecycle, but
-            # persistent/background delegation can arrive first.  Materialize
-            # only this internal fallback root so an initial read/list probe
-            # observes an empty workspace instead of failing the whole task.
-            if not runtime_metadata.get("workspace_path"):
-                try:
-                    from runtime.platform.process.scope import resolve_execution_scope
-
-                    fallback_root = resolve_execution_scope(current_session()).primary_read
-                    if fallback_root is not None:
-                        fallback_root.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    _log.warning("subagent fallback workspace unavailable: %s", exc)
-            try:
-                graph = planner.plan(intent, **safe_kwargs)
-            except PlannerError as e:
-                _log.info("planner error for subagent=%s · msg=%s", subagent_name, e)
-                raise RuntimeError(f"planner error: {e}") from e
-
-            if cancel_event is not None and cancel_event.is_set():
-                return ""
-
-            budget = Budget(
-                task_id=graph.task_id,
-                limits=BudgetLimits(
-                    tokens=default_tokens,
-                    usd=default_usd,
-                    latency_ms=default_latency_ms,
-                ),
-            )
-
-            arm_for_log = agent.agent_id if agent is not None else default_arm
-            traj: Trajectory = runtime.run(
-                graph,
-                budget=budget,
-                caller=f"parallel/{arm_for_log}",
-                arm_id=ArmId(arm_for_log),
-                actor=actor,
-            )
-        _emit_trajectory_tool_events(
-            traj,
+        )
+        return _execute_native_stack_task(
+            planner=planner,
+            runtime=runtime,
+            agent=agent,
+            subagent_name=subagent_name,
+            safe_kwargs=safe_kwargs,
+            intent=intent,
+            actor=actor,
+            runtime_metadata=runtime_metadata,
+            thread_id=thread_id,
+            cancel_event=cancel_event,
+            default_tokens=default_tokens,
+            default_usd=default_usd,
+            default_latency_ms=default_latency_ms,
+            default_arm=default_arm,
             emit_tool_event=emit_tool_event,
+            summarizer=summ,
         )
 
-        return summ(traj)
-
-    # Delegation visibility uses the same concrete AgentRegistry as dispatch.
-    # Function attributes keep the bridge API backward compatible while
-    # avoiding a second process-global registry.
     runner.agent_registry = agent_registry  # type: ignore[attr-defined]
     runner.execution_stack = stack  # type: ignore[attr-defined]
     runner.execution_backend_for = lambda name: member_execution_backend(  # type: ignore[attr-defined]

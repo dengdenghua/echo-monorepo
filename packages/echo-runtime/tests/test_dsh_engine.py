@@ -23,7 +23,7 @@ from runtime.execution.engines import EngineId, ExecutionPhase, select_execution
 from runtime.execution.host_mcp_connection import HostMCPConnection
 from runtime.memory.journal import InMemoryJournal
 from runtime.sensing.gateway import _config_endpoints_dsh as endpoints
-from runtime.sensing.gateway._realtime_react_stream_apply import _record_external_engine_usage
+from runtime.sensing.gateway._realtime_agent_stream_apply import _record_external_engine_usage
 from runtime.sensing.gateway.account_usage_router import create_account_usage_router
 
 _MOCK_DSH_SCRIPT = r"""

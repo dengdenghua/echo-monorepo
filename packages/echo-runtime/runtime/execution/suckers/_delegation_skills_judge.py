@@ -170,6 +170,95 @@ def _run_verdict_repair(
 _TOURNAMENT_MAX_CANDIDATES = 5
 
 
+def _clamp_tournament_arg(value: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _verify_candidate_patch(
+    candidate: Any,
+    task: Any,
+    *,
+    handoff_error_cls: type[Exception],
+    fingerprint_fn: Any,
+) -> dict[str, Any]:
+    """Validate host patch receipt and digest integrity for one candidate."""
+    from pathlib import Path
+
+    receipt = candidate.meta.get("worktree")
+    if not isinstance(receipt, dict) or receipt.get("contract_valid") is not True:
+        raise handoff_error_cls("candidate has no valid host-exported patch")
+    patch = receipt.get("patch")
+    if not isinstance(patch, dict):
+        raise handoff_error_cls("candidate has no host patch reference")
+    path = Path(str(patch.get("path") or ""))
+    if not path.is_absolute() or not task.permissions.allows_read(path):
+        raise handoff_error_cls("candidate patch is outside the parent read scope")
+    actual = fingerprint_fn(path, required=True)
+    if (actual["sha256"], actual["size"]) != (patch.get("sha256"), patch.get("size")):
+        raise handoff_error_cls("candidate patch changed after export")
+    return patch
+
+
+def _build_tournament_candidates(
+    *,
+    goal: str,
+    agent_id: str,
+    n_cand: int,
+    max_workers: int | str,
+    timeout_s: int | str,
+    input_files: list[str] | None,
+    output_files: list[str] | None,
+    context: dict[str, Any] | None,
+    session: Any,
+    call_agent_parallel_fn: Any,
+    candidate_cls: type[Any],
+) -> list[Any]:
+    """Spawn isolated candidate producers in parallel and collect ``Candidate`` objects."""
+    parallel = call_agent_parallel_fn(
+        specs=[
+            {
+                "agent_id": str(agent_id or "worktree_writer"),
+                "prompt": goal,
+                "bb_key": f"candidate_{i + 1}",
+                "isolate": True,
+                "input_files": input_files,
+                "output_files": output_files,
+            }
+            for i in range(n_cand)
+        ],
+        max_workers=_clamp_tournament_arg(max_workers, 1, n_cand, n_cand),
+        timeout_s=timeout_s,
+        context=context,
+        session=session,
+    )
+    candidates = []
+    for row in sorted(parallel.get("results") or [], key=lambda r: r.get("spec_index", 0)):
+        receipt = row.get("worktree")
+        meta = {
+            "files": row.get("files_touched") or [],
+            "error": row.get("error"),
+            **{
+                key: row[key]
+                for key in ("worktree", "retained_workspace", "status", "error_type")
+                if key in row
+            },
+        }
+        candidates.append(
+            candidate_cls(
+                id=f"candidate_{row['spec_index'] + 1}",
+                output=str(row.get("diff") or ""),
+                ok=bool(row.get("success"))
+                and isinstance(receipt, dict)
+                and receipt.get("contract_valid") is True,
+                meta=meta,
+            )
+        )
+    return candidates
+
+
 def _run_tournament(
     goal: str = "",
     *,
@@ -216,14 +305,8 @@ def _run_tournament(
     if not goal:
         return {**response, "error": "goal is required"}
 
-    def _clamp(value: Any, lo: int, hi: int, default: int) -> int:
-        try:
-            return max(lo, min(hi, int(value)))
-        except (TypeError, ValueError):
-            return default
-
-    n_cand = _clamp(n, 2, _TOURNAMENT_MAX_CANDIDATES, 3)
-    n_judge = _clamp(judge_n, _VOTE_MIN, _VOTE_MAX, 3)
+    n_cand = _clamp_tournament_arg(n, 2, _TOURNAMENT_MAX_CANDIDATES, 3)
+    n_judge = _clamp_tournament_arg(judge_n, _VOTE_MIN, _VOTE_MAX, 3)
     session = session if session is not None else current_session()
     task = parent_execution_task(session)
     if task is None:
@@ -260,19 +343,12 @@ def _run_tournament(
         return {**response, "error": str(exc), "status": "preflight_failed"}
 
     def _patch_unchanged(candidate: Candidate) -> dict[str, Any]:
-        receipt = candidate.meta.get("worktree")
-        if not isinstance(receipt, dict) or receipt.get("contract_valid") is not True:
-            raise ArtifactHandoffError("candidate has no valid host-exported patch")
-        patch = receipt.get("patch")
-        if not isinstance(patch, dict):
-            raise ArtifactHandoffError("candidate has no host patch reference")
-        path = Path(str(patch.get("path") or ""))
-        if not path.is_absolute() or not task.permissions.allows_read(path):
-            raise ArtifactHandoffError("candidate patch is outside the parent read scope")
-        actual = _fingerprint(path, required=True)
-        if (actual["sha256"], actual["size"]) != (patch.get("sha256"), patch.get("size")):
-            raise ArtifactHandoffError("candidate patch changed after export")
-        return patch
+        return _verify_candidate_patch(
+            candidate,
+            task,
+            handoff_error_cls=ArtifactHandoffError,
+            fingerprint_fn=_fingerprint,
+        )
 
     def _judge(viable: list[Candidate]) -> str | None:
         _check_active()
@@ -310,8 +386,6 @@ def _run_tournament(
         response["judgment"] = vote
         return str(vote.get("verdict") or "") or None
 
-    # Producers and judges share the existing bounded spawn budget, deadline,
-    # cancellation and engine-neutral child context. No second worker lifecycle.
     existing_budget = current_orchestration_budget()
     budget_scope = (
         nullcontext(existing_budget)
@@ -320,44 +394,19 @@ def _run_tournament(
     )
     with budget_scope as budget:
         used_before = budget.used
-        parallel = _call_agent_parallel(
-            specs=[
-                {
-                    "agent_id": str(agent_id or "worktree_writer"),
-                    "prompt": goal,
-                    "bb_key": f"candidate_{i + 1}",
-                    "isolate": True,
-                    "input_files": input_files,
-                    "output_files": output_files,
-                }
-                for i in range(n_cand)
-            ],
-            max_workers=_clamp(max_workers, 1, n_cand, n_cand),
+        candidates = _build_tournament_candidates(
+            goal=goal,
+            agent_id=agent_id,
+            n_cand=n_cand,
+            max_workers=max_workers,
             timeout_s=timeout_s,
+            input_files=input_files,
+            output_files=output_files,
             context=context,
             session=session,
+            call_agent_parallel_fn=_call_agent_parallel,
+            candidate_cls=Candidate,
         )
-        candidates = []
-        for row in sorted(parallel.get("results") or [], key=lambda r: r.get("spec_index", 0)):
-            receipt = row.get("worktree")
-            meta = {
-                "files": row.get("files_touched") or [],
-                "error": row.get("error"),
-                **{
-                    key: row[key]
-                    for key in ("worktree", "retained_workspace", "status", "error_type")
-                    if key in row
-                },
-            }
-            candidate = Candidate(
-                id=f"candidate_{row['spec_index'] + 1}",
-                output=str(row.get("diff") or ""),
-                ok=bool(row.get("success"))
-                and isinstance(receipt, dict)
-                and receipt.get("contract_valid") is True,
-                meta=meta,
-            )
-            candidates.append(candidate)
         response.update(
             candidate_count=len(candidates),
             viable_count=sum(c.viable for c in candidates),

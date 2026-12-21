@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # a release risk.
 SOURCE_ROOTS: tuple[str, ...] = (
     "runtime/",
+    "echo_runtime/",
     "tests/",
     "tools/",
     "scripts/",
@@ -41,6 +42,22 @@ SOURCE_ROOTS: tuple[str, ...] = (
     "frontend/e2e/",
     "deploy/",
     "packaging/",
+)
+
+
+MONOREPO_ROOTS = (
+    "packages/echo-appliance/appliance/",
+    "packages/echo-appliance/deploy/",
+    "packages/echo-appliance/tests/",
+    "packages/web-shared/src/",
+    "packages/electron-shared/",
+    "apps/echo-ai-web/src/",
+    "apps/echo-ai-web/electron/",
+    "apps/echo-ai-web/e2e/",
+    "apps/echo-os-desktop/src/",
+    "apps/echo-os-desktop/electron/",
+    "apps/echo-os-desktop/e2e/",
+    "apps/echo-os-desktop/public/",
 )
 
 
@@ -60,10 +77,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args(argv)
 
-    untracked = _untracked_files(REPO_ROOT)
-    offenders = sorted(
-        path for path in untracked if any(path.startswith(prefix) for prefix in SOURCE_ROOTS)
-    )
+    # When exported standalone, keep scanning the local source layout.
+    root = REPO_ROOT
+    prefixes = SOURCE_ROOTS
+    if root.name == "echo-runtime" and root.parent.name == "packages":
+        root = root.parent.parent
+        prefixes = tuple(f"packages/echo-runtime/{p}" for p in SOURCE_ROOTS) + MONOREPO_ROOTS
+    offenders = sorted(path for path in _untracked_files(root) if path.startswith(prefixes))
     if not offenders:
         print("OK · no untracked source files under source roots")
         return 0

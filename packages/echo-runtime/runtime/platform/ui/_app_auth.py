@@ -47,6 +47,7 @@ _LEGACY_CONTROL_PLANE_PREFIXES = (
     "/api/tasks",
     "/api/tentacle",
     "/api/team/role-models",
+    "/api/vault",
 )
 
 

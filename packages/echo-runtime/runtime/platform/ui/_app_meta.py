@@ -65,11 +65,13 @@ def mount_meta(
     # The returned bundle carries the live state dicts so future
     # health-endpoint or admin-dashboard code can introspect what's
     # registered without re-doing the spawn bookkeeping.
+    from runtime.platform.process.paths import app_paths
     from runtime.sensing.gateway.mcp_router import create_mcp_router
 
     _mcp_bundle = create_mcp_router(
         registry=state.registry,
         initial_mcp_servers=ctx.stack_mcp_servers,
+        config_dir=app_paths().data_dir / "mcp-config",
         identity_store=ctx.identity_store,
         require_auth=ctx.require_auth,
         jwt_secret=ctx.jwt_secret,
@@ -78,6 +80,7 @@ def mount_meta(
     )
     app.include_router(_mcp_bundle.router)
     app.state.mcp_config_state = _mcp_bundle.config_state
+    app.state.mcp_config_for_tenant = _mcp_bundle.config_for_tenant
 
     # ─── Config router · identity-lock + providers + custom-models ─
     # These endpoints used to live inline here (~260 lines of nested

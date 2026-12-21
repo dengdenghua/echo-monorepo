@@ -247,10 +247,21 @@ def test_managed_acp_engines_catalog_status_and_custom_acp_bridge(tmp_path, monk
     monkeypatch.setenv("ECHO_DATA_DIR", str(data_dir))
     monkeypatch.delenv("ECHO_ENGINES_STRICT", raising=False)
 
-    expected_ids = {"claude-code", "qwen-code", "kimi-code", "pi", "zcode", "hermes", "opencode-v2"}
+    expected_ids = {
+        "claude-code",
+        "qwen-code",
+        "kimi-code",
+        "pi",
+        "zcode",
+        "hermes",
+        "minimax-code",
+        "opencode-v2",
+    }
     assert set(MANAGED_ACP_SPECS) == expected_ids
     assert MANAGED_ACP_SPECS["pi"].version == "0.0.36"
     assert MANAGED_ACP_SPECS["hermes"].version == "1.0.2"
+    assert MANAGED_ACP_SPECS["minimax-code"].version == "0.8.8"
+    assert MANAGED_ACP_SPECS["minimax-code"].package == "@minimax-ai/code"
     assert MANAGED_ACP_SPECS["opencode-v2"].version == "2.5.1"
     for eid, spec in MANAGED_ACP_SPECS.items():
         assert eid in lock.ENGINES
@@ -400,3 +411,33 @@ def test_opencode_v2_release_discovery_and_sqlite_oauth_detection(tmp_path, monk
     monkeypatch.setenv("ECHO_OPENCODE_V2_BIN", str(fake_bin))
     cmd = acp_account._build_login_powershell_command("opencode-v2")
     assert "auth" in cmd and "login" in cmd
+
+
+def test_minimax_code_managed_acp_auth_and_login(tmp_path, monkeypatch):
+    from runtime.execution.engine_packages import acp_account
+
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+
+    assert acp_account.detect_auth_state("minimax-code")["authenticated"] is False
+
+    monkeypatch.setenv("MINIMAX_API_KEY", "sk-minimax-123456")
+    env_state = acp_account.detect_auth_state("minimax-code")
+    assert env_state["authenticated"] is True
+    assert env_state["method"] == "env"
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+
+    minimax_dir = tmp_path / ".minimax"
+    minimax_dir.mkdir(parents=True, exist_ok=True)
+    (minimax_dir / "config.yaml").write_text("defaultModel: MiniMax-M2\n", encoding="utf-8")
+    oauth_state = acp_account.detect_auth_state("minimax-code")
+    assert oauth_state["authenticated"] is True
+    assert oauth_state["method"] == "oauth"
+
+    fake_cli = tmp_path / "cli.js"
+    fake_cli.write_text("// stub mcode cli\n", encoding="utf-8")
+    monkeypatch.setenv("ECHO_MINIMAX_CODE_BIN", str(fake_cli))
+    cmd = acp_account._build_login_powershell_command("minimax-code")
+    assert "login" in cmd and str(fake_cli.name) in cmd

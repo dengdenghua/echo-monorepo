@@ -85,6 +85,39 @@ def initiation_fingerprint(
     ).hexdigest()
 
 
+def _task_output_preview(output: Any) -> str:
+    if output is None:
+        return ""
+    if isinstance(output, dict):
+        summary = str(
+            output.get("summary") or output.get("text") or output.get("path") or ""
+        ).strip()
+        if summary:
+            return summary[:400]
+        import json
+
+        return json.dumps(output, ensure_ascii=False, default=str)[:400]
+    return str(output).strip()[:400]
+
+
+def _deliverables_preview(tasks: list[Any]) -> list[dict[str, Any]]:
+    deliverables: list[dict[str, Any]] = []
+    for task in tasks:
+        verdict = task.qa_verdict if isinstance(getattr(task, "qa_verdict", None), dict) else {}
+        deliverables.append(
+            {
+                "task_id": task.id,
+                "goal": task.goal,
+                "status": task.status,
+                "review_mode": getattr(task, "review_mode", ""),
+                "qa_approved": verdict.get("approved"),
+                "qa_reason": str(verdict.get("reason") or "")[:200],
+                "output_preview": _task_output_preview(getattr(task, "output", None)),
+            }
+        )
+    return deliverables
+
+
 def governance_view(
     store: Any,
     project: Project,
@@ -146,6 +179,7 @@ def governance_view(
                 "fingerprint": delivery_fingerprint(ms, tasks),
                 "success_criteria": list(ms.success_criteria),
                 "has_content": all(has_delivery_content(t.output) for t in tasks),
+                "deliverables": _deliverables_preview(tasks),
             }
         )
     blocked_reason = None

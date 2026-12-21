@@ -310,7 +310,7 @@ async def test_detached_emitter_single_owner_probe_and_lightweight_snapshot() ->
 
 
 def test_git_status_summary_cache_hit_and_head_invalidation(monkeypatch, tmp_path) -> None:
-    from runtime.core.cerebrum import _react_context_project as proj
+    from runtime.core.cerebrum import _loop_context_project as proj
 
     proj._GIT_SUMMARY_CACHE.clear()
     git_dir = tmp_path / ".git"

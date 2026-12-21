@@ -22,6 +22,9 @@ class WorkerInit(TypedDict, total=False):
     maxTotalAgents: int
     maxConcurrentAgents: int
     maxItemsPerCall: int
+    maxTotalTools: int
+    allowedTools: list[str]
+    allowAgents: bool
 
 
 class AgentStartRequest(TypedDict, total=False):
@@ -45,12 +48,29 @@ class AgentStartResult(TypedDict, total=False):
     fatal: bool | None
 
 
+class ToolCallRequest(TypedDict, total=False):
+    """What a script ``tool()`` call asks the host to execute."""
+
+    name: str
+    arguments: dict[str, Any]
+
+
+class ToolCallResult(TypedDict, total=False):
+    """The host's answer to one ``tool()`` call."""
+
+    ok: bool
+    output: Any
+    error: str | None
+    fatal: bool | None
+
+
 # ── host → worker ────────────────────────────────────────────
 
 HostToWorkerMessage = (
     tuple[Literal["cancel"], str]
     | tuple[Literal["agent-response"], int, AgentStartResult]
     | tuple[Literal["agent-started"], int, str | None]
+    | tuple[Literal["tool-response"], int, ToolCallResult]
 )
 
 
@@ -64,6 +84,12 @@ def encode_host_message(message: HostToWorkerMessage) -> str:
         if child_id is not None:
             payload["childId"] = child_id
         return json.dumps(payload, ensure_ascii=False)
+    if kind == "tool-response":
+        seq, result = rest  # type: ignore[misc]
+        return json.dumps(
+            {"type": "tool-response", "seq": seq, "result": result},
+            ensure_ascii=False,
+        )
     seq, result = rest  # type: ignore[misc]
     return json.dumps(
         {"type": "agent-response", "seq": seq, "result": result},
@@ -79,6 +105,7 @@ WorkerToHostMessage = (
     | tuple[Literal["agent-request"], int, AgentStartRequest]
     | tuple[Literal["agent-start"], int, str, str | None, str | None]
     | tuple[Literal["agent-end"], int, str, str | None]
+    | tuple[Literal["tool-request"], int, ToolCallRequest]
     | tuple[Literal["result"], str, Any, int, str | None]
 )
 
@@ -93,6 +120,12 @@ def encode_worker_message(message: WorkerToHostMessage) -> str:
         seq, request = rest  # type: ignore[misc]
         return json.dumps(
             {"type": "agent-request", "seq": seq, **request},
+            ensure_ascii=False,
+        )
+    if kind == "tool-request":
+        seq, request = rest  # type: ignore[misc]
+        return json.dumps(
+            {"type": "tool-request", "seq": seq, **request},
             ensure_ascii=False,
         )
     if kind == "agent-start":
@@ -133,6 +166,10 @@ def decode_host_message(line: str) -> HostToWorkerMessage:
         seq = int(payload["seq"])
         result: AgentStartResult = payload.get("result") or {}
         return ("agent-response", seq, result)
+    if kind == "tool-response":
+        seq = int(payload["seq"])
+        tool_result: ToolCallResult = payload.get("result") or {}
+        return ("tool-response", seq, tool_result)
     raise ValueError(f"unknown host→worker message type: {kind!r}")
 
 
@@ -153,6 +190,16 @@ def decode_worker_message(line: str) -> WorkerToHostMessage:
                 "schema": payload.get("schema"),
                 "agent": payload.get("agent"),
                 "model": payload.get("model"),
+            },
+        )
+    if kind == "tool-request":
+        raw_args = payload.get("arguments")
+        return (
+            "tool-request",
+            int(payload["seq"]),
+            {
+                "name": str(payload.get("name", "")),
+                "arguments": raw_args if isinstance(raw_args, dict) else {},
             },
         )
     if kind == "agent-start":
@@ -184,6 +231,8 @@ def decode_worker_message(line: str) -> WorkerToHostMessage:
 __all__ = [
     "AgentStartRequest",
     "AgentStartResult",
+    "ToolCallRequest",
+    "ToolCallResult",
     "WorkerInit",
     "decode_host_message",
     "decode_worker_message",

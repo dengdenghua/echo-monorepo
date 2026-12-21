@@ -14,8 +14,8 @@ from tools.lint.mypy_ratchet import _collect_errors
 
 _SAMPLE = """\
 runtime/safety/auth/identity.py:107: error: Incompatible types in assignment (expression has type "tuple[str, ...]", variable has type "tuple[str]")  [assignment]
-runtime/core/cerebrum/react_parsing.py:274: error: Bad thing here  [assignment]
-runtime/core/cerebrum/react_parsing.py:274: note: this note line is ignored
+runtime/core/cerebrum/loop_parsing.py:274: error: Bad thing here  [assignment]
+runtime/core/cerebrum/loop_parsing.py:274: note: this note line is ignored
 runtime/x.py:9: error: No code on this one
 Found 3 errors in 2 files (checked 5 source files)
 """
@@ -25,7 +25,7 @@ def test_collect_parses_errors_and_ignores_notes_and_summary():
     errors = _collect_errors(_SAMPLE)
     assert sum(errors.values()) == 3  # 3 errors, note + summary ignored
     # Key is path\tcode\tmessage — no line number.
-    assert "runtime/core/cerebrum/react_parsing.py\tassignment\tBad thing here" in errors
+    assert "runtime/core/cerebrum/loop_parsing.py\tassignment\tBad thing here" in errors
     # Error with no code gets the "?" placeholder.
     assert "runtime/x.py\t?\tNo code on this one" in errors
 

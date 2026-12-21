@@ -87,7 +87,7 @@ def test_global_prohibition_and_pure_negative_request_remain_text_only(prompt):
 @pytest.mark.parametrize("mode", ["chat", "code", "react"])
 def test_computer_observation_keeps_external_engine_tools(mode):
     from runtime.protocol.items import TurnParams
-    from runtime.sensing.gateway._realtime_react_stream_helpers import _should_use_direct_text_path
+    from runtime.sensing.gateway._realtime_agent_stream_helpers import _should_use_direct_text_path
 
     prompt = "电脑控制连接验收：仅调用 computer_observe，capture=false、uia=false。不要执行鼠标键盘动作。请报告工具返回的实际地址。"
     params = TurnParams.model_validate(

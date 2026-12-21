@@ -85,6 +85,10 @@ PARALLEL_TOOL_USE_MAX_WORKERS = 8
 # the model expects to land in narrative order).
 _SERIAL_BARRIER_TOOLS: frozenset[str] = frozenset(
     {
+        "computer_use_loop",
+        "browser_verified_task",
+        "browser_research",
+        "browser_office_report",
         "todo_write",
         "use_capability",
         "exit_plan_mode",
@@ -185,8 +189,64 @@ def _is_code_change_task(intent: ParsedIntent) -> bool:
     if mode not in {"code", "build", "developer"} and code_mode is not True:
         return False
     goal = str(intent.normalized_goal or "").lower()
-    return any(
-        marker in goal
+    # Hostnames and URL paths such as docs.test/build are data, not verbs.
+    task = re.sub(r"https?://[^\s<>，。！？；、“”]+", " ", goal)
+    # A requested report can be written to a directory called "build" or
+    # "bug_fixes". Only remove a literal destination (and the exact editor
+    # handoff) after the office contract has independently recognised it.
+    counted_noun = r"\b(?:[1-9]|10)\s+(?:buildings?|fixtures?|prefix(?:es)?|suffix(?:es)?)\b"
+    if (
+        "wps" in task
+        or "microsoft office" in task
+        or re.search(counted_noun, task)
+        or any(c in task for c in ('"', "「", "“", "‘"))
+    ):
+        from runtime.execution.misc.metric_intent import metric_request
+        from runtime.execution.suckers.research_intent import (
+            collection_body,
+            requests_review,
+            without_destination,
+            without_review,
+        )
+        from runtime.sensing.gateway._research_answer import collection_request
+
+        original = str(intent.normalized_goal or "")
+        office_task = collection_request(original, context)
+        if office_task and office_task[0] == "browser_office_report":
+            if requests_review(original):
+                task = without_review(task)
+            task = without_destination(task)
+        if office_task:
+            # Titles such as "fixtures" and "Debugging" describe pages.
+            # Mask only literals of a fully parsed reading clause.
+            from runtime.execution.misc.guide_intent import route_text
+            from runtime.execution.misc.shortlist_intent import shortlist_request
+            from runtime.execution.misc.spoken_recommendation import direct_question
+            from runtime.execution.suckers.research_rows import QUOTED, literal_rows
+
+            task = route_text(task)
+            body = collection_body(office_task[1])
+            # A complete bounded read can have a literal heading such as
+            # "Building" or "Last update". Ignore only those exact quoted
+            # spans here. Never mask another instruction or edit the goal.
+            if literal_rows(body) and body.lower() in task:
+                task = task.replace(body.lower(), QUOTED.sub(" ", body.lower()), 1)
+            metric = metric_request(body)
+            choice = shortlist_request(body) or direct_question(body)
+            section = metric.section if metric else choice.section if choice else ""
+            if section:
+                # Only the leading, structurally parsed section label. A second
+                # occurrence in the request may genuinely be an instruction.
+                for left, right in (('"', '"'), ("「", "」"), ("“", "”"), ("‘", "’")):
+                    quoted = left + section.lower() + right
+                    if quoted in task:
+                        task = task.replace(quoted, " ", 1)
+                        break
+            if choice:
+                # Within this parsed request, "3 buildings" counts entities.
+                task = re.sub(counted_noun, " ", task, count=1)
+    mutation = any(
+        marker in task
         for marker in (
             "fix",
             "implement",
@@ -194,7 +254,6 @@ def _is_code_change_task(intent: ParsedIntent) -> bool:
             "refactor",
             "update",
             "modify",
-            "create",
             "build",
             "add ",
             "bug",
@@ -209,6 +268,23 @@ def _is_code_change_task(intent: ParsedIntent) -> bool:
             "漏洞",
         )
     )
+    if mutation or "create" not in task:
+        return mutation
+    # A bound workspace also uses mode=code for office work. In an explicit
+    # file handoff, "create" alone is not an instruction to edit source code.
+    # All other change markers above still require the coding contract.
+    if not re.search(r"windows|wps|microsoft office", task) or re.search(
+        r"\b(?:code|patch|module|script|function|class|repo|tests?)\b|代码|脚本|补丁",
+        task,
+    ):
+        return True
+    from runtime.execution.misc.desktop_request import desktop_request
+    from runtime.sensing.gateway._research_answer import collection_request
+
+    if desktop_request(intent.normalized_goal, context):
+        return False
+    request = collection_request(intent.normalized_goal, context)
+    return not request or request[0] != "browser_office_report"
 
 
 _EVIDENCE_TASK_RE = re.compile(

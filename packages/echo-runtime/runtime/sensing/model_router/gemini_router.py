@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import threading
 from typing import Any
+from uuid import uuid4
 
 from runtime.adapters.instrumentation import record_gen_ai_cost, trace_stage
 from runtime.platform.models import CostEntry
+from runtime.sensing.model_router.prefix_stability import canonicalize_json_schema
 
 from ._response_parsers import tool_call_from_arguments
 from .models import (
@@ -31,6 +34,28 @@ except ImportError:  # pragma: no cover
 
 DEFAULT_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 VERTEX_EXPRESS_API_BASE = "https://aiplatform.googleapis.com/v1/publishers/google"
+
+
+_THOUGHT_SIGNATURES_BY_CALL_ID: dict[str, str] = {}
+_THOUGHT_SIGNATURES_LOCK = threading.Lock()
+_MAX_THOUGHT_SIGNATURES = 2048
+
+
+def _remember_thought_signature(call_id: str, signature: Any) -> None:
+    if not call_id or not isinstance(signature, str) or not signature:
+        return
+    with _THOUGHT_SIGNATURES_LOCK:
+        _THOUGHT_SIGNATURES_BY_CALL_ID[call_id] = signature
+        while len(_THOUGHT_SIGNATURES_BY_CALL_ID) > _MAX_THOUGHT_SIGNATURES:
+            oldest = next(iter(_THOUGHT_SIGNATURES_BY_CALL_ID))
+            _THOUGHT_SIGNATURES_BY_CALL_ID.pop(oldest, None)
+
+
+def _lookup_thought_signature(call_id: str | None) -> str | None:
+    if not call_id:
+        return None
+    with _THOUGHT_SIGNATURES_LOCK:
+        return _THOUGHT_SIGNATURES_BY_CALL_ID.get(call_id)
 
 
 def resolve_gemini_base_url(base_url: str | None) -> str:
@@ -265,8 +290,13 @@ class GeminiModelRouter(Provider, ModelRouter):
                             fn = part.get("functionCall")
                             if isinstance(fn, dict):
                                 name = str(fn.get("name") or "")
+                                call_id = f"gemfn_{name}_{len(tool_calls)}-{uuid4().hex[:8]}"
+                                _remember_thought_signature(
+                                    call_id,
+                                    part.get("thoughtSignature") or part.get("thought_signature"),
+                                )
                                 tc = tool_call_from_arguments(
-                                    call_id=f"gemfn_{name}_{len(tool_calls)}",
+                                    call_id=call_id,
                                     name=name,
                                     value=fn.get("args", {}),
                                 )
@@ -355,7 +385,7 @@ class GeminiModelRouter(Provider, ModelRouter):
                 }
                 sanitized_params = _sanitize_gemini_schema(t.input_schema)
                 if sanitized_params is not None:
-                    decl["parameters"] = sanitized_params
+                    decl["parameters"] = canonicalize_json_schema(sanitized_params)
                 decls.append(decl)
             payload["tools"] = [{"functionDeclarations": decls}]
             # toolConfig.functionCallingConfig.mode = "AUTO" is the
@@ -430,11 +460,16 @@ class GeminiModelRouter(Provider, ModelRouter):
             fn = p.get("functionCall")
             if not isinstance(fn, dict):
                 continue
-            name = fn.get("name") or ""
+            name = str(fn.get("name") or "")
+            call_id = f"gemfn_{name}_{idx}-{uuid4().hex[:8]}"
+            _remember_thought_signature(
+                call_id,
+                p.get("thoughtSignature") or p.get("thought_signature"),
+            )
             out.append(
                 tool_call_from_arguments(
-                    call_id=f"gemfn_{name}_{idx}",
-                    name=str(name),
+                    call_id=call_id,
+                    name=name,
                     value=fn.get("args", {}),
                 )
             )
@@ -625,11 +660,16 @@ def _split_system_and_contents(
     messages: list[Message],
 ) -> tuple[list[str], list[dict[str, Any]]]:
     system_parts: list[str] = []
+    volatile_parts: list[str] = []
     contents: list[dict[str, Any]] = []
     for m in messages:
         if m.role == "system":
             sys_text = m.content if isinstance(m.content, str) else _flatten_text_blocks(m.content)
-            system_parts.append(sys_text)
+            if getattr(m, "cache_volatile", False):
+                if sys_text:
+                    volatile_parts.append(sys_text)
+            else:
+                system_parts.append(sys_text)
             continue
 
         role = "model" if m.role == "assistant" else "user"
@@ -655,15 +695,22 @@ def _split_system_and_contents(
                 if txt:
                     parts.append({"text": txt})
             elif btype == "tool_use":
-                # Assistant calling a function.
-                parts.append(
-                    {
-                        "functionCall": {
-                            "name": b.get("name") or "",
-                            "args": b.get("input") or {},
-                        },
-                    }
+                # Assistant calling a function. Preserve Gemini 2.5+/3.x
+                # thoughtSignature when returning tool_use parts in history.
+                fc_part: dict[str, Any] = {
+                    "functionCall": {
+                        "name": b.get("name") or "",
+                        "args": b.get("input") or {},
+                    },
+                }
+                thought_sig = (
+                    b.get("thought_signature")
+                    or b.get("thoughtSignature")
+                    or _lookup_thought_signature(b.get("id"))
                 )
+                if isinstance(thought_sig, str) and thought_sig:
+                    fc_part["thoughtSignature"] = thought_sig
+                parts.append(fc_part)
             elif btype in ("image_url", "image"):
                 # User uploads arrive as OpenAI-shaped ``image_url`` blocks
                 # (built by ``_react_context_attachments``). Without this
@@ -703,6 +750,23 @@ def _split_system_and_contents(
         if not parts:
             parts = [{"text": ""}]
         contents.append({"role": role, "parts": parts})
+    if volatile_parts:
+        joined_volatile = "\n\n".join(volatile_parts)
+        last_user_idx = next(
+            (
+                idx
+                for idx in range(len(contents) - 1, -1, -1)
+                if contents[idx].get("role") == "user"
+            ),
+            None,
+        )
+        if last_user_idx is not None:
+            contents[last_user_idx]["parts"] = [
+                *list(contents[last_user_idx].get("parts") or []),
+                {"text": joined_volatile},
+            ]
+        else:
+            contents.append({"role": "user", "parts": [{"text": joined_volatile}]})
     return system_parts, contents
 
 

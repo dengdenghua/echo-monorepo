@@ -10,12 +10,12 @@ from runtime.core.cerebrum.guard_model_policy import (
     classify_model_tier,
     resolve_guard_profile,
 )
-from runtime.core.cerebrum.react_guards import (
+from runtime.core.cerebrum.loop_guards import (
     GUARD_REGISTRY,
     GuardContext,
     evaluate_guards,
 )
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.evals.harness_ablation_eval import (
     HarnessVariant,
     run_harness_ablation,

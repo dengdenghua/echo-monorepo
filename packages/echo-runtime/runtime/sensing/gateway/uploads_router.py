@@ -157,6 +157,151 @@ def _storage_for_thread(
     )
 
 
+async def _read_upload_limited(upload: UploadFile) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(_UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_UPLOAD_FILE_BYTES:
+            raise HTTPException(413, "upload file too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _register_upload_file_routes(
+    router: Any,
+    *,
+    require_store: Any,
+    require_thread_access: Any,
+) -> None:
+    @router.post(
+        "/api/threads/{thread_id}/uploads",
+        response_model=UploadPostResponse,
+    )
+    async def api_thread_uploads(
+        request: Request,
+        thread_id: str,
+        files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI dependency pattern
+    ) -> dict[str, Any]:
+        require_store()
+        storage = require_thread_access(request, thread_id, allow_create=True)
+        upload_dir = storage._upload_dir(thread_id)
+        if not files or len(files) > MAX_UPLOAD_FILES:
+            raise HTTPException(413, f"upload file count must be 1-{MAX_UPLOAD_FILES}")
+        uploaded: list[dict[str, Any]] = []
+        for upload in files:
+            safe_name = storage._safe_upload_filename(upload.filename)
+            data = await _read_upload_limited(upload)
+            instance_dir = Path(tempfile.mkdtemp(prefix=storage.instance_prefix, dir=upload_dir))
+            target = instance_dir / safe_name
+            await asyncio.to_thread(storage._write_upload_bytes, target, data)
+            ext = target.suffix.lstrip(".") or None
+            extracted = await asyncio.to_thread(extract_text_from_upload, data, ext)
+            uploaded.append(storage._metadata(thread_id, target, extracted_text=extracted))
+        return {
+            "success": True,
+            "files": uploaded,
+            "message": f"Uploaded {len(uploaded)} file(s)",
+        }
+
+    @router.get(
+        "/api/threads/{thread_id}/uploads/list",
+        response_model=UploadsListResponse,
+    )
+    def api_thread_uploads_list(request: Request, thread_id: str) -> dict[str, Any]:
+        require_store()
+        storage = require_thread_access(request, thread_id)
+        files: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for upload_dir in storage._upload_dirs_for_read(thread_id):
+            if not upload_dir.exists() or not upload_dir.is_dir():
+                continue
+            for path in storage._stored_files(upload_dir):
+                reference = path.relative_to(upload_dir).as_posix()
+                if reference in seen:
+                    continue
+                seen.add(reference)
+                files.append(storage._metadata(thread_id, path))
+        return {"files": files, "count": len(files)}
+
+    @router.delete(
+        "/api/threads/{thread_id}/uploads/{filename:path}",
+        response_model=UploadDeleteResponse,
+    )
+    def api_thread_uploads_delete(
+        request: Request,
+        thread_id: str,
+        filename: str,
+    ) -> dict[str, Any]:
+        require_store()
+        storage = require_thread_access(request, thread_id)
+        target = storage._find_upload(thread_id, filename)
+        if target is None:
+            raise HTTPException(404, f"upload not found: {filename}")
+        try:
+            target.unlink()
+        except OSError as exc:
+            raise HTTPException(500, f"failed to delete upload: {exc}") from exc
+        return {"success": True, "message": f"Deleted {target.name}"}
+
+    @router.get("/api/threads/{thread_id}/artifacts/{artifact_path:path}")
+    def api_thread_artifact(
+        request: Request,
+        thread_id: str,
+        artifact_path: str,
+        download: bool = False,
+        office_preview: bool = False,
+        office_fidelity_preview: bool = False,
+    ) -> Any:
+        require_store()
+        storage = require_thread_access(request, thread_id)
+        target = storage._find_upload(thread_id, artifact_path)
+        if target is None:
+            raise HTTPException(404, f"artifact not found: {artifact_path}")
+        if office_fidelity_preview:
+            fidelity_html = render_office_fidelity_preview(target)
+            if fidelity_html is not None:
+                return HTMLResponse(
+                    fidelity_html,
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Content-Security-Policy": (
+                            "default-src 'none'; style-src 'unsafe-inline'; "
+                            "img-src data:; object-src 'none'; base-uri 'none'; "
+                            "form-action 'none'"
+                        ),
+                        "X-Echo-Office-Preview": "fidelity",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+        preview_nonce = secrets.token_urlsafe(18) if office_preview else None
+        preview_html = (
+            render_office_preview(target, script_nonce=preview_nonce) if office_preview else None
+        )
+        if preview_html is not None and preview_nonce is not None:
+            return HTMLResponse(
+                preview_html,
+                headers={
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": (
+                        "default-src 'none'; style-src 'unsafe-inline'; "
+                        f"script-src 'nonce-{preview_nonce}'; "
+                        "img-src data:; base-uri 'none'; form-action 'none'"
+                    ),
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        return untrusted_file_response(
+            str(target),
+            filename=target.name if download else None,
+            download=download,
+            allow_scripts=True,
+        )
+
+
 def create_uploads_router(
     *,
     thread_store: Any,
@@ -169,40 +314,13 @@ def create_uploads_router(
     jwt_issuer: str | None = None,
     jwt_audience: str | None = None,
 ) -> Any:
-    """Build the FastAPI router.
-
-    Parameters
-    ----------
-    thread_store :
-        ThreadStateStore (for ``ensure_thread``). When ``None``,
-        all endpoints return 503 — lets minimal demo apps boot
-        without a full stack.
-    upload_root :
-        Directory under which ``<thread_id>/`` subdirs hold
-        uploads. Defaults to ``app_paths().data_dir/thread_uploads`` when
-        ``None``. The factory
-        captures this value · passing a different path later
-        requires a fresh router.
-    """
+    """Build the FastAPI router."""
     require_fastapi(__name__)
 
     router = APIRouter(tags=["uploads"])
     from ._upload_storage import UploadStorage
 
     base_storage = UploadStorage(workspace_root, legacy_upload_root or upload_root)
-
-    async def _read_upload_limited(upload: UploadFile) -> bytes:
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = await upload.read(_UPLOAD_READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_UPLOAD_FILE_BYTES:
-                raise HTTPException(413, "upload file too large")
-            chunks.append(chunk)
-        return b"".join(chunks)
 
     def _require_store() -> None:
         if thread_store is None:
@@ -245,150 +363,11 @@ def create_uploads_router(
             allow_create=allow_create,
         )
 
-    @router.post(
-        "/api/threads/{thread_id}/uploads",
-        response_model=UploadPostResponse,
+    _register_upload_file_routes(
+        router,
+        require_store=_require_store,
+        require_thread_access=_require_thread_access,
     )
-    async def api_thread_uploads(
-        request: Request,
-        thread_id: str,
-        files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI dependency pattern
-    ) -> dict[str, Any]:
-        _require_store()
-        storage = _require_thread_access(request, thread_id, allow_create=True)
-        upload_dir = storage._upload_dir(thread_id)
-        if not files or len(files) > MAX_UPLOAD_FILES:
-            raise HTTPException(413, f"upload file count must be 1-{MAX_UPLOAD_FILES}")
-        uploaded: list[dict[str, Any]] = []
-        for upload in files:
-            # Sanitize: strip any path traversal segments. Relying
-            # on Path(...).name gives us the basename only · a
-            # malicious "../../evil" collapses to "evil".
-            safe_name = storage._safe_upload_filename(upload.filename)
-            data = await _read_upload_limited(upload)
-            # mkdir is exclusive, so concurrent same-name uploads cannot
-            # overwrite each other or a previously returned artifact URL.
-            instance_dir = Path(tempfile.mkdtemp(prefix=storage.instance_prefix, dir=upload_dir))
-            target = instance_dir / safe_name
-            await asyncio.to_thread(storage._write_upload_bytes, target, data)
-            ext = target.suffix.lstrip(".") or None
-            # OOXML/PDF parsing is CPU/file-format work. Keep it off FastAPI's
-            # event loop so one large deck does not stall realtime traffic.
-            extracted = await asyncio.to_thread(extract_text_from_upload, data, ext)
-            uploaded.append(storage._metadata(thread_id, target, extracted_text=extracted))
-        return {
-            "success": True,
-            "files": uploaded,
-            "message": f"Uploaded {len(uploaded)} file(s)",
-        }
-
-    @router.get(
-        "/api/threads/{thread_id}/uploads/list",
-        response_model=UploadsListResponse,
-    )
-    def api_thread_uploads_list(request: Request, thread_id: str) -> dict[str, Any]:
-        _require_store()
-        storage = _require_thread_access(request, thread_id)
-        files: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for upload_dir in storage._upload_dirs_for_read(thread_id):
-            if not upload_dir.exists() or not upload_dir.is_dir():
-                continue
-            for path in storage._stored_files(upload_dir):
-                reference = path.relative_to(upload_dir).as_posix()
-                if reference in seen:
-                    continue
-                seen.add(reference)
-                files.append(storage._metadata(thread_id, path))
-        return {"files": files, "count": len(files)}
-
-    @router.delete(
-        "/api/threads/{thread_id}/uploads/{filename:path}",
-        response_model=UploadDeleteResponse,
-    )
-    def api_thread_uploads_delete(
-        request: Request,
-        thread_id: str,
-        filename: str,
-    ) -> dict[str, Any]:
-        _require_store()
-        storage = _require_thread_access(request, thread_id)
-        target = storage._find_upload(thread_id, filename)
-        if target is None:
-            raise HTTPException(404, f"upload not found: {filename}")
-        try:
-            target.unlink()
-        except OSError as exc:
-            raise HTTPException(
-                500,
-                f"failed to delete upload: {exc}",
-            ) from exc
-        return {"success": True, "message": f"Deleted {target.name}"}
-
-    @router.get(
-        "/api/threads/{thread_id}/artifacts/{artifact_path:path}",
-        # response_model omitted · FileResponse doesn't play with
-        # pydantic response models · skip the type mismatch.
-    )
-    def api_thread_artifact(
-        request: Request,
-        thread_id: str,
-        artifact_path: str,
-        download: bool = False,
-        office_preview: bool = False,
-        office_fidelity_preview: bool = False,
-    ) -> Any:
-        _require_store()
-        storage = _require_thread_access(request, thread_id)
-        target = storage._find_upload(thread_id, artifact_path)
-        if target is None:
-            raise HTTPException(
-                404,
-                f"artifact not found: {artifact_path}",
-            )
-        if office_fidelity_preview:
-            fidelity_html = render_office_fidelity_preview(target)
-            if fidelity_html is not None:
-                return HTMLResponse(
-                    fidelity_html,
-                    headers={
-                        "Cache-Control": "no-store",
-                        "Content-Security-Policy": (
-                            "default-src 'none'; style-src 'unsafe-inline'; "
-                            "img-src data:; object-src 'none'; base-uri 'none'; "
-                            "form-action 'none'"
-                        ),
-                        "X-Echo-Office-Preview": "fidelity",
-                        "X-Content-Type-Options": "nosniff",
-                    },
-                )
-        preview_nonce = secrets.token_urlsafe(18) if office_preview else None
-        preview_html = (
-            render_office_preview(target, script_nonce=preview_nonce) if office_preview else None
-        )
-        if preview_html is not None and preview_nonce is not None:
-            return HTMLResponse(
-                preview_html,
-                headers={
-                    "Cache-Control": "no-store",
-                    "Content-Security-Policy": (
-                        "default-src 'none'; style-src 'unsafe-inline'; "
-                        f"script-src 'nonce-{preview_nonce}'; "
-                        "img-src data:; base-uri 'none'; form-action 'none'"
-                    ),
-                    "X-Content-Type-Options": "nosniff",
-                },
-            )
-        # Uploads/artifacts are user- or agent-authored and served from the
-        # API origin: sandbox them so HTML/SVG cannot run as the app.
-        # HTML previews keep script (opaque origin) for interactive reports.
-        return untrusted_file_response(
-            str(target),
-            filename=target.name if download else None,
-            download=download,
-            allow_scripts=True,
-        )
-
     from ._upload_comparisons import register_comparisons
 
     register_comparisons(router, base_storage, thread_store, _auth, _tenant)

@@ -116,46 +116,23 @@ REQUIRED_COVERAGE_DOMAINS: tuple[E2ECoverageDomain, ...] = (
 )
 
 
-def compute_e2e_surpass_certification(
+def _build_e2e_certification_checks(
     *,
-    target_score: int = 95,
-    review_queue_path: str | Path | None = None,
-    behavioral_bundle_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """One operator-facing proof that Echo clears the E2E Codex bar.
-
-    The scorecard is the broad product/runtime comparison, automation radar is
-    the browser/desktop slice, and quality reports are the release gates that
-    keep each evidence surface from becoming a stale static number.
-    """
-    scorecard = compute_agent_competitor_scorecard(target_score=target_score)
-    automation = compute_automation_radar(
-        target_score=target_score,
-        review_queue_path=review_queue_path,
-    )
-    behavioral = compute_behavioral_surpass_evidence(
-        bundle_path=behavioral_bundle_path,
-    )
-    quality_reports = [
-        _quality_report(compute, review_queue_path=review_queue_path) for compute in QUALITY_REPORTS
-    ]
+    target_score: int,
+    scorecard: dict[str, Any],
+    automation: dict[str, Any],
+    behavioral: dict[str, Any],
+    quality_reports: list[dict[str, Any]],
+    coverage_summary: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build ordered pass/fail gate checks across scorecard, radar, quality, and behavior."""
     scorecard_summary = scorecard.get("surpass_summary") or {}
     scorecard_echo = _nested_int(scorecard, "overall", "echo")
-    scorecard_evidence_adjusted_echo = _nested_int(
-        scorecard,
-        "evidence_adjusted_overall",
-        "echo",
-    )
+    scorecard_evidence_adjusted_echo = _nested_int(scorecard, "evidence_adjusted_overall", "echo")
     automation_echo = _nested_int(automation, "overall", "echo")
     scorecard_target_score = int(scorecard.get("target_score") or 0)
     automation_target_score = int(automation.get("target_score") or 0)
-    coverage_domains = _coverage_domains(
-        scorecard=scorecard,
-        automation=automation,
-        quality_reports=quality_reports,
-    )
-    coverage_summary = _coverage_summary(coverage_domains)
-    checks = [
+    checks: list[dict[str, Any]] = [
         {
             "id": "scorecard_target_aligned",
             "title": "Agent scorecard target matches E2E target",
@@ -245,53 +222,51 @@ def compute_e2e_surpass_certification(
         for check in behavioral.get("checks") or []
         if isinstance(check, dict)
     )
-    ready = all(bool(check.get("passed")) for check in checks)
-    static_ready = all(
-        bool(check.get("passed"))
-        for check in checks
-        if not str(check.get("id") or "").startswith("behavioral:")
-    )
-    if ready:
-        verdict = "surpassed"
-    elif static_ready:
-        verdict = "needs_behavioral_evidence"
-    else:
-        verdict = "needs_work"
+    return checks
+
+
+def _build_e2e_certification_payload(
+    *,
+    target_score: int,
+    ready: bool,
+    verdict: str,
+    checks: list[dict[str, Any]],
+    scorecard: dict[str, Any],
+    automation: dict[str, Any],
+    behavioral: dict[str, Any],
+    quality_reports: list[dict[str, Any]],
+    coverage_domains: list[dict[str, Any]],
+    coverage_summary: dict[str, Any],
+) -> dict[str, Any]:
+    """Assemble the serialized E2E surpass certification report dictionary."""
+    scorecard_summary = scorecard.get("surpass_summary") or {}
     return {
         "schema": "echo.e2e_surpass_certification.v1",
         "target_score": target_score,
         "ready": ready,
         "verdict": verdict,
         "summary": {
-            "scorecard_echo": scorecard_echo,
+            "scorecard_echo": _nested_int(scorecard, "overall", "echo"),
             "scorecard_best_external": _best_external_score(scorecard),
-            "scorecard_evidence_adjusted_echo": (scorecard_evidence_adjusted_echo),
-            "automation_echo": automation_echo,
+            "scorecard_evidence_adjusted_echo": _nested_int(
+                scorecard, "evidence_adjusted_overall", "echo"
+            ),
+            "automation_echo": _nested_int(automation, "overall", "echo"),
             "automation_codex": _nested_int(automation, "overall", "codex"),
             "coverage_ready": int(coverage_summary["ready_domains"]),
             "coverage_total": int(coverage_summary["total_domains"]),
             "coverage_gap_domains": int(coverage_summary["gap_domains"]),
             "quality_ready": sum(1 for report in quality_reports if bool(report.get("ready"))),
             "quality_total": len(quality_reports),
-            "all_dimensions_surpassed": bool(
-                scorecard_summary.get("all_dimensions_surpassed"),
-            ),
-            "scorecard_gap_dimensions": int(
-                scorecard_summary.get("gap_dimensions") or 0,
-            ),
+            "all_dimensions_surpassed": bool(scorecard_summary.get("all_dimensions_surpassed")),
+            "scorecard_gap_dimensions": int(scorecard_summary.get("gap_dimensions") or 0),
             "automation_gap_dimensions": len(automation.get("echo_gaps") or []),
             "behavioral_ready": bool(behavioral.get("ready")),
             "behavioral_echo_pass_pow_k": _nested_float(
-                behavioral,
-                "systems",
-                "echo",
-                "aggregate_pass_pow_k",
+                behavioral, "systems", "echo", "aggregate_pass_pow_k"
             ),
             "behavioral_codex_pass_pow_k": _nested_float(
-                behavioral,
-                "systems",
-                "codex",
-                "aggregate_pass_pow_k",
+                behavioral, "systems", "codex", "aggregate_pass_pow_k"
             ),
         },
         "checks": checks,
@@ -299,13 +274,9 @@ def compute_e2e_surpass_certification(
             "schema": scorecard.get("schema"),
             "target_score": scorecard.get("target_score"),
             "overall": scorecard.get("overall"),
-            "evidence_adjusted_overall": scorecard.get(
-                "evidence_adjusted_overall",
-            ),
+            "evidence_adjusted_overall": scorecard.get("evidence_adjusted_overall"),
             "verdict": scorecard.get("verdict"),
-            "evidence_adjusted_verdict": scorecard.get(
-                "evidence_adjusted_verdict",
-            ),
+            "evidence_adjusted_verdict": scorecard.get("evidence_adjusted_verdict"),
             "evidence_layers": scorecard.get("evidence_layers"),
             "surpass_summary": scorecard_summary,
             "next_focus": scorecard.get("next_focus") or [],
@@ -341,6 +312,66 @@ def compute_e2e_surpass_certification(
             if not check.get("passed") and check.get("next_action")
         ],
     }
+
+
+def compute_e2e_surpass_certification(
+    *,
+    target_score: int = 95,
+    review_queue_path: str | Path | None = None,
+    behavioral_bundle_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """One operator-facing proof that Echo clears the E2E Codex bar.
+
+    The scorecard is the broad product/runtime comparison, automation radar is
+    the browser/desktop slice, and quality reports are the release gates that
+    keep each evidence surface from becoming a stale static number.
+    """
+    scorecard = compute_agent_competitor_scorecard(target_score=target_score)
+    automation = compute_automation_radar(
+        target_score=target_score,
+        review_queue_path=review_queue_path,
+    )
+    behavioral = compute_behavioral_surpass_evidence(
+        bundle_path=behavioral_bundle_path,
+    )
+    quality_reports = [
+        _quality_report(compute, review_queue_path=review_queue_path) for compute in QUALITY_REPORTS
+    ]
+    coverage_domains = _coverage_domains(
+        scorecard=scorecard,
+        automation=automation,
+        quality_reports=quality_reports,
+    )
+    coverage_summary = _coverage_summary(coverage_domains)
+    checks = _build_e2e_certification_checks(
+        target_score=target_score,
+        scorecard=scorecard,
+        automation=automation,
+        behavioral=behavioral,
+        quality_reports=quality_reports,
+        coverage_summary=coverage_summary,
+    )
+    ready = all(bool(check.get("passed")) for check in checks)
+    static_ready = all(
+        bool(check.get("passed"))
+        for check in checks
+        if not str(check.get("id") or "").startswith("behavioral:")
+    )
+    verdict = (
+        "surpassed" if ready else ("needs_behavioral_evidence" if static_ready else "needs_work")
+    )
+    return _build_e2e_certification_payload(
+        target_score=target_score,
+        ready=ready,
+        verdict=verdict,
+        checks=checks,
+        scorecard=scorecard,
+        automation=automation,
+        behavioral=behavioral,
+        quality_reports=quality_reports,
+        coverage_domains=coverage_domains,
+        coverage_summary=coverage_summary,
+    )
 
 
 def _quality_report(compute: Any, *, review_queue_path: str | Path | None) -> dict[str, Any]:

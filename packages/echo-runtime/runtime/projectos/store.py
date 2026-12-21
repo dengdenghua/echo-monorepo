@@ -49,6 +49,7 @@ from runtime.projectos._store_project_deletion import (
     ProjectThreadDeletingError as _ProjectThreadDeletingError,
 )
 from runtime.projectos._store_queries import ProjectStoreQueryMixin
+from runtime.projectos._store_replan_project import replan_project_milestones_atomic
 from runtime.projectos._store_schema import _MIGRATIONS
 from runtime.projectos._store_task_claims import (
     ProjectClaimStoreMixin,
@@ -915,6 +916,24 @@ class ProjectStore(
                 (json.dumps(milestone.to_dict(), ensure_ascii=False), milestone.id),
             )
         return milestone, normalized_revised
+
+    def replan_project_milestones(
+        self,
+        project_id: str,
+        revised_milestones: list[Milestone],
+        *,
+        reason: str = "",
+        scope: TenantScope | None = None,
+    ) -> tuple[Project, list[Milestone]]:
+        """Preserve completed/active milestones and replace downstream pending milestones."""
+        return replan_project_milestones_atomic(
+            self,
+            project_id,
+            revised_milestones,
+            reason=reason,
+            scope=scope,
+            claim_active_exc_cls=_ProjectClaimActiveError,
+        )
 
     def get_task(self, task_id: str, *, scope: TenantScope | None = None) -> Task | None:
         task_id = _require_id(task_id, label="task_id")

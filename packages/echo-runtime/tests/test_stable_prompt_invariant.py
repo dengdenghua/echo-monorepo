@@ -11,8 +11,6 @@ prepended user message — or the cache prefix breaks every turn.
 
 from __future__ import annotations
 
-import hashlib
-
 from runtime.core.cerebrum.stable_prompt import (
     StablePromptBuilder,
     render_volatile_as_user_message,
@@ -152,69 +150,3 @@ def test_volatile_wrapper_marks_per_turn_status() -> None:
     assert "today is X" in out
     assert "per-turn signals" in out
     assert "</turn-context>" in out
-
-
-# ── react_loop integration: assert no per-turn drift ─────────
-
-
-def _system_text_from_run(thinking: bool = False, recall: str | None = None) -> str:
-    """Helper: run react_loop with a minimal stack, return system msg content.
-
-    We don't actually invoke the model; the _CapturingRouter in
-    test_react_loop captures the request before send.
-    """
-    # Lightweight reuse of the helpers from test_react_loop.
-    from tests.test_react_loop import (  # type: ignore[import-not-found]
-        _CapturingRouter,
-        _FakeStack,
-        _intent,
-        run_react_loop,
-    )
-
-    router = _CapturingRouter(["Final Answer: done"])
-    intent = _intent("test goal")
-    if thinking:
-        from runtime.core.cerebrum.thinking_mode import build_thinking_plan
-
-        intent.user_context["thinking_plan"] = build_thinking_plan(
-            intent.normalized_goal,
-            mode="react",
-        ).to_dict()
-    if recall is not None:
-        intent.user_context["mock_recall"] = recall
-
-    run_react_loop(_FakeStack(router), intent, agent=None)
-    # System message is messages[0].
-    sys_msg = router.requests[0].messages[0]
-    assert sys_msg.role == "system"
-    return sys_msg.content if isinstance(sys_msg.content, str) else ""
-
-
-def test_system_prompt_unchanged_when_thinking_plan_added() -> None:
-    """The thinking_plan is per-turn → must not appear in the
-    cached system prompt. Two turns (with vs without) yield the
-    same system bytes."""
-    sys_no = _system_text_from_run(thinking=False)
-    sys_yes = _system_text_from_run(thinking=True)
-    assert (
-        hashlib.sha256(sys_no.encode("utf-8")).hexdigest()
-        == hashlib.sha256(sys_yes.encode("utf-8")).hexdigest()
-    ), (
-        "Adding a thinking_plan should NOT change the system prompt — "
-        "it's a per-turn signal and should ride in a prepended user "
-        "message instead. If this fails, the cache prefix is broken."
-    )
-
-
-def test_system_prompt_does_not_contain_current_date() -> None:
-    """Current date is per-turn (changes daily) → MUST not appear
-    in the system prompt or the cache breaks every midnight."""
-    from datetime import datetime
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    sys_text = _system_text_from_run()
-    assert today not in sys_text, (
-        f"Current date ({today}) leaked into the system prompt. "
-        "Move it to volatile (prepended user message) or the prompt "
-        "cache prefix breaks every day at midnight."
-    )

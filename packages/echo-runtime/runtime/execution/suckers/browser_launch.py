@@ -19,6 +19,8 @@ sandbox denial or a crash must not be silently retried into something else.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import Any
 
 _MISSING_EXECUTABLE = "executable doesn't exist"
@@ -28,8 +30,39 @@ def _is_missing_executable(exc: Exception) -> bool:
     return _MISSING_EXECUTABLE in str(exc).lower()
 
 
+def bundled_chromium() -> Path | None:
+    """Use the installed Windows shell's browser binary, never its profile.
+
+    Check the fixed, sibling bundle location. A caller-controlled executable
+    path or a Playwright cache on the developer's PC is not a release asset.
+    """
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return None
+    try:
+        backend = Path(sys.executable).resolve(strict=True)
+        if backend.name.lower() != "echo-backend.exe" or backend.parent.name.lower() != "backend":
+            return None
+        bundle = backend.parent.parent
+        exe = bundle / "lean-browser" / "Chrome-bin" / "chrome.exe"
+        if (
+            (bundle / "manifest.json").is_file()
+            and exe.is_file()
+            and exe.resolve(strict=True) == exe
+        ):
+            return exe
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
 def launch_chromium(chromium: Any, /, **kwargs: Any) -> Any:
     """``chromium.launch(**kwargs)``, falling back to the full browser build."""
+    if (
+        not kwargs.get("channel")
+        and not kwargs.get("executable_path")
+        and (exe := bundled_chromium())
+    ):
+        return chromium.launch(**{**kwargs, "executable_path": str(exe)})
     try:
         return chromium.launch(**kwargs)
     except Exception as exc:  # noqa: BLE001 — re-raised unless it is the known gap

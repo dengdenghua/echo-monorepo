@@ -158,6 +158,9 @@ def _control_node(control: Any, path: str) -> dict[str, Any]:
         "rect": rect,
         "interactive": kind_key in _INTERACTIVE_TYPES,
     }
+    if _safe_attr(control, "IsPassword", "is_password", default=False):
+        # Preserve the field boundary for local masking, never its label.
+        node.update(is_password=True, name="", automation_id="")
     if center is not None:
         node["center"] = center
     return node
@@ -434,18 +437,19 @@ def _computer_uia_find(
 
 
 def uia_replay_assertion_for_action(action: dict[str, Any]) -> dict[str, Any]:
-    matched = (
-        action.get("matched_control") if isinstance(action.get("matched_control"), dict) else {}
-    )
-    rect = matched.get("rect") if isinstance(matched.get("rect"), dict) else {}
-    center = matched.get("center") if isinstance(matched.get("center"), dict) else {}
+    def fields(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    matched = fields(action.get("matched_control"))
+    rect = fields(matched.get("rect"))
+    center = fields(matched.get("center"))
     failures: list[str] = []
     try:
-        action_x = int(action.get("x"))
-        action_y = int(action.get("y"))
-        center_x = int(center.get("x"))
-        center_y = int(center.get("y"))
-    except (TypeError, ValueError):
+        action_x = int(action["x"])
+        action_y = int(action["y"])
+        center_x = int(center["x"])
+        center_y = int(center["y"])
+    except (KeyError, OverflowError, TypeError, ValueError):
         failures.append("action or control center coordinates are missing")
         action_x = action_y = center_x = center_y = 0
     else:
@@ -453,11 +457,11 @@ def uia_replay_assertion_for_action(action: dict[str, Any]) -> dict[str, Any]:
             failures.append("action coordinates do not match the resolved control center")
 
     try:
-        left = int(rect.get("left"))
-        top = int(rect.get("top"))
-        right = int(rect.get("right"))
-        bottom = int(rect.get("bottom"))
-    except (TypeError, ValueError):
+        left = int(rect["left"])
+        top = int(rect["top"])
+        right = int(rect["right"])
+        bottom = int(rect["bottom"])
+    except (KeyError, OverflowError, TypeError, ValueError):
         failures.append("resolved control rectangle is missing")
         left = top = right = bottom = 0
     else:

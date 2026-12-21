@@ -191,7 +191,7 @@ def test_chat_mode_tool_intent_bypasses_reflection_fast_path(tmp_path: Path) -> 
 
 def test_direct_text_classifier_does_not_require_native_model_router(tmp_path: Path) -> None:
     from runtime.protocol.items import TurnParams
-    from runtime.sensing.gateway._realtime_react_stream_helpers import (
+    from runtime.sensing.gateway._realtime_agent_stream_helpers import (
         _should_use_direct_text_path,
     )
 

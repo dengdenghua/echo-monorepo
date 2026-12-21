@@ -148,81 +148,54 @@ class _SubagentWorker:
             pass
         _safe_emit(self.event_emitter, event)
 
-    def _do_call(self) -> dict[str, Any]:
-        # Always pass _tracking_emitter so round counting works even when
-        # the caller didn't supply an external event_emitter. The tracking
-        # wrapper is a no-op for the external emitter when it's None.
-        # Install the linked child token as the ambient cancellation
-        # token for this worker thread so subagent code below polling
-        # ``current_cancellation_token()`` sees parent-driven cancels.
-        # Also layer ``extra_denied_paths`` onto the ambient denylist
-        # for the duration of the sub-agent run so a parent can
-        # tighten what its researcher / critic / explorer sub-agent
-        # is allowed to read (e.g. "don't touch .env this turn").
-        denylist_token = None
-        if self.extra_denied_paths:
-            try:
-                from runtime.safety.auth.path_denylist import (
-                    pop_turn_denylist,
-                    push_turn_denylist,
-                )
-
-                denylist_token = push_turn_denylist(self.extra_denied_paths)
-            except ImportError:
-                denylist_token = None
-        run_session = self.session
-        # Sub-agent threading identity: resolve the lineage + coordination
-        # roots (``root_thread_id`` for the event bus, ``blackboard_root_turn_id``
-        # for blackboard continuity) and stamp them on the run Session. The
-        # child KEEPS the parent's thread_id by default so journal/trace stays
-        # attributed to the main conversation; the independent-thread identity
-        # (flip_thread_id) is the explicit opt-in for full sub-agent threading.
-        _flip_thread = bool((self.context or {}).get("flip_subagent_thread", False))
-        _extra_meta: dict[str, Any] = {}
+    def _build_call_extra_meta(self) -> dict[str, Any]:
+        extra_meta: dict[str, Any] = {}
         if self._locked_root:
-            _extra_meta["_locked_write_root"] = self._locked_root
+            extra_meta["_locked_write_root"] = self._locked_root
         elif self.session is not None:
-            # A realtime child may flip to its own thread id.  The default
-            # chat/artifact scope is derived from ``Session.thread_id``, so a
-            # flipped child would otherwise resolve relative file tools into
-            # a fresh, empty child workspace instead of the parent's visible
-            # ``output/final`` folder.  Pin the parent's artifact root before
-            # changing identity; project sessions still use their inherited
-            # ``workspace_path`` as the primary read root.
             try:
                 from runtime.platform.process.scope import thread_artifact_root
 
-                _parent_meta = getattr(self.session, "metadata", None) or {}
-                _parent_artifact_root = _parent_meta.get("_artifact_output_root")
-                if not (isinstance(_parent_artifact_root, str) and _parent_artifact_root.strip()):
-                    _parent_thread_id = str(
+                parent_meta = getattr(self.session, "metadata", None) or {}
+                parent_artifact_root = parent_meta.get("_artifact_output_root")
+                if not (isinstance(parent_artifact_root, str) and parent_artifact_root.strip()):
+                    parent_tid = str(
                         getattr(self.session, "thread_id", None)
                         or getattr(self.session, "conversation_id", None)
                         or ""
                     ).strip()
-                    if _parent_thread_id:
-                        _parent_artifact_root = str(thread_artifact_root(_parent_thread_id))
-                if isinstance(_parent_artifact_root, str) and _parent_artifact_root.strip():
-                    _extra_meta["_artifact_output_root"] = _parent_artifact_root.strip()
+                    if parent_tid:
+                        parent_artifact_root = str(thread_artifact_root(parent_tid))
+                if isinstance(parent_artifact_root, str) and parent_artifact_root.strip():
+                    extra_meta["_artifact_output_root"] = parent_artifact_root.strip()
             except (ImportError, OSError, ValueError) as exc:
                 _log.debug("could not preserve parent artifact root", exc_info=exc)
-        # Stamp the per-child codename onto the run Session so the typed
-        # event-bus helpers (which key lanes by codename) can attribute tool /
-        # conclude / fail events to the right sub-agent thread — even when
-        # several parallel children share the same role. Ambient per-call
-        # identity, read from ``session.metadata`` inside the child run.
         if self._codename:
-            _extra_meta["subagent_codename"] = self._codename
-        _extra_meta["subagent_agent_id"] = self._requested_agent_id
-        _extra_meta["subagent_resolved_agent_id"] = self.agent_id
+            extra_meta["subagent_codename"] = self._codename
+        extra_meta["subagent_agent_id"] = self._requested_agent_id
+        extra_meta["subagent_resolved_agent_id"] = self.agent_id
         if self._parent_tool_use_id:
-            _extra_meta["_active_parent_tool_use_id"] = self._parent_tool_use_id
-        _extra_meta["subagent_role"] = self._role_label
-        _extra_meta["subagent_avatar"] = self._avatar
-        _extra_meta["_subagent_depth"] = self._child_depth
-        _extra_meta["_subagent_root_id"] = self._subagent_root_id
+            extra_meta["_active_parent_tool_use_id"] = self._parent_tool_use_id
+        extra_meta["subagent_role"] = self._role_label
+        extra_meta["subagent_avatar"] = self._avatar
+        extra_meta["_subagent_depth"] = self._child_depth
+        extra_meta["_subagent_root_id"] = self._subagent_root_id
+        return extra_meta
+
+    def _bind_worker_session_and_denylist(self) -> tuple[Any, Any, Any, Any]:
         from runtime.platform.process.session import Session
 
+        denylist_token = None
+        if self.extra_denied_paths:
+            try:
+                from runtime.safety.auth.path_denylist import push_turn_denylist
+
+                denylist_token = push_turn_denylist(self.extra_denied_paths)
+            except ImportError:
+                denylist_token = None
+        flip_thread = bool((self.context or {}).get("flip_subagent_thread", False))
+        extra_meta = self._build_call_extra_meta()
+        run_session = self.session
         binding = None
         if self.session is not None and isinstance(self.session, Session):
             from runtime.execution.subagents.threading import (
@@ -231,31 +204,27 @@ class _SubagentWorker:
             )
 
             binding = forge_subagent_thread(
-                self.session,
-                agent_id=self.agent_id,
-                role=self.role,
-                persist=_flip_thread,
+                self.session, agent_id=self.agent_id, role=self.role, persist=flip_thread
             )
             if self.isolated_workspace is not None:
                 self.isolated_workspace.producer_task_id = binding.child_thread_id
             run_session = bind_subagent_session(
                 self.session,
                 binding,
-                extra_metadata=_extra_meta or None,
-                flip_thread_id=_flip_thread,
+                extra_metadata=extra_meta or None,
+                flip_thread_id=flip_thread,
             )
         elif self._locked_root:
-            # No ambient Session but a locked write root was requested:
-            # carry it on a bare Session so the ephemeral chokepoint still
-            # confines writes (original behaviour).
-            run_session = Session(metadata=dict(_extra_meta))
+            run_session = Session(metadata=dict(extra_meta))
         scope_token = None
         if run_session is not None:
-            # Bind on THIS worker thread so blackboard skills see the parent's
-            # turn and the ephemeral chokepoint carries any locked write root.
             from runtime.platform.process.session import _current_session
 
             scope_token = _current_session.set(run_session)
+        return run_session, binding, scope_token, denylist_token
+
+    def _do_call(self) -> dict[str, Any]:
+        run_session, binding, scope_token, denylist_token = self._bind_worker_session_and_denylist()
         try:
             if self.handoff is not None:
                 try:
@@ -278,6 +247,13 @@ class _SubagentWorker:
                         "status": "artifact_handoff_failed",
                         "error": str(exc),
                     }
+            artifacts = (
+                self.handoff.contract
+                if self.handoff is not None
+                else self.isolated_workspace.contract
+                if self.isolated_workspace is not None
+                else None
+            )
             with (
                 self.scoped_cancellation(self._child_source.token),
                 child_execution_scope(
@@ -285,35 +261,15 @@ class _SubagentWorker:
                     run_session,
                     child_id=binding.child_thread_id if binding is not None else "",
                     instruction=self.prompt,
-                    artifacts=(
-                        self.handoff.contract
-                        if self.handoff is not None
-                        else self.isolated_workspace.contract
-                        if self.isolated_workspace is not None
-                        else None
-                    ),
+                    artifacts=artifacts,
                 ),
             ):
-                # Child→parent report lane (dsh ``tool-subagent-report``):
-                # stamp the continuable session id into the dispatch context
-                # so the in-process runner can expose the child's ``report``
-                # tool. Only present when a durable session exists; one-shot
-                # children and remote providers never see it.
-                #
-                # A react-driven child is the exception: the main react loop
-                # cannot bind a per-session report handler (react_drive
-                # refuses such dispatches), so stamping the id here would
-                # silently force every react child onto the mini-loop and
-                # starve the react-drive end-state model. React children run
-                # on the main loop without the in-run report tool; explicit
-                # report lanes (caller-supplied ``subagent_session_id`` /
-                # ``subagent_report_delivery``) still take the mini-loop.
                 dispatch_context = self.context
-                _react_driven = bool(
+                react_driven = bool(
                     (self.context or {}).get("react_loop_subagent")
                     and (self.context or {}).get("react_stack") is not None
                 )
-                if self._active_session["session_id"] and not _react_driven:
+                if self._active_session["session_id"] and not react_driven:
                     dispatch_context = {
                         **(self.context or {}),
                         "subagent_session_id": self._active_session["session_id"],
@@ -352,9 +308,7 @@ class _SubagentWorker:
                 _current_session.reset(scope_token)
             if denylist_token is not None:
                 try:
-                    from runtime.safety.auth.path_denylist import (
-                        pop_turn_denylist,
-                    )
+                    from runtime.safety.auth.path_denylist import pop_turn_denylist
 
                     pop_turn_denylist(denylist_token)
                 except ImportError:  # noqa: BLE001 — denylist is optional, skip if missing

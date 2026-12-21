@@ -43,6 +43,7 @@ from runtime.execution.tool_engine._broker_catalog import (
     _canonicalize_schema,
     _catalog_agent,
     _load_selected_plugin_actions,
+    deferred_description_char_budget,
     deferred_discovery_tool_spec,
     deferred_tool_threshold,
     partition_tiered_specs,
@@ -456,6 +457,7 @@ class HostToolBroker:
                 user_context=dict(self._context),
                 goal=goal,
                 tool_ceiling=tool_ceiling,
+                prefix_stable=(deferred_tool_threshold() > 0),
             )
             specs, _workspace_contract = filter_tool_specs_for_workspace_contract(
                 specs,
@@ -523,10 +525,11 @@ class HostToolBroker:
         upfront_specs, deferred_map = partition_tiered_specs(
             advertised_specs,
             threshold=deferred_tool_threshold(),
+            max_description_chars=deferred_description_char_budget(),
         )
         if deferred_map:
             self._deferred_catalog = deferred_map
-            upfront_specs.append(deferred_discovery_tool_spec())
+            upfront_specs.append(deferred_discovery_tool_spec(deferred_map))
         upfront_specs.sort(key=lambda item: item["name"])
         self._schema_chars = sum(
             len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))

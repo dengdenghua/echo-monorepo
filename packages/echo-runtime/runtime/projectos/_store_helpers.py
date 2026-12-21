@@ -13,6 +13,9 @@ from runtime.projectos.model import (
     Milestone,
     Project,
     Task,
+    normalize_autonomy_mode,
+    normalize_execution_depth,
+    normalize_model_tier_preset,
     normalize_team_mode,
 )
 
@@ -133,6 +136,8 @@ def _normalize_project(project: Project) -> Project:
         origin=project.origin if project.origin in PROJECT_ORIGINS else "",
         icon=normalize_project_icon(project.icon),
         category=normalize_project_category(project.category),
+        autonomy_mode=normalize_autonomy_mode(project.autonomy_mode),
+        model_tier_preset=normalize_model_tier_preset(project.model_tier_preset),
     )
 
 
@@ -188,6 +193,8 @@ def _normalize_task(task: Task) -> Task:
             task.review_mode if task.review_mode in ("", "ai_auto", "operator", "human_run") else ""
         ),
         reviewed_by=_text(task.reviewed_by, label="task reviewed_by", max_length=128),
+        execution_depth=normalize_execution_depth(task.execution_depth),
+        steering_notes=_text_list(task.steering_notes, label="steering note")[-10:],
     )
 
 

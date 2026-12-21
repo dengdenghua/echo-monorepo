@@ -54,6 +54,67 @@ _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _SANDBOX_EXEMPT_MEDIA_TYPES = frozenset({"application/pdf"})
 
 
+_EXTRA_MEDIA_TYPES: dict[str, str] = {
+    # Images
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".bmp": "image/bmp",
+    ".jfif": "image/jpeg",
+    # Video
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".ogv": "video/ogg",
+    # Audio
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+    ".opus": "audio/opus",
+    ".weba": "audio/webm",
+    # Archives
+    ".zip": "application/zip",
+    ".whl": "application/zip",
+    ".jar": "application/java-archive",
+    # Text / Code / Shaders
+    ".jsonl": "application/x-ndjson",
+    ".ndjson": "application/x-ndjson",
+    ".frag": "text/plain",
+    ".vert": "text/plain",
+    ".glsl": "text/plain",
+    ".wgsl": "text/plain",
+    ".hlsl": "text/plain",
+    ".yaml": "text/yaml",
+    ".yml": "text/yaml",
+    ".toml": "application/toml",
+    ".ts": "text/typescript",
+    ".tsx": "text/typescript",
+    ".mjs": "text/javascript",
+    ".cjs": "text/javascript",
+}
+
+_PREFERRED_EXTRA_SUFFIXES = frozenset(
+    {
+        ".webp",
+        ".avif",
+        ".svg",
+        ".m4a",
+        ".flac",
+        ".opus",
+        ".webm",
+        ".jsonl",
+        ".ndjson",
+        ".zip",
+    }
+)
+
+
 def _essence(media_type: str | None) -> str:
     return str(media_type or "").split(";", 1)[0].strip().lower()
 
@@ -64,7 +125,15 @@ def is_html_media_type(media_type: str | None) -> bool:
 
 def guess_media_type(path: str | PathLike[str]) -> str:
     """Mirror Starlette's ``FileResponse`` guess so headers match the body."""
-    return mimetypes.guess_type(str(path))[0] or "text/plain"
+    from pathlib import Path
+
+    suffix = Path(str(path)).suffix.lower()
+    if suffix in _PREFERRED_EXTRA_SUFFIXES:
+        return _EXTRA_MEDIA_TYPES[suffix]
+    guessed = mimetypes.guess_type(str(path))[0]
+    if guessed:
+        return guessed
+    return _EXTRA_MEDIA_TYPES.get(suffix) or "text/plain"
 
 
 def untrusted_content_headers(

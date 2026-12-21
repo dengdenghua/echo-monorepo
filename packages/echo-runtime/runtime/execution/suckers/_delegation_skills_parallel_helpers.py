@@ -309,7 +309,7 @@ def _invoke_subagent_lane(
         timeout_s=timeout_s,
         timeout_seconds=float(timeout_s),
         session=session,
-        use_cheap_model=bool(spec.get("cheap")),
+        use_cheap_model=(bool(spec["cheap"]) if "cheap" in spec else None),
         output_schema=spec.get("output_schema"),
         **extra,
     )

@@ -134,6 +134,10 @@ def _default_page_factory(headless: bool) -> tuple[Any, Callable[[], None]]:
     return page, _close
 
 
+class BrowserSessionClosed(RuntimeError):
+    """The operation was rejected before enqueueing. Safe to acquire a new worker."""
+
+
 class BrowserSessionWorker:
     """A dedicated thread owning one persistent browser page."""
 
@@ -187,12 +191,14 @@ class BrowserSessionWorker:
         # — an op is never queued after the close sentinel and then dropped.
         with self._lock:
             if self._closed:
-                raise RuntimeError("browser session is closed")
+                raise BrowserSessionClosed("browser session is closed")
             self.last_used = time.monotonic()
             self._q.put((op, fut))
         try:
             return fut.result(timeout=self._op_timeout_s)
         except TimeoutError:
+            # A queued operation must not start after its caller has timed out.
+            fut.cancel()
             # The op is still running on the worker thread and can't be
             # cancelled. Retire this worker so its possibly half-mutated page is
             # never reused; the next session call gets a fresh one.

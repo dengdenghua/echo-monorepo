@@ -172,6 +172,8 @@ def test_loop_batch_action_executes_chunk_in_single_turn(tmp_path):
 
     def dispatch(action: dict[str, Any]) -> dict[str, Any]:
         dispatched.append(dict(action))
+        if action["action"] == "key" and action["keys"] == ["enter"]:
+            (tmp_path / "submitted.txt").write_text(dispatched[-2]["text"])
         return {"ok": True}
 
     planner = MockVisionPlanner(
@@ -192,7 +194,8 @@ def test_loop_batch_action_executes_chunk_in_single_turn(tmp_path):
         "Fill input in 1 turn",
         planner,
         screenshot_dir=str(tmp_path / "shots"),
-        sandbox_dir=None,
+        sandbox_dir=str(tmp_path),
+        expected={"kind": "file", "path": "submitted.txt"},
         max_iterations=5,
         wait_between_ms=0,
         stop_on_error=True,
@@ -222,6 +225,8 @@ def test_loop_zoom_click_and_visual_diff_self_recovery(tmp_path):
 
     def dispatch(action: dict[str, Any]) -> dict[str, Any]:
         dispatched.append(dict(action))
+        if (action.get("x"), action.get("y")) == (612, 412):
+            (tmp_path / "zoomed.txt").write_text("hit")
         return {"ok": True}
 
     saw_no_change = False
@@ -250,7 +255,8 @@ def test_loop_zoom_click_and_visual_diff_self_recovery(tmp_path):
         "Click unlabeled tiny button",
         ZoomAdaptivePlanner(),
         screenshot_dir=str(tmp_path / "zoom_loop"),
-        sandbox_dir=None,
+        sandbox_dir=str(tmp_path),
+        expected={"kind": "file", "path": "zoomed.txt"},
         max_iterations=5,
         wait_between_ms=0,
         stop_on_error=True,
@@ -268,12 +274,22 @@ def test_loop_zoom_click_and_visual_diff_self_recovery(tmp_path):
     assert [str(s.action.sucker_id) for s in traj.steps] == ["mouse_click", "mouse_click"]
 
 
-def test_computer_use_v2_benchmark_and_router_endpoints():
+def test_computer_use_v2_benchmark_and_router_endpoints(monkeypatch):
+    from runtime.evals import computer_use_eval as bench
+
+    monkeypatch.setattr(bench, "window_grounding", lambda: "")
+    monkeypatch.setattr(bench, "combined_desktop_grounding", lambda: "")
     report = run_computer_use_benchmark()
-    assert report["schema"] == "echo.computer_use_v2_benchmark.v1"
-    assert report["passed"] == 6 and report["total"] == 6
-    assert report["grade"] == "S+"
-    assert report["v2_score"] == 100.0
+    assert report["schema"] == "echo.computer_use_v2_benchmark.v2"
+    assert report["passed"] == 7 and report["total"] == 8
+    assert report["grade"] == "incomplete"
+    assert report["skipped"] == 1 and report["v2_score"] < 100
+    assert "v1_score" not in report and "delta" not in report
+    assert report["metrics"] == {
+        "negative_trials": 5,
+        "false_successes": 0,
+        "correct_rejections": 5,
+    }
 
     app = FastAPI()
     app.include_router(create_computer_router())
@@ -281,11 +297,16 @@ def test_computer_use_v2_benchmark_and_router_endpoints():
 
     res_get = client.get("/api/computer/v2/benchmark")
     assert res_get.status_code == 200
-    assert res_get.json()["passed"] == 6
+    assert res_get.json()["passed"] == res_get.json()["total"] == 7
+    assert {s["scope"] for s in res_get.json()["scenarios"]} == {"component"}
+    assert res_get.json()["browser"] is None
 
     res_run = client.post("/api/computer/v2/benchmark/run", json={})
     assert res_run.status_code == 200
-    assert res_run.json()["grade"] == "S+"
+    assert res_run.json()["grade"] == "complete"
+    host = client.post("/api/computer/v2/benchmark/run", json={"mode": "desktop"})
+    assert host.json()["scenarios"][-1]["status"] == "skipped"
+    assert client.post("/api/computer/v2/benchmark/run", json={"mode": "other"}).status_code == 422
 
     res_route = client.post(
         "/api/computer/v2/route-preview",
@@ -293,3 +314,32 @@ def test_computer_use_v2_benchmark_and_router_endpoints():
     )
     assert res_route.status_code == 200
     assert res_route.json()["tier"] == "cli_api"
+
+
+def test_window_probe_requires_actual_windows_and_controls_and_keeps_labels_private(monkeypatch):
+    from runtime.evals import computer_use_eval as bench
+
+    windows = "- example: private @ (10,20) 300x200"
+    monkeypatch.setattr(bench, "window_grounding", lambda: windows)
+    monkeypatch.setattr(bench, "combined_desktop_grounding", lambda: windows)
+    assert bench._scenario_cross_platform_grounding()[0] is None
+    monkeypatch.setattr(
+        bench, "combined_desktop_grounding", lambda: windows + "\n- Button 'private' @ (50,22)"
+    )
+    ok, detail = bench._scenario_cross_platform_grounding()
+    assert ok and "private" not in detail
+
+
+def test_disabled_browser_never_launches_diagnostics(monkeypatch):
+    from types import SimpleNamespace
+
+    from runtime.evals import browser_task_eval
+
+    called = []
+    monkeypatch.setattr(browser_task_eval, "run_browser_trials", lambda **_: called.append(True))
+    app = FastAPI()
+    app.state.plugin_hub = SimpleNamespace(get_plugin=lambda name: None)
+    app.include_router(create_computer_router())
+    response = TestClient(app).post("/api/computer/v2/benchmark/run", json={"mode": "browser"})
+    assert response.status_code == 503
+    assert not called

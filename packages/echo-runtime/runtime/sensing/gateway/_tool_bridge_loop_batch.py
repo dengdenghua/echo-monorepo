@@ -6,6 +6,15 @@ from collections.abc import Generator
 from functools import partial
 from typing import Any
 
+from runtime.execution.misc.computer_evidence import (
+    RESEARCH_TOOLS,
+    VERIFIED_TOOLS,
+    automation_receipt,
+    automation_stop,
+    completed_task_key,
+    has_verified_outcome,
+    verified_browser_evidence,
+)
 from runtime.sensing.model_router.models import ToolCall
 
 from ._tool_bridge_loop_context import _NativeLoopContext, _NativeLoopDirective
@@ -40,13 +49,25 @@ def _execute_parallel_call(
 def _execute_serial_call(
     ctx: _NativeLoopContext, call: ToolCall, native_step_id: int, *, tool_batch_source: Any
 ) -> tuple[str, bool]:
+    from contextlib import AbstractContextManager, nullcontext
+
     from runtime.platform.process.session import parent_tool_use_scope
     from runtime.sensing.gateway import _tool_bridge_loop as bridge
 
+    guard: AbstractContextManager[Any] = nullcontext()
+    saved = getattr(ctx, "_saved_choice", None)
+    if saved:
+        from runtime.execution.suckers.research_skills import pin_checkpoint
+
+        guard = pin_checkpoint(saved.stamp)
     _call_session_token = ctx._current_session.set(ctx._session_obj)
     ctx._session_obj.metadata["_active_parent_tool_use_id"] = call.id
     try:
-        with parent_tool_use_scope(call.id), ctx.scoped_cancellation(tool_batch_source.token):
+        with (
+            guard,
+            parent_tool_use_scope(call.id),
+            ctx.scoped_cancellation(tool_batch_source.token),
+        ):
             if tool_batch_source.is_cancelled:
                 return (f"(cancelled before execution: {tool_batch_source.token.reason})", True)
             return bridge._execute_tool_call(
@@ -65,6 +86,12 @@ def _execute_serial_call(
 def _prepare_tool_batch(ctx: _NativeLoopContext) -> _NativeLoopDirective:
     from runtime.sensing.gateway import _tool_bridge_loop as bridge
 
+    if (start := getattr(ctx, "_table_start", None)) and not start.prepared(ctx):
+        ctx._desktop_blocked = True
+    ctx._automation_stop = (
+        ("unverified", "desktop_projection_mismatch") if ctx._desktop_blocked else None
+    )
+    ctx._automation_sections = 0
     if ctx._code_change_task:
         ctx._code_no_action_stops = 0
     assistant_blocks: list[dict[str, Any]] = []
@@ -82,6 +109,7 @@ def _prepare_tool_batch(ctx: _NativeLoopContext) -> _NativeLoopDirective:
     ctx._native_step_attempts.update(zip(ctx._native_step_ids, ctx.round_tool_calls, strict=True))
     ctx._parallel_enabled = (
         bridge.PARALLEL_TOOL_USE_DEFAULT
+        and not ctx._desktop_blocked
         and len(ctx.round_tool_calls) >= 2
         and (not any(c.name in bridge._SERIAL_BARRIER_TOOLS for c in ctx.round_tool_calls))
         and (not any(bridge._tool_uses_session_scope(ctx.stack, c) for c in ctx.round_tool_calls))
@@ -241,9 +269,21 @@ def _execute_serial_batch(
                 _tool_work_since_todo = False
             else:
                 _tool_work_since_todo = True
+            operation_key = completed_task_key(call.name, call.input)
             if ctx._tool_batch_redirected:
                 output, is_error = (
                     "(cancelled before execution: user redirected active work)",
+                    True,
+                )
+            elif ctx._desktop_blocked:
+                output, is_error = ("(desktop task call outside the declared request)", True)
+            elif ctx._automation_stop and call.name.startswith(
+                ("browser_", "live_browser_", "computer_", "mouse_", "keyboard_")
+            ):
+                output, is_error = ("(automation paused before this operation)", True)
+            elif operation_key and operation_key in ctx._completed_automation:
+                output, is_error = (
+                    "(duplicate operation skipped: the same task was already verified in this turn)",
                     True,
                 )
             elif serial_pool is None:
@@ -282,6 +322,49 @@ def _execute_serial_batch(
                 ctx._native_step_failures[native_step_id] = (
                     "cancelled" if _cancelled else bridge._native_tool_failure_type(output)
                 )
+            if call.name in VERIFIED_TOOLS and not _cancelled and ctx._automation_stop is None:
+                ctx._automation_stop = automation_stop(call.name, output)
+                if call.name in RESEARCH_TOOLS and ctx._automation_stop:
+                    receipt = automation_receipt(output)
+                    sections = receipt.get("verified_sections")
+                    if receipt.get("resume") and type(sections) is int and 0 < sections <= 6:
+                        ctx._automation_sections = sections
+                if operation_key and not is_error and has_verified_outcome(call.name, output):
+                    ctx._completed_automation.add(operation_key)
+                if call.name == "browser_verified_task" and not is_error:
+                    ctx._browser_observed_evidence.update(
+                        verified_browser_evidence(call.input, output)
+                    )
+                if (
+                    call.name in RESEARCH_TOOLS
+                    and not is_error
+                    and has_verified_outcome(call.name, output)
+                ):
+                    ctx._browser_observed_evidence.update({"read", "verify"})
+                if (
+                    call.name in RESEARCH_TOOLS
+                    and is_error
+                    and getattr(call, "arguments_error", None)
+                    and output.startswith("(invalid tool call: malformed tool arguments:")
+                    and ctx.round_i == 0
+                    and ctx._completed_tool_count == 0
+                    and len(ctx.round_tool_calls) == 1
+                ):
+                    # The protocol rejected the arguments before any execution.
+                    # Keep the failed attempt in the audit and retry budget. Only
+                    # a new proposal can reach the executor, never repaired text.
+                    from ._research_answer import collection_request
+
+                    request = collection_request(
+                        ctx.intent.normalized_goal, ctx._intent_user_context
+                    )
+                    if request and request[0] == call.name:
+                        ctx._rejected_collection = call.name
+                        output += (
+                            " No action ran. Retry with separate, flat parameters. "
+                            "Copy the original collection instruction into goal, without "
+                            "URLs, delivery instructions or tags. Put the address in url."
+                        )
             ctx._observe_code_tool_result(call, is_error, output, ctx.round_i + 1)
             if not is_error:
                 ctx._browser_observed_evidence.update(bridge._browser_action_evidence(call))

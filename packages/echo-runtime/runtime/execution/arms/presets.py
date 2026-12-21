@@ -66,6 +66,9 @@ _BROWSER_READ = [
 ]
 
 _BROWSER_INTERACT = [
+    SkillId("browser_verified_task"),
+    SkillId("browser_research"),
+    SkillId("browser_office_report"),
     SkillId("browser_click"),
     SkillId("browser_type"),
     SkillId("browser_upload"),

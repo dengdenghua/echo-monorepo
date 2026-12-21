@@ -47,7 +47,7 @@ def compose_role_instructions(
         sections.append(soul)
 
     try:
-        from runtime.core.cerebrum._react_context_code import (
+        from runtime.core.cerebrum._loop_context_code import (
             _build_code_agent_mode_prompt,
             _build_personal_agent_mode_prompt,
             _build_workflow_preset_prompt,
@@ -77,7 +77,7 @@ def compose_role_instructions(
     wp = str(metadata.get("workspace_path") or "").strip()
     if wp:
         try:
-            from runtime.core.cerebrum._react_context_project import _load_project_rules
+            from runtime.core.cerebrum._loop_context_project import _load_project_rules
 
             project_rules = bounded_instructions(_load_project_rules(wp), limit=8_192)
             if project_rules:
@@ -87,7 +87,7 @@ def compose_role_instructions(
 
     if registry is not None:
         if {"show_ui", "show_visual"}.intersection(registry.all_names()):
-            from runtime.core.cerebrum.react_prompt_contracts import VISUAL_EXPRESSION_CONTRACT
+            from runtime.core.cerebrum.prompt_contracts import VISUAL_EXPRESSION_CONTRACT
 
             sections.append(VISUAL_EXPRESSION_CONTRACT)
         if "collaboration" in registry.all_names():

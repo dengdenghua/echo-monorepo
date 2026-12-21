@@ -110,7 +110,7 @@ def test_explicit_skill_mentions_must_be_allowed_enabled_and_known(tmp_path: Pat
 
 
 def test_visual_review_contract_is_shared_and_does_not_accept_numeric_evidence():
-    from runtime.core.cerebrum.react_prompt_contracts import VISUAL_EXPRESSION_CONTRACT
+    from runtime.core.cerebrum.prompt_contracts import VISUAL_EXPRESSION_CONTRACT
     from runtime.execution.tool_engine.visual_review import VISUAL_REVIEW_CONTRACT
 
     instructions = role_context.compose_codex_role_instructions(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -340,6 +341,79 @@ class TestMain:
 
 
 class TestResumeTask:
+    @pytest.mark.parametrize(
+        "damage",
+        [
+            {"messages_snapshot": [{"role": "user"}]},
+            {"messages_snapshot": [{"role": ["assistant"], "content": "text"}]},
+            {"messages_snapshot": "invalid"},
+            {"steps_snapshot": ["not a receipt"]},
+            {"steps_snapshot": [{"iteration": 9, "observation": "future"}]},
+            {"working_set_snapshot": 42},
+            {"working_set_snapshot": [{"_engine": "echo-native", "task_id": str(uuid4())}]},
+            {"iteration_completed": -1},
+            {"max_iterations": 0},
+        ],
+    )
+    def test_corrupt_native_snapshot_cannot_replay_an_older_turn(self, tmp_path, damage):
+        from runtime.execution.native_checkpoint import load_native_checkpoint
+
+        path = tmp_path / "corrupt.jsonl"
+        task_id = str(uuid4())
+        previous = _ckpt(task_id, phase="echo-native")
+        _write_jsonl(path, [previous, {**previous, **damage}])
+        with pytest.raises(ValueError, match="invalid native checkpoint"):
+            load_native_checkpoint(path, task_id)
+
+    def test_truncated_tail_preserves_last_complete_checkpoint(self, tmp_path):
+        from runtime.execution.native_checkpoint import load_native_checkpoint
+
+        path = tmp_path / "truncated.jsonl"
+        task_id = str(uuid4())
+        _write_jsonl(path, [_ckpt(task_id, phase="echo-native", summary="last complete")])
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write('{"event_type":"react_checkpoint","task_id":')
+        loaded = load_native_checkpoint(path, task_id)
+        assert loaded and loaded.goal == "last complete"
+
+    def test_legacy_hex_id_matches_canonical_uuid(self, tmp_path: Path) -> None:
+        from runtime.execution.native_checkpoint import load_native_checkpoint
+
+        task_id = uuid4()
+        path = tmp_path / "legacy.jsonl"
+        _write_jsonl(path, [_ckpt(task_id.hex, phase="echo-native")])
+        snapshot = load_native_checkpoint(path, str(task_id))
+        assert snapshot and snapshot.task_id == str(task_id)
+        calls: list[str] = []
+
+        def capture(*args, **kwargs):
+            calls.append(kwargs["resume_task_id"])
+            return SimpleNamespace(success=True)
+
+        for requested in (str(task_id), task_id.hex):
+            rc = resume_cli._resume_task(
+                requested,
+                journal_path=path,
+                runner=capture,
+                stack_builder=lambda **kw: SimpleNamespace(journal=kw["journal"]),
+                journal_loader=lambda p: SimpleNamespace(path=p),
+            )
+            assert rc == 0
+        assert calls == [str(task_id), str(task_id)]
+
+    def test_unsuccessful_resume_returns_error(self, tmp_path: Path, capsys) -> None:
+        path = tmp_path / "failed.jsonl"
+        _write_jsonl(path, [_ckpt("failed")])
+        rc = resume_cli._resume_task(
+            "failed",
+            journal_path=path,
+            runner=lambda *a, **kw: SimpleNamespace(success=False, terminated_reason="interrupted"),
+            stack_builder=lambda **kw: SimpleNamespace(journal=kw["journal"]),
+            journal_loader=lambda p: SimpleNamespace(path=p),
+        )
+        assert rc == 1
+        assert "interrupted" in capsys.readouterr().err
+
     def test_missing_task_returns_3(
         self,
         tmp_path: Path,

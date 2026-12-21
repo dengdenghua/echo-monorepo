@@ -9,36 +9,24 @@ from pathlib import Path
 from typing import Any
 
 
-def mount_a2a_server(
-    app: Any,
+def _build_a2a_components(
     *,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
     data_dir: Path | str,
-    role_id: str = "general",
-    role_name: str | None = None,
-    public_prefix: str = "",
-) -> Any:
-    """Mount official Agent Card, JSON-RPC and REST A2A endpoints.
-
-    The public Agent Card is served at the well-known path. Calls execute in a
-    deliberately isolated, read-only subagent context and official Task objects
-    persist across process restarts.
-    """
-
+    role_id: str,
+    role_name: str | None,
+    public_prefix: str,
+) -> tuple[Any, Any, Any, Any, str, Any]:
     from a2a.auth.user import User
     from a2a.server.agent_execution import AgentExecutor, RequestContext
     from a2a.server.context import ServerCallContext
     from a2a.server.events import EventQueue
     from a2a.server.request_handlers import DefaultRequestHandler
-    from a2a.server.routes.agent_card_routes import create_agent_card_routes
     from a2a.server.routes.common import ServerCallContextBuilder
-    from a2a.server.routes.fastapi_routes import add_a2a_routes_to_fastapi
-    from a2a.server.routes.jsonrpc_routes import create_jsonrpc_routes
-    from a2a.server.routes.rest_routes import create_rest_routes
     from a2a.types import (
         AgentCapabilities,
         AgentCard,
@@ -181,7 +169,39 @@ def mount_a2a_server(
         task_store=store,
         agent_card=card,
     )
-    context_builder = _ContextBuilder()
+    return card, store, handler, _ContextBuilder(), rpc_path, Mount
+
+
+def mount_a2a_server(
+    app: Any,
+    *,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    data_dir: Path | str,
+    role_id: str = "general",
+    role_name: str | None = None,
+    public_prefix: str = "",
+) -> Any:
+    """Mount official Agent Card, JSON-RPC and REST A2A endpoints."""
+    from a2a.server.routes.agent_card_routes import create_agent_card_routes
+    from a2a.server.routes.fastapi_routes import add_a2a_routes_to_fastapi
+    from a2a.server.routes.jsonrpc_routes import create_jsonrpc_routes
+    from a2a.server.routes.rest_routes import create_rest_routes
+
+    card, store, handler, context_builder, rpc_path, mount_cls = _build_a2a_components(
+        identity_store=identity_store,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+        data_dir=data_dir,
+        role_id=role_id,
+        role_name=role_name,
+        public_prefix=public_prefix,
+    )
     rest_prefix = "/api/a2a/server"
     rest_routes = create_rest_routes(
         handler,
@@ -189,12 +209,7 @@ def mount_a2a_server(
         enable_v0_3_compat=True,
         path_prefix=rest_prefix,
     )
-    # a2a-sdk also emits a catch-all ``Mount('/{tenant}')`` regardless of
-    # ``path_prefix``.  On a shared FastAPI application that mount captures
-    # every later top-level route (for example ``/api/teach-repeat``) before
-    # its authentication dependencies can run.  Keep the official direct
-    # endpoints and scope the optional tenant form under the A2A namespace.
-    rest_routes = [route for route in rest_routes if not isinstance(route, Mount)]
+    rest_routes = [route for route in rest_routes if not isinstance(route, mount_cls)]
     tenant_children = [
         route
         for route in create_rest_routes(
@@ -202,9 +217,9 @@ def mount_a2a_server(
             context_builder=context_builder,
             enable_v0_3_compat=True,
         )
-        if not isinstance(route, Mount)
+        if not isinstance(route, mount_cls)
     ]
-    rest_routes.append(Mount(path=f"{rest_prefix}/{{tenant}}", routes=tenant_children))
+    rest_routes.append(mount_cls(path=f"{rest_prefix}/{{tenant}}", routes=tenant_children))
 
     add_a2a_routes_to_fastapi(
         app,

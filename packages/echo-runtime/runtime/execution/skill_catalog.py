@@ -115,6 +115,9 @@ _CATALOG: dict[str, dict[str, Any]] = {
     "browser_screenshot": {"group": "browser", "atomic": False},
     "browser_find": {"group": "browser", "atomic": False},
     "browser_state": {"group": "browser", "atomic": False},
+    "browser_verified_task": {"group": "browser", "atomic": False},
+    "browser_research": {"group": "browser", "atomic": False},
+    "browser_office_report": {"group": "computer", "atomic": False},
     "screenshot_web_full_page": {"group": "kimi_compat", "atomic": False},
     # ── live browser bridge (Electron desktop's webview) ─────
     "live_browser_click": {"group": "browser_act", "atomic": False},
@@ -201,6 +204,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
     # ``workflow`` runs a model-authored orchestration script that fans out
     # subagents (agent/phase/log/parallel/pipeline) and returns a JSON value.
     "workflow": {"group": "workflow", "atomic": False},
+    "run_code_query": {"group": "workflow", "atomic": False},
     # ── jobs (dsh background tasks) ─────────────────────────
     # ``call_agent_background`` starts one subagent in the background and
     # returns a job id; ``job_list`` / ``job_output`` / ``job_kill`` are the

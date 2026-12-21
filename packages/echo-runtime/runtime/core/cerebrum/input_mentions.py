@@ -43,7 +43,7 @@ _PLUGIN_URI_RE = re.compile(
 )
 
 _SURFACE_RE = re.compile(
-    r"@(?P<id>browser|chrome|computer)\b",
+    r"@(?P<id>browser|chrome|computer|guide)\b",
     re.IGNORECASE,
 )
 
@@ -52,6 +52,7 @@ _VALID_SURFACES = {
     "browser": "browser",
     "chrome": "chrome",
     "computer": "computer",
+    "guide": "guide",
 }
 
 
@@ -127,6 +128,17 @@ class InputMentions:
                 + ". Treat this as an explicit request to use that surface "
                 "when it fits the next action.",
             )
+            if "guide" in self.surfaces:
+                lines.append(
+                    "Because `@Guide` is active, when calling `computer_use_loop` you MUST "
+                    "pass `guide_only=true`, `uia_fast_path=true`, and `privacy_mask=true` — "
+                    "highlight targets on screen without injecting mouse or keyboard input.",
+                )
+            elif "computer" in self.surfaces:
+                lines.append(
+                    "Because `@Computer` is active, when calling `computer_use_loop` prefer "
+                    "`uia_fast_path=true` and `privacy_mask=true`.",
+                )
         lines.append(
             "These pins are strong routing preferences. If a pinned "
             "capability cannot be used, say why before falling back.",

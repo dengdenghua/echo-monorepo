@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import pytest
 
 from runtime.protocol import ItemStatus, Turn, TurnParams, TurnStatus
+from runtime.sensing.gateway.realtime_agent_stream import _apply_react_event
 from runtime.sensing.gateway.realtime_cerebrum import _ReactBridgeState
-from runtime.sensing.gateway.realtime_react_stream import _apply_react_event
 
 
 class _StubLog:

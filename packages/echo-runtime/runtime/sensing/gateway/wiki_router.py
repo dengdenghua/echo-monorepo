@@ -372,50 +372,29 @@ def _answer_from_wiki(question: str, *, model_router: Any, model: str | None) ->
     }
 
 
-def create_wiki_router(
+def _collect_wiki_nodes(tree: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for node in tree or []:
+        if isinstance(node, dict):
+            if node.get("type") == "doc" and node.get("path"):
+                out.append({"path": node["path"], "title": node.get("title", "")})
+            out.extend(_collect_wiki_nodes(node.get("children")))
+    return out
+
+
+def _register_wiki_read_routes(
+    router: Any,
+    auth_fn: Any,
+    wiki_generic: Any,
     *,
-    model_router: Any = None,
-    model: str | None = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> Any:
-    """Build + return the FastAPI router. Call site:
-    ``app.include_router(create_wiki_router(model_router=..., model=...))``.
-
-    ``model_router`` / ``model`` enable the ``/api/wiki/ask`` synthesis endpoint;
-    omit them (the default) and that route degrades to ``grounded=False``."""
-    require_fastapi(__name__)
-
-    router = APIRouter(tags=["wiki"])
-
-    def _auth(request: Request) -> str | None:
-        from runtime.safety.auth.principal import require_roles
-
-        principal = require_roles(
-            request,
-            identity_store,
-            require_auth,
-            ("admin", "operator"),
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-        return principal.actor_id if principal is not None else None
-
-    # Lazy-import the generic generator so the router file stays the
-    # only place that knows about the dual-mode dispatch.
-    from . import wiki_generic
-
+    model_router: Any,
+    model: str | None,
+) -> None:
     @router.post("/api/wiki/ask")
     def api_wiki_ask(request: Request, body: dict[str, Any]) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Synthesis Q&A over the project wiki — retrieve + compose a cited
-        answer (ADR-009 · gbrain-style). Returns ``{answer, citations, grounded,
-        reason?}``; ``grounded=False`` when no model is configured or the wiki
-        doesn't cover the question (no LLM call in those cases)."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         question = body.get("question")
         if not isinstance(question, str) or not question.strip():
             raise HTTPException(400, "body.question must be a non-empty string")
@@ -423,33 +402,21 @@ def create_wiki_router(
 
     @router.get("/api/wiki/graph")
     def api_wiki_graph(request: Request) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Wiki dependency graph (ADR-009): the page nodes + the zero-LLM
-        page→page import edges from index.json, for a graph visualiser."""
-
-        def _nodes(tree: Any) -> list[dict[str, Any]]:
-            out: list[dict[str, Any]] = []
-            for node in tree or []:
-                if isinstance(node, dict):
-                    if node.get("type") == "doc" and node.get("path"):
-                        out.append({"path": node["path"], "title": node.get("title", "")})
-                    out.extend(_nodes(node.get("children")))
-            return out
-
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         manifest = _load_manifest()
         return {
-            "nodes": _nodes(manifest.get("tree")),
+            "nodes": _collect_wiki_nodes(manifest.get("tree")),
             "edges": manifest.get("edges", []),
             "generated_at": manifest.get("generated_at"),
         }
 
     @router.get("/api/wiki/okf-bundle")
     def api_wiki_okf_bundle(request: Request) -> Any:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Export the wiki as a portable OKF bundle — a ``tar.gz`` of
-        ``docs/auto`` (markdown + frontmatter + index.json + edges). The family
-        lingua franca (ADR-009): any OKF-aware consumer (Storage, mobile, os)
-        fetches and ingests it without a proprietary SDK."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         import io
         import tarfile
 
@@ -471,14 +438,9 @@ def create_wiki_router(
 
     @router.get("/api/wiki/status")
     def api_wiki_status(request: Request, root: str | None = Query(None)) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Frontend consumes ``{exists, status, generated_at, ...}``
-        and switches between "generate CTA" / "content shell".
-
-        ``root`` (optional, absolute path) routes to the per-project
-        ``<root>/.echo-wiki/`` tree. When omitted we fall back to
-        Echo's own ``docs/auto/`` (legacy behaviour for the
-        self-documenting use case)."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is not None:
             s = wiki_generic.status(user_root)
@@ -504,12 +466,7 @@ def create_wiki_router(
         manifest = _load_manifest()
         exists = bool(manifest)
         docs = _flat_docs()
-        if exists and docs:
-            status = "current"
-        elif docs:
-            status = "outdated"
-        else:
-            status = "not_generated"
+        status = "current" if (exists and docs) else ("outdated" if docs else "not_generated")
         return {
             "exists": exists and bool(docs),
             "status": status,
@@ -527,9 +484,9 @@ def create_wiki_router(
         lang: str = Query("zh"),
         root: str | None = Query(None),
     ) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Flat WikiDocEntry list · frontend builds the tree via
-        ``path.split('/')`` so we don't need to pre-structure here."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is not None:
             return {"docs": wiki_generic.list_docs(user_root), "lang": lang}
@@ -541,7 +498,9 @@ def create_wiki_router(
         doc_path: str,
         root: str | None = Query(None),
     ) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is not None:
             try:
@@ -558,8 +517,6 @@ def create_wiki_router(
         path = _resolve_doc_path(doc_path)
         if not path.is_file():
             raise HTTPException(404, f"doc not found: {doc_path}")
-        # Strip OKF frontmatter so the UI renders clean markdown; surface the
-        # parsed metadata separately for an optional type/tags/tier header.
         meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
         return {
             "path": doc_path,
@@ -568,16 +525,17 @@ def create_wiki_router(
             "size": len(body.encode("utf-8")),
         }
 
+
+def _register_wiki_write_and_gen_routes(router: Any, auth_fn: Any, wiki_generic: Any) -> None:
     @router.put("/api/wiki/docs/{doc_path:path}")
     def api_wiki_doc_write(
         request: Request,
         doc_path: str,
         body: dict[str, Any],
     ) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Overwrite a generated doc · used by the inline editor in
-        the frontend. Note: edits are lost on next ``generate`` run ·
-        the generator is the source of truth."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         if not doc_path.endswith(".md"):
             raise HTTPException(400, "only .md files editable")
         content = body.get("content")
@@ -590,10 +548,9 @@ def create_wiki_router(
 
     @router.post("/api/wiki/generate")
     def api_wiki_generate(request: Request, root: str | None = Query(None)) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """User-triggered generation. For per-project mode (``root``
-        passed) we run synchronously since the generic generator is
-        bounded (≤2s on typical repos)."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is not None:
             try:
@@ -602,16 +559,14 @@ def create_wiki_router(
                 raise HTTPException(500, f"generate failed: {exc}") from exc
             return {"ok": True, "manifest": manifest}
         if not _run_generator():
-            # Audit P-05: the atomic test-and-set owns the decision; a 409
-            # here means another request already won the slot.
             raise HTTPException(409, "generation already in progress")
         return {"ok": True, "started_at": _STATE.started_at}
 
     @router.post("/api/wiki/update")
     def api_wiki_update(request: Request, root: str | None = Query(None)) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Alias for generate · frontend uses this button when the
-        wiki is already present but needs a refresh."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is not None:
             try:
@@ -626,7 +581,7 @@ def create_wiki_router(
         if not _run_generator():
             raise HTTPException(409, "generation already in progress")
         before = len(_flat_docs())
-        for _ in range(60):  # up to ~6s
+        for _ in range(60):
             if not _STATE.running:
                 break
             time.sleep(0.1)
@@ -639,18 +594,9 @@ def create_wiki_router(
 
     @router.get("/api/wiki/settings")
     def api_wiki_settings_get(request: Request, root: str = Query(...)) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Per-project wiki settings · currently just the autosync
-        flag. ``root`` is required (settings only meaningful in
-        per-project mode). The response also reflects whether the
-        watcher is currently running so the UI can show a
-        "watching" indicator distinct from the persisted flag.
-
-        Also lazy-rehydrates · if autosync is persisted true but the
-        watcher isn't running (e.g. backend restarted), we start it
-        on the user's next visit. Saves us a separate startup-scan
-        (the backend has no canonical list of "all workspaces" since
-        the frontend keys those by per-thread localStorage)."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is None:
             raise HTTPException(400, "root must be an absolute existing dir")
@@ -666,14 +612,9 @@ def create_wiki_router(
         body: dict[str, Any],
         root: str = Query(...),
     ) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
-        """Persist autosync + arm/disarm the file watcher in one call.
-
-        Watcher lifecycle is bound to the persisted flag so a backend
-        restart can rehydrate (see ``boot_existing_watchers``). Failure
-        to start the watcher (e.g. watchdog uninstalled) does NOT roll
-        back the persisted flag · we return ``watching: false`` and let
-        the UI surface "saved but not actively watching"."""
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         user_root = _validate_user_root(root)
         if user_root is None:
             raise HTTPException(400, "root must be an absolute existing dir")
@@ -687,25 +628,17 @@ def create_wiki_router(
 
     @router.get("/api/wiki/progress")
     def api_wiki_progress(request: Request) -> dict[str, Any]:
-        _auth(request)  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
+        auth_fn(
+            request
+        )  # AUTH-OK: actor-agnostic; _auth requires operator for the shared host wiki
         snap = _STATE.snapshot()
         total = max(len(_flat_docs()), 1)
-        if snap["status"] == "running":
-            current = "Scanning repo"
-            pct = 50.0  # indeterminate · generator doesn't stream
-            completed = 0
-        elif snap["status"] == "completed":
-            current = "Complete"
-            pct = 100.0
-            completed = total
-        elif snap["status"] == "error":
-            current = "Error"
-            pct = 0.0
-            completed = 0
-        else:
-            current = "Idle"
-            pct = 0.0
-            completed = 0
+        status_map = {
+            "running": ("Scanning repo", 50.0, 0),
+            "completed": ("Complete", 100.0, total),
+            "error": ("Error", 0.0, 0),
+        }
+        current, pct, completed = status_map.get(snap["status"], ("Idle", 0.0, 0))
         return {
             "total_steps": total,
             "completed_steps": completed,
@@ -715,6 +648,40 @@ def create_wiki_router(
             "errors": [snap["error"]] if snap["error"] else [],
         }
 
+
+def create_wiki_router(
+    *,
+    model_router: Any = None,
+    model: str | None = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> Any:
+    """Build + return the FastAPI router."""
+    require_fastapi(__name__)
+
+    router = APIRouter(tags=["wiki"])
+
+    def _auth(request: Request) -> str | None:
+        from runtime.safety.auth.principal import require_roles
+
+        principal = require_roles(
+            request,
+            identity_store,
+            require_auth,
+            ("admin", "operator"),
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+        return principal.actor_id if principal is not None else None
+
+    from . import wiki_generic
+
+    _register_wiki_read_routes(router, _auth, wiki_generic, model_router=model_router, model=model)
+    _register_wiki_write_and_gen_routes(router, _auth, wiki_generic)
     return router
 
 

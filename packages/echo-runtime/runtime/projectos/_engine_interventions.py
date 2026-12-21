@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from runtime.projectos.model import Task
+from runtime.projectos.model import (
+    TEAM_MODES_HUMAN,
+    Task,
+    normalize_execution_depth,
+    normalize_team_mode,
+)
 from runtime.projectos.store import ProjectClaimActiveError, ProjectStore
 
 
@@ -29,33 +34,13 @@ class ProjectInterventionMixin:
             self, task: Task, *, reset_attempts: bool, clear_outputs: bool
         ) -> None: ...
 
-    def intervene_task(
-        self,
-        project_id: str,
-        task_id: str,
-        *,
-        action: str,
-        assigned_agent: str | None = None,
-        assigned_role: str | None = None,
-        output: Any = None,
-        reason: str = "",
-        reset_attempts: bool = True,
-        cascade: bool = True,
-        actor: str = "",
-    ) -> dict[str, Any]:
-        """Apply an operator intervention to one task.
-
-        ``reassign`` and ``reset`` put work back on the DAG frontier. ``complete``
-        and ``skip`` mark a task as accepted by the operator so the milestone
-        gate can move on. ``actor`` is the operator identity stamped into the
-        task's review chain on complete/skip (empty falls back to "operator").
-        """
+    def _resolve_intervention_target(
+        self, project_id: str, task_id: str, action: str
+    ) -> tuple[Any, Task | None, Any, dict[str, Any] | None]:
         project = self.store.get_project(project_id)
         if project is None:
-            return {"events": ["project_not_found"], "project_status": "failed"}
+            return None, None, None, {"events": ["project_not_found"], "project_status": "failed"}
         if project.status == "failed":
-            # A cancelled project is terminal: an intervention must neither
-            # rewrite its tasks nor reopen a phase of it.
             result = {
                 "events": [f"project_not_intervenable:{project.status}"],
                 "project_status": project.status,
@@ -66,12 +51,8 @@ class ProjectInterventionMixin:
                 "task.intervention_rejected",
                 {"task_id": task_id, "action": action, **result},
             )
-            return result
+            return project, None, None, result
         task = self.store.get_task(task_id)
-        # Task ids are global keys: resolve the task only through this
-        # project's own milestones. Otherwise ``/projects/A/tasks/<B's task>``
-        # would rewrite B's work, audit it under A, and could even reopen B's
-        # phase as A's ``current_ms``. From A's view such a task does not exist.
         owned = task is not None and task.milestone_id in {
             milestone.id for milestone in self.store.milestones_for(project.id)
         }
@@ -91,7 +72,7 @@ class ProjectInterventionMixin:
                     **result,
                 },
             )
-            return result
+            return project, None, None, result
         ms = self.store.get_milestone(task.milestone_id)
         if ms is None:
             result = {
@@ -104,7 +85,38 @@ class ProjectInterventionMixin:
                 "task.intervention_rejected",
                 {"task_id": task_id, "action": action, **result},
             )
-            return result
+            return project, task, None, result
+        return project, task, ms, None
+
+    def intervene_task(
+        self,
+        project_id: str,
+        task_id: str,
+        *,
+        action: str,
+        assigned_agent: str | None = None,
+        assigned_role: str | None = None,
+        team_mode: str | None = None,
+        execution_depth: str | None = None,
+        steering_note: str | None = None,
+        output: Any = None,
+        reason: str = "",
+        reset_attempts: bool = True,
+        cascade: bool = True,
+        actor: str = "",
+    ) -> dict[str, Any]:
+        """Apply an operator intervention to one task.
+
+        ``reassign`` and ``reset`` put work back on the DAG frontier. ``complete``
+        and ``skip`` mark a task as accepted by the operator so the milestone
+        gate can move on. ``configure`` updates team_mode/execution_depth/assignee
+        without losing progress; ``steer`` appends live guidance even while
+        running. ``actor`` is the operator identity stamped into the task's
+        review chain on complete/skip (empty falls back to "operator").
+        """
+        project, task, ms, rejected = self._resolve_intervention_target(project_id, task_id, action)
+        if rejected is not None or project is None or task is None or ms is None:
+            return rejected or {"events": ["project_not_found"], "project_status": "failed"}
 
         action = str(action or "").strip().lower()
         events: list[str] = []
@@ -112,7 +124,7 @@ class ProjectInterventionMixin:
         affected_ids = {task.id}
         if action == "reset" and cascade:
             affected_ids = self._with_downstream_tasks(tasks, affected_ids)
-        if action in {"reassign", "reset", "complete", "skip"}:
+        if action in {"reassign", "reset", "complete", "skip", "configure"}:
             running_ids = tuple(
                 current.id
                 for current in tasks
@@ -125,7 +137,34 @@ class ProjectInterventionMixin:
                 task_ids=tuple(sorted(affected_ids)),
             )
 
-        if action == "reassign":
+        if action == "configure":
+            if team_mode is not None:
+                task.team_mode = normalize_team_mode(team_mode)
+                if task.team_mode in TEAM_MODES_HUMAN:
+                    task.assigned_agent = ""
+            if execution_depth is not None:
+                task.execution_depth = normalize_execution_depth(execution_depth)
+            if assigned_agent is not None and task.team_mode not in TEAM_MODES_HUMAN:
+                task.assigned_agent = str(assigned_agent)
+            if assigned_role is not None:
+                task.assigned_role = str(assigned_role)
+            self.store.save_task(task, allow_terminal_rewrite=True)
+            events.append(f"task_configured:{task.id}")
+        elif action == "steer":
+            note = str(steering_note if steering_note is not None else reason).strip()
+            if not note:
+                raise ValueError("steering_note is required for steer action")
+            notes = list(getattr(task, "steering_notes", []) or [])
+            notes.append(note[:1000])
+            task.steering_notes = notes[-10:]
+            self.store.save_task(task, allow_terminal_rewrite=True)
+            events.append(f"task_steered:{task.id}")
+            self._audit(
+                project_id,
+                "task.steered",
+                {"task_id": task.id, "milestone_id": ms.id, "note": note[:500]},
+            )
+        elif action == "reassign":
             if assigned_agent is not None:
                 task.assigned_agent = str(assigned_agent)
             if assigned_role is not None:
@@ -133,9 +172,8 @@ class ProjectInterventionMixin:
             self._reset_task_for_rerun(task, reset_attempts=reset_attempts, clear_outputs=True)
             events.append(f"task_reassigned:{task.id}")
         elif action == "reset":
-            reset_ids = affected_ids
             for current_task in tasks:
-                if current_task.id not in reset_ids:
+                if current_task.id not in affected_ids:
                     continue
                 self._reset_task_for_rerun(
                     current_task,
@@ -176,7 +214,9 @@ class ProjectInterventionMixin:
             )
             return result
 
-        if ms.status in {"blocked", "done"} or project.status == "blocked":
+        if action not in {"configure", "steer"} and (
+            ms.status in {"blocked", "done"} or project.status == "blocked"
+        ):
             ms.status = "in_progress"
             self.store.save_milestone(project.id, ms, allow_terminal_rewrite=True)
             project.status = "running"
@@ -199,6 +239,9 @@ class ProjectInterventionMixin:
                 "action": action,
                 "assigned_agent": assigned_agent,
                 "assigned_role": assigned_role,
+                "team_mode": team_mode,
+                "execution_depth": execution_depth,
+                "steering_note": steering_note,
                 "reason": reason,
                 "reset_attempts": reset_attempts,
                 "cascade": cascade,

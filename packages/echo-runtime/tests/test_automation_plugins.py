@@ -21,6 +21,21 @@ from runtime.platform.runtime_policy import capabilities
 BUNDLED = Path(__file__).parents[1] / "runtime/platform/plugins/bundled"
 
 
+@pytest.mark.parametrize("plugin_type", [BrowserControlPlugin, ComputerControlPlugin])
+def test_automation_before_host_attachment_exposes_nothing(plugin_type):
+    plugin = plugin_type()
+    assert plugin.host_registry is None
+    assert not plugin.active
+    assert not plugin.permitted_groups()
+    assert not plugin.preview_skills()
+    assert plugin.cancellation_check()()
+    if isinstance(plugin, ComputerControlPlugin):
+        plugin.register_vision_loop()
+    with pytest.raises(RuntimeError, match="host SkillRegistry"):
+        plugin.register_skills()
+    assert not plugin.active
+
+
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     monkeypatch.setattr(capabilities, "_store_path", lambda: tmp_path / "capabilities.json")
@@ -233,8 +248,8 @@ def test_shared_hub_and_management_routes_gate_host_transports(host, fake_driver
         assert client.get("/api/computer/status").status_code == 200
         for name in ("computer_control", "browser_control"):
             assert client.post(f"/api/plugin-hub/plugins/{name}/disable").status_code == 200
-        for path, body in (("/api/browser/action", {}), ("/api/computer/actions/execute", {})):
-            assert client.post(path, json=body).status_code == 503
+        for path in ("/api/browser/action", "/api/computer/actions/execute"):
+            assert client.post(path, json={}).status_code == 503
         assert client.post("/api/plugin-hub/plugins/computer_control/enable").status_code == 200
         assert client.get("/api/computer/status").status_code == 200
 
@@ -277,6 +292,10 @@ def test_running_vision_loop_cannot_resume_after_disable_and_reenable(
         Path(kwargs["path"]).write_bytes(b"test screenshot")
         return {"path": kwargs["path"]}
 
+    def dispatch(action):
+        actions.append(action)
+        return {}
+
     class Planner:
         def next_action(self, **kwargs):
             hub.disable_plugin("computer_control")
@@ -284,7 +303,10 @@ def test_running_vision_loop_cannot_resume_after_disable_and_reenable(
             return {"action": "click", "x": 100, "y": 100}
 
     monkeypatch.setattr(loop, "_screen_capture", capture)
-    monkeypatch.setattr(loop, "_dispatch_action", lambda action: actions.append(action) or {})
+    # This exercises revocation during planning, including on a locked
+    # workstation. The capture, foreground identity and dispatch are all fake.
+    monkeypatch.setattr(loop, "foreground_identity", lambda: (101, 202))
+    monkeypatch.setattr(loop, "_dispatch_action", dispatch)
     configure_computer_vision(registry, Planner())
     result = registry.get("computer_use_loop").handler(goal="test", screenshot_dir=str(tmp_path))
     assert result["status"] == "cancelled"

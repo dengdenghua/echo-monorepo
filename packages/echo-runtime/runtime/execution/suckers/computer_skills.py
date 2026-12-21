@@ -49,6 +49,13 @@ def _check_pyautogui() -> str | None:
     return None
 
 
+def _input_driver() -> Any:
+    """Return the lazy driver only after the normal preflight has succeeded."""
+    if pyautogui is None:
+        raise RuntimeError("desktop driver is unavailable")
+    return pyautogui
+
+
 def _native_available() -> bool:
     return PYAUTOGUI_AVAILABLE or computer_macos.MACOS_NATIVE_AVAILABLE
 
@@ -68,7 +75,7 @@ def _check_coord(x: int, y: int) -> str | None:
     if err:
         return err
     try:
-        w, h = pyautogui.size()
+        w, h = _input_driver().size()
     except Exception as e:  # noqa: BLE001
         return f"screen_size_failed: {type(e).__name__}: {e}"
     if not (0 <= x < w and 0 <= y < h):
@@ -117,9 +124,9 @@ def _screen_capture(
             return {"error": err}
         try:
             if region is not None:
-                img = pyautogui.screenshot(region=tuple(region))
+                img = _input_driver().screenshot(region=tuple(region))
             else:
-                img = pyautogui.screenshot()
+                img = _input_driver().screenshot()
             img.save(str(resolved))
         except Exception as e:  # noqa: BLE001
             return {"error": f"capture_failed: {type(e).__name__}: {e}"}
@@ -167,8 +174,8 @@ def _screen_info(**_kw: Any) -> dict[str, Any]:
     if err:
         return {"error": err}
     try:
-        w, h = pyautogui.size()
-        pos = pyautogui.position()
+        w, h = _input_driver().size()
+        pos = _input_driver().position()
     except Exception as e:  # noqa: BLE001
         return {"error": f"screen_info_failed: {type(e).__name__}: {e}"}
     dpi_scale = 1.0
@@ -213,7 +220,7 @@ def _mouse_click(
     if not PYAUTOGUI_AVAILABLE and computer_macos.MACOS_NATIVE_AVAILABLE:
         return computer_macos.click_mouse(x, y, button=button, clicks=clicks)
     try:
-        pyautogui.click(
+        _input_driver().click(
             x=x,
             y=y,
             clicks=clicks,
@@ -248,7 +255,7 @@ def _mouse_move(
             result["duration"] = duration
         return result
     try:
-        pyautogui.moveTo(x=x, y=y, duration=duration)
+        _input_driver().moveTo(x=x, y=y, duration=duration)
     except Exception as e:  # noqa: BLE001
         return {"error": f"move_failed: {type(e).__name__}: {e}"}
     return {"moved_to": {"x": x, "y": y}, "duration": duration}
@@ -279,9 +286,9 @@ def _mouse_scroll(
     try:
         kwargs = {"x": x, "y": y} if x is not None and y is not None else {}
         if direction == "horizontal":
-            pyautogui.hscroll(clicks, **kwargs)
+            _input_driver().hscroll(clicks, **kwargs)
         else:
-            pyautogui.scroll(clicks, **kwargs)
+            _input_driver().scroll(clicks, **kwargs)
     except Exception as e:  # noqa: BLE001 — hardware/UI runtime call may raise display exceptions
         return {"error": f"scroll_failed: {type(e).__name__}: {e}"}
     return {"scrolled": clicks, "direction": direction, "x": x, "y": y}
@@ -310,8 +317,8 @@ def _mouse_drag(
     if err:
         return {"error": err}
     try:
-        pyautogui.moveTo(x=start_x, y=start_y, duration=0.05)
-        pyautogui.dragTo(end_x, end_y, duration=float(duration), button=button)
+        _input_driver().moveTo(x=start_x, y=start_y, duration=0.05)
+        _input_driver().dragTo(end_x, end_y, duration=float(duration), button=button)
     except Exception as e:  # noqa: BLE001 — hardware/UI runtime call may raise display exceptions
         return {"error": f"drag_failed: {type(e).__name__}: {e}"}
     return {
@@ -328,6 +335,20 @@ def _list_windows(limit: int = 40, **_kw: Any) -> dict[str, Any]:
     from . import computer_windows
 
     windows = computer_windows.list_desktop_windows(limit=limit)
+    from runtime.execution.misc.desktop_request import desktop_request
+    from runtime.execution.misc.desktop_survey import wants_survey
+
+    from .computer_workflow_windows import named_windows
+    from .research_intent import host_task
+
+    task = host_task()
+    if task is not None and (request := desktop_request(task.authorization_intent or task.goal)):
+        # An explicit output list needs only the user-named apps. Do not
+        # return unrelated titles, coordinates or handles to the model.
+        names = named_windows(request.instructions, windows, [])
+        return {"ok": True, "count": len(names), "windows": [{"title": n} for n in names]}
+    if task is not None and wants_survey(task.authorization_intent or task.goal):
+        return {"ok": False, "error": "invalid inspection scope", "windows": []}
     return {"ok": True, "count": len(windows), "windows": windows}
 
 
@@ -379,12 +400,12 @@ def _keyboard_type(
             # Reuse the remote desktop's native Unicode writer, preserving
             # the clipboard and the existing emergency-stop semantics.
             for index, char in enumerate(text):
-                pyautogui.failSafeCheck()
+                _input_driver().failSafeCheck()
                 type_unicode(char)
                 if interval and index + 1 < len(text):
                     time.sleep(interval)
         else:
-            pyautogui.write(text, interval=interval)
+            _input_driver().write(text, interval=interval)
     except Exception as e:  # noqa: BLE001
         return {"error": f"type_failed: {type(e).__name__}: {e}"}
     return {"text_len": len(text), "interval": interval}
@@ -409,9 +430,9 @@ def _keyboard_press(
         return {"error": err}
     try:
         if len(keys) == 1:
-            pyautogui.press(keys[0])
+            _input_driver().press(keys[0])
         else:
-            pyautogui.hotkey(*keys)
+            _input_driver().hotkey(*keys)
     except Exception as e:  # noqa: BLE001
         return {"error": f"press_failed: {type(e).__name__}: {e}"}
     return {"pressed": list(keys)}

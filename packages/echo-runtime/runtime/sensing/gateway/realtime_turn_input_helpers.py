@@ -23,7 +23,7 @@ _RESUME_CONFIRM_RE = re.compile(
     re.IGNORECASE,
 )
 _CODEX_COMPOSER_MODE_RE = re.compile(
-    r"^\s*/(codex|mode)\s+(plan|spec|goal)(?:\s+|$)",
+    r"^\s*/(codex|mode)\s+(plan|spec|goal|orchestrator)(?:\s+|$)",
     re.IGNORECASE,
 )
 _PRODUCTION_DEPLOYMENT_MODES = frozenset({"commercial", "production", "server", "shared"})

@@ -21,7 +21,7 @@ import os
 import re
 from typing import Any
 
-from runtime.core.cerebrum.react_guards import _explicit_source_paths
+from runtime.core.cerebrum.loop_guards import _explicit_source_paths
 from runtime.platform.models import Budget, CostEntry
 from runtime.sensing.model_router.models import Message, ModelRequest, ToolCall
 

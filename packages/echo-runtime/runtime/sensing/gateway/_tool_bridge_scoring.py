@@ -35,6 +35,122 @@ def _one_scope_value(events: Sequence[Any], field: str) -> str | None:
     return next(iter(values), None)
 
 
+def _build_synthetic_preflight_step(step_id: int, failure_type: str, attempt: Any) -> Any:
+    from runtime.platform.models import ExecutionResult, SkillId, Step
+    from runtime.platform.models import ToolCall as ExecutionToolCall
+
+    name = str(
+        getattr(attempt, "name", None)
+        or getattr(attempt, "tool", None)
+        or getattr(attempt, "sucker_id", None)
+        or "invalid_native_tool"
+    )
+    raw_args = getattr(attempt, "input", None)
+    if raw_args is None:
+        raw_args = getattr(attempt, "arguments", None)
+    if raw_args is None:
+        raw_args = getattr(attempt, "args", None)
+    args = dict(raw_args) if isinstance(raw_args, Mapping) else {}
+    provider_call_id = str(
+        getattr(attempt, "id", None) or getattr(attempt, "call_id", None) or step_id
+    )
+    action = ExecutionToolCall(caller="agentic", sucker_id=SkillId(name), args=args)
+    return Step(
+        step_id=step_id,
+        node_id=f"agentic:{provider_call_id}",
+        action=action,
+        result=ExecutionResult(
+            call_id=action.call_id,
+            status="failed",
+            output={"error": failure_type},
+            error_type=failure_type,
+            stderr_tags=["native_bridge_preflight", failure_type],
+            trusted_execution=False,
+            execution_source="native_bridge_preflight",
+        ),
+    )
+
+
+def _collect_native_trajectory_steps(
+    step_events: Sequence[Any],
+    failures: Mapping[int, str],
+    attempts: Mapping[int, Any],
+) -> list[Any]:
+    step_ids = [event.step.step_id for event in step_events]
+    if len(step_ids) != len(set(step_ids)):
+        raise ValueError("native trajectory contains duplicate step ids")
+    steps = []
+    for event in step_events:
+        step = event.step
+        failure_type = failures.get(step.step_id)
+        if failure_type and (step.success or failure_type == "cancelled"):
+            error_type = (
+                "cancelled"
+                if failure_type == "cancelled"
+                else step.result.error_type or failure_type
+            )
+            stderr_tags = list(step.result.stderr_tags)
+            if failure_type not in stderr_tags:
+                stderr_tags.append(failure_type)
+            result = step.result.model_copy(
+                update={"status": "failed", "error_type": error_type, "stderr_tags": stderr_tags}
+            )
+            step = step.model_copy(update={"result": result})
+        steps.append(step)
+    recorded_step_ids = {step.step_id for step in steps}
+    for step_id, failure_type in failures.items():
+        if step_id not in recorded_step_ids and (attempt := attempts.get(step_id)) is not None:
+            steps.append(_build_synthetic_preflight_step(step_id, failure_type, attempt))
+    steps.sort(key=lambda step: step.step_id)
+    return steps
+
+
+def _resolve_trajectory_scope(
+    step_events: Sequence[Any],
+    intent: ParsedIntent,
+    agent: Any,
+) -> tuple[str | None, str | None, str | None, str | None, str | None]:
+    from runtime.platform.process.session import current_session
+
+    session = current_session()
+    context = intent.user_context or {}
+    session_metadata = getattr(session, "metadata", None) or {}
+    thread_id = (
+        _one_scope_value(step_events, "conversation_id")
+        or str(
+            getattr(session, "thread_id", None)
+            or getattr(session, "conversation_id", None)
+            or context.get("thread_id")
+            or context.get("conversation_id")
+            or ""
+        ).strip()
+        or None
+    )
+    agent_id = (
+        _one_scope_value(step_events, "agent_id")
+        or str(getattr(session, "agent_id", None) or getattr(agent, "agent_id", None) or "").strip()
+        or None
+    )
+    tenant_id = (
+        _one_scope_value(step_events, "tenant_id")
+        or str(session_metadata.get("tenant_id") or context.get("tenant_id") or "").strip()
+        or None
+    )
+    owner_actor_id = (
+        _one_scope_value(step_events, "owner_actor_id")
+        or str(
+            session_metadata.get("owner_actor_id") or context.get("owner_actor_id") or ""
+        ).strip()
+        or None
+    )
+    actor = (
+        _one_scope_value(step_events, "actor")
+        or str(getattr(session, "actor", None) or owner_actor_id or "").strip()
+        or None
+    )
+    return thread_id, agent_id, tenant_id, owner_actor_id, actor
+
+
 def _persist_native_trajectory_safe(
     *,
     stack: Any,
@@ -51,31 +167,15 @@ def _persist_native_trajectory_safe(
     _prepared_event_cache: dict[str, Any] | None = None,
     _persistence_state: dict[str, bool] | None = None,
 ) -> bool:
-    """Aggregate one native tool-loop turn into a learnable trajectory.
-
-    Native tool calls already cross :class:`ToolExecutor`, which writes an
-    exact ``StepEvent`` for every invocation. Historically each invocation
-    received a fresh task id, so regeneration could not recover the ordered
-    multi-step turn and saw no terminal trajectory. The caller now supplies
-    one task id for the whole turn; this helper gathers those executor
-    receipts and appends the terminal aggregate.
-
-    The write is best-effort and idempotent for a task id. Learning must never
-    make the user-facing response fail, and a resumed/finalized generator must
-    not append the same trajectory twice.
-    """
-
+    """Aggregate one native tool-loop turn into a learnable trajectory."""
     try:
         from runtime.memory.journal import StepEvent, TrajectoryEvent
         from runtime.platform.models import Trajectory, TrajectoryOutcome
 
         if _persistence_state is not None:
             _persistence_state["durable"] = False
-
         journal = getattr(stack, "journal", None) or getattr(
-            getattr(stack, "executor", None),
-            "journal",
-            None,
+            getattr(stack, "executor", None), "journal", None
         )
         if (
             journal is None
@@ -83,9 +183,6 @@ def _persist_native_trajectory_safe(
             or not hasattr(journal, "write_trajectory_once")
         ):
             return False
-
-        # Personal/confidential turns are useful to the active conversation but
-        # must never become process-global regeneration material.
         if getattr(intent, "privacy", "internal") in {"personal", "confidential"}:
             return False
 
@@ -95,176 +192,29 @@ def _persist_native_trajectory_safe(
         if isinstance(prepared_event, TrajectoryEvent):
             inserted = bool(journal.write_trajectory_once(prepared_event))
             if _persistence_state is not None:
-                # False is the durable idempotent "already committed" result;
-                # transaction/conflict failures raise and are handled below.
                 _persistence_state["durable"] = True
             return inserted
 
-        failures = {
-            int(key): str(value or "native_tool_error")
-            for key, value in (step_failures or {}).items()
-        }
-        attempts = {int(key): value for key, value in (step_attempts or {}).items()}
+        failures = {int(k): str(v or "native_tool_error") for k, v in (step_failures or {}).items()}
+        attempts = {int(k): v for k, v in (step_attempts or {}).items()}
         with _NATIVE_TRAJECTORY_FINALIZE_LOCK:
-            events = list(journal.read_by_task(task_id))
-            step_events = [event for event in events if isinstance(event, StepEvent)]
-
-            step_ids = [event.step.step_id for event in step_events]
-            if len(step_ids) != len(set(step_ids)):
-                raise ValueError("native trajectory contains duplicate step ids")
-
-            steps = []
-            for event in step_events:
-                step = event.step
-                failure_type = failures.get(step.step_id)
-                # Some handlers historically returned ``{ok: false}`` after the
-                # executor had already journalled a successful Step. Preserve the
-                # bridge's canonical result in the learnable aggregate so the UI,
-                # failure miner and SkillForge do not disagree about the attempt.
-                if failure_type and (step.success or failure_type == "cancelled"):
-                    error_type = (
-                        "cancelled"
-                        if failure_type == "cancelled"
-                        else step.result.error_type or failure_type
-                    )
-                    stderr_tags = list(step.result.stderr_tags)
-                    if failure_type not in stderr_tags:
-                        stderr_tags.append(failure_type)
-                    result = step.result.model_copy(
-                        update={
-                            "status": "failed",
-                            "error_type": error_type,
-                            "stderr_tags": stderr_tags,
-                        }
-                    )
-                    step = step.model_copy(update={"result": result})
-                steps.append(step)
-
-            # Registry/preflight denials and execution-before-start
-            # cancellations intentionally never cross ToolExecutor, so there
-            # is no StepEvent to aggregate.  Preserve each such attempt as a
-            # bounded synthetic failed Step in the terminal trajectory rather
-            # than dropping an all-negative turn from the audit/learning set.
-            from runtime.platform.models import ExecutionResult, SkillId, Step
-            from runtime.platform.models import ToolCall as ExecutionToolCall
-
-            recorded_step_ids = {step.step_id for step in steps}
-            for step_id, failure_type in failures.items():
-                if step_id in recorded_step_ids:
-                    continue
-                attempt = attempts.get(step_id)
-                if attempt is None:
-                    continue
-                name = str(
-                    getattr(attempt, "name", None)
-                    or getattr(attempt, "tool", None)
-                    or getattr(attempt, "sucker_id", None)
-                    or "invalid_native_tool"
-                )
-                raw_args = getattr(attempt, "input", None)
-                if raw_args is None:
-                    raw_args = getattr(attempt, "arguments", None)
-                if raw_args is None:
-                    raw_args = getattr(attempt, "args", None)
-                args = dict(raw_args) if isinstance(raw_args, Mapping) else {}
-                provider_call_id = str(
-                    getattr(attempt, "id", None) or getattr(attempt, "call_id", None) or step_id
-                )
-                action = ExecutionToolCall(
-                    caller="agentic",
-                    sucker_id=SkillId(name),
-                    args=args,
-                )
-                steps.append(
-                    Step(
-                        step_id=step_id,
-                        node_id=f"agentic:{provider_call_id}",
-                        action=action,
-                        result=ExecutionResult(
-                            call_id=action.call_id,
-                            status="failed",
-                            output={"error": failure_type},
-                            error_type=failure_type,
-                            stderr_tags=["native_bridge_preflight", failure_type],
-                            trusted_execution=False,
-                            execution_source="native_bridge_preflight",
-                        ),
-                    )
-                )
+            step_events = [ev for ev in journal.read_by_task(task_id) if isinstance(ev, StepEvent)]
+            steps = _collect_native_trajectory_steps(step_events, failures, attempts)
             if not steps:
                 return False
-            steps.sort(key=lambda step: step.step_id)
-
             total_cost = model_cost or CostEntry()
             for step in steps:
                 total_cost = total_cost + step.result.cost
-
-            from runtime.platform.process.session import current_session
-
-            session = current_session()
-            context = intent.user_context or {}
-            session_metadata = getattr(session, "metadata", None) or {}
-
-            # Executor StepEvent envelopes are the authoritative source. The
-            # active server-owned Session and intent values are compatibility
-            # fallbacks for direct/CLI callers that do not bind journal_context.
-            thread_id = (
-                _one_scope_value(step_events, "conversation_id")
-                or str(
-                    getattr(session, "thread_id", None)
-                    or getattr(session, "conversation_id", None)
-                    or context.get("thread_id")
-                    or context.get("conversation_id")
-                    or ""
-                ).strip()
-                or None
+            thread_id, agent_id, tenant_id, owner_actor_id, actor = _resolve_trajectory_scope(
+                step_events, intent, agent
             )
-            agent_id = (
-                _one_scope_value(step_events, "agent_id")
-                or str(
-                    getattr(session, "agent_id", None) or getattr(agent, "agent_id", None) or ""
-                ).strip()
-                or None
-            )
-            tenant_id = (
-                _one_scope_value(step_events, "tenant_id")
-                or str(session_metadata.get("tenant_id") or context.get("tenant_id") or "").strip()
-                or None
-            )
-            owner_actor_id = (
-                _one_scope_value(step_events, "owner_actor_id")
-                or str(
-                    session_metadata.get("owner_actor_id") or context.get("owner_actor_id") or ""
-                ).strip()
-                or None
-            )
-            actor = (
-                _one_scope_value(step_events, "actor")
-                or str(getattr(session, "actor", None) or owner_actor_id or "").strip()
-                or None
-            )
-
             degraded = bool(failures) or any(not step.success for step in steps)
-            terminal_disposition = disposition
-            if success and degraded and disposition == "completed":
-                terminal_disposition = "completed_with_warning"
-
-            arm_id = ArmId("agentic")
-            trajectory = Trajectory(
-                task_id=task_id,
-                thread_id=thread_id,
-                arm_id=arm_id,
-                strategy_id="native_tool_loop",
-                steps=steps,
-                outcome=TrajectoryOutcome(
-                    success=success,
-                    cost=total_cost,
-                    degraded=degraded,
-                    disposition=terminal_disposition,
-                ),
-                started_at=started_at or min(step.action.ts for step in steps),
-                completed_at=completed_at or max(step.ts for step in steps),
+            terminal_disposition = (
+                "completed_with_warning"
+                if success and degraded and disposition == "completed"
+                else disposition
             )
+            arm_id = ArmId("agentic")
             prepared_event = TrajectoryEvent(
                 task_id=task_id,
                 arm_id=arm_id,
@@ -273,14 +223,25 @@ def _persist_native_trajectory_safe(
                 owner_actor_id=owner_actor_id,
                 agent_id=agent_id,
                 conversation_id=thread_id,
-                trajectory=trajectory,
+                trajectory=Trajectory(
+                    task_id=task_id,
+                    thread_id=thread_id,
+                    arm_id=arm_id,
+                    strategy_id="native_tool_loop",
+                    steps=steps,
+                    outcome=TrajectoryOutcome(
+                        success=success,
+                        cost=total_cost,
+                        degraded=degraded,
+                        disposition=terminal_disposition,
+                    ),
+                    started_at=started_at or min(step.action.ts for step in steps),
+                    completed_at=completed_at or max(step.ts for step in steps),
+                ),
             )
             if _prepared_event_cache is not None:
                 _prepared_event_cache["event"] = prepared_event
 
-        # Never hold the process-wide preparation lock across the durable
-        # write: StreamingJournal invokes subscribers after commit, and a
-        # subscriber is allowed to perform idempotent re-entrant persistence.
         inserted = bool(journal.write_trajectory_once(prepared_event))
         if _persistence_state is not None:
             _persistence_state["durable"] = True

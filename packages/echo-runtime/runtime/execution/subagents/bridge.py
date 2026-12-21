@@ -25,6 +25,9 @@ from ._bridge_identity import (
 )
 from ._bridge_identity import _avatar_for_role as _avatar_for_role
 from ._bridge_identity import _codename_for_role as _codename_for_role
+from ._bridge_identity import (
+    should_use_asymmetric_cheap_model as _asymmetric_cheap,
+)
 from ._bridge_run import _SubagentCall
 from ._bridge_trace import (
     _ensure_context_trace_fields,
@@ -184,6 +187,141 @@ def _inherit_ambient_react_stack(context: dict[str, Any] | None) -> dict[str, An
     return context
 
 
+def _resolve_parent_tool_use_id(context: dict[str, Any] | None, session: Any) -> str:
+    sess_meta = getattr(session, "metadata", None) if session is not None else None
+    raw = (
+        (context or {}).get("parent_tool_use_id")
+        or (sess_meta.get("_active_parent_tool_use_id") if isinstance(sess_meta, dict) else "")
+        or ""
+    )
+    return str(raw).strip()
+
+
+def _check_subagent_dispatch_guards(
+    agent_id: str,
+    prompt: str,
+    isolate: bool,
+    requires_capabilities: Iterable[str] | None,
+) -> dict[str, Any] | None:
+    from runtime.execution.tool_engine.coordination_guard import current_group_coordination
+    from runtime.memory.cowork.delivery import current_delivery
+
+    if current_delivery() is not None:
+        raise PermissionError("自动交付阶段仅验收已有成员结果，不得重新派发任务")
+    if (coordination := current_group_coordination()) is not None:
+        coordination.check_member(coordination.current()["thread_id"], agent_id)
+    if not agent_id:
+        return {
+            "agent_id": agent_id,
+            "output": "",
+            "success": False,
+            "error": "agent_id is required",
+        }
+    if not prompt:
+        return {"agent_id": agent_id, "output": "", "success": False, "error": "prompt is required"}
+    if not isinstance(isolate, bool):
+        return {
+            "agent_id": agent_id,
+            "output": "",
+            "success": False,
+            "error": "isolate must be a boolean",
+            "retry_allowed": False,
+        }
+    required = tuple(requires_capabilities or ())
+    if required and _REGISTRY is not None and _REGISTRY.has(agent_id):
+        definition = _REGISTRY.get(agent_id)
+        if missing := [cap for cap in required if cap not in definition.capabilities]:
+            declared = ", ".join(definition.capabilities) or "none"
+            return {
+                "agent_id": agent_id,
+                "output": "",
+                "success": False,
+                "error": (
+                    f"subagent {agent_id!r} lacks required capability(ies): "
+                    f"{', '.join(missing)} · declared: {declared}"
+                ),
+                "capability_error": "missing_required_capability",
+            }
+    return None
+
+
+def _resolve_subagent_governance(
+    agent_id: str,
+    session: Any,
+    context: dict[str, Any] | None,
+) -> tuple[int, str, dict[str, Any] | None]:
+    meta = getattr(session, "metadata", None) if session is not None else None
+    if not isinstance(meta, dict):
+        meta = {}
+    try:
+        parent_depth = max(0, int(meta.get("_subagent_depth") or 0))
+    except (TypeError, ValueError):
+        parent_depth = 0
+    child_depth = parent_depth + 1
+    root_id = (
+        str(
+            meta.get("_subagent_root_id")
+            or getattr(session, "turn_id", None)
+            or getattr(session, "thread_id", None)
+            or (context.get("thread_id") if isinstance(context, dict) else None)
+            or (context.get("caller_thread_id") if isinstance(context, dict) else None)
+            or "unscoped"
+        ).strip()
+        or "unscoped"
+    )
+    if child_depth > MAX_SUBAGENT_DEPTH:
+        return (
+            child_depth,
+            root_id,
+            {
+                "status": "rejected",
+                "error": (
+                    f"subagent nesting depth cap reached ({MAX_SUBAGENT_DEPTH}); "
+                    f"refused to spawn '{agent_id}' at depth {child_depth}"
+                ),
+                "governance_error": "depth_exhausted",
+                "agent_id": agent_id,
+                "output": "",
+                "success": False,
+                "subagent_depth": child_depth,
+                "subagent_root_id": root_id,
+            },
+        )
+    return child_depth, root_id, None
+
+
+def _resolve_memory_thread_id(
+    context: dict[str, Any] | None, session: Any
+) -> tuple[str, dict[str, Any] | None]:
+    memory_thread_id = ""
+    if isinstance(context, dict):
+        ctx_thread = context.get("thread_id") or context.get("caller_thread_id")
+        if isinstance(ctx_thread, str) and ctx_thread.strip():
+            memory_thread_id = ctx_thread.strip()
+    if not memory_thread_id and session is not None:
+        sess_thread = getattr(session, "thread_id", None)
+        if isinstance(sess_thread, str) and sess_thread.strip():
+            memory_thread_id = sess_thread.strip()
+    if memory_thread_id:
+        if context is None:
+            context = {}
+        context.setdefault("thread_id", memory_thread_id)
+    return memory_thread_id, context
+
+
+def _inherit_injection_taint(context: dict[str, Any] | None) -> dict[str, Any] | None:
+    try:
+        from runtime.safety.validation.prompt_injection import current_injection_taint
+
+        taint = current_injection_taint()
+        if taint and taint != "none":
+            context = dict(context or {})
+            context.setdefault("_inherited_injection_taint", taint)
+    except Exception:  # noqa: BLE001 - taint propagation is best-effort
+        _log.debug("subagent taint propagation skipped", exc_info=True)
+    return context
+
+
 def call_subagent(
     agent_id: str = "",
     prompt: str = "",
@@ -198,7 +336,7 @@ def call_subagent(
     timeout_seconds: float | None = None,
     event_emitter: Callable[[dict], None] | None = None,
     session: Any = None,
-    use_cheap_model: bool = False,
+    use_cheap_model: bool | None = None,
     extra_denied_paths: list[str] | None = None,
     workspace_path: str = "",
     isolate: bool = False,
@@ -211,133 +349,15 @@ def call_subagent(
     runner: SubAgentRunner | None = None,
     **_kw: Any,
 ) -> dict[str, Any]:
-    """Invoke a subagent and return a structured result.
-
-    Alias parameters are accepted for backward compatibility with older model
-    outputs and router code. They are not intended to make this a skill.
-
-    Parameters
-    ----------
-    timeout_seconds :
-        Wall-clock deadline in seconds. When set and exceeded, the subagent
-        run is cancelled (best-effort) and a structured timeout result is
-        returned instead of hanging. ``None`` (default) means no limit.
-    event_emitter :
-        Optional callable that receives plain JSON-serializable dicts for
-        live progress events. Called with ``sub_tool_start`` before each
-        tool invocation and ``sub_tool_end`` after. Exceptions from the
-        emitter are swallowed so they never crash the runner.
-    use_cheap_model :
-        When true and the caller didn't pin an explicit ``model_name`` in
-        ``context``, the cheap default resolved by
-        :func:`_resolve_cheap_subagent_model` is injected so the subagent
-        runs on a lower-cost tier. Used by the swarm dispatcher to route
-        research-style roles cheaply.
-    output_schema :
-        Optional JSON Schema. When set, the subagent is asked to return a
-        single JSON value matching the schema; the reply is extracted and
-        validated, and on a successful match the parsed object is attached to
-        the result as ``parsed`` with ``schema_ok=True``. On a validation
-        failure the subagent is re-asked up to ``schema_max_retries`` times
-        with the validation error; if it still fails, ``schema_ok`` is False
-        and ``schema_error`` carries the reason (the raw ``output`` is always
-        preserved). Default ``None`` leaves the free-text contract unchanged.
-    schema_max_retries :
-        How many extra attempts to grant when ``output_schema`` is set and the
-        first reply doesn't validate. Ignored when ``output_schema`` is None.
-    requires_capabilities :
-        Capabilities the chosen subagent must declare. Checked BEFORE any
-        runner work starts; a missing capability fails loud with the declared
-        set instead of being accepted-then-ignored (dsh fail-loud rule).
-        Registry-backed definitions only — ephemeral roles are not checked.
-    continue_session_id :
-        Durable subagent session to continue (dsh ``continuable``). When set,
-        the prior transcript is injected into the prompt and the new turn is
-        appended to the same session; an unknown session fails loud BEFORE any
-        runner work. When omitted, a fresh session is created (best-effort)
-        and its id is attached to the result as ``session_id`` so the caller
-        can continue this subagent later.
-    runner :
-        Explicit caller-owned persistent runner. When omitted, the historical
-        process-global runner installed by :func:`set_sub_agent_runner` remains
-        the compatibility fallback. Application routers should pass their own
-        runner so multiple app instances cannot overwrite one another.
-    """
+    """Invoke a subagent and return a structured result."""
     agent_id = agent_id or role or name
     prompt = prompt or task or message or query
-    # Pipelines and other composite tools must obey the same group roster as
-    # direct delegation. Tool arguments cannot grant global candidate access.
-    from runtime.execution.tool_engine.coordination_guard import current_group_coordination
-    from runtime.memory.cowork.delivery import current_delivery
+    if reject := _check_subagent_dispatch_guards(agent_id, prompt, isolate, requires_capabilities):
+        return reject
 
-    if current_delivery() is not None:
-        raise PermissionError("自动交付阶段仅验收已有成员结果，不得重新派发任务")
-    coordination = current_group_coordination()
-    if coordination is not None:
-        coordination.check_member(coordination.current()["thread_id"], agent_id)
-    if not agent_id:
-        return {
-            "agent_id": agent_id,
-            "output": "",
-            "success": False,
-            "error": "agent_id is required",
-        }
-    if not prompt:
-        return {
-            "agent_id": agent_id,
-            "output": "",
-            "success": False,
-            "error": "prompt is required",
-        }
-    if not isinstance(isolate, bool):
-        return {
-            "agent_id": agent_id,
-            "output": "",
-            "success": False,
-            "error": "isolate must be a boolean",
-            "retry_allowed": False,
-        }
-
-    # Public lane identity is the id requested by the delegating call. It is
-    # intentionally distinct from ``agent_id`` below, which can be a generic
-    # builtin selected by fallback routing. Without this distinction two
-    # custom lanes that both resolve to ``explorer`` overwrite each other in
-    # realtime and replay observability.
-    _requested_agent_id = (
+    requested_agent_id = (
         str((context or {}).get("requested_agent_id") or agent_id).strip() or agent_id
     )
-    _session_meta = getattr(session, "metadata", None) if session is not None else None
-    _parent_tool_use_id = str(
-        (context or {}).get("parent_tool_use_id")
-        or (
-            (_session_meta or {}).get("_active_parent_tool_use_id")
-            if isinstance(_session_meta, dict)
-            else ""
-        )
-        or ""
-    ).strip()
-
-    required = tuple(requires_capabilities or ())
-    if required and _REGISTRY is not None and _REGISTRY.has(agent_id):
-        definition = _REGISTRY.get(agent_id)
-        missing = [cap for cap in required if cap not in definition.capabilities]
-        if missing:
-            declared = ", ".join(definition.capabilities) or "none"
-            return {
-                "agent_id": agent_id,
-                "output": "",
-                "success": False,
-                "error": (
-                    f"subagent {agent_id!r} lacks required capability(ies): "
-                    f"{', '.join(missing)} · declared: {declared}"
-                ),
-                "capability_error": "missing_required_capability",
-            }
-
-    # Capture the ambient parent Session before entering the timeout worker.
-    # ContextVars do not propagate into ThreadPoolExecutor threads, but the
-    # child needs the same turn_id for blackboard exchange, trace attribution,
-    # workspace scope, and approval context.
     if session is None:
         try:
             from runtime.platform.process.session import current_session
@@ -345,47 +365,13 @@ def call_subagent(
             session = current_session()
         except (ImportError, AttributeError):
             session = None
-    if not _parent_tool_use_id and session is not None:
-        _resolved_session_meta = getattr(session, "metadata", None)
-        if isinstance(_resolved_session_meta, dict):
-            _parent_tool_use_id = str(
-                _resolved_session_meta.get("_active_parent_tool_use_id") or ""
-            ).strip()
-
+    parent_tool_use_id = _resolve_parent_tool_use_id(context, session)
     context = _inherit_parent_work_context(context, session)
-    _governance_meta = getattr(session, "metadata", None) if session is not None else None
-    if not isinstance(_governance_meta, dict):
-        _governance_meta = {}
-    try:
-        _parent_depth = max(0, int(_governance_meta.get("_subagent_depth") or 0))
-    except (TypeError, ValueError):
-        _parent_depth = 0
-    _child_depth = _parent_depth + 1
-    _subagent_root_id = (
-        str(
-            _governance_meta.get("_subagent_root_id")
-            or getattr(session, "turn_id", None)
-            or getattr(session, "thread_id", None)
-            or (context.get("thread_id") if isinstance(context, dict) else None)
-            or (context.get("caller_thread_id") if isinstance(context, dict) else None)
-            or "unscoped"
-        ).strip()
-        or "unscoped"
+    child_depth, subagent_root_id, depth_reject = _resolve_subagent_governance(
+        agent_id, session, context
     )
-    if _child_depth > MAX_SUBAGENT_DEPTH:
-        return {
-            "status": "rejected",
-            "error": (
-                f"subagent nesting depth cap reached ({MAX_SUBAGENT_DEPTH}); "
-                f"refused to spawn '{agent_id}' at depth {_child_depth}"
-            ),
-            "governance_error": "depth_exhausted",
-            "agent_id": agent_id,
-            "output": "",
-            "success": False,
-            "subagent_depth": _child_depth,
-            "subagent_root_id": _subagent_root_id,
-        }
+    if depth_reject is not None:
+        return depth_reject
 
     handoff: ArtifactHandoff | None = None
     if isolate:
@@ -405,111 +391,42 @@ def call_subagent(
                 "retry_allowed": False,
             }
         prompt += handoff.instruction()
-        # A schema or transient retry could re-enter after file effects.
-        # Reconciliation and a new explicit dispatch are required instead.
         schema_max_retries = 0
 
     context = _inherit_ambient_react_stack(context)
-
-    # When a schema is requested, steer the model toward schema-valid JSON up
-    # front. Enforcement still happens post-hoc (see ``_do_call_with_schema``)
-    # so this works on any model, not just ones with native structured output.
     if output_schema:
         prompt = prompt + schema_instruction(output_schema)
-
-    _trace_context = _subagent_trace_context(context, session)
-    context = _ensure_context_trace_fields(context, _trace_context)
-
-    # Trusted callers (e.g. the worktree loop) confine this sub-agent's file
-    # writes to ONE directory by passing ``workspace_path`` (or
-    # context["workspace_path"]). It is carried as ``_locked_write_root`` on the
-    # sub-agent's Session; the ephemeral chokepoint injects it as the
-    # sandbox_dir for write skills (ephemeral runs bypass the executor's own
-    # sandbox-arg injector). NOT a model-facing argument.
-    _locked_root = delegated_write_root(session, workspace_path, context)
-
-    # ── Sub-agent identity for visibility (codename + avatar) ──
-    # Computed once per call so the spawn / finish events agree on
-    # the same display name. Frontend receives these on the
-    # ``subagent_spawned`` event and renders a tile in the Workbench
-    # panel.
-    _role_label = (role or agent_id or "agent").strip().lower()
-    _virtual_subagent = bool((context or {}).get("_virtual_subagent"))
+    trace_context = _subagent_trace_context(context, session)
+    context = _ensure_context_trace_fields(context, trace_context)
+    locked_root = delegated_write_root(session, workspace_path, context)
+    role_label = (role or agent_id or "agent").strip().lower()
     (
-        _codename,
-        _avatar,
-        _role_display_name,
-        _role_description,
-        _market_avatar_url,
-        _identity_source,
+        codename,
+        avatar,
+        role_display_name,
+        role_description,
+        market_avatar_url,
+        identity_source,
     ) = _resolve_display_identity(
-        _role_label,
-        _requested_agent_id,
-        virtual_subagent=_virtual_subagent,
+        role_label,
+        requested_agent_id,
+        virtual_subagent=bool((context or {}).get("_virtual_subagent")),
     )
-    _spawn_started_at = time.time()
-
-    # ── Thread-scoped memory key ──
-    # Resolves the thread_id that the per-role memory uses for context
-    # continuity. Priority: explicit context > session attribute. Empty
-    # thread_id means stateless (no history record/replay) — matches the
-    # previous behaviour for callers that don't supply a thread.
-    _memory_thread_id = ""
-    if isinstance(context, dict):
-        _ctx_thread = context.get("thread_id") or context.get("caller_thread_id")
-        if isinstance(_ctx_thread, str) and _ctx_thread.strip():
-            _memory_thread_id = _ctx_thread.strip()
-    if not _memory_thread_id and session is not None:
-        _sess_thread = getattr(session, "thread_id", None)
-        if isinstance(_sess_thread, str) and _sess_thread.strip():
-            _memory_thread_id = _sess_thread.strip()
-    # Stamp it back into context so _compose_system_prompt sees it
-    # (it reads from context first, then falls back to session).
-    if _memory_thread_id:
-        if context is None:
-            context = {}
-        context.setdefault("thread_id", _memory_thread_id)
-
-    # Preserve the caller's current turn separately from the provider prompt.
-    # A continuation may add a read-only history projection for the runner,
-    # but memory/session persistence must never recursively store that expansion.
-    _session_turn_prompt = prompt
-
-    # Durable session continuation (dsh continuable subagents). Unknown
-    # session ids fail loud before any runner work; the transcript of a
-    # known session is injected so the child continues instead of
-    # re-researching from scratch.
-    _active_session, prompt, _session_error = _open_subagent_session(
+    spawn_started_at = time.time()
+    memory_thread_id, context = _resolve_memory_thread_id(context, session)
+    session_turn_prompt = prompt
+    active_session, prompt, session_error = _open_subagent_session(
         agent_id=agent_id,
         prompt=prompt,
         context=context,
         continue_session_id=continue_session_id,
-        _memory_thread_id=_memory_thread_id,
-        _session_turn_prompt=_session_turn_prompt,
+        _memory_thread_id=memory_thread_id,
+        _session_turn_prompt=session_turn_prompt,
     )
-    if _session_error is not None:
-        return _session_error
-
-    # ── Prompt-injection taint inheritance ──
-    # call_subagent's body runs in the spawning parent's thread, but the
-    # actual sub-agent runs behind an inner ThreadPoolExecutor (``run``) whose
-    # worker starts with a FRESH taint contextvar. Capture the parent's taint
-    # HERE and stamp it into the context that flows to the runner, so an
-    # injection-tainted parent cannot launder a risky action through a
-    # delegated sub-agent. Honored at the sub-agent's react-loop start.
-    try:
-        from runtime.safety.validation.prompt_injection import (
-            current_injection_taint,
-        )
-
-        _taint = current_injection_taint()
-        if _taint and _taint != "none":
-            if context is None:
-                context = {}
-            context.setdefault("_inherited_injection_taint", _taint)
-    except Exception:  # noqa: BLE001 - taint propagation is best-effort
-        pass
-
+    if session_error is not None:
+        return session_error
+    context = _inherit_injection_taint(context)
+    use_cheap = _asymmetric_cheap(agent_id, explicit=use_cheap_model, role=role, context=context)
     call = _SubagentCall(
         agent_id=agent_id,
         prompt=prompt,
@@ -519,7 +436,7 @@ def call_subagent(
         timeout_seconds=timeout_seconds,
         event_emitter=event_emitter,
         session=session,
-        use_cheap_model=use_cheap_model,
+        use_cheap_model=use_cheap,
         extra_denied_paths=extra_denied_paths,
         isolate=isolate,
         output_schema=output_schema,
@@ -528,23 +445,23 @@ def call_subagent(
         schema_max_retries=schema_max_retries,
         runner=runner,
         handoff=handoff,
-        _requested_agent_id=_requested_agent_id,
-        _parent_tool_use_id=_parent_tool_use_id,
-        _child_depth=_child_depth,
-        _subagent_root_id=_subagent_root_id,
-        _trace_context=_trace_context,
-        _locked_root=_locked_root,
-        _role_label=_role_label,
-        _codename=_codename,
-        _avatar=_avatar,
-        _role_display_name=_role_display_name,
-        _role_description=_role_description,
-        _market_avatar_url=_market_avatar_url,
-        _identity_source=_identity_source,
-        _spawn_started_at=_spawn_started_at,
-        _memory_thread_id=_memory_thread_id,
-        _session_turn_prompt=_session_turn_prompt,
-        _active_session=_active_session,
+        _requested_agent_id=requested_agent_id,
+        _parent_tool_use_id=parent_tool_use_id,
+        _child_depth=child_depth,
+        _subagent_root_id=subagent_root_id,
+        _trace_context=trace_context,
+        _locked_root=locked_root,
+        _role_label=role_label,
+        _codename=codename,
+        _avatar=avatar,
+        _role_display_name=role_display_name,
+        _role_description=role_description,
+        _market_avatar_url=market_avatar_url,
+        _identity_source=identity_source,
+        _spawn_started_at=spawn_started_at,
+        _memory_thread_id=memory_thread_id,
+        _session_turn_prompt=session_turn_prompt,
+        _active_session=active_session,
     )
     return call.run()
 

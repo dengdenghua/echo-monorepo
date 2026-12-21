@@ -391,6 +391,309 @@ def _register_runtime(skill_registry: Any, skills_root: Path) -> int:
         return 0
 
 
+def _filter_and_page_assets(
+    assets: list[Any],
+    *,
+    category: str | None,
+    search: str | None,
+    offset: int,
+    limit: int,
+) -> tuple[list[Any], int]:
+    if category:
+        assets = [a for a in assets if (a.category or "") == category]
+    if search:
+        q = search.lower()
+        assets = [
+            a
+            for a in assets
+            if q in a.name.lower() or q in a.description.lower() or q in a.slug.lower()
+        ]
+    return assets[offset : offset + limit], len(assets)
+
+
+def _register_skill_registry_routes(
+    router: Any,
+    *,
+    base: str,
+    skills_root: Path,
+    skill_registry: Any,
+    admin_dep: Any,
+) -> None:
+    @router.get("/api/registry/skills")
+    def list_registry_skills(
+        search: str | None = None,
+        category: str | None = None,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=500),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        try:
+            assets = _registry_list_cached(
+                f"skills|{base}",
+                lambda: RegistryClient(base).list_skills(),
+                refresh=refresh,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"registry unreachable: {exc}") from exc
+        paged, total = _filter_and_page_assets(
+            assets, category=category, search=search, offset=offset, limit=limit
+        )
+        return {
+            "skills": [a.model_dump() for a in paged],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "source": base,
+        }
+
+    @router.get("/api/registry/skills/{slug}")
+    def registry_skill_detail(slug: str) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        asset_id = slug if "/" in slug else f"skill/{slug}"
+        try:
+            p = RegistryClient(base).fetch(asset_id)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(404, f"skill not found: {slug} ({exc})") from exc
+        d = p.model_dump()
+        body = d.pop("body", "")
+        d["body_preview"] = body[:1200]
+        d["body_chars"] = len(body)
+        d["installed"] = (skills_root / p.slug / "SKILL.md").is_file()
+        return d
+
+    @router.post(
+        "/api/registry/skills/{slug}/install",
+        dependencies=[Depends(admin_dep)],
+    )
+    def install_registry_skill(slug: str) -> dict[str, Any]:
+        from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
+
+        if immutable_prompt_catalog_required():
+            raise HTTPException(
+                403,
+                "remote prompt installation is disabled in shared/commercial deployments; "
+                "ship prompt changes in a reviewed release artifact",
+            )
+        from echo_runtime import sync_skills
+
+        try:
+            ok, skipped, errors = sync_skills([slug], skills_root, base_url=base)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"install failed: {exc}") from exc
+        if errors:
+            raise HTTPException(502, f"install failed: {errors[0][1]}")
+        if skipped and not ok:
+            raise HTTPException(400, f"skipped: {skipped[0][1]}")
+        registered = _register_runtime(skill_registry, skills_root)
+        return {"installed": slug, "path": ok[0][1] if ok else None, "registered_now": registered}
+
+
+def _register_role_registry_routes(router: Any, *, base: str, admin_dep: Any) -> None:
+    @router.get("/api/registry/roles")
+    def list_registry_roles(
+        search: str | None = None,
+        category: str | None = None,
+        role_type: str | None = Query(default=None, alias="type"),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=500),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        types = (role_type,) if role_type in _ROLE_ASSET_TYPES else _ROLE_ASSET_TYPES
+        try:
+            assets = _registry_list_cached(
+                f"roles|{base}|{','.join(types)}",
+                lambda: [a for t in types for a in RegistryClient(base).list_assets(type_=t)],
+                refresh=refresh,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"registry unreachable: {exc}") from exc
+        paged, total = _filter_and_page_assets(
+            assets, category=category, search=search, offset=offset, limit=limit
+        )
+        return {
+            "roles": [a.model_dump() for a in paged],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "source": base,
+        }
+
+    @router.get("/api/registry/roles/{asset_id:path}")
+    def registry_role_detail(asset_id: str) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        if "/" not in asset_id:
+            asset_id = f"role/{asset_id}"
+        try:
+            p = RegistryClient(base).fetch(asset_id)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(404, f"role not found: {asset_id} ({exc})") from exc
+        d = p.model_dump()
+        body = d.pop("body", "")
+        d["body_preview"] = body[:1200]
+        d["body_chars"] = len(body)
+        return d
+
+    @router.post(
+        "/api/registry/roles/{asset_id:path}/install",
+        dependencies=[Depends(admin_dep)],
+    )
+    def install_registry_role(asset_id: str) -> dict[str, Any]:
+        from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
+
+        if immutable_prompt_catalog_required():
+            raise HTTPException(
+                403,
+                "remote role installation is disabled in shared/commercial deployments; "
+                "ship role prompts in a reviewed release artifact",
+            )
+        from echo_runtime import RegistryClient
+
+        if "/" not in asset_id:
+            asset_id = f"role/{asset_id}"
+        if _asset_type(asset_id) not in _ROLE_ASSET_TYPES:
+            raise HTTPException(400, f"not a role asset: {asset_id}")
+        try:
+            asset = RegistryClient(base).fetch(asset_id)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(404, f"role not found: {asset_id} ({exc})") from exc
+        if not _is_installable_role_asset(asset):
+            raise HTTPException(
+                400,
+                f"not an installable role asset: type={asset.type or '?'} kind={asset.kind or '?'}",
+            )
+        agent_id, agent_root = _scaffold_local_agent_from_registry_asset(asset)
+        return {
+            "installed": True,
+            "agent_id": agent_id,
+            "name": asset.name,
+            "path": str(agent_root),
+        }
+
+
+def _register_plugin_registry_routes(
+    router: Any,
+    *,
+    base: str,
+    skills_root: Path,
+    skill_registry: Any,
+    plugin_root: Path,
+    publisher_trust_store_path: Path | None,
+    current_plugin_branding: Any,
+    admin_dep: Any,
+) -> None:
+    @router.get("/api/registry/plugins")
+    def list_registry_plugins(
+        search: str | None = None,
+        category: str | None = None,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=500),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        try:
+            assets = _registry_list_cached(
+                f"plugins|{base}",
+                lambda: RegistryClient(base).list_assets(type_="plugin"),
+                refresh=refresh,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, f"registry unreachable: {exc}") from exc
+        paged, total = _filter_and_page_assets(
+            assets, category=category, search=search, offset=offset, limit=limit
+        )
+        branding = current_plugin_branding()
+        plugin_rows = []
+        for asset in paged:
+            row = _enrich_registry_plugin_row(asset.model_dump(), asset, branding)
+            row["install_mode"] = (
+                "plugin-bundle" if asset.bundle and asset.bundle.ref else "prompt-only"
+            )
+            row["installable"] = True
+            plugin_rows.append(row)
+        return {
+            "plugins": plugin_rows,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "source": base,
+            "installable": bool(paged),
+            "install_mode": (
+                "plugin-bundle"
+                if any(asset.bundle and asset.bundle.ref for asset in paged)
+                else "prompt-only"
+            ),
+        }
+
+    @router.get("/api/registry/plugins/{slug}")
+    def registry_plugin_detail(slug: str) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        asset_id = slug if "/" in slug else f"plugin/{slug}"
+        try:
+            p = RegistryClient(base).fetch(asset_id)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(404, f"plugin not found: {slug} ({exc})") from exc
+        d = _enrich_registry_plugin_row(p.model_dump(), p, current_plugin_branding())
+        body = d.pop("body", "")
+        d["body_preview"] = body[:1200]
+        d["body_chars"] = len(body)
+        d["installable"] = True
+        d["install_mode"] = "plugin-bundle" if p.bundle and p.bundle.ref else "prompt-only"
+        return d
+
+    @router.post(
+        "/api/registry/plugins/{slug}/install",
+        dependencies=[Depends(admin_dep)],
+    )
+    def install_registry_plugin(slug: str) -> dict[str, Any]:
+        from echo_runtime import RegistryClient
+
+        asset_id = slug if "/" in slug else f"plugin/{slug}"
+        if _asset_type(asset_id) != "plugin":
+            raise HTTPException(400, f"not a plugin asset: {asset_id}")
+        try:
+            client = RegistryClient(base)
+            asset = client.fetch(asset_id)
+            if asset.bundle and asset.bundle.ref:
+                result = _install_registry_plugin_bundle(
+                    asset,
+                    client=client,
+                    plugin_root=plugin_root,
+                    publisher_trust_store_path=publisher_trust_store_path,
+                )
+                return {"installed": asset_id, "install_mode": "plugin-bundle", **result}
+            from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
+
+            if immutable_prompt_catalog_required():
+                raise HTTPException(
+                    403,
+                    "unsigned remote plugin prompts are disabled in shared/commercial "
+                    "deployments; install a trusted signed plugin bundle instead",
+                )
+            installed_name, path = _materialize_registry_plugin_prompt(asset, skills_root)
+        except HTTPException:
+            raise
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - normalize registry/install failures
+            raise HTTPException(502, f"install failed: {exc}") from exc
+        registered = _register_runtime(skill_registry, skills_root)
+        return {
+            "installed": asset_id,
+            "installed_name": installed_name,
+            "path": str(path),
+            "registered_now": registered,
+            "install_mode": "prompt-only",
+        }
+
+
 def create_registry_consumer_router(
     *,
     skill_registry: Any = None,
@@ -432,8 +735,6 @@ def create_registry_consumer_router(
     _branding_key = f"{plugin_root}|{publisher_trust_store_path}"
 
     def _current_plugin_branding() -> dict[str, dict[str, Any]]:
-        # 本地发现开销 ~0.4s/次(扫插件目录),加 5s TTL:安装新 bundle 后最迟 5s
-        # 就能刷出新 logo,又避免每次读 registry 都重复扫盘。
         now = _time.monotonic()
         hit = _branding_cache.get(_branding_key)
         if hit is not None and (now - hit[0]) < 5.0:
@@ -468,297 +769,22 @@ def create_registry_consumer_router(
         )
 
     router = APIRouter(tags=["registry"], dependencies=[Depends(_auth_dep)])
-
-    @router.get("/api/registry/skills")
-    def list_registry_skills(
-        search: str | None = None,
-        category: str | None = None,
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=50, ge=1, le=500),
-        refresh: bool = Query(default=False),
-    ) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        try:
-            assets = _registry_list_cached(
-                f"skills|{base}",
-                lambda: RegistryClient(base).list_skills(),
-                refresh=refresh,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"registry unreachable: {exc}") from exc
-        if category:
-            assets = [a for a in assets if (a.category or "") == category]
-        if search:
-            q = search.lower()
-            assets = [
-                a
-                for a in assets
-                if q in a.name.lower() or q in a.description.lower() or q in a.slug.lower()
-            ]
-        total = len(assets)
-        paged = assets[offset : offset + limit]
-        return {
-            "skills": [a.model_dump() for a in paged],
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "source": base,
-        }
-
-    @router.get("/api/registry/skills/{slug}")
-    def registry_skill_detail(slug: str) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        asset_id = slug if "/" in slug else f"skill/{slug}"
-        try:
-            p = RegistryClient(base).fetch(asset_id)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(404, f"skill not found: {slug} ({exc})") from exc
-        d = p.model_dump()
-        body = d.pop("body", "")
-        d["body_preview"] = body[:1200]
-        d["body_chars"] = len(body)
-        d["installed"] = (skills_root / p.slug / "SKILL.md").is_file()
-        return d
-
-    @router.post(
-        "/api/registry/skills/{slug}/install",
-        dependencies=[Depends(_admin_dep)],
+    _register_skill_registry_routes(
+        router,
+        base=base,
+        skills_root=skills_root,
+        skill_registry=skill_registry,
+        admin_dep=_admin_dep,
     )
-    def install_registry_skill(slug: str) -> dict[str, Any]:
-        from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
-
-        if immutable_prompt_catalog_required():
-            raise HTTPException(
-                403,
-                "remote prompt installation is disabled in shared/commercial deployments; "
-                "ship prompt changes in a reviewed release artifact",
-            )
-        from echo_runtime import sync_skills
-
-        try:
-            ok, skipped, errors = sync_skills([slug], skills_root, base_url=base)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"install failed: {exc}") from exc
-        if errors:
-            raise HTTPException(502, f"install failed: {errors[0][1]}")
-        if skipped and not ok:
-            raise HTTPException(400, f"skipped: {skipped[0][1]}")
-        registered = _register_runtime(skill_registry, skills_root)
-        return {"installed": slug, "path": ok[0][1] if ok else None, "registered_now": registered}
-
-    # ─── 角色(role / twin-role,数字分身岗位模板)─── 只读浏览 + 安装成本地 agent ───
-
-    @router.get("/api/registry/roles")
-    def list_registry_roles(
-        search: str | None = None,
-        category: str | None = None,
-        role_type: str | None = Query(default=None, alias="type"),
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=50, ge=1, le=500),
-        refresh: bool = Query(default=False),
-    ) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        types = (role_type,) if role_type in _ROLE_ASSET_TYPES else _ROLE_ASSET_TYPES
-        try:
-            assets = _registry_list_cached(
-                f"roles|{base}|{','.join(types)}",
-                lambda: [a for t in types for a in RegistryClient(base).list_assets(type_=t)],
-                refresh=refresh,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"registry unreachable: {exc}") from exc
-        if category:
-            assets = [a for a in assets if (a.category or "") == category]
-        if search:
-            q = search.lower()
-            assets = [
-                a
-                for a in assets
-                if q in a.name.lower() or q in a.description.lower() or q in a.slug.lower()
-            ]
-        total = len(assets)
-        paged = assets[offset : offset + limit]
-        return {
-            "roles": [a.model_dump() for a in paged],
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "source": base,
-        }
-
-    @router.get("/api/registry/roles/{asset_id:path}")
-    def registry_role_detail(asset_id: str) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        if "/" not in asset_id:
-            asset_id = f"role/{asset_id}"
-        try:
-            p = RegistryClient(base).fetch(asset_id)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(404, f"role not found: {asset_id} ({exc})") from exc
-        d = p.model_dump()
-        body = d.pop("body", "")
-        d["body_preview"] = body[:1200]
-        d["body_chars"] = len(body)
-        return d
-
-    @router.post(
-        "/api/registry/roles/{asset_id:path}/install",
-        dependencies=[Depends(_admin_dep)],
+    _register_role_registry_routes(router, base=base, admin_dep=_admin_dep)
+    _register_plugin_registry_routes(
+        router,
+        base=base,
+        skills_root=skills_root,
+        skill_registry=skill_registry,
+        plugin_root=plugin_root,
+        publisher_trust_store_path=publisher_trust_store_path,
+        current_plugin_branding=_current_plugin_branding,
+        admin_dep=_admin_dep,
     )
-    def install_registry_role(asset_id: str) -> dict[str, Any]:
-        from runtime.execution.suckers.market_skills import immutable_prompt_catalog_required
-
-        if immutable_prompt_catalog_required():
-            raise HTTPException(
-                403,
-                "remote role installation is disabled in shared/commercial deployments; "
-                "ship role prompts in a reviewed release artifact",
-            )
-        from echo_runtime import RegistryClient
-
-        if "/" not in asset_id:
-            asset_id = f"role/{asset_id}"
-        if _asset_type(asset_id) not in _ROLE_ASSET_TYPES:
-            raise HTTPException(400, f"not a role asset: {asset_id}")
-        try:
-            asset = RegistryClient(base).fetch(asset_id)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(404, f"role not found: {asset_id} ({exc})") from exc
-        if not _is_installable_role_asset(asset):
-            raise HTTPException(
-                400,
-                f"not an installable role asset: type={asset.type or '?'} kind={asset.kind or '?'}",
-            )
-        agent_id, agent_root = _scaffold_local_agent_from_registry_asset(asset)
-        return {
-            "installed": True,
-            "agent_id": agent_id,
-            "name": asset.name,
-            "path": str(agent_root),
-        }
-
-    # ─── 插件(plugin)─── 安装为 prompt-only 能力，不执行远程代码 ───
-
-    @router.get("/api/registry/plugins")
-    def list_registry_plugins(
-        search: str | None = None,
-        category: str | None = None,
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=50, ge=1, le=500),
-        refresh: bool = Query(default=False),
-    ) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        try:
-            assets = _registry_list_cached(
-                f"plugins|{base}",
-                lambda: RegistryClient(base).list_assets(type_="plugin"),
-                refresh=refresh,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(502, f"registry unreachable: {exc}") from exc
-        if category:
-            assets = [a for a in assets if (a.category or "") == category]
-        if search:
-            q = search.lower()
-            assets = [
-                a
-                for a in assets
-                if q in a.name.lower() or q in a.description.lower() or q in a.slug.lower()
-            ]
-        total = len(assets)
-        paged = assets[offset : offset + limit]
-        branding = _current_plugin_branding()
-        plugin_rows = []
-        for asset in paged:
-            row = asset.model_dump()
-            row = _enrich_registry_plugin_row(row, asset, branding)
-            row["install_mode"] = (
-                "plugin-bundle" if asset.bundle and asset.bundle.ref else "prompt-only"
-            )
-            row["installable"] = True
-            plugin_rows.append(row)
-        return {
-            "plugins": plugin_rows,
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "source": base,
-            "installable": bool(paged),
-            "install_mode": (
-                "plugin-bundle"
-                if any(asset.bundle and asset.bundle.ref for asset in paged)
-                else "prompt-only"
-            ),
-        }
-
-    @router.get("/api/registry/plugins/{slug}")
-    def registry_plugin_detail(slug: str) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        asset_id = slug if "/" in slug else f"plugin/{slug}"
-        try:
-            p = RegistryClient(base).fetch(asset_id)
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(404, f"plugin not found: {slug} ({exc})") from exc
-        d = p.model_dump()
-        d = _enrich_registry_plugin_row(d, p, _current_plugin_branding())
-        body = d.pop("body", "")
-        d["body_preview"] = body[:1200]
-        d["body_chars"] = len(body)
-        d["installable"] = True
-        d["install_mode"] = "plugin-bundle" if p.bundle and p.bundle.ref else "prompt-only"
-        return d
-
-    @router.post(
-        "/api/registry/plugins/{slug}/install",
-        dependencies=[Depends(_admin_dep)],
-    )
-    def install_registry_plugin(slug: str) -> dict[str, Any]:
-        from echo_runtime import RegistryClient
-
-        asset_id = slug if "/" in slug else f"plugin/{slug}"
-        if _asset_type(asset_id) != "plugin":
-            raise HTTPException(400, f"not a plugin asset: {asset_id}")
-        try:
-            client = RegistryClient(base)
-            asset = client.fetch(asset_id)
-            if asset.bundle and asset.bundle.ref:
-                result = _install_registry_plugin_bundle(
-                    asset,
-                    client=client,
-                    plugin_root=plugin_root,
-                    publisher_trust_store_path=publisher_trust_store_path,
-                )
-                return {"installed": asset_id, "install_mode": "plugin-bundle", **result}
-            from runtime.execution.suckers.market_skills import (
-                immutable_prompt_catalog_required,
-            )
-
-            if immutable_prompt_catalog_required():
-                raise HTTPException(
-                    403,
-                    "unsigned remote plugin prompts are disabled in shared/commercial "
-                    "deployments; install a trusted signed plugin bundle instead",
-                )
-            installed_name, path = _materialize_registry_plugin_prompt(asset, skills_root)
-        except HTTPException:
-            raise
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - normalize registry/install failures
-            raise HTTPException(502, f"install failed: {exc}") from exc
-        registered = _register_runtime(skill_registry, skills_root)
-        return {
-            "installed": asset_id,
-            "installed_name": installed_name,
-            "path": str(path),
-            "registered_now": registered,
-            "install_mode": "prompt-only",
-        }
-
     return router

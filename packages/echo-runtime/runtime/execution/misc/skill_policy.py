@@ -61,6 +61,7 @@ _NO_LOCAL_ACCESS_SAFE_TOOLS: frozenset[str] = frozenset(
 
 _READ_ONLY_BLOCKED_TOOLS: frozenset[str] = frozenset(
     {
+        "browser_office_report",
         "write_text_file",
         "append_text_file",
         "edit_text_file",
@@ -345,7 +346,10 @@ def filter_tool_specs_for_workspace_contract(
             spec
             for spec in tool_specs
             if str(getattr(spec, "name", "")) in _NO_LOCAL_ACCESS_SAFE_TOOLS
-            or str(getattr(spec, "name", "")).startswith("browser_")
+            or (
+                str(getattr(spec, "name", "")).startswith("browser_")
+                and str(getattr(spec, "name", "")) not in _READ_ONLY_BLOCKED_TOOLS
+            )
         ]
         return allowed, "no_local_access"
     if goal_is_read_only(goal):
@@ -391,7 +395,7 @@ def coerce_skill_names(value: Any) -> list[str]:
             out.extend(coerce_skill_names(value.get(key)))
         return out
     if isinstance(value, Iterable):
-        out: list[str] = []
+        out = []
         for item in value:
             out.extend(coerce_skill_names(item))
         return out

@@ -152,144 +152,55 @@ def set_web_fetch_router(router: Any, *, default_model: str | None = None) -> No
     provider.register_instance("web_fetch_default_model", default_model)
 
 
-def _web_fetch(
-    url: str = "",
-    prompt: str = "",
+def _recover_empty_extract_with_browser(
     *,
-    max_chars: int = 16000,
-    cheap_model: str | None = None,
-    client: Any = None,
-    allow_private: bool = False,
-    timeout_ms: int = 5000,
-    llm_timeout_ms: int = 30_000,
-    _llm_caller: Any = None,
-    _trafilatura_override: Any = "__unset__",
-    _rendered_fetcher: Any = None,
-    **_kw: Any,
-) -> dict[str, Any]:
-    if not prompt:
-        question = _kw.get("question")
-        if isinstance(question, str) and question.strip():
-            prompt = question
-    if not url:
-        return {"error": "missing url", "error_type": "invalid_argument"}
-    if not prompt:
-        return {"error": "missing prompt", "error_type": "invalid_argument"}
-
-    # Step 1+2: reuse fetch_url to do GET + SSRF guard.
-    fetched = _fetch_url(
-        url=url,
-        timeout_ms=timeout_ms,
-        max_bytes=max(max_chars * 4, 200_000),
-        client=client,
-        allow_private=allow_private,
-        extract=False,
-    )
-    if "error" in fetched:
-        return {
-            "error": fetched["error"],
-            "error_type": "network_error",
-            "url": url,
-            "retryable": fetched.get("retryable", False),
-            "attempts": fetched.get("attempts", 1),
-            "recovery_hint": (
-                "Do not end the task because one URL failed. Retry once, then use "
-                "web_search to locate the same document on an official mirror, "
-                "court docket, patent database, or cached source."
-            ),
-        }
-
-    raw_html = fetched.get("content", "") or ""
-    final_url = fetched.get("url", url)
-
-    # Step 3+4: extract + truncate.
-    if _trafilatura_override == "__unset__":
-        extracted_text = _extract_text_for_prompt(raw_html, final_url)
-    elif _trafilatura_override is None:
-        # Test hook: simulate trafilatura import-missing.
-        extracted_text = _strip_html_fallback(raw_html)
-    else:
-        extracted_text = _trafilatura_override
-
-    if len(extracted_text) > max_chars:
-        extracted_text = extracted_text[:max_chars]
-
-    fetch_mode = "http"
-    if not extracted_text:
-        # JS-only shells frequently return a valid HTTP 200 with no readable
-        # body. Escalate internally to a background renderer; do not expose or
-        # open the user's interactive browser merely because extraction was
-        # empty. Explicit Browser/Chrome turns use their own browser tools.
-        rendered_fetcher = _rendered_fetcher
-        if rendered_fetcher is None:
-            try:
-                from runtime.execution.suckers.browser_skills import _browser_get
-
-                rendered_fetcher = _browser_get
-            except ImportError:
-                rendered_fetcher = None
-        if callable(rendered_fetcher):
-            try:
-                rendered = rendered_fetcher(
-                    url=final_url,
-                    timeout_ms=max(timeout_ms, 10_000),
-                    wait_ms=800,
-                    max_bytes=max_chars,
-                    allow_private=allow_private,
-                    _background_only=True,
-                )
-            except Exception:  # noqa: BLE001 - optional recovery lane
-                rendered = {}
-            rendered_text = rendered.get("content") if isinstance(rendered, dict) else ""
-            if isinstance(rendered_text, str) and rendered_text.strip():
-                extracted_text = rendered_text.strip()
-                final_url = str(rendered.get("url") or final_url)
-                fetch_mode = "background_browser"
-
-    if not extracted_text:
-        return {
-            "error": "empty_extract",
-            "error_type": "network_error",
-            "url": final_url,
-            "recovery_hint": (
-                "HTTP extraction and background rendering both returned no readable text. "
-                "Use web_search for an official mirror or cached source; only request an "
-                "interactive browser if login, clicking, or visual inspection is required."
-            ),
-        }
-
-    # External engines can answer from extracted source text themselves. Do
-    # not add an implicit second provider call for their shared web tool.
-    from runtime.execution.request import current_execution_request
-
-    request = current_execution_request()
-    if request is not None and request.task.execution_engine in {"codex", "opencode", "codebuddy"}:
-        return {
-            "ok": True,
-            "url": final_url,
-            "prompt": prompt,
-            "content": extracted_text[:max_chars],
-            "extracted_chars": len(extracted_text[:max_chars]),
-            "fetch_mode": fetch_mode,
-            "model": None,
-            "answer_pending": True,
-        }
-
-    # Step 5+6: cheap LLM call for native callers.
-    caller = _llm_caller
-    if caller is None:
+    final_url: str,
+    timeout_ms: int,
+    max_chars: int,
+    allow_private: bool,
+    rendered_fetcher: Any,
+) -> tuple[str, str, str]:
+    """Escalate an empty HTTP extract to background browser rendering when available."""
+    if rendered_fetcher is None:
         try:
-            from runtime.platform.llm_infra.llm_caller import LLMCaller
+            from runtime.execution.suckers.browser_skills import _browser_get
 
-            caller = LLMCaller("web_fetch_cheap", "web_fetch_default_model")
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "error": f"llm_caller_unavailable: {exc}",
-                "error_type": "unsupported",
-                "url": final_url,
-                "fallback_extract": extracted_text,
-            }
+            rendered_fetcher = _browser_get
+        except ImportError:
+            rendered_fetcher = None
+    if callable(rendered_fetcher):
+        try:
+            rendered = rendered_fetcher(
+                url=final_url,
+                timeout_ms=max(timeout_ms, 10_000),
+                wait_ms=800,
+                max_bytes=max_chars,
+                allow_private=allow_private,
+                _background_only=True,
+            )
+        except Exception:  # noqa: BLE001 - optional recovery lane
+            rendered = {}
+        rendered_text = rendered.get("content") if isinstance(rendered, dict) else ""
+        if isinstance(rendered_text, str) and rendered_text.strip():
+            return (
+                rendered_text.strip(),
+                str(rendered.get("url") or final_url),
+                "background_browser",
+            )
+    return "", final_url, "http"
 
+
+def _summarize_web_fetch_with_llm(
+    *,
+    caller: Any,
+    final_url: str,
+    prompt: str,
+    extracted_text: str,
+    cheap_model: str | None,
+    llm_timeout_ms: int,
+    fetch_mode: str,
+) -> dict[str, Any]:
+    """Answer ``prompt`` from ``extracted_text`` using ``caller`` with timeout bounds."""
     user_msg = f"URL: {final_url}\nQuestion: {prompt}\n\nPage content:\n{extracted_text}"
     result_queue: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
     caller_context = contextvars.copy_context()
@@ -332,7 +243,6 @@ def _web_fetch(
             "fallback_extract": extracted_text,
         }
     answer_text, meta = payload
-
     if not answer_text or (isinstance(meta, dict) and meta.get("error")):
         return {
             "error": (
@@ -354,6 +264,127 @@ def _web_fetch(
         "fetch_mode": fetch_mode,
         "model": (meta or {}).get("model") if isinstance(meta, dict) else None,
     }
+
+
+def _web_fetch(
+    url: str = "",
+    prompt: str = "",
+    *,
+    max_chars: int = 16000,
+    cheap_model: str | None = None,
+    client: Any = None,
+    allow_private: bool = False,
+    timeout_ms: int = 5000,
+    llm_timeout_ms: int = 30_000,
+    _llm_caller: Any = None,
+    _trafilatura_override: Any = "__unset__",
+    _rendered_fetcher: Any = None,
+    **_kw: Any,
+) -> dict[str, Any]:
+    if not prompt:
+        question = _kw.get("question")
+        if isinstance(question, str) and question.strip():
+            prompt = question
+    if not url:
+        return {"error": "missing url", "error_type": "invalid_argument"}
+    if not prompt:
+        return {"error": "missing prompt", "error_type": "invalid_argument"}
+
+    fetched = _fetch_url(
+        url=url,
+        timeout_ms=timeout_ms,
+        max_bytes=max(max_chars * 4, 200_000),
+        client=client,
+        allow_private=allow_private,
+        extract=False,
+    )
+    if "error" in fetched:
+        return {
+            "error": fetched["error"],
+            "error_type": "network_error",
+            "url": url,
+            "retryable": fetched.get("retryable", False),
+            "attempts": fetched.get("attempts", 1),
+            "recovery_hint": (
+                "Do not end the task because one URL failed. Retry once, then use "
+                "web_search to locate the same document on an official mirror, "
+                "court docket, patent database, or cached source."
+            ),
+        }
+
+    raw_html = fetched.get("content", "") or ""
+    final_url = fetched.get("url", url)
+
+    if _trafilatura_override == "__unset__":
+        extracted_text = _extract_text_for_prompt(raw_html, final_url)
+    elif _trafilatura_override is None:
+        extracted_text = _strip_html_fallback(raw_html)
+    else:
+        extracted_text = _trafilatura_override
+
+    if len(extracted_text) > max_chars:
+        extracted_text = extracted_text[:max_chars]
+
+    fetch_mode = "http"
+    if not extracted_text:
+        extracted_text, final_url, fetch_mode = _recover_empty_extract_with_browser(
+            final_url=final_url,
+            timeout_ms=timeout_ms,
+            max_chars=max_chars,
+            allow_private=allow_private,
+            rendered_fetcher=_rendered_fetcher,
+        )
+
+    if not extracted_text:
+        return {
+            "error": "empty_extract",
+            "error_type": "network_error",
+            "url": final_url,
+            "recovery_hint": (
+                "HTTP extraction and background rendering both returned no readable text. "
+                "Use web_search for an official mirror or cached source; only request an "
+                "interactive browser if login, clicking, or visual inspection is required."
+            ),
+        }
+
+    from runtime.execution.request import current_execution_request
+
+    request = current_execution_request()
+    if request is not None and request.task.execution_engine in {"codex", "opencode", "codebuddy"}:
+        return {
+            "ok": True,
+            "url": final_url,
+            "prompt": prompt,
+            "content": extracted_text[:max_chars],
+            "extracted_chars": len(extracted_text[:max_chars]),
+            "fetch_mode": fetch_mode,
+            "model": None,
+            "answer_pending": True,
+        }
+
+    caller = _llm_caller
+    if caller is None:
+        try:
+            from runtime.platform.llm_infra.llm_caller import LLMCaller
+
+            caller = LLMCaller("web_fetch_cheap", "web_fetch_default_model")
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "error": f"llm_caller_unavailable: {exc}",
+                "error_type": "unsupported",
+                "url": final_url,
+                "fallback_extract": extracted_text,
+            }
+
+    return _summarize_web_fetch_with_llm(
+        caller=caller,
+        final_url=final_url,
+        prompt=prompt,
+        extracted_text=extracted_text,
+        cheap_model=cheap_model,
+        llm_timeout_ms=llm_timeout_ms,
+        fetch_mode=fetch_mode,
+    )
 
 
 # ═══════════════════════════════════════════════════════════

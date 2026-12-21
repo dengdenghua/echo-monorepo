@@ -150,6 +150,8 @@ CAPABILITIES: tuple[GapCapability, ...] = (
         target_score=0.95,
         implementation_paths=(
             "runtime/core/cerebrum/react_loop.py",
+            "runtime/sensing/gateway/_tool_bridge_native.py",
+            "runtime/sensing/gateway/_tool_bridge_loop_decisions.py",
             "runtime/execution/tool_engine/executor.py",
             "runtime/sensing/gateway/realtime_turn_outcome.py",
             "runtime/safety/evolution/auto_verifier.py",
@@ -159,7 +161,8 @@ CAPABILITIES: tuple[GapCapability, ...] = (
             "frontend/src/components/workspace/agent-operator-panel.tsx",
         ),
         test_paths=(
-            "tests/test_react_loop.py",
+            "tests/test_realtime_native_tool_loop.py",
+            "tests/test_react_three_phase_migration.py",
             "tests/test_tool_protocol.py",
             "tests/test_post_write_diagnostics.py",
             "tests/test_realtime_cerebrum.py",

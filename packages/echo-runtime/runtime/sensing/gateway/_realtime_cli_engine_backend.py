@@ -32,7 +32,7 @@ class CliEngineDriverSpec:
 
 
 def _extract_acp_images(turn: Any, context: dict[str, Any]) -> list[dict[str, Any]]:
-    from runtime.core.cerebrum._react_context_attachments import (
+    from runtime.core.cerebrum._loop_context_attachments import (
         _image_blocks_from_attachments,
     )
     from runtime.execution.acp_capabilities import acp_image_blocks_from_openai_blocks
@@ -155,7 +155,7 @@ async def drive_cli_engine(
     if stack_journal is not None:
         session_meta["journal"] = stack_journal
     scoped_session = replace(session, metadata=session_meta)
-    from runtime.sensing.gateway.realtime_react_stream_drive_verify import (
+    from runtime.sensing.gateway.realtime_agent_stream_drive_verify import (
         _start_subagent_lifecycle_bridge,
     )
 
@@ -221,16 +221,33 @@ async def drive_cli_engine(
             if isinstance(exc, spec.error_cls)
             else f"{spec.label} 本地引擎连接中断，请重试。"
         )
+        lowered = message.lower()
+        is_auth_error = any(
+            token in lowered
+            for token in (
+                "官方账号验证失败",
+                "账号验证失败",
+                "重新授权",
+                "unauthorized",
+                "authentication",
+                "401",
+            )
+        )
+        error_event: dict[str, Any] = {
+            "type": "react_error",
+            "kind": spec.error_kind,
+            "message": message,
+        }
+        if is_auth_error:
+            error_event["failure_kind"] = "auth"
+            error_event["engine"] = spec.engine
+            error_event["reason"] = "unauthenticated"
         await runtime._apply_react_event(
             turn,
             log,
             emitter,
             bridge,
-            {
-                "type": "react_error",
-                "kind": spec.error_kind,
-                "message": message,
-            },
+            error_event,
         )
     finally:
         if unsubscribe_lifecycle is not None:

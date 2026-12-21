@@ -24,6 +24,7 @@ from typing import Any
 
 from .protocol import (
     AgentStartRequest,
+    ToolCallRequest,
     encode_worker_message,
 )
 from .realm import (
@@ -62,6 +63,9 @@ class WorkflowExecution:
         max_total_agents: int,
         max_concurrent_agents: int,
         max_items_per_call: int,
+        max_total_tools: int = 64,
+        allowed_tools: list[str] | None = None,
+        allow_agents: bool = True,
     ) -> None:
         self._run_id = run_id
         self._name = name
@@ -70,13 +74,20 @@ class WorkflowExecution:
         self._max_total_agents = max_total_agents
         self._max_concurrent_agents = max_concurrent_agents
         self._max_items_per_call = max_items_per_call
+        self._max_total_tools = max(0, int(max_total_tools))
+        self._allowed_tools = (
+            frozenset(str(t) for t in allowed_tools) if allowed_tools is not None else None
+        )
+        self._allow_agents = bool(allow_agents)
         self._started = 0
+        self._tools_called = 0
         self._active_slots = 0
         self._slot_waiters: list[tuple[asyncio.Future[None], Callable[[], None]]] = []
         self._cancelled = False
         self._cancel_reason = "workflow cancelled"
         self._current_phase: str | None = None
         self._responses: dict[int, asyncio.Future[Any]] = {}
+        self._tool_responses: dict[int, asyncio.Future[Any]] = {}
         self._pending_starts: dict[int, tuple[str, str | None]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._host_dead = False
@@ -130,6 +141,15 @@ class WorkflowExecution:
                     )
                 )
         self._responses.clear()
+        for future in list(self._tool_responses.values()):
+            if not future.done():
+                future.set_exception(
+                    WorkflowError(
+                        "workflow host disconnected while a tool() call was in flight",
+                        "TOOL_FAILED",
+                    )
+                )
+        self._tool_responses.clear()
 
     def _handle_host_error(self, message: str) -> None:
         self._host_dead = True
@@ -148,6 +168,12 @@ class WorkflowExecution:
             if pending is not None:
                 label, phase = pending
                 self._send(("agent-start", int(seq), label, phase, child_id))
+            return
+        if kind == "tool-response":
+            seq, result = rest  # type: ignore[misc]
+            future = self._tool_responses.pop(int(seq), None)
+            if future is not None and not future.done():
+                future.set_result(result)
             return
         seq, result = rest  # type: ignore[misc]
         future = self._responses.pop(int(seq), None)
@@ -188,6 +214,7 @@ class WorkflowExecution:
         compiled = compile(wrap_body(self._body), filename=f"workflow:{self._name}", mode="exec")
         hooks: dict[str, Any] = {
             "agent": self._hook_agent,
+            "tool": self._hook_tool,
             "parallel": self._hook_parallel,
             "pipeline": self._hook_pipeline,
             "phase": self._hook_phase,
@@ -240,6 +267,11 @@ class WorkflowExecution:
 
     async def _hook_agent(self, prompt: Any, opts: Any = None) -> Any:
         self._throw_if_cancelled()
+        if not self._allow_agents:
+            raise WorkflowError(
+                "agent() is disabled in programmatic tool-query mode",
+                "AGENTS_DISABLED",
+            )
         if not isinstance(prompt, str) or not prompt.strip():
             raise WorkflowError(
                 "agent() requires a non-empty prompt string",
@@ -315,6 +347,54 @@ class WorkflowExecution:
         outcome: str,
     ) -> None:
         self._send(("agent-end", seq, outcome, child_id))
+
+    async def _hook_tool(self, name: Any, arguments: Any = None) -> Any:
+        self._throw_if_cancelled()
+        if not isinstance(name, str) or not name.strip():
+            raise WorkflowError(
+                "tool() requires a non-empty tool name string",
+                "INVALID_ARGUMENT",
+            )
+        clean_name = name.strip()
+        if arguments is not None and not isinstance(arguments, dict):
+            raise WorkflowError(
+                "tool() arguments must be an object",
+                "INVALID_ARGUMENT",
+            )
+        if self._allowed_tools is not None and clean_name not in self._allowed_tools:
+            raise WorkflowError(
+                f"tool '{clean_name}' is not allowed in programmatic tool calling",
+                "TOOL_DENIED",
+            )
+        if self._tools_called >= self._max_total_tools:
+            raise WorkflowError(
+                f"this run reached its total tool cap ({self._max_total_tools})",
+                "TOOL_CAP",
+            )
+        self._tools_called += 1
+        seq = self._tools_called
+        req: ToolCallRequest = {
+            "name": clean_name,
+            "arguments": dict(arguments) if isinstance(arguments, dict) else {},
+        }
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._tool_responses[seq] = future
+        self._send(("tool-request", seq, req))
+        result: Any = await future
+        self._tool_responses.pop(seq, None)
+        if self._cancelled:
+            raise WorkflowError(
+                f"workflow run cancelled: {self._cancel_reason}",
+                "CANCELLED",
+            )
+        if not result.get("ok"):
+            if result.get("fatal"):
+                raise WorkflowError(
+                    str(result.get("error") or f"tool '{clean_name}' failed"),
+                    "TOOL_FAILED",
+                )
+            return None
+        return result.get("output")
 
     async def _acquire_slot(self) -> None:
         if self._active_slots < self._max_concurrent_agents:
@@ -492,6 +572,9 @@ def main() -> int:
             max_total_agents=int(init.get("maxTotalAgents", 1000)),
             max_concurrent_agents=int(init.get("maxConcurrentAgents", 4)),
             max_items_per_call=int(init.get("maxItemsPerCall", 4096)),
+            max_total_tools=int(init.get("maxTotalTools", 64)),
+            allowed_tools=init.get("allowedTools"),
+            allow_agents=bool(init.get("allowAgents", True)),
         )
     except (ValueError, KeyError, TypeError) as exc:
         sys.stderr.write(f"workflow worker init failed: {exc}\n")

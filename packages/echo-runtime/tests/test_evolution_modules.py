@@ -1256,7 +1256,7 @@ class TestAgentCompetitorScorecard:
             in (code_loop["echo_evidence_checklist"][0]["implementation"]["missing"])
         )
         assert (
-            "tests/test_react_loop.py"
+            "tests/test_realtime_native_tool_loop.py"
             in (code_loop["echo_evidence_checklist"][0]["tests"]["missing"])
         )
         assert report["codex_gap"]["combined_score"] < 1.0

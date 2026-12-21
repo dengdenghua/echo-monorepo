@@ -493,6 +493,236 @@ class GroupContextPlan:
         }
 
 
+def _collect_project_and_shared_brief(
+    *,
+    message: str,
+    durable_rows: list[_HistoryRow],
+    histories: dict[str, list[_HistoryRow]],
+    common: set[tuple[str, str]],
+    query_terms: set[str],
+    low_information_followup: bool,
+    deep_recall_escalated: bool,
+    project_budget: int,
+    shared_budget: int,
+    selection_engine: CoworkContextSelectionEngine | None,
+    selection_audit: dict[str, Any],
+    session_id: str,
+    turn_id: str,
+) -> tuple[
+    tuple[str, int, tuple[str, ...], tuple[str, ...]],
+    tuple[str, int, set[tuple[str, str]], tuple[str, ...]],
+]:
+    """Select bounded durable project state and shared brief rows across members."""
+    project_candidates: list[tuple[float, _HistoryRow]] = []
+    for row in durable_rows:
+        overlap = len(query_terms & _terms(row.text))
+        signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
+        if row.kind not in _DURABLE_ALWAYS_SHARED and not overlap and not signal:
+            continue
+        project_candidates.append(
+            (
+                overlap * 7 + signal * 4 + _DURABLE_KIND_WEIGHT.get(row.kind, 1) + row.order / 1000,
+                row,
+            )
+        )
+    project_pack = _fit_rows(
+        project_candidates,
+        project_budget,
+        selection_engine=selection_engine,
+        selection_audit=selection_audit,
+        section="durable_project_state",
+        message=message,
+        session_id=session_id,
+        turn_id=turn_id,
+    )
+
+    first_rows = next(iter(histories.values()), [])
+    shared_candidates: list[tuple[float, _HistoryRow]] = []
+    for row in first_rows:
+        if row.fingerprint not in common:
+            continue
+        overlap = len(query_terms & _terms(row.text))
+        signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
+        recent_followup = low_information_followup and row.order >= max(0, len(first_rows) - 3)
+        if not overlap and not signal and not recent_followup and not deep_recall_escalated:
+            continue
+        shared_candidates.append(
+            (
+                overlap * 5
+                + signal * 4
+                + (6 if recent_followup else 0)
+                + (_DURABLE_KIND_WEIGHT.get(row.kind, 1) if deep_recall_escalated else 0)
+                + row.order / 1000,
+                row,
+            )
+        )
+    shared_pack = _fit_rows(
+        shared_candidates,
+        shared_budget,
+        selection_engine=selection_engine,
+        selection_audit=selection_audit,
+        section="shared_brief",
+        message=message,
+        session_id=session_id,
+        turn_id=turn_id,
+    )
+    return project_pack, shared_pack
+
+
+def _plan_single_member_context(
+    *,
+    member: dict[str, Any],
+    message: str,
+    histories: dict[str, list[_HistoryRow]],
+    durable_rows: list[_HistoryRow],
+    query_terms: set[str],
+    deep_recall_escalated: bool,
+    project_memory: str,
+    project_tokens: int,
+    project_fingerprints: set[tuple[str, str]],
+    project_source_ids: tuple[str, ...],
+    shared_brief: str,
+    shared_tokens: int,
+    shared_fingerprints: set[tuple[str, str]],
+    shared_source_ids: tuple[str, ...],
+    project_budget: int,
+    shared_budget: int,
+    member_budget: int,
+    budget_tier: str,
+    selection_engine: CoworkContextSelectionEngine | None,
+    selection_audit: dict[str, Any],
+    session_id: str,
+    turn_id: str,
+) -> MemberContextPlan:
+    """Build one member's privacy-filtered, role-relevant context slice."""
+    agent_id = str(member.get("name") or member.get("agent_id") or "").strip()
+    requested_context_mode = _context_mode(member)
+    profile_terms = _terms(_member_profile_text(member))
+    candidates: list[tuple[float, _HistoryRow]] = []
+    for row in histories.get(agent_id, []):
+        if row.fingerprint in shared_fingerprints:
+            continue
+        row_terms = _terms(row.text)
+        profile_overlap = len(profile_terms & row_terms)
+        query_overlap = len(query_terms & row_terms)
+        signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
+        if not profile_overlap and not query_overlap and not deep_recall_escalated:
+            continue
+        score = (
+            profile_overlap * 7
+            + query_overlap * 3
+            + signal * 2
+            + (_DURABLE_KIND_WEIGHT.get(row.kind, 1) if deep_recall_escalated else 0)
+            + row.order / 1000
+        )
+        candidates.append((score, row))
+    for row in durable_rows:
+        if row.fingerprint in project_fingerprints:
+            continue
+        row_terms = _terms(row.text)
+        profile_overlap = len(profile_terms & row_terms)
+        query_overlap = len(query_terms & row_terms)
+        if not profile_overlap and not query_overlap and not deep_recall_escalated:
+            continue
+        score = (
+            profile_overlap * 7
+            + query_overlap * 4
+            + _DURABLE_KIND_WEIGHT.get(row.kind, 1)
+            + row.order / 1000
+        )
+        candidates.append((score, row))
+
+    relevant, relevant_tokens, _relevant_fingerprints, relevant_source_ids = _fit_rows(
+        candidates,
+        member_budget,
+        selection_engine=selection_engine,
+        selection_audit=selection_audit,
+        section="role_relevant_context",
+        member=member,
+        message=message,
+        session_id=session_id,
+        turn_id=turn_id,
+    )
+    all_authorized_rows = histories.get(agent_id, [])
+    full_context_tokens = sum(
+        _estimate_tokens(row.render()) for row in [*durable_rows, *all_authorized_rows]
+    )
+    effective_context_mode = requested_context_mode
+    context_mode_fallback_reason: str | None = None
+    member_shared_brief = shared_brief
+    member_shared_tokens = shared_tokens
+    member_shared_source_ids = shared_source_ids
+    if requested_context_mode == "isolated":
+        member_shared_brief = ""
+        member_shared_tokens = 0
+        member_shared_source_ids = ()
+        relevant = ""
+        relevant_tokens = 0
+        relevant_source_ids = ()
+    elif requested_context_mode == "fork":
+        fork_text, fork_tokens, fork_source_ids = _render_authorized_rows(all_authorized_rows)
+        fork_budget = shared_budget + member_budget
+        if fork_tokens <= fork_budget:
+            member_shared_brief = ""
+            member_shared_tokens = 0
+            member_shared_source_ids = ()
+            relevant = fork_text
+            relevant_tokens = fork_tokens
+            relevant_source_ids = fork_source_ids
+        else:
+            effective_context_mode = "selective"
+            context_mode_fallback_reason = (
+                f"authorized_history_exceeds_fork_budget:{fork_tokens}>{fork_budget}"
+            )
+    display_name = str(member.get("display_name") or agent_id).strip()
+    role_description = _SPACE_RE.sub(" ", str(member.get("description") or "").strip())[:1200]
+    authorization = member.get("authorization")
+    authorization_fingerprint = hashlib.sha256(
+        json.dumps(
+            authorization if isinstance(authorization, dict) else {},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    selected_source_ids = tuple(
+        dict.fromkeys(
+            (
+                *project_source_ids,
+                *(shared_source_ids if member_shared_brief else ()),
+                *relevant_source_ids,
+            )
+        )
+    )
+    active_history_budget = (
+        0 if effective_context_mode == "isolated" else shared_budget + member_budget
+    )
+    return MemberContextPlan(
+        agent_id=agent_id,
+        display_name=display_name,
+        role_description=role_description,
+        project_memory=project_memory,
+        shared_brief=member_shared_brief,
+        relevant_context=relevant,
+        budget_tier=budget_tier,
+        token_budget=project_budget + active_history_budget,
+        estimated_tokens=project_tokens + member_shared_tokens + relevant_tokens,
+        shared_source_count=(member_shared_brief.count("\n") + (1 if member_shared_brief else 0)),
+        relevant_source_count=relevant.count("\n") + (1 if relevant else 0),
+        selected_source_ids=selected_source_ids,
+        project_source_ids=project_source_ids,
+        shared_source_ids=member_shared_source_ids,
+        relevant_source_ids=relevant_source_ids,
+        authorized_history_source_ids=tuple(row.source_id for row in all_authorized_rows),
+        authorized_project_source_ids=tuple(row.source_id for row in durable_rows),
+        full_context_estimated_tokens=full_context_tokens,
+        authorization_fingerprint=authorization_fingerprint,
+        requested_context_mode=requested_context_mode,
+        effective_context_mode=effective_context_mode,
+        context_mode_fallback_reason=context_mode_fallback_reason,
+    )
+
+
 def plan_group_context(
     message: str,
     members: list[dict[str, Any]],
@@ -507,13 +737,7 @@ def plan_group_context(
     session_id: str = "",
     turn_id: str = "",
 ) -> GroupContextPlan:
-    """Create one privacy-safe shared brief and one bounded delta per member.
-
-    ``member_histories`` must already reflect each member's ContextGrant.  When
-    omitted, all members are assumed to share ``conversation_messages``.  The
-    function never calls a model and never mutates its inputs.
-    """
-
+    """Create one privacy-safe shared brief and one bounded delta per member."""
     clean_members = [
         member
         for member in members
@@ -524,11 +748,7 @@ def plan_group_context(
         if selection_engine is not None
         else ""
     ) or (type(selection_engine).__name__ if selection_engine is not None else "deterministic")
-    selection_audit: dict[str, Any] = {
-        "calls": 0,
-        "fallbacks": 0,
-        "rejected_ids": 0,
-    }
+    selection_audit: dict[str, Any] = {"calls": 0, "fallbacks": 0, "rejected_ids": 0}
     fallback_history = list(conversation_messages or [])
     history_message_count = max(
         [len(fallback_history)]
@@ -579,206 +799,57 @@ def plan_group_context(
         _LOW_INFORMATION_FOLLOWUP_RE.fullmatch(str(message or "").strip())
     )
     deep_recall_escalated = bool(_DEEP_RECALL_INTENT_RE.search(str(message or "")))
-    project_candidates: list[tuple[float, _HistoryRow]] = []
-    for row in durable_rows:
-        overlap = len(query_terms & _terms(row.text))
-        signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
-        # Objectives, constraints, decisions, risks and artifact references
-        # form the durable shared contract.  Generic/task rows need a topic
-        # match before they are repeated to every member.
-        if row.kind not in _DURABLE_ALWAYS_SHARED and not overlap and not signal:
-            continue
-        project_candidates.append(
-            (
-                overlap * 7 + signal * 4 + _DURABLE_KIND_WEIGHT.get(row.kind, 1) + row.order / 1000,
-                row,
-            )
-        )
-    project_memory, project_tokens, project_fingerprints, project_source_ids = _fit_rows(
-        project_candidates,
-        project_budget,
+    (
+        (project_memory, project_tokens, project_fingerprints, project_source_ids),
+        (
+            shared_brief,
+            shared_tokens,
+            shared_fingerprints,
+            shared_source_ids,
+        ),
+    ) = _collect_project_and_shared_brief(
+        message=message,
+        durable_rows=durable_rows,
+        histories=histories,
+        common=common,
+        query_terms=query_terms,
+        low_information_followup=low_information_followup,
+        deep_recall_escalated=deep_recall_escalated,
+        project_budget=project_budget,
+        shared_budget=shared_budget,
         selection_engine=selection_engine,
         selection_audit=selection_audit,
-        section="durable_project_state",
-        message=message,
         session_id=session_id,
         turn_id=turn_id,
     )
 
-    # Keep shared material strict: relevant decisions/status plus direct topic
-    # matches. Casual chatter stays out of every member's repeated prefix.
-    first_rows = next(iter(histories.values()), [])
-    shared_candidates: list[tuple[float, _HistoryRow]] = []
-    for row in first_rows:
-        if row.fingerprint not in common:
-            continue
-        overlap = len(query_terms & _terms(row.text))
-        signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
-        # Deictic/terse follow-ups have no useful retrieval terms. Preserve the
-        # last conversational exchange shared by all authorised members so "?",
-        # "继续" or "看看上面这个" cannot become a context-free new topic.
-        recent_followup = low_information_followup and row.order >= max(0, len(first_rows) - 3)
-        if not overlap and not signal and not recent_followup and not deep_recall_escalated:
-            continue
-        shared_candidates.append(
-            (
-                overlap * 5
-                + signal * 4
-                + (6 if recent_followup else 0)
-                + (_DURABLE_KIND_WEIGHT.get(row.kind, 1) if deep_recall_escalated else 0)
-                + row.order / 1000,
-                row,
-            )
-        )
-    shared_brief, shared_tokens, shared_fingerprints, shared_source_ids = _fit_rows(
-        shared_candidates,
-        shared_budget,
-        selection_engine=selection_engine,
-        selection_audit=selection_audit,
-        section="shared_brief",
-        message=message,
-        session_id=session_id,
-        turn_id=turn_id,
-    )
-
-    plans: list[MemberContextPlan] = []
-    for member in clean_members:
-        agent_id = str(member.get("name") or member.get("agent_id") or "").strip()
-        requested_context_mode = _context_mode(member)
-        profile_terms = _terms(_member_profile_text(member))
-        candidates: list[tuple[float, _HistoryRow]] = []
-        for row in histories.get(agent_id, []):
-            if row.fingerprint in shared_fingerprints:
-                continue
-            row_terms = _terms(row.text)
-            profile_overlap = len(profile_terms & row_terms)
-            query_overlap = len(query_terms & row_terms)
-            signal = 1 if _SHARED_SIGNAL_RE.search(row.text) else 0
-            if not profile_overlap and not query_overlap and not deep_recall_escalated:
-                continue
-            score = (
-                profile_overlap * 7
-                + query_overlap * 3
-                + signal * 2
-                + (_DURABLE_KIND_WEIGHT.get(row.kind, 1) if deep_recall_escalated else 0)
-                + row.order / 1000
-            )
-            candidates.append((score, row))
-        # Non-shared blackboard state (usually task/status/facts) is retrieved
-        # for a member only when it matches this turn or that member's role.
-        for row in durable_rows:
-            if row.fingerprint in project_fingerprints:
-                continue
-            row_terms = _terms(row.text)
-            profile_overlap = len(profile_terms & row_terms)
-            query_overlap = len(query_terms & row_terms)
-            if not profile_overlap and not query_overlap and not deep_recall_escalated:
-                continue
-            score = (
-                profile_overlap * 7
-                + query_overlap * 4
-                + _DURABLE_KIND_WEIGHT.get(row.kind, 1)
-                + row.order / 1000
-            )
-            candidates.append((score, row))
-        relevant, relevant_tokens, _relevant_fingerprints, relevant_source_ids = _fit_rows(
-            candidates,
-            member_budget,
-            selection_engine=selection_engine,
-            selection_audit=selection_audit,
-            section="role_relevant_context",
+    plans = [
+        _plan_single_member_context(
             member=member,
             message=message,
+            histories=histories,
+            durable_rows=durable_rows,
+            query_terms=query_terms,
+            deep_recall_escalated=deep_recall_escalated,
+            project_memory=project_memory,
+            project_tokens=project_tokens,
+            project_fingerprints=project_fingerprints,
+            project_source_ids=project_source_ids,
+            shared_brief=shared_brief,
+            shared_tokens=shared_tokens,
+            shared_fingerprints=shared_fingerprints,
+            shared_source_ids=shared_source_ids,
+            project_budget=project_budget,
+            shared_budget=shared_budget,
+            member_budget=member_budget,
+            budget_tier=budget_tier,
+            selection_engine=selection_engine,
+            selection_audit=selection_audit,
             session_id=session_id,
             turn_id=turn_id,
         )
-        all_authorized_rows = histories.get(agent_id, [])
-        full_context_tokens = sum(
-            _estimate_tokens(row.render()) for row in [*durable_rows, *all_authorized_rows]
-        )
-        effective_context_mode = requested_context_mode
-        context_mode_fallback_reason: str | None = None
-        member_shared_brief = shared_brief
-        member_shared_tokens = shared_tokens
-        member_shared_source_ids = shared_source_ids
-        if requested_context_mode == "isolated":
-            # Fresh workers still receive the durable project contract, but no
-            # conversational history that could anchor independent exploration.
-            member_shared_brief = ""
-            member_shared_tokens = 0
-            member_shared_source_ids = ()
-            relevant = ""
-            relevant_tokens = 0
-            relevant_source_ids = ()
-        elif requested_context_mode == "fork":
-            fork_text, fork_tokens, fork_source_ids = _render_authorized_rows(all_authorized_rows)
-            fork_budget = shared_budget + member_budget
-            if fork_tokens <= fork_budget:
-                member_shared_brief = ""
-                member_shared_tokens = 0
-                member_shared_source_ids = ()
-                relevant = fork_text
-                relevant_tokens = fork_tokens
-                relevant_source_ids = fork_source_ids
-            else:
-                effective_context_mode = "selective"
-                context_mode_fallback_reason = (
-                    f"authorized_history_exceeds_fork_budget:{fork_tokens}>{fork_budget}"
-                )
-        display_name = str(member.get("display_name") or agent_id).strip()
-        role_description = _SPACE_RE.sub(
-            " ",
-            str(member.get("description") or "").strip(),
-        )[:1200]
-        authorization = member.get("authorization")
-        authorization_fingerprint = hashlib.sha256(
-            json.dumps(
-                authorization if isinstance(authorization, dict) else {},
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()
-        selected_source_ids = tuple(
-            dict.fromkeys(
-                (
-                    *project_source_ids,
-                    *(shared_source_ids if member_shared_brief else ()),
-                    *relevant_source_ids,
-                )
-            )
-        )
-        active_history_budget = (
-            0 if effective_context_mode == "isolated" else shared_budget + member_budget
-        )
-        plans.append(
-            MemberContextPlan(
-                agent_id=agent_id,
-                display_name=display_name,
-                role_description=role_description,
-                project_memory=project_memory,
-                shared_brief=member_shared_brief,
-                relevant_context=relevant,
-                budget_tier=budget_tier,
-                token_budget=project_budget + active_history_budget,
-                estimated_tokens=project_tokens + member_shared_tokens + relevant_tokens,
-                shared_source_count=(
-                    member_shared_brief.count("\n") + (1 if member_shared_brief else 0)
-                ),
-                relevant_source_count=relevant.count("\n") + (1 if relevant else 0),
-                selected_source_ids=selected_source_ids,
-                project_source_ids=project_source_ids,
-                shared_source_ids=member_shared_source_ids,
-                relevant_source_ids=relevant_source_ids,
-                authorized_history_source_ids=tuple(row.source_id for row in all_authorized_rows),
-                authorized_project_source_ids=tuple(row.source_id for row in durable_rows),
-                full_context_estimated_tokens=full_context_tokens,
-                authorization_fingerprint=authorization_fingerprint,
-                requested_context_mode=requested_context_mode,
-                effective_context_mode=effective_context_mode,
-                context_mode_fallback_reason=context_mode_fallback_reason,
-            )
-        )
+        for member in clean_members
+    ]
 
     full_context_estimated_tokens = sum(item.full_context_estimated_tokens for item in plans)
     selected_estimated_tokens = sum(item.estimated_tokens for item in plans)

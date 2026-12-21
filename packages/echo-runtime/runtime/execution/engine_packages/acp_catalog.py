@@ -1,4 +1,4 @@
-"""Store-managed ACP execution engines (Claude Code, Qwen Code, Kimi Code, Pi, ZCode, Hermes).
+"""Store-managed ACP execution engines (Claude Code, Qwen Code, Kimi Code, Pi, ZCode, Hermes, MiniMax Code, OpenCode v2).
 
 Single source of truth for npm package metadata, CLI entrypoints, ACP flags,
 and bridging installed store packages directly into Echo's custom ACP runtime.
@@ -121,6 +121,20 @@ MANAGED_ACP_SPECS: dict[str, ManagedAcpSpec] = {
         acp_args=("acp",),
         env_var="ECHO_HERMES_BIN",
         description="Nous Research 自主进化智能体 · 支持 Google AI Ultra 独立额度与 ACP 协议接入",
+        omit_optional=False,
+    ),
+    "minimax-code": ManagedAcpSpec(
+        id="minimax-code",
+        name="MiniMax Code",
+        package="@minimax-ai/code",
+        version="0.8.8",
+        license="MIT",
+        homepage="https://github.com/MiniMax-AI/minimax-code",
+        bin_names=("mcode",),
+        entrypoints=("cli.js",),
+        acp_args=("acp",),
+        env_var="ECHO_MINIMAX_CODE_BIN",
+        description="MiniMax 官方开源编码智能体 (mcode) · 原生 ACP 协议，支持 Coding Plan 与 MINIMAX_API_KEY",
         omit_optional=False,
     ),
     "opencode-v2": ManagedAcpSpec(

@@ -69,6 +69,8 @@ def _guard_native_calls(ctx: _NativeLoopContext) -> _NativeLoopDirective:
             if not ctx.round_tool_calls:
                 if ctx._repeated_failure_guard_hits >= 2:
                     ctx._force_convergence_next = True
+                if ctx._turn_orchestrator is not None:
+                    ctx._turn_orchestrator.observe_guard_hit(reason="missing_target_guard")
                 return _NativeLoopDirective.NEXT
         repeated_successes = [
             bridge._native_tool_call_fingerprint(call)
@@ -91,6 +93,8 @@ def _guard_native_calls(ctx: _NativeLoopContext) -> _NativeLoopDirective:
             )
             if not ctx.round_tool_calls:
                 ctx._force_convergence_next = True
+                if ctx._turn_orchestrator is not None:
+                    ctx._turn_orchestrator.observe_guard_hit(reason="redundant_read_guard")
                 return _NativeLoopDirective.NEXT
         ctx._current_native_batch_fingerprint = bridge._native_tool_batch_fingerprint(
             ctx.round_tool_calls
@@ -109,6 +113,8 @@ def _guard_native_calls(ctx: _NativeLoopContext) -> _NativeLoopDirective:
             )
             if ctx._repeated_failure_guard_hits >= 2:
                 ctx._force_convergence_next = True
+            if ctx._turn_orchestrator is not None:
+                ctx._turn_orchestrator.observe_guard_hit(reason="repeated_failure_guard")
             return _NativeLoopDirective.NEXT
     return _NativeLoopDirective.PROCEED
 
@@ -192,7 +198,16 @@ def _announce_tool_requests(
     for call in ctx.round_tool_calls:
         yield (
             "tool_start",
-            {"id": call.id, "name": call.name, "input": call.input, "iteration": ctx.round_i + 1},
+            {
+                "id": call.id,
+                "name": call.name,
+                "input": (
+                    {"field_count": len(call.input["form"]["fields"])}
+                    if getattr(ctx, "_form_projection", False)
+                    else call.input
+                ),
+                "iteration": ctx.round_i + 1,
+            },
             None,
         )
     return _NativeLoopDirective.PROCEED
@@ -323,6 +338,12 @@ def _finish_native_synthesis(
             "output_tokens": ctx._total_out_tokens,
             "duration_ms": _final_duration,
             "rounds": ctx.round_i + 1,
+            "disposition": (ctx._native_terminal_request or (True, "completed"))[1],
+            **(
+                {"orchestrator": ctx._turn_orchestrator.snapshot()}
+                if ctx._turn_orchestrator is not None
+                else {}
+            ),
         },
         None,
     )

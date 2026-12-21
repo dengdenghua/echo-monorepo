@@ -87,8 +87,8 @@ SCAN_GLOBS = (
 # (not actual paths) or test fixtures that intentionally contain
 # offending strings.
 SKIP_GLOBS = (
-    "runtime/core/cerebrum/react_guards.py",  # the runtime guard's own docstrings
-    "runtime/core/cerebrum/react_parsing.py",  # parser comments
+    "runtime/core/cerebrum/loop_guards.py",  # the runtime guard's own docstrings
+    "runtime/core/cerebrum/loop_parsing.py",  # parser comments
     "tests/test_react_guards_quality_floor.py",  # fixture data
     "tests/test_tool_intent_heuristic.py",  # fixture data
     "tests/test_build_turn_session.py",  # fixture: /home/data placeholder

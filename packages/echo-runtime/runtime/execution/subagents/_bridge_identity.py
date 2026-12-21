@@ -12,6 +12,8 @@ import os
 import random
 import re
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 # The bridge's logger: identity lookups moved here from ``bridge.py``.
 _log = logging.getLogger("runtime.execution.subagents")
@@ -209,17 +211,60 @@ def _resolve_cheap_custom_model() -> str | None:
     return candidates[0]
 
 
+ASYMMETRIC_CHEAP_ROLES: frozenset[str] = frozenset(
+    {
+        "explorer",
+        "researcher",
+        "research",
+        "fact_checker",
+        "fact-checker",
+        "verifier",
+        "style",
+        "synthesizer",
+        "summarizer",
+        "scout",
+        "indexer",
+    }
+)
+
+
+def should_use_asymmetric_cheap_model(
+    agent_id: str,
+    *,
+    explicit: bool | None = None,
+    role: str = "",
+    context: Mapping[str, Any] | None = None,
+) -> bool:
+    """Route read-only exploration/verification roles to a cheaper tier unless opted out."""
+    if explicit is True:
+        return True
+    if explicit is False:
+        return False
+    env_flag = os.environ.get("ECHO_ASYMMETRIC_SUBAGENT_ROUTING", "1").strip().lower()
+    if env_flag in {"0", "false", "off", "no"}:
+        return False
+    if isinstance(context, Mapping) and (
+        context.get("model_name") or context.get("force_main_model")
+    ):
+        return False
+    candidates = [str(agent_id or "").strip().lower(), str(role or "").strip().lower()]
+    if isinstance(context, Mapping) and context.get("role"):
+        candidates.append(str(context.get("role") or "").strip().lower())
+    return any(cand in ASYMMETRIC_CHEAP_ROLES for cand in candidates if cand)
+
+
 def _resolve_cheap_subagent_model() -> str | None:
     """Resolve the model name used for cheap-routed subagent calls.
 
     Resolution order:
     1. ``ECHO_SUBAGENT_CHEAP_MODEL`` env var (operator override)
     2. ``subagent_cheap_model`` service-provider config key
-    3. a ``custom_models.json`` entry the operator explicitly declared
+    3. ``ECHO_MODEL_VALUE`` env var / ``smart_routing.value`` config key
+    4. a ``custom_models.json`` entry the operator explicitly declared
        cheap (``tier: "cheap"``) — the only trustworthy signal, since a
        hard-coded default used to land on a single-model Agent-Plan
        endpoint and 404 every call
-    4. ``None`` — the bridge leaves ``model_name`` unset and the ephemeral
+    5. ``None`` — the bridge leaves ``model_name`` unset and the ephemeral
        runner falls back to the planner/main model. Deliberately NO hard-
        coded last resort: a model id the operator never configured would
        only 404, while the planner default is the one model we know works.
@@ -230,11 +275,20 @@ def _resolve_cheap_subagent_model() -> str | None:
     try:
         from runtime.platform.process.service_provider import get_provider
 
-        cfg_val = get_provider().get("subagent_cheap_model")
+        provider = get_provider()
+        cfg_val = provider.get("subagent_cheap_model")
         if isinstance(cfg_val, str) and cfg_val.strip():
             return cfg_val.strip()
+        value_env = os.environ.get("ECHO_MODEL_VALUE")
+        if value_env and value_env.strip():
+            return value_env.strip()
+        value_cfg = provider.get("smart_routing.value")
+        if isinstance(value_cfg, str) and value_cfg.strip():
+            return value_cfg.strip()
     except Exception:  # noqa: BLE001 — config lookup is best-effort
-        pass
+        value_env = os.environ.get("ECHO_MODEL_VALUE")
+        if value_env and value_env.strip():
+            return value_env.strip()
     custom = _resolve_cheap_custom_model()
     if custom:
         return custom

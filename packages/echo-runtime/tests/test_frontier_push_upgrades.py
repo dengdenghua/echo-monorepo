@@ -8,9 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from runtime.core.cerebrum.native_loop_helpers import require_public_update_on_tool_specs
 from runtime.core.cerebrum.react_loop import stream_react_loop
-from runtime.core.cerebrum.react_native import require_public_update_on_tool_specs
 from runtime.evals.swe_code_eval import run_deterministic_suite
+from runtime.execution import model_backoff
 from runtime.execution.suckers import Skill, SkillRegistry
 from runtime.execution.suckers._write_skills_interactive import (
     _close_shell_session,
@@ -25,7 +28,13 @@ from runtime.execution.suckers.write_skills import (
 from runtime.execution.tool_engine import ToolExecutor
 from runtime.execution.tool_spec_builder import build_anthropic_tool_specs
 from runtime.platform.models import ParsedIntent
-from runtime.platform.models.llm import CostEntry, ModelResponse, ModelStreamEvent, ToolSpec
+from runtime.platform.models.llm import (
+    CostEntry,
+    ModelRequest,
+    ModelResponse,
+    ModelStreamEvent,
+    ToolSpec,
+)
 from runtime.safety.auth import TrustEngine
 from runtime.sensing.model_router.provider import ProviderCapabilities
 
@@ -143,7 +152,8 @@ def test_interactive_shell_skill_registration_keeps_exec_count_unchanged() -> No
 def test_escalating_429_backoff_defaults(monkeypatch) -> None:
     waits: list[float] = []
     monkeypatch.setattr(
-        "runtime.core.cerebrum.react_model_stream._wait_rate_limit_backoff",
+        model_backoff,
+        "_wait_rate_limit_backoff",
         lambda sec, _c=None: waits.append(sec) or True,
     )
 
@@ -175,9 +185,106 @@ def test_escalating_429_backoff_defaults(monkeypatch) -> None:
     intent = ParsedIntent(
         raw="hello", intent_type="task", normalized_goal="hello", user_context={"mode": "chat"}
     )
-    _events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=5))
+    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=5))
     assert waits == [5.0, 12.0]
+    assert stack.planner.router.calls == 3
+    assert [e["attempt"] for e in events if e["type"] == "react_retry"] == [1, 2]
     assert result is not None and result.final_answer == "done after backoff"
+
+
+def test_native_429_retries_share_one_budget_and_deadline(monkeypatch) -> None:
+    from runtime.sensing.gateway import _tool_bridge_loop_stream as native
+
+    waits: list[float] = []
+    settled = []
+    requests = []
+    monkeypatch.setattr(
+        model_backoff, "_wait_rate_limit_backoff", lambda s: waits.append(s) or True
+    )
+    monkeypatch.setattr(native, "dispatch_after_model", lambda **_: None)
+
+    def stream(request):
+        requests.append(request)
+        if len(requests) < 3:
+            raise RuntimeError("http_429: quota exceeded")
+        yield ModelStreamEvent(type="done", final=ModelResponse(text="ok", model="mock"))
+
+    ctx = SimpleNamespace(
+        router=SimpleNamespace(call_stream=stream),
+        req=ModelRequest(model="mock", messages=[]),
+        effective_model="mock",
+        round_i=0,
+        round_text_chunks=[],
+        round_tool_calls=[],
+        _round_timeout_s=5.0,
+        _capture_steering=lambda: False,
+        _round_stream_event_seen=False,
+        _round_model_reservation="reserved",
+        _round_model_reservation_settled=False,
+        _settle_native_model_response=lambda key, response: settled.append((key, response)) or True,
+        _session_obj=None,
+    )
+    events, directive = _drain(native._stream_model_round(ctx))
+    assert waits == [5.0, 12.0]
+    assert requests == [ctx.req] * 3
+    assert [kind for kind, _, _ in events] == ["commentary", "commentary"]
+    assert len(settled) == 1 and settled[0][1].text == "ok"
+    assert directive is native._NativeLoopDirective.PROCEED
+
+
+def test_429_retry_after_and_exhaustion(monkeypatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(
+        model_backoff, "_wait_rate_limit_backoff", lambda s: waits.append(s) or True
+    )
+    errors = [
+        RuntimeError("http_429: please retry in 6.5s"),
+        RuntimeError("HTTP 429: Retry-After: 80"),
+        RuntimeError("http_429: still limited"),
+    ]
+
+    def start():
+        raise errors.pop(0)
+
+    with pytest.raises(RuntimeError, match="still limited"):
+        list(model_backoff.model_events_with_backoff(start))
+    assert not errors
+    assert waits == [6.5, 15.0]
+
+
+def test_429_no_replay_after_output_or_permanent_error(monkeypatch) -> None:
+    monkeypatch.setattr(model_backoff, "_wait_rate_limit_backoff", lambda _: pytest.fail("retried"))
+
+    def partial():
+        yield ModelStreamEvent(type="text_delta", delta="started")
+        raise RuntimeError("http_429")
+
+    def zero():
+        raise RuntimeError("http_429: limit: 0")
+
+    for stream in (partial, zero):
+        with pytest.raises(RuntimeError, match="http_429"):
+            list(model_backoff.model_events_with_backoff(stream))
+
+
+def test_429_compat_cancelled_during_backoff(monkeypatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr(
+        model_backoff, "_wait_rate_limit_backoff", lambda s: waits.append(s) or False
+    )
+
+    class RateLimited(RuntimeError):
+        response = SimpleNamespace(status_code=429, headers={"Retry-After": "7"})
+
+    def call(_request):
+        raise RateLimited("temporary failure")
+
+    stack = SimpleNamespace(planner=SimpleNamespace(router=SimpleNamespace(call=call)))
+    intent = ParsedIntent(raw="hello", intent_type="task", normalized_goal="hello")
+    events, result = _drain(stream_react_loop(stack, intent, agent=None))
+    assert waits == [7.0]
+    assert result.terminated_reason == "cancelled" and not result.success
+    assert [e["type"] for e in events] == ["react_started", "commentary_delta", "react_cancelled"]
 
 
 def test_deterministic_swe_suite_reaches_10_of_10() -> None:

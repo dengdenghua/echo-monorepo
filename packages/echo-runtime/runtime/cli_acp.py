@@ -152,8 +152,8 @@ async def _drive_react_acp_turn(
     permission_mode: str,
 ) -> dict[str, Any]:
     from runtime.cli_code import _CliCodeAgent
-    from runtime.core.cerebrum.react_loop import stream_react_loop
-    from runtime.core.cerebrum.react_step_evaluator import build_runtime_step_evaluator
+    from runtime.core.cerebrum.step_evaluator import build_runtime_step_evaluator
+    from runtime.execution.agent_loop import stream_unified_agent_loop
 
     loop = asyncio.get_running_loop()
     event_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -199,7 +199,7 @@ async def _drive_react_acp_turn(
         session = Session(agent=agent, thread_id=ctx.session.session_id, metadata=metadata)
         try:
             with session_scope(session):
-                gen = stream_react_loop(
+                gen = stream_unified_agent_loop(
                     stack,
                     intent,
                     agent=agent,
@@ -209,6 +209,7 @@ async def _drive_react_acp_turn(
                     step_evaluator=None if is_mock else build_runtime_step_evaluator(),
                     planning_mode=permission_mode == "plan",
                     reasoning_effort=ctx.session.effort,
+                    force_react=is_mock,
                 )
                 try:
                     for item in gen:

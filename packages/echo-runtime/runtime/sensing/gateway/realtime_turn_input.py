@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from runtime.core.cerebrum.react_explicit_reads import _simple_conversational_goal
+from runtime.core.cerebrum.explicit_reads import _simple_conversational_goal
 from runtime.platform.models import ParsedIntent
 from runtime.platform.models.llm import model_supports_thinking
 from runtime.protocol import TurnParams
@@ -206,6 +206,8 @@ def _apply_mode_and_scope_context(
         context_payload.setdefault("workflow_preset", f"{marker_mode}.mode")
         if marker_mode == "goal":
             context_payload.setdefault("goal_mode", True)
+        elif marker_mode == "orchestrator":
+            context_payload.setdefault("orchestrator_mode", True)
     context_payload = _apply_runtime_surface_context(text, context_payload)
     actor_id = owner_actor_id or metadata.get("actor_id") or metadata.get("actorId")
     if isinstance(actor_id, str) and actor_id.strip():
@@ -364,16 +366,15 @@ def _merge_persisted_turn_context(
     return context_payload
 
 
-def _build_intent(
+def _resolve_turn_workspace_and_context(
     text: str,
     params: TurnParams,
     *,
-    workspaces: Any = None,
-    thread_store: Any = None,
-    allow_client_auto_approve: bool = False,
-    allow_local_workspace_access: bool = False,
-    conversation_messages: list[dict[str, str]] | None = None,
-) -> ParsedIntent:
+    workspaces: Any,
+    thread_store: Any,
+    allow_local_workspace_access: bool,
+) -> tuple[str, str | None, str | None, dict[str, Any], dict[str, Any], Any, list[dict[str, Any]]]:
+    """Resolve authenticated workspace, persisted context, and attachments for ``_build_intent``."""
     owner_actor_id = str(getattr(params, "owner_actor_id", None) or "").strip()
     tenant_id = str(getattr(params, "tenant_id", None) or "").strip()
     authenticated_principal = bool(owner_actor_id or tenant_id)
@@ -381,20 +382,15 @@ def _build_intent(
         raise RuntimeError("authenticated realtime principal is incomplete")
     from runtime.sensing.gateway._realtime_cerebrum_project_os import _is_project_os_command
 
-    # Project workers must inherit the same managed root as their parent turn.
-    # Allocate it before the host creates the execution permission ceiling.
     authenticated_workspace = authenticated_principal and (
         not allow_local_workspace_access or _is_project_os_command(text)
     )
-
     managed_layout: Any = None
     cwd: str | None
     if authenticated_workspace:
         if workspaces is None or thread_store is None:
             raise RuntimeError("authenticated realtime workspace service unavailable")
-        from runtime.sensing.gateway.thread_workspace import (
-            ensure_managed_thread_workspace,
-        )
+        from runtime.sensing.gateway.thread_workspace import ensure_managed_thread_workspace
 
         managed_workspace = ensure_managed_thread_workspace(
             getattr(workspaces, "root", None),
@@ -409,7 +405,8 @@ def _build_intent(
         cwd = params.cwd
         if workspaces is not None:
             cwd = workspaces.resolve_cwd(params.thread_id, params.cwd)
-    text, marker_mode = _extract_codex_composer_mode(text)
+
+    cleaned_text, marker_mode = _extract_codex_composer_mode(text)
     metadata = _input_metadata(params)
     context = metadata.get("context")
     context_payload = context if isinstance(context, dict) else {}
@@ -441,19 +438,12 @@ def _build_intent(
             local_project_workspace = restored_workspace
             cwd = restored_workspace
     context_payload = dict(context_payload)
-    # This private marker is consumed by memory/context readers.  It must
-    # never survive from client metadata; authenticated TurnParams are the
-    # server-overwritten authority and are re-injected below.
     context_payload.pop(AUTHORITATIVE_SCOPE_CONTEXT_KEY, None)
     if authenticated_principal:
         context_payload[AUTHORITATIVE_SCOPE_CONTEXT_KEY] = authoritative_scope_context(
             TenantScope(tenant_id=tenant_id, actor_id=owner_actor_id)
         )
     attachments = _input_attachments(params.input)
-    # Attachment paths arrive from the client and therefore are not authority.
-    # Grant read access only to the upload directory derived server-side from
-    # this thread's WorkspaceManager.  The execution scope consumes this as a
-    # read-only root; it is never added to writable roots.
     if attachments and workspaces is not None:
         try:
             upload_root = workspaces.layout(params.thread_id).upload.resolve()
@@ -461,13 +451,7 @@ def _build_intent(
             upload_root = None
         if upload_root is not None:
             context_payload["attachment_read_roots"] = [str(upload_root)]
-    # ``TurnParams.cwd`` is the public single-shot / power-user working
-    # directory contract.  Merely carrying it as ``user_context.cwd`` leaves
-    # the execution scope in chat mode, where filesystem tools default to the
-    # thread's empty artifact folder.  Promote an explicit caller-supplied cwd
-    # to the same project context the interactive work-directory selector
-    # emits.  Auto-allocated per-thread cwd values still follow the personal
-    # workspace path below and do not gain project scope implicitly.
+
     explicit_cwd = not authenticated_workspace and (
         (isinstance(params.cwd, str) and bool(params.cwd.strip()))
         or local_project_workspace is not None
@@ -476,28 +460,32 @@ def _build_intent(
         context_payload.setdefault("workspace_path", cwd.strip())
         context_payload.setdefault("workspace_scope", "project")
         context_payload.setdefault("mode", "code")
-    context_payload = _apply_mode_and_scope_context(
+
+    context_payload = {
+        **context_payload,
+        "_resolved_owner_actor_id": owner_actor_id,
+        "_resolved_tenant_id": tenant_id,
+        "_resolved_authenticated_principal": authenticated_principal,
+    }
+    return (
+        cleaned_text,
+        marker_mode,
+        cwd,
+        metadata,
         context_payload,
-        text=text,
-        marker_mode=marker_mode,
-        cwd=cwd,
-        owner_actor_id=owner_actor_id,
-        tenant_id=tenant_id,
-        authenticated_principal=authenticated_principal,
-        metadata=metadata,
-        managed_layout=managed_layout,
-        conversation_messages=conversation_messages,
+        managed_layout,
+        attachments,
     )
-    resume_intent = _parse_resume_intent(text)
-    if resume_intent is not None:
-        context_payload["resume_intent"] = resume_intent
-    if "effort" in getattr(params, "model_fields_set", set()):
-        context_payload["reasoning_effort"] = params.effort
-    # Defense in depth: ``RealtimeGateway._sanitize_turn_params`` already
-    # rewrites ``approvalPolicy="never"`` to ``"on-request"`` when the
-    # operator hasn't opted in. We re-check here so tests that drive
-    # CerebrumRuntime directly (bypassing the gateway) cannot silently
-    # disable approval gates either.
+
+
+def _apply_turn_permission_and_sandbox_policy(
+    text: str,
+    params: TurnParams,
+    context_payload: dict[str, Any],
+    *,
+    allow_client_auto_approve: bool,
+) -> tuple[dict[str, Any], str]:
+    """Canonicalize permission mode, approval policy, audit contract, and sandbox policy."""
     approval_policy = params.approval_policy
     if approval_policy == "never" and not allow_client_auto_approve:
         approval_policy = "on-request"
@@ -515,9 +503,6 @@ def _build_intent(
         "full",
     }
     if full_access_requested and approval_policy == "never":
-        # Full access is an inclusive backend contract, not merely an
-        # approval shortcut. Canonicalize stale or hand-crafted clients so
-        # execution and network cannot remain narrower than the selected mode.
         context_payload = {
             **context_payload,
             "permission_mode": "bypassPermissions",
@@ -526,14 +511,7 @@ def _build_intent(
             "sandbox_mode": "full",
             "network_access": "full",
         }
-    # Audit / review turns get a prompt-level audit contract (inspect →
-    # report; any code edit must be explicitly justified). This is a
-    # behavioural nudge, not a permission gate — an audit may legitimately
-    # fix a found issue after stating it.
-    audit_mode, context_payload = _resolve_audit_intent_context(text, context_payload)
-    # Thread the turn's declared sandbox policy through to execution so
-    # exec_shell can honour ``sandboxPolicy.networkAccess``. Default when
-    # absent is network denied — a turn must explicitly opt in.
+    _, context_payload = _resolve_audit_intent_context(text, context_payload)
     sb_policy = getattr(params, "sandbox_policy", None) or {}
     if full_access_requested and approval_policy == "never":
         sb_policy = {
@@ -550,6 +528,62 @@ def _build_intent(
             **context_payload,
             "sandbox_policy": {"type": str(sb_policy.get("type") or ""), **sb_policy},
         }
+    return context_payload, approval_policy
+
+
+def _build_intent(
+    text: str,
+    params: TurnParams,
+    *,
+    workspaces: Any = None,
+    thread_store: Any = None,
+    allow_client_auto_approve: bool = False,
+    allow_local_workspace_access: bool = False,
+    conversation_messages: list[dict[str, str]] | None = None,
+) -> ParsedIntent:
+    (
+        text,
+        marker_mode,
+        cwd,
+        metadata,
+        context_payload,
+        managed_layout,
+        attachments,
+    ) = _resolve_turn_workspace_and_context(
+        text,
+        params,
+        workspaces=workspaces,
+        thread_store=thread_store,
+        allow_local_workspace_access=allow_local_workspace_access,
+    )
+    owner_actor_id = str(context_payload.pop("_resolved_owner_actor_id", "") or "")
+    tenant_id = str(context_payload.pop("_resolved_tenant_id", "") or "")
+    authenticated_principal = bool(context_payload.pop("_resolved_authenticated_principal", False))
+
+    context_payload = _apply_mode_and_scope_context(
+        context_payload,
+        text=text,
+        marker_mode=marker_mode,
+        cwd=cwd,
+        owner_actor_id=owner_actor_id,
+        tenant_id=tenant_id,
+        authenticated_principal=authenticated_principal,
+        metadata=metadata,
+        managed_layout=managed_layout,
+        conversation_messages=conversation_messages,
+    )
+    resume_intent = _parse_resume_intent(text)
+    if resume_intent is not None:
+        context_payload["resume_intent"] = resume_intent
+    if "effort" in getattr(params, "model_fields_set", set()):
+        context_payload["reasoning_effort"] = params.effort
+
+    context_payload, approval_policy = _apply_turn_permission_and_sandbox_policy(
+        text,
+        params,
+        context_payload,
+        allow_client_auto_approve=allow_client_auto_approve,
+    )
     return ParsedIntent(
         raw=text,
         intent_type="task",
@@ -561,18 +595,8 @@ def _build_intent(
             "cwd": cwd,
             "mode": context_payload.get("mode") or _turn_mode(params),
             "planning_mode": bool(getattr(params, "planning_mode", False)),
-            # Native tool models often emit protocol calls with no surrounding
-            # prose. The realtime bridge may request one evidence-grounded
-            # public update after a genuinely quiet, long-running batch.
             "realtime_public_narrative": True,
-            # Ask the working model itself for one natural public sentence
-            # before its first real tool round.
             "realtime_public_orientation": True,
-            # Reasoning providers can spend minutes producing only private
-            # tokens before they reach ordinary text or a tool call. Ask the
-            # lightweight, thinking-disabled narrator for the first public
-            # sentence independently so the main conversation never waits on
-            # the working model's hidden chain of thought.
             "realtime_public_preface": _should_enable_realtime_public_preface(
                 text,
                 params,
@@ -584,8 +608,6 @@ def _build_intent(
                 and not attachments
                 and not context_payload.get("browser_operation_mode")
             ),
-            # Pass attachments through so images become image_url blocks and
-            # documents become a path/metadata manifest with bounded previews.
             "attachments": attachments,
         },
     )

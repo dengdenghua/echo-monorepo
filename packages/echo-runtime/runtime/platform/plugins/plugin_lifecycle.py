@@ -3,12 +3,17 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from runtime.platform.plugins._archive_safety import (
+    extract_bounded_zip,
+    locate_single_package_root,
+)
 from runtime.platform.plugins.codex_discovery import discover_codex_plugins
 from runtime.safety.evolution.certifications.plugin_migration_readiness import (
     compute_plugin_migration_readiness,
@@ -139,6 +144,34 @@ def install_local_plugin(
         }
         _append_history(history_path, record)
         return record
+
+
+def install_plugin_archive(
+    archive_bytes: bytes,
+    *,
+    filename: str = "",
+    plugin_root: str | Path,
+    publisher_trust_store_path: str | Path | None = None,
+    confirm_install: bool = False,
+    allow_downgrade: bool = False,
+    require_trusted_publisher: bool = False,
+) -> dict[str, Any]:
+    """Safely extract an offline plugin ZIP bundle and install it via ``install_local_plugin``."""
+    _ = filename
+    if not confirm_install:
+        raise ValueError("confirm_install=true is required")
+    with tempfile.TemporaryDirectory(prefix="echo-plugin-archive-") as tmp_raw:
+        extract_root = Path(tmp_raw) / "extract"
+        extract_bounded_zip(archive_bytes, extract_root)
+        package_root = locate_single_package_root(extract_root, (".codex-plugin/plugin.json",))
+        return install_local_plugin(
+            package_root,
+            plugin_root=plugin_root,
+            publisher_trust_store_path=publisher_trust_store_path,
+            confirm_install=confirm_install,
+            allow_downgrade=allow_downgrade,
+            require_trusted_publisher=require_trusted_publisher,
+        )
 
 
 def rollback_plugin_transaction(
@@ -298,6 +331,7 @@ __all__ = [
     "HISTORY_SCHEMA",
     "SCHEMA",
     "install_local_plugin",
+    "install_plugin_archive",
     "plugin_lifecycle_history",
     "rollback_plugin_transaction",
 ]

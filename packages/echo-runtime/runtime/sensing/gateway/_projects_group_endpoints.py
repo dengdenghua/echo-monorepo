@@ -83,6 +83,8 @@ def _register_project_creation(router: APIRouter, d: ProjectsDeps) -> None:
                 milestone_spec=governed_milestone_spec([], ai_budget_usd=body.ai_budget_usd),
                 icon=body.icon,
                 category=body.category,
+                autonomy_mode=body.autonomy_mode,
+                model_tier_preset=body.model_tier_preset,
             )
         except ValueError as exc:
             raise _bad_request(exc) from exc
@@ -157,6 +159,8 @@ def _register_project_creation(router: APIRouter, d: ProjectsDeps) -> None:
                     ),
                     icon=body.icon,
                     category=body.category,
+                    autonomy_mode=body.autonomy_mode,
+                    model_tier_preset=body.model_tier_preset,
                 ),
             )
         except (ProjectGroupBindingChanged, ProjectGroupCreationRecoveryPending) as exc:
@@ -280,6 +284,8 @@ def _register_project_binding(router: APIRouter, d: ProjectsDeps) -> None:
                     origin=PROJECT_ORIGIN_APP,
                     ai_budget_usd=body.ai_budget_usd,
                     require_initiation_approval=True,
+                    autonomy_mode=body.autonomy_mode,
+                    model_tier_preset=body.model_tier_preset,
                 )
             if result.get("recovery_pending"):
                 raise HTTPException(409, result.get("recovery") or result)

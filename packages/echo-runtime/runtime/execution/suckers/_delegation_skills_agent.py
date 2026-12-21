@@ -252,6 +252,119 @@ def _output_schema(value: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _prepare_solo_agent_call(
+    *,
+    target_raw: str,
+    prompt_text: str,
+    context: dict[str, Any] | None,
+    skills: Any,
+    tools: Any,
+    skill_pack: Any,
+    skill_packs: Any,
+    plugin: Any,
+    plugins: Any,
+    tool_allowlist: Any,
+    output_schema: Any,
+    input_files: list[str] | None,
+    output_files: list[str] | None,
+    isolate: bool,
+    continue_session_id: str | None,
+    session: Any,
+    allowed_agent_ids_fn: Any,
+    check_absolute_cap_fn: Any,
+    is_registered_persona_fn: Any,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Validate target/coordination/budget for ``_call_agent``.
+
+    Returns ``(prepared, None)`` to proceed with solo delegation, or
+    ``(None, result)`` when coordination handles it or an early error applies.
+    """
+    if not target_raw:
+        return None, {
+            "agent_id": "",
+            "output": "",
+            "success": False,
+            "error": "agent_id is required",
+        }
+
+    from runtime.execution.tool_engine.coordination_guard import current_group_coordination
+
+    coordination = current_group_coordination()
+    if coordination is not None:
+        if any(
+            (
+                context,
+                skills,
+                tools,
+                skill_pack,
+                skill_packs,
+                plugin,
+                plugins,
+                tool_allowlist,
+                output_schema,
+                input_files,
+                output_files,
+                isolate,
+                continue_session_id,
+            )
+        ):
+            raise ValueError(
+                "Group delegation accepts agent_id and prompt only; put delivery requirements in prompt. Task permissions come from the host."
+            )
+        return None, coordination.delegate_agent(str(target_raw), prompt_text)
+
+    if is_registered_persona_fn(str(target_raw)):
+        return None, {
+            "agent_id": target_raw,
+            "output": "",
+            "success": False,
+            "error": (
+                f"Registered persona {target_raw!r} is a team member, not a solo subagent. "
+                "Solo subagents spawn virtual temporary roles (e.g. explorer, researcher, "
+                "reviewer, debugger, implementer, architect, synthesizer, or a custom task "
+                "role like 'deps-auditor'). Use group collaboration to work with team members."
+            ),
+        }
+
+    allowed = allowed_agent_ids_fn()
+    target, role_label = _resolve_custom_agent_id(str(target_raw), allowed)
+    if target not in allowed:
+        return None, {
+            "agent_id": target_raw,
+            "output": "",
+            "success": False,
+            "error": (
+                f"Virtual subagent template for {target_raw!r} is unavailable. "
+                f"Choose a virtual role ID: {sorted(allowed)}."
+            ),
+        }
+
+    sess, turn_id = _resolve_session_and_turn()
+    if session is None:
+        session = sess
+    orch_budget = _current_orchestration_budget()
+    cur_count, within = check_absolute_cap_fn(turn_id, budget=orch_budget)
+    if not within:
+        return None, {
+            "agent_id": target_raw,
+            "output": "",
+            "success": False,
+            "error": _delegation_budget_exhausted_message(
+                cur_count,
+                budget=orch_budget,
+            ),
+            "error_type": "budget_exhausted",
+        }
+
+    return {
+        "target": target,
+        "role_label": role_label,
+        "session": session,
+        "turn_id": turn_id,
+        "orch_budget": orch_budget,
+    }, None
+
+
 def _call_agent(
     agent_id: str = "",
     prompt: str = "",
@@ -308,10 +421,6 @@ def _call_agent(
     you keep delegating the same broken spec, that counts against budget.
     """
     from runtime.execution.subagents import call_subagent
-
-    # Resolve the monkeypatch-visible names lazily via the delegation_skills
-    # module so tests patching ``delegation_skills._allowed_agent_ids`` /
-    # ``_check_absolute_cap`` / ``_record_delegation`` observe them here.
     from runtime.execution.suckers._delegation_skills_common import _is_registered_persona_id
     from runtime.execution.suckers.delegation_skills import (
         _allowed_agent_ids,
@@ -320,110 +429,41 @@ def _call_agent(
     )
 
     target_raw = agent_id or role or name
-    if not target_raw:
-        return {
-            "agent_id": "",
-            "output": "",
-            "success": False,
-            "error": "agent_id is required",
-        }
-
-    # Group work must share the durable queue, roster and result ledger used
-    # by collaboration.delegate. A synchronous host RPC can time out while
-    # its worker keeps running, losing the only return path to the leader.
-    from runtime.execution.tool_engine.coordination_guard import current_group_coordination
-
-    coordination = current_group_coordination()
-    if coordination is not None:
-        if any(
-            (
-                context,
-                skills,
-                tools,
-                skill_pack,
-                skill_packs,
-                plugin,
-                plugins,
-                tool_allowlist,
-                output_schema,
-                input_files,
-                output_files,
-                isolate,
-                continue_session_id,
-            )
-        ):
-            raise ValueError(
-                "Group delegation accepts agent_id and prompt only; put delivery requirements in prompt. Task permissions come from the host."
-            )
-        brief = prompt or task or message or query
-        return coordination.delegate_agent(str(target_raw), brief)
-
-    if _is_registered_persona_id(str(target_raw)):
-        return {
-            "agent_id": target_raw,
-            "output": "",
-            "success": False,
-            "error": (
-                f"Registered persona {target_raw!r} is a team member, not a solo subagent. "
-                "Solo subagents spawn virtual temporary roles (e.g. explorer, researcher, "
-                "reviewer, debugger, implementer, architect, synthesizer, or a custom task "
-                "role like 'deps-auditor'). Use group collaboration to work with team members."
-            ),
-        }
-
-    allowed = _allowed_agent_ids()
-    target, role_label = _resolve_custom_agent_id(str(target_raw), allowed)
-    if target not in allowed:
-        return {
-            "agent_id": target_raw,
-            "output": "",
-            "success": False,
-            "error": (
-                f"Virtual subagent template for {target_raw!r} is unavailable. "
-                f"Choose a virtual role ID: {sorted(allowed)}."
-            ),
-        }
-
-    # Per-turn budget · resolves Session via ContextVar (set by the
-    # agentic / react path before the tool loop). When no Session is
-    # active (raw unit test, etc.) enforcement is OFF.
-    #
-    # Smart-budget rules (see ``_record_delegation`` for full docs):
-    #   - Pre-check: absolute cap (default 5/turn)
-    #   - Post-call: success counts; first-time failure is FREE;
-    #     repeat failure (same agent + same prompt) counts.
-    sess, turn_id = _resolve_session_and_turn()
-    if session is None:
-        session = sess
-    orch_budget = _current_orchestration_budget()
-    cur_count, within = _check_absolute_cap(turn_id, budget=orch_budget)
-    if not within:
-        return {
-            "agent_id": target_raw,
-            "output": "",
-            "success": False,
-            "error": _delegation_budget_exhausted_message(
-                cur_count,
-                budget=orch_budget,
-            ),
-            "error_type": "budget_exhausted",
-        }
-
-    # Inject the custom role label into the prompt so the LLM still
-    # adopts the intended task framing even though the underlying
-    # builtin is generic.
-    final_prompt = _wrap_prompt_with_role_label(
-        prompt or task or message or query,
-        role_label,
+    prompt_text = prompt or task or message or query
+    prepared, early = _prepare_solo_agent_call(
+        target_raw=str(target_raw),
+        prompt_text=prompt_text,
+        context=context,
+        skills=skills,
+        tools=tools,
+        skill_pack=skill_pack,
+        skill_packs=skill_packs,
+        plugin=plugin,
+        plugins=plugins,
+        tool_allowlist=tool_allowlist,
+        output_schema=output_schema,
+        input_files=input_files,
+        output_files=output_files,
+        isolate=isolate,
+        continue_session_id=continue_session_id,
+        session=session,
+        allowed_agent_ids_fn=_allowed_agent_ids,
+        check_absolute_cap_fn=_check_absolute_cap,
+        is_registered_persona_fn=_is_registered_persona_id,
     )
+    if early is not None or prepared is None:
+        return early or {}
 
-    # Compute fingerprint up-front so we can attribute the result
-    # correctly regardless of which retry branch we end up in.
+    target = prepared["target"]
+    role_label = prepared["role_label"]
+    session = prepared["session"]
+    turn_id = prepared["turn_id"]
+    orch_budget = prepared["orch_budget"]
+
+    final_prompt = _wrap_prompt_with_role_label(prompt_text, role_label)
     fingerprint = _compute_fingerprint(target, final_prompt)
-
     schema_arg = _output_schema(output_schema)
 
-    # First attempt
     subagent_context = _skill_context_from_spec(
         {
             **_kw,
@@ -479,9 +519,6 @@ def _call_agent(
         allow_retry=not isolate and input_files is None and output_files is None,
     )
 
-    # Record against budget AFTER we know the outcome. Smart-budget:
-    # first-time failures get a free pass; repeat failures + successes
-    # both count.
     if orch_budget is None:
         _record_delegation(
             turn_id,
@@ -489,12 +526,9 @@ def _call_agent(
             succeeded=bool(result.get("success")),
         )
 
-    # Preserve the operator's original custom name in the response so
-    # logs / UI show what they asked for, not the resolved builtin.
     if role_label:
         result["agent_id"] = target_raw
         result["resolved_to"] = target
         result["custom_role"] = role_label
-    # Expose the human-readable role name to the UI.
     result["display_name"] = _display_name_for_agent_id(target)
     return result

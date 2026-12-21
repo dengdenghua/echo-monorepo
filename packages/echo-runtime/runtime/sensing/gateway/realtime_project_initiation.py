@@ -112,100 +112,16 @@ def _original_goal_from_history(
     return original_goal
 
 
-async def initiate_project(
+async def _collect_initiation_candidates(
     runtime: Any,
-    turn: Any,
-    log: Any,
-    emitter: Any,
     *,
-    thread_id: str,
-    goal: str,
-    owner_id: str,
-    tenant_id: str,
     leader: Any,
-    prepare: Any,
-    explicit_project_request: bool = False,
-    review_id: str = "",
-    refine_id: str = "",
-    feedback: str = "",
-) -> ProjectProposal | None:
-    async def emit(message: str) -> None:
-        await runtime._emit_agent_message(turn, log, emitter, message)
+    goal: str,
+    emit: Any,
+) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """Gather existing + HUB candidates and display name mappings."""
+    from runtime.projectos.recruitment import hub_candidates
 
-    store = runtime._thread_store
-    thread = store.get(thread_id) if store else None
-    if not thread or (not review_id and not callable(prepare)) or leader is None:
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "Project initiation unavailable: thread=%s planner=%s leader=%s",
-            bool(thread),
-            callable(prepare),
-            leader is not None,
-        )
-        if thread is None:
-            reason = "当前线程状态不可用"
-        elif leader is None:
-            reason = "当前项目领导角色不可用"
-        else:
-            reason = "当前会话缺少可用的项目规划模型"
-        await emit(f"立项服务尚未就绪：{reason}；未添加成员或启动执行。")
-        return None
-    raw_previous = (thread.get("metadata") or {}).get("project_initiation") or {}
-    # CAS baseline: the raw stored shape. ``previous`` below is augmented with
-    # planning context (``conversation_history``, possibly a rewritten
-    # ``original_goal``) that is never persisted, so comparing the store
-    # against the augmented copy would always mismatch and make every save
-    # look like a concurrent draft update.
-    saved_version = deepcopy(raw_previous)
-    conversation_history = _conversation_history(thread)
-    previous = {
-        **raw_previous,
-        "conversation_history": conversation_history,
-        "original_goal": _original_goal_from_history(raw_previous, goal, conversation_history),
-    }
-    # Restore the real objective for bare continuation requests so the
-    # planner and HUB matching work on the user's actual goal instead of
-    # drafting a vacuous clarification loop; the literal request is kept
-    # as feedback below.
-    continuation_request = ""
-    if not review_id and not refine_id and _is_non_substantive_request(goal):
-        restored = str(previous.get("original_goal") or "").strip()
-        if restored and restored != goal:
-            continuation_request = goal.strip()
-            goal = restored
-    if refine_id:
-        if (
-            previous.get("id") != refine_id
-            or previous.get("leader_id") != leader.agent_id
-            or previous.get("status")
-            not in {
-                "needs_input",
-                "needs_review",
-                "approval_expired",
-                "needs_revision",
-                "needs_roles",
-                "pending_approval",
-                "model_unavailable",
-                "review_failed",
-                "refining",
-            }
-            or not feedback.strip()
-        ):
-            await emit("草案已更新，请在最新草案上补充需求；本次未修改或启动项目。")
-            return None
-        goal = previous.get("goal") or goal
-    if review_id:
-        if (
-            previous.get("id") != review_id
-            or previous.get("status")
-            not in {"approval_expired", "needs_revision", "needs_roles", "needs_review"}
-            or previous.get("leader_id") != leader.agent_id
-            or not previous.get("proposal", {}).get("name")
-        ):
-            await emit("这份方案已更新或暂不可重新审批。请查看最新方案；未添加成员或启动项目。")
-            return None
-        goal = previous.get("goal") or goal
     registry = runtime._agent_registry
     agents = list(registry.all_agents()) if registry is not None else []
     by_id = {a.agent_id: a for a in agents}
@@ -220,8 +136,6 @@ async def initiate_project(
         for a in by_id.values()
     ]
     names = {a.agent_id: a.display_name for a in by_id.values()}
-    from runtime.projectos.recruitment import hub_candidates, provisioning_requests
-
     try:
         hub_rows = await asyncio.to_thread(hub_candidates, goal)
     except (OSError, ValueError, RuntimeError):
@@ -230,72 +144,30 @@ async def initiate_project(
     hub_names = {item["agent_id"]: item["name"] for item in hub_rows}
     candidates.extend(hub_rows)
     names.update(hub_names)
-    proposal_id = uuid4().hex
+    return candidates, names, hub_names
 
-    feedback_history = deepcopy(previous.get("user_feedback") or [])
-    if refine_id:
-        feedback_history.append(feedback.strip())
-    elif not review_id and raw_previous and goal != raw_previous.get("goal"):
-        feedback_history.append(goal)
-    if continuation_request and continuation_request not in feedback_history:
-        feedback_history.append(continuation_request)
-    revisions = deepcopy(previous.get("revisions") or [])
-    if previous.get("proposal", {}).get("name"):
-        revisions.append(
-            {
-                key: deepcopy(previous.get(key))
-                for key in (
-                    "id",
-                    "status",
-                    "goal",
-                    "proposal",
-                    "revision",
-                    "changes",
-                )
-            }
-        )
-    changes: list[str] = []
-    open_questions = list(previous.get("open_questions") or [])
 
-    def save(status: str, proposal: dict[str, Any]) -> bool:
-        nonlocal saved_version
-        next_version = {
-            "id": proposal_id,
-            "status": status,
-            "goal": goal,
-            "original_goal": previous.get("original_goal") or previous.get("goal") or goal,
-            "leader_id": leader.agent_id,
-            "proposal": proposal,
-            "user_feedback": feedback_history,
-            "revisions": revisions,
-            "revision": int(previous.get("revision") or 0) + 1,
-            "changes": changes,
-            "open_questions": open_questions,
-        }
-        # Thread messages can advance unrelated state while the model or an
-        # approval is pending. Retry those updates, but never replace a newer
-        # proposal, even when an older request times out later.
-        for _ in range(4):
-            latest_thread = store.get(thread_id)
-            if (
-                not latest_thread
-                or ((latest_thread.get("metadata") or {}).get("project_initiation") or {})
-                != saved_version
-            ):
-                return False
-            if (
-                store.update_state_if_unchanged(
-                    thread_id, latest_thread, metadata={"project_initiation": next_version}
-                )
-                is not None
-            ):
-                saved_version = deepcopy(next_version)
-                return True
-        return False
+async def _prepare_and_validate_proposal(
+    *,
+    review_id: str,
+    refine_id: str,
+    previous: dict[str, Any],
+    prepare: Any,
+    goal: str,
+    leader: Any,
+    candidates: list[dict[str, Any]],
+    feedback_history: list[Any],
+    turn: Any,
+    explicit_project_request: bool,
+    thread_id: str,
+    names: dict[str, str],
+    hub_names: dict[str, str],
+    save: Any,
+    emit: Any,
+) -> tuple[ProjectProposal | None, list[dict[str, Any]], list[str]]:
+    """Run initiation planning, validate staffing/phases, and normalize changes."""
+    from runtime.projectos.recruitment import provisioning_requests
 
-    if not review_id and not save("refining", previous.get("proposal") or {}):
-        await emit("草案已被更新，本次旧请求停止。请继续最新版本。")
-        return None
     try:
         raw = (
             previous["proposal"]
@@ -323,30 +195,31 @@ async def initiate_project(
         if any(p < 1 or p > len(proposal.milestones) for n in proposal.staffing for p in n.phases):
             raise ValueError("invalid staffing phase")
     except ModelProviderHTTPError as exc:
-        # Named apart from the proposal ``status`` below: this one is an HTTP
-        # status code, that one is a proposal lifecycle string.
         status_code, message = exc.public_failure()
         save(
             "model_unavailable",
             previous.get("proposal") or {"error": type(exc).__name__, "status_code": status_code},
         )
         await emit(f"立项规划暂未完成：{message}尚未添加成员或启动项目执行。")
-        return None
+        return None, [], []
     except (ValueError, TypeError) as exc:
         save("review_failed", previous.get("proposal") or {"error": type(exc).__name__})
         await emit("需求评审或方案校验尚未完成，已有草案和补充意见已保留；尚未提交审批或添加成员。")
-        return None
+        return None, [], []
+
     if proposal.sizing == "task":
         save("suggested_task", proposal.model_dump())
         if proposal.narrative.strip():
             await emit(proposal.narrative.strip())
         await emit(proposal.render(names))
-        return None
+        return None, [], []
     if (
         any(need.kind == "ai" and not need.agent_id for need in proposal.staffing)
         and not proposal.questions
     ):
         proposal.questions.append("尚有岗位未匹配，请确认由谁承担，或调整本期范围。")
+
+    changes: list[str] = []
     for key, label in (
         ("scope", "本期范围"),
         ("deliverables", "交付物"),
@@ -361,7 +234,6 @@ async def initiate_project(
             key
         ):
             changes.append(label)
-    questions = proposal.clarification_questions()
     if goal.strip() in {"?", "？"}:
         combined_question = "请补充：要解决什么问题、服务谁、第一期交付什么？"
         proposal.questions = [combined_question]
@@ -369,22 +241,27 @@ async def initiate_project(
             proposal.requirements_review.blocking_questions = []
             proposal.requirements_review.ready = False
             proposal.requirements_review.reason = combined_question
-        questions = proposal.clarification_questions()
-    open_questions = questions
-    status = "needs_input" if questions else "needs_review" if refine_id else "pending_approval"
-    if not save(status, proposal.model_dump()):
-        await emit("立项方案已更新，本次旧方案不再提交审批。请查看最新方案。")
-        return None
-    if changes:
-        await emit("本轮草案已更新：" + "、".join(changes) + "。旧稿和补充意见已保留。")
-    if questions:
-        await emit(proposal.render_discovery())
-        return None
-    if proposal.narrative.strip():
-        await emit(proposal.narrative.strip())
-    await emit(proposal.render(names))
-    if refine_id:
-        return None
+    return proposal, provisions, changes
+
+
+async def _apply_approved_initiation(
+    *,
+    runtime: Any,
+    store: Any,
+    emitter: Any,
+    turn: Any,
+    thread_id: str,
+    owner_id: str,
+    tenant_id: str,
+    leader: Any,
+    proposal_id: str,
+    proposal: ProjectProposal,
+    provisions: list[dict[str, Any]],
+    names: dict[str, str],
+    save: Any,
+    emit: Any,
+) -> ProjectProposal | None:
+    """Request owner approval, bind provisioned roles, and invite stage-1 members."""
     try:
         decision = await emitter.request_approval(
             ServerMethod.REQ_COMMAND_APPROVAL,
@@ -429,6 +306,8 @@ async def initiate_project(
         return None
     if emitter.is_turn_interrupted(turn.id):
         return None
+
+    registry = runtime._agent_registry
     prepared = (decision or {}).get("preparedRoles") or {}
     for item in provisions:
         actual_id = prepared.get(item["key"])
@@ -450,7 +329,6 @@ async def initiate_project(
             if need.agent_id == item["key"]:
                 need.agent_id = actual_id
     ids = {need.agent_id for need in proposal.staffing if need.kind == "ai" and need.agent_id}
-    # Revalidate access after the asynchronous approval, before mutations.
     if owner_id:
         from runtime.sensing.gateway.thread_access import ThreadAccessResolver
 
@@ -500,3 +378,201 @@ async def initiate_project(
         + "。后续阶段成员按批准的阶段安排加入；开始执行仍需阶段审批。"
     )
     return proposal
+
+
+async def initiate_project(
+    runtime: Any,
+    turn: Any,
+    log: Any,
+    emitter: Any,
+    *,
+    thread_id: str,
+    goal: str,
+    owner_id: str,
+    tenant_id: str,
+    leader: Any,
+    prepare: Any,
+    explicit_project_request: bool = False,
+    review_id: str = "",
+    refine_id: str = "",
+    feedback: str = "",
+) -> ProjectProposal | None:
+    async def emit(message: str) -> None:
+        await runtime._emit_agent_message(turn, log, emitter, message)
+
+    store = runtime._thread_store
+    thread = store.get(thread_id) if store else None
+    if not thread or (not review_id and not callable(prepare)) or leader is None:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Project initiation unavailable: thread=%s planner=%s leader=%s",
+            bool(thread),
+            callable(prepare),
+            leader is not None,
+        )
+        if thread is None:
+            reason = "当前线程状态不可用"
+        elif leader is None:
+            reason = "当前项目领导角色不可用"
+        else:
+            reason = "当前会话缺少可用的项目规划模型"
+        await emit(f"立项服务尚未就绪：{reason}；未添加成员或启动执行。")
+        return None
+    raw_previous = (thread.get("metadata") or {}).get("project_initiation") or {}
+    saved_version = deepcopy(raw_previous)
+    conversation_history = _conversation_history(thread)
+    previous = {
+        **raw_previous,
+        "conversation_history": conversation_history,
+        "original_goal": _original_goal_from_history(raw_previous, goal, conversation_history),
+    }
+    continuation_request = ""
+    if not review_id and not refine_id and _is_non_substantive_request(goal):
+        restored = str(previous.get("original_goal") or "").strip()
+        if restored and restored != goal:
+            continuation_request = goal.strip()
+            goal = restored
+    if refine_id:
+        if (
+            previous.get("id") != refine_id
+            or previous.get("leader_id") != leader.agent_id
+            or previous.get("status")
+            not in {
+                "needs_input",
+                "needs_review",
+                "approval_expired",
+                "needs_revision",
+                "needs_roles",
+                "pending_approval",
+                "model_unavailable",
+                "review_failed",
+                "refining",
+            }
+            or not feedback.strip()
+        ):
+            await emit("草案已更新，请在最新草案上补充需求；本次未修改或启动项目。")
+            return None
+        goal = previous.get("goal") or goal
+    if review_id:
+        if (
+            previous.get("id") != review_id
+            or previous.get("status")
+            not in {"approval_expired", "needs_revision", "needs_roles", "needs_review"}
+            or previous.get("leader_id") != leader.agent_id
+            or not previous.get("proposal", {}).get("name")
+        ):
+            await emit("这份方案已更新或暂不可重新审批。请查看最新方案；未添加成员或启动项目。")
+            return None
+        goal = previous.get("goal") or goal
+
+    candidates, names, hub_names = await _collect_initiation_candidates(
+        runtime, leader=leader, goal=goal, emit=emit
+    )
+    proposal_id = uuid4().hex
+    feedback_history = deepcopy(previous.get("user_feedback") or [])
+    if refine_id:
+        feedback_history.append(feedback.strip())
+    elif not review_id and raw_previous and goal != raw_previous.get("goal"):
+        feedback_history.append(goal)
+    if continuation_request and continuation_request not in feedback_history:
+        feedback_history.append(continuation_request)
+    revisions = deepcopy(previous.get("revisions") or [])
+    if previous.get("proposal", {}).get("name"):
+        revisions.append(
+            {
+                key: deepcopy(previous.get(key))
+                for key in ("id", "status", "goal", "proposal", "revision", "changes")
+            }
+        )
+    changes: list[str] = []
+    open_questions = list(previous.get("open_questions") or [])
+
+    def save(status: str, proposal_payload: dict[str, Any]) -> bool:
+        nonlocal saved_version
+        next_version = {
+            "id": proposal_id,
+            "status": status,
+            "goal": goal,
+            "original_goal": previous.get("original_goal") or previous.get("goal") or goal,
+            "leader_id": leader.agent_id,
+            "proposal": proposal_payload,
+            "user_feedback": feedback_history,
+            "revisions": revisions,
+            "revision": int(previous.get("revision") or 0) + 1,
+            "changes": changes,
+            "open_questions": open_questions,
+        }
+        for _ in range(4):
+            latest_thread = store.get(thread_id)
+            if (
+                not latest_thread
+                or ((latest_thread.get("metadata") or {}).get("project_initiation") or {})
+                != saved_version
+            ):
+                return False
+            if (
+                store.update_state_if_unchanged(
+                    thread_id, latest_thread, metadata={"project_initiation": next_version}
+                )
+                is not None
+            ):
+                saved_version = deepcopy(next_version)
+                return True
+        return False
+
+    if not review_id and not save("refining", previous.get("proposal") or {}):
+        await emit("草案已被更新，本次旧请求停止。请继续最新版本。")
+        return None
+    proposal, provisions, step_changes = await _prepare_and_validate_proposal(
+        review_id=review_id,
+        refine_id=refine_id,
+        previous=previous,
+        prepare=prepare,
+        goal=goal,
+        leader=leader,
+        candidates=candidates,
+        feedback_history=feedback_history,
+        turn=turn,
+        explicit_project_request=explicit_project_request,
+        thread_id=thread_id,
+        names=names,
+        hub_names=hub_names,
+        save=save,
+        emit=emit,
+    )
+    if proposal is None:
+        return None
+    changes.extend(step_changes)
+    questions = proposal.clarification_questions()
+    open_questions = questions
+    status = "needs_input" if questions else "needs_review" if refine_id else "pending_approval"
+    if not save(status, proposal.model_dump()):
+        await emit("立项方案已更新，本次旧方案不再提交审批。请查看最新方案。")
+        return None
+    if changes:
+        await emit("本轮草案已更新：" + "、".join(changes) + "。旧稿和补充意见已保留。")
+    if questions:
+        await emit(proposal.render_discovery())
+        return None
+    if proposal.narrative.strip():
+        await emit(proposal.narrative.strip())
+    await emit(proposal.render(names))
+    if refine_id:
+        return None
+    return await _apply_approved_initiation(
+        runtime=runtime,
+        store=store,
+        emitter=emitter,
+        turn=turn,
+        thread_id=thread_id,
+        owner_id=owner_id,
+        tenant_id=tenant_id,
+        leader=leader,
+        proposal_id=proposal_id,
+        proposal=proposal,
+        provisions=provisions,
+        names=names,
+        save=save,
+        emit=emit,
+    )

@@ -22,8 +22,8 @@ from runtime.execution.agents.group_fanout import is_group_presence_query
 from runtime.execution.engines import ExecutionPhase
 from runtime.protocol import ItemStatus, ServerMethod, Turn, TurnStatus
 from runtime.safety.approval.approval_gate import ApprovalProvider
+from runtime.sensing.gateway._realtime_agent_stream_helpers import _should_use_direct_text_path
 from runtime.sensing.gateway._realtime_cerebrum_project_os import _is_project_os_command
-from runtime.sensing.gateway._realtime_react_stream_helpers import _should_use_direct_text_path
 from runtime.sensing.gateway._realtime_turn_lifecycle_helpers import (
     _collaboration_store,
     _inject_cowork_turn_plan,

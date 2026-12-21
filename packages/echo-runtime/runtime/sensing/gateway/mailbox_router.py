@@ -53,79 +53,53 @@ class AssistBody(BaseModel):
     draft: str = Field(default="", max_length=20000)
 
 
-def create_mailbox_router(
-    *,
-    stack: Any = None,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-) -> APIRouter:
-    router = APIRouter(prefix="/api/mailbox", tags=["mailbox"])
+def _run_mailbox_op(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except MailError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except smtplib.SMTPRecipientsRefused:
+        raise HTTPException(502, "Gmail 拒绝了所有收件人；邮件未发送，请检查地址后重试。") from None
+    except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError):
+        raise HTTPException(
+            502, "Gmail 拒绝接收这封邮件；邮件未发送，请检查发件账户和邮件内容后重试。"
+        ) from None
+    except (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError):
+        raise HTTPException(
+            502, "Gmail 验证失败，请重新连接邮箱，并检查账户是否允许 IMAP 访问。"
+        ) from None
+    except (OSError, smtplib.SMTPException):
+        raise HTTPException(
+            502, "无法连接 Gmail；若刚点击发送，请先核对已发送邮件再重试。"
+        ) from None
 
-    def service(request: Request, response: Response) -> MailboxService:
-        from runtime.sensing.gateway.openai_gateway.request_parser import _resolve_actor
 
-        actor = _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-        )
-        principal = getattr(request.state, "principal", None)
-        owner = json.dumps([getattr(principal, "tenant_id", "local"), actor or "local"])
-        response.headers["Cache-Control"] = "no-store"
-        return MailboxService(owner)
+def _is_local_oauth_request(request: Request) -> bool:
+    return bool(
+        request.client
+        and request.client.host in {"127.0.0.1", "::1"}
+        and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
+    )
 
-    def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
-        try:
-            return fn(*args, **kwargs)
-        except MailError as exc:
-            raise HTTPException(400, str(exc)) from None
-        except smtplib.SMTPRecipientsRefused:
-            raise HTTPException(
-                502, "Gmail 拒绝了所有收件人；邮件未发送，请检查地址后重试。"
-            ) from None
-        except (smtplib.SMTPSenderRefused, smtplib.SMTPDataError):
-            raise HTTPException(
-                502, "Gmail 拒绝接收这封邮件；邮件未发送，请检查发件账户和邮件内容后重试。"
-            ) from None
-        except (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError):
-            raise HTTPException(
-                502, "Gmail 验证失败，请重新连接邮箱，并检查账户是否允许 IMAP 访问。"
-            ) from None
-        except (OSError, smtplib.SMTPException):
-            raise HTTPException(
-                502, "无法连接 Gmail；若刚点击发送，请先核对已发送邮件再重试。"
-            ) from None
 
-    def local_oauth(request: Request) -> bool:
-        return bool(
-            request.client
-            and request.client.host in {"127.0.0.1", "::1"}
-            and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
-        )
-
+def _register_mailbox_oauth_and_account_routes(router: APIRouter, service_fn: Any) -> None:
     @router.get("/google/config")
     def google_config(request: Request, response: Response):
         from runtime.platform.mailbox_oauth import client_config
 
-        config = client_config(service(request, response))
+        config = client_config(service_fn(request, response))
         return {
             "configured": bool(config.get("client_id") and config.get("client_secret")),
-            "local": local_oauth(request),
+            "local": _is_local_oauth_request(request),
         }
 
     @router.put("/google/config")
     def set_google_config(body: GoogleClientBody, request: Request, response: Response):
         from runtime.platform.mailbox_oauth import configure
 
-        run(
+        _run_mailbox_op(
             configure,
-            service(request, response),
+            service_fn(request, response),
             body.client_id,
             body.client_secret.get_secret_value(),
         )
@@ -135,41 +109,43 @@ def create_mailbox_router(
     def google_start(request: Request, response: Response):
         from runtime.platform.mailbox_oauth import start
 
-        svc = service(request, response)
-        if not local_oauth(request):
+        svc = service_fn(request, response)
+        if not _is_local_oauth_request(request):
             raise HTTPException(
                 400, "此授权方式需要在运行 Echo 后端的电脑上使用，请打开本机 Echo 后重试。"
             )
-        return run(start, svc)
+        return _run_mailbox_op(start, svc)
 
     @router.get("/google/flows/{flow_id}")
     def google_status(flow_id: str, request: Request, response: Response):
         from runtime.platform.mailbox_oauth import flow_status
 
-        return run(flow_status, service(request, response), flow_id)
+        return _run_mailbox_op(flow_status, service_fn(request, response), flow_id)
 
     @router.delete("/google/flows/{flow_id}")
     def cancel_google(flow_id: str, request: Request, response: Response):
         from runtime.platform.mailbox_oauth import flow_status
 
-        return run(flow_status, service(request, response), flow_id, cancel=True)
+        return _run_mailbox_op(flow_status, service_fn(request, response), flow_id, cancel=True)
 
     @router.get("/accounts")
     def accounts(request: Request, response: Response):
-        return {"accounts": run(service(request, response).accounts)}
+        return {"accounts": _run_mailbox_op(service_fn(request, response).accounts)}
 
     @router.post("/accounts")
     def connect(body: ConnectBody, request: Request, response: Response):
-        svc = service(request, response)
+        svc = service_fn(request, response)
         if len(svc.accounts()) >= 10:
             raise HTTPException(400, "最多连接 10 个邮箱，请先移除不用的账户。")
-        return run(svc.connect, body.email, body.password.get_secret_value())
+        return _run_mailbox_op(svc.connect, body.email, body.password.get_secret_value())
 
     @router.delete("/accounts/{account_id}")
     def disconnect(account_id: str, request: Request, response: Response):
-        run(service(request, response).disconnect, account_id)
+        _run_mailbox_op(service_fn(request, response).disconnect, account_id)
         return {"ok": True}
 
+
+def _register_mailbox_message_routes(router: APIRouter, service_fn: Any, stack: Any) -> None:
     @router.get("/accounts/{account_id}/messages")
     def messages(
         account_id: str,
@@ -178,7 +154,9 @@ def create_mailbox_router(
         folder: Literal["inbox", "sent"] = "inbox",
         limit: int = 50,
     ):
-        return run(service(request, response).messages, account_id, folder, min(200, max(1, limit)))
+        return _run_mailbox_op(
+            service_fn(request, response).messages, account_id, folder, min(200, max(1, limit))
+        )
 
     @router.get("/accounts/{account_id}/messages/{message_id}")
     def message(
@@ -188,7 +166,9 @@ def create_mailbox_router(
         response: Response,
         folder: Literal["inbox", "sent"] = "inbox",
     ):
-        return run(service(request, response).message, account_id, folder, message_id)
+        return _run_mailbox_op(
+            service_fn(request, response).message, account_id, folder, message_id
+        )
 
     @router.patch("/accounts/{account_id}/messages/{message_id}")
     def flags(
@@ -199,8 +179,8 @@ def create_mailbox_router(
         response: Response,
         folder: Literal["inbox", "sent"] = "inbox",
     ):
-        return run(
-            service(request, response).message,
+        return _run_mailbox_op(
+            service_fn(request, response).message,
             account_id,
             folder,
             message_id,
@@ -209,27 +189,27 @@ def create_mailbox_router(
 
     @router.get("/drafts")
     def drafts(request: Request, response: Response):
-        return {"drafts": run(service(request, response).drafts)}
+        return {"drafts": _run_mailbox_op(service_fn(request, response).drafts)}
 
     @router.post("/drafts")
     def save_draft(body: DraftBody, request: Request, response: Response):
-        return run(service(request, response).save_draft, body.model_dump())
+        return _run_mailbox_op(service_fn(request, response).save_draft, body.model_dump())
 
     @router.post("/send")
     def send(body: SendBody, request: Request, response: Response):
         if not body.body.strip():
             raise HTTPException(400, "邮件正文不能为空。")
-        return run(
-            service(request, response).send,
+        return _run_mailbox_op(
+            service_fn(request, response).send,
             body.model_dump(exclude={"request_id"}),
             body.request_id,
         )
 
     @router.post("/assist")
     def assist(body: AssistBody, request: Request, response: Response):
-        svc = service(request, response)
+        svc = service_fn(request, response)
         source = (
-            run(svc.message, body.account_id, body.folder, body.message_id)
+            _run_mailbox_op(svc.message, body.account_id, body.folder, body.message_id)
             if body.message_id
             else None
         )
@@ -279,4 +259,34 @@ def create_mailbox_router(
         except Exception:
             raise HTTPException(502, "邮件助手暂时不可用，请检查模型配置后重试。") from None
 
+
+def create_mailbox_router(
+    *,
+    stack: Any = None,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/mailbox", tags=["mailbox"])
+
+    def service(request: Request, response: Response) -> MailboxService:
+        from runtime.sensing.gateway.openai_gateway.request_parser import _resolve_actor
+
+        actor = _resolve_actor(
+            request,
+            identity_store,
+            require_auth,
+            jwt_secret=jwt_secret,
+            jwt_issuer=jwt_issuer,
+            jwt_audience=jwt_audience,
+        )
+        principal = getattr(request.state, "principal", None)
+        owner = json.dumps([getattr(principal, "tenant_id", "local"), actor or "local"])
+        response.headers["Cache-Control"] = "no-store"
+        return MailboxService(owner)
+
+    _register_mailbox_oauth_and_account_routes(router, service)
+    _register_mailbox_message_routes(router, service, stack)
     return router

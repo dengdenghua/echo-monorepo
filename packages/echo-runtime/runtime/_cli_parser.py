@@ -167,6 +167,34 @@ def _add_code_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
     codep.add_argument("--max-tokens", type=int, default=50_000)
     codep.add_argument("--max-usd", type=float, default=0.50)
+    codep.add_argument(
+        "--diff-out",
+        type=Path,
+        default=None,
+        help="write workspace git diff after completion",
+    )
+    codep.add_argument(
+        "--json-report",
+        type=Path,
+        default=None,
+        help="write structured JSON run report to path",
+    )
+    codep.add_argument(
+        "--hooks-config",
+        type=Path,
+        default=None,
+        help="declarative tool-edge hooks JSON config",
+    )
+    codep.add_argument(
+        "--native-loop",
+        action="store_true",
+        help="force Echo native tool_use agentic loop for engine=echo (default for tool-capable models)",
+    )
+    codep.add_argument(
+        "--react-loop",
+        action="store_true",
+        help="force legacy ReAct text loop instead of the default native tool_use loop",
+    )
     codep.add_argument("--mock-response", default=None, help=argparse.SUPPRESS)
 
 

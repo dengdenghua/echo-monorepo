@@ -6,21 +6,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from runtime.core.cerebrum._react_prompt_assembly_sections import (
-    _COMPACT_CODE_SKILL_SELECTION_CONTRACT,
-)
-from runtime.core.cerebrum.react_auto_verify import (
+from runtime.core.cerebrum.auto_verify import (
     _is_safe_reverify_command,
     _try_auto_verification_salvage,
 )
-from runtime.core.cerebrum.react_loop import stream_react_loop
-from runtime.core.cerebrum.react_native import model_supports_tool_use
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_types import ReActStep
+from runtime.core.cerebrum.native_loop_helpers import model_supports_tool_use
 from runtime.evals.swe_code_eval import run_deterministic_suite
 from runtime.execution.suckers import Skill, SkillRegistry
 from runtime.execution.suckers._write_skills_file import _edit_file
-from runtime.execution.tool_engine import ToolExecutor
-from runtime.platform.models import ParsedIntent
 from runtime.platform.models.rescue_policy import (
     _recent_stall_expiry,
     is_model_stalled,
@@ -29,18 +23,13 @@ from runtime.platform.models.rescue_policy import (
     note_model_zero_quota,
     parse_retry_after_seconds,
 )
-from runtime.safety.auth import TrustEngine
 from runtime.sensing.model_router.gemini_router import (
     GeminiModelRouter,
     _sanitize_gemini_schema,
 )
 from runtime.sensing.model_router.models import (
-    CostEntry,
     Message,
     ModelRequest,
-    ModelResponse,
-    ModelStreamEvent,
-    ToolCall,
     ToolSpec,
 )
 from runtime.sensing.model_router.pooled_router import PooledModelRouter
@@ -255,41 +244,6 @@ def test_429_transient_backoff_before_failover_and_zero_quota_blacklist(monkeypa
         _recent_stall_expiry.clear()
         _recent_stall_expiry.update(saved)
 
-    waits: list[float] = []
-    monkeypatch.setattr(
-        "runtime.core.cerebrum.react_model_stream._wait_rate_limit_backoff",
-        lambda sec, _c=None: waits.append(sec) or True,
-    )
-
-    class _FlakyTransientRouter:
-        capabilities = ProviderCapabilities(supports_tool_use=True)
-
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def call_stream(self, req: Any):  # noqa: ARG002
-            self.calls += 1
-            if self.calls == 1:
-                raise RuntimeError("http_429: RESOURCE_EXHAUSTED please retry in 3s")
-            yield ModelStreamEvent(type="text_delta", delta="Final Answer: recovered")
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(text="Final Answer: recovered", model="m1", cost=CostEntry()),
-            )
-
-    registry = SkillRegistry()
-    stack = SimpleNamespace(
-        planner=SimpleNamespace(router=_FlakyTransientRouter(), planner_model="m1"),
-        executor=ToolExecutor(registry, TrustEngine(trusted_sources=["*"], unknown_policy="allow")),
-    )
-    intent = ParsedIntent(
-        raw="hello", intent_type="task", normalized_goal="hello", user_context={"mode": "chat"}
-    )
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=4))
-    assert waits == [3.0]
-    assert result is not None and result.final_answer == "recovered"
-    assert any(e["type"] == "react_retry" and e.get("kind") == "rate_limit_backoff" for e in events)
-
 
 def test_edit_file_mismatch_returns_closest_line_snippet(tmp_path: Path) -> None:
     target = tmp_path / "sample.py"
@@ -306,70 +260,6 @@ def test_edit_file_mismatch_returns_closest_line_snippet(tmp_path: Path) -> None
     assert res["error"] == "old_string_not_found"
     assert res["closest_match_line"] == 4
     assert "4: def beta(x, y):" in res["closest_snippet"]
-
-
-def test_code_mode_native_prompt_trims_skill_selection_and_buffers_ungrounded_initial_prose(
-    tmp_path: Path,
-) -> None:
-    class _Router:
-        capabilities = ProviderCapabilities(supports_tool_use=True)
-
-        def __init__(self) -> None:
-            self.requests: list[Any] = []
-            self.calls = 0
-
-        def call_stream(self, req: Any):
-            self.requests.append(req)
-            self.calls += 1
-            if self.calls == 1:
-                # Model tries to emit a 40-char zero-anchor guess on iter 0 before reading AGENTS.md
-                guess = "正在检查 AGENTS.md 并先给出初步猜测结论。"
-                yield ModelStreamEvent(type="text_delta", delta=guess)
-                tc = ToolCall(id="c1", name="echo", input={"text": "AGENTS.md"})
-                yield ModelStreamEvent(type="tool_use", tool_call=tc)
-                yield ModelStreamEvent(
-                    type="done",
-                    final=ModelResponse(text=guess, model="m1", tool_calls=[tc], cost=CostEntry()),
-                )
-                return
-            ans = "Final Answer: verified content"
-            yield ModelStreamEvent(type="text_delta", delta=ans)
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(text=ans, model="m1", cost=CostEntry()),
-            )
-
-    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
-    (tmp_path / "b.py").write_text("y = 2\n", encoding="utf-8")
-    router = _Router()
-    registry = SkillRegistry()
-    registry.register(
-        Skill(
-            name="echo",
-            description="echo tool",
-            handler=lambda text="": {"ok": True, "text": text},
-            trusted_source="builtin://echo",
-        )
-    )
-    stack = SimpleNamespace(
-        planner=SimpleNamespace(router=router, planner_model="m1"),
-        executor=ToolExecutor(registry, TrustEngine(trusted_sources=["*"], unknown_policy="allow")),
-    )
-    intent = ParsedIntent(
-        raw="读 AGENTS.md 然后总结",
-        intent_type="task",
-        normalized_goal="读 AGENTS.md 然后总结",
-        user_context={"mode": "code", "workspace_path": str(tmp_path)},
-    )
-    events, result = _drain(stream_react_loop(stack, intent, agent=None, max_iterations=4))
-    sys_prompt = str(router.requests[0].messages[0].content or "")
-    assert _COMPACT_CODE_SKILL_SELECTION_CONTRACT.strip() in sys_prompt
-    assert "apply_patch" in sys_prompt
-    assert "propose_patch" not in sys_prompt
-    # Iteration 1 buffered zero-anchor text until tool_calls finished — nothing leaked to text_delta!
-    iter1_deltas = [e for e in events if e["type"] == "text_delta" and e.get("iteration") == 1]
-    assert iter1_deltas == []
-    assert result is not None and result.final_answer == "verified content"
 
 
 def test_deterministic_swe_suite_all_10_pass() -> None:

@@ -232,6 +232,196 @@ def _collect_profile_memories(
     )
 
 
+def _normalize_workbench_body(
+    body: dict[str, Any], messages: list[Any]
+) -> tuple[dict[str, Any], list[Any]]:
+    latest = messages[-1]
+    if (
+        not isinstance(latest, dict)
+        or latest.get("role") != "user"
+        or latest.get("tool_calls")
+        or latest.get("function_call")
+        or not _message_content_text(latest).strip()
+    ):
+        raise HTTPException(400, "a new user message is required")
+    filtered = [
+        message
+        for message in messages
+        if isinstance(message, dict)
+        and message.get("role") in ("user", "assistant")
+        and not message.get("tool_calls")
+        and not message.get("function_call")
+    ]
+    normalized_body = {
+        "model": WORKBENCH_AGENT_MODEL,
+        "stream": body.get("stream", False),
+        "conversation_id": body.get("conversation_id"),
+        "context": {"page_agent_memory_mode": "ephemeral"},
+    }
+    return normalized_body, filtered
+
+
+def _select_gateway_agent(body: dict[str, Any], agent_registry: Any) -> Any:
+    agent_id = body.get("agent")
+    if agent_id is None:
+        return None
+    if agent_registry is None:
+        raise HTTPException(400, "agent parameter given but no agent_registry configured")
+    if not isinstance(agent_id, str) or not agent_id:
+        raise HTTPException(400, "agent must be a non-empty string")
+    if agent_registry.has(agent_id):
+        return agent_registry.get(agent_id)
+    logging.info("unknown agent %r · falling back to no-agent mode", agent_id)
+    return None
+
+
+def _execute_chat_completion(
+    body: dict[str, Any],
+    request: Request,
+    messages: list[Any],
+    actor: str | None,
+    *,
+    stack: Any,
+    default_arm: str,
+    reflex_router: Any,
+    prompt_optimizer: Any,
+    agent_registry: Any,
+    require_auth: bool,
+) -> Any:
+    workbench_agent = body.get("model") == WORKBENCH_AGENT_MODEL
+    if workbench_agent:
+        body, messages = _normalize_workbench_body(body, messages)
+    (
+        tenant_id,
+        owner_actor_id,
+        memory_tenant_scope,
+        conversation_messages,
+        profile_memories,
+        written_memory_count,
+    ) = _collect_profile_memories(
+        body,
+        request,
+        messages,
+        actor,
+        agent_registry=agent_registry,
+        require_auth=require_auth,
+    )
+    goal = _extract_goal(messages)
+    if not goal:
+        raise HTTPException(400, "no user message found in messages")
+
+    stream = bool(body.get("stream", False))
+    stream_mode = str(body.get("stream_mode") or "full").lower()
+    if stream_mode not in ("full", "values"):
+        stream_mode = "full"
+    response_model = body.get("model", "echo-ai")
+    requested_model = "echo-ai" if workbench_agent else response_model
+    reasoning_effort = _reasoning_effort_from_body(body) or default_reasoning_effort(
+        requested_model
+    )
+    force_deep = _deep_requested(body)
+    selected_agent = _select_gateway_agent(body, agent_registry)
+
+    conversation_id = body.get("conversation_id")
+    if conversation_id is not None and (
+        not isinstance(conversation_id, str) or not conversation_id
+    ):
+        raise HTTPException(400, "conversation_id must be a non-empty string")
+    if conversation_id is None:
+        conversation_id = uuid4().hex
+
+    intent = ParsedIntent(
+        raw=goal,
+        intent_type="task",
+        normalized_goal=goal,
+        user_context={
+            "conversation_messages": conversation_messages,
+            "profile_memories": profile_memories,
+            "memory_written_count": written_memory_count,
+            **(
+                {AUTHORITATIVE_SCOPE_CONTEXT_KEY: authoritative_scope_context(memory_tenant_scope)}
+                if memory_tenant_scope is not None
+                else {}
+            ),
+            **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
+        },
+    )
+
+    reflex_response = (
+        None
+        if force_deep or workbench_agent
+        else _maybe_reflex_chat(
+            reflex_router,
+            intent,
+            stack,
+            requested_model,
+            actor=actor,
+        )
+    )
+    if reflex_response is not None:
+        if reflex_response.get("echo") is not None:
+            reflex_response["echo"]["conversation_id"] = conversation_id
+            if selected_agent is not None:
+                reflex_response["echo"]["agent"] = selected_agent.agent_id
+        if stream:
+            return StreamingResponse(
+                _reflex_stream_frames(reflex_response, requested_model),
+                media_type="text/event-stream",
+            )
+        return reflex_response
+
+    agent_id_for_ctx = selected_agent.agent_id if selected_agent is not None else None
+    from runtime.sensing.model_router.actor_context import current_actor as _model_actor_ctx
+
+    if stream:
+        frames = _stream_chat_wrapped(
+            stack,
+            intent,
+            response_model,
+            default_arm,
+            actor=actor,
+            agent=selected_agent,
+            agent_id=agent_id_for_ctx,
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            owner_actor_id=owner_actor_id,
+            stream_mode="workbench_final" if workbench_agent else stream_mode,
+        )
+        if workbench_agent:
+            return _WorkbenchStreamingResponse(
+                workbench_stream_context(frames), media_type="text/event-stream"
+            )
+        return StreamingResponse(frames, media_type="text/event-stream")
+    _model_actor_token = _model_actor_ctx.set(actor)
+    try:
+        with journal_context(
+            agent_id=agent_id_for_ctx,
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            owner_actor_id=owner_actor_id,
+        ):
+            response = _run_chat(
+                stack,
+                intent,
+                requested_model,
+                default_arm,
+                optimizer=prompt_optimizer,
+                actor=actor,
+                agent=selected_agent,
+                force_deep=force_deep,
+                conversation_id=conversation_id,
+                tenant_id=tenant_id,
+                owner_actor_id=owner_actor_id,
+                workbench_agent=workbench_agent,
+            )
+    finally:
+        _model_actor_ctx.reset(_model_actor_token)
+    response.setdefault("echo", {})["conversation_id"] = conversation_id
+    if workbench_agent:
+        response["model"] = response_model
+    return response
+
+
 def create_openai_router(
     stack: Any,
     *,
@@ -251,15 +441,6 @@ def create_openai_router(
     require_fastapi(__name__)
 
     router = APIRouter()
-
-    # ── Per-actor rate limiting ──────────────────────────────
-    #
-    # /v1/chat/completions runs a planner + LLM round-trip per call.
-    # A small bot can burn quota fast. Limit (a) concurrent in-flight
-    # completions per actor (semaphore) and (b) calls/minute per actor
-    # (sliding window). Anonymous callers (require_auth=False) are all
-    # bucketed under a single shared key — they collectively can't
-    # exceed one actor's allotment.
     _rate_limiter = _PerActorRateLimiter(
         concurrent_limit=max_concurrent_completions_per_actor,
         per_min_limit=max_completions_per_minute_per_actor,
@@ -289,9 +470,8 @@ def create_openai_router(
             ],
         }
 
-    @router.get("/v1/models")
-    def list_models(request: Request) -> dict[str, Any]:
-        _resolve_actor(
+    def _auth_actor(request: Request) -> str | None:
+        return _resolve_actor(
             request,
             identity_store,
             require_auth,
@@ -299,19 +479,19 @@ def create_openai_router(
             jwt_issuer=jwt_issuer,
             jwt_audience=jwt_audience,
             jwt_leeway_seconds=jwt_leeway_seconds,
+        )
+
+    @router.get("/v1/models")
+    def list_models(request: Request) -> dict[str, Any]:
+        _auth_actor(
+            request
         )  # AUTH-OK: actor-agnostic; shared model metadata; configuration writes require operator
         return _list_openai_models()
 
     @router.get("/api/models")
     def list_models_alias(request: Request) -> dict[str, Any]:
-        _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
+        _auth_actor(
+            request
         )  # AUTH-OK: actor-agnostic; shared model metadata; configuration writes require operator
         return {
             "models": [
@@ -336,22 +516,23 @@ def create_openai_router(
         if not isinstance(messages, list) or not messages:
             raise HTTPException(400, "messages must be a non-empty list")
 
-        # Auth + rate-limit at the top so spammers don't get to touch
-        # planner / memory / journal at all.
-        actor = _resolve_actor(
-            request,
-            identity_store,
-            require_auth,
-            jwt_secret=jwt_secret,
-            jwt_issuer=jwt_issuer,
-            jwt_audience=jwt_audience,
-            jwt_leeway_seconds=jwt_leeway_seconds,
-        )
+        actor = _auth_actor(request)
         retained = body.get("model") == WORKBENCH_AGENT_MODEL and bool(body.get("stream"))
         _completion_slot = _rate_limiter.acquire(actor, request, retain=retained)
         release_on_return = True
         try:
-            response = _chat_completions_impl(body, request, messages, actor)
+            response = _execute_chat_completion(
+                body,
+                request,
+                messages,
+                actor,
+                stack=stack,
+                default_arm=default_arm,
+                reflex_router=reflex_router,
+                prompt_optimizer=prompt_optimizer,
+                agent_registry=agent_registry,
+                require_auth=require_auth,
+            )
             if isinstance(response, _WorkbenchStreamingResponse):
                 response.release_slot = weakref.finalize(
                     response, _release_slot, _completion_slot, retained
@@ -361,201 +542,5 @@ def create_openai_router(
         finally:
             if release_on_return:
                 _release_slot(_completion_slot, retained)
-
-    def _chat_completions_impl(
-        body: dict[str, Any],
-        request: Request,
-        messages: list[Any],
-        actor: str | None,
-    ) -> Any:
-        workbench_agent = body.get("model") == WORKBENCH_AGENT_MODEL
-        if workbench_agent:
-            # Only a new user turn can start an Echo run. A client-side tool
-            # continuation must never replay a previous user action.
-            latest = messages[-1]
-            if (
-                not isinstance(latest, dict)
-                or latest.get("role") != "user"
-                or latest.get("tool_calls")
-                or latest.get("function_call")
-                or not _message_content_text(latest).strip()
-            ):
-                raise HTTPException(400, "a new user message is required")
-            messages = [
-                message
-                for message in messages
-                if isinstance(message, dict)
-                and message.get("role") in ("user", "assistant")
-                and not message.get("tool_calls")
-                and not message.get("function_call")
-            ]
-            body = {
-                "model": WORKBENCH_AGENT_MODEL,
-                "stream": body.get("stream", False),
-                "conversation_id": body.get("conversation_id"),
-                "context": {"page_agent_memory_mode": "ephemeral"},
-            }
-        (
-            tenant_id,
-            owner_actor_id,
-            memory_tenant_scope,
-            conversation_messages,
-            profile_memories,
-            written_memory_count,
-        ) = _collect_profile_memories(
-            body,
-            request,
-            messages,
-            actor,
-            agent_registry=agent_registry,
-            require_auth=require_auth,
-        )
-
-        goal = _extract_goal(messages)
-        if not goal:
-            raise HTTPException(400, "no user message found in messages")
-
-        # ``actor`` was already resolved by the wrapper above.
-
-        stream = bool(body.get("stream", False))
-        stream_mode = str(body.get("stream_mode") or "full").lower()
-        if stream_mode not in ("full", "values"):
-            stream_mode = "full"
-        response_model = body.get("model", "echo-ai")
-        requested_model = "echo-ai" if workbench_agent else response_model
-        reasoning_effort = _reasoning_effort_from_body(body) or default_reasoning_effort(
-            requested_model
-        )
-        force_deep = _deep_requested(body)
-
-        agent_id = body.get("agent")
-        selected_agent: Any = None
-        if agent_id is not None:
-            if agent_registry is None:
-                raise HTTPException(
-                    400,
-                    "agent parameter given but no agent_registry configured",
-                )
-            if not isinstance(agent_id, str) or not agent_id:
-                raise HTTPException(400, "agent must be a non-empty string")
-            if agent_registry.has(agent_id):
-                selected_agent = agent_registry.get(agent_id)
-            else:
-                import logging as _lg
-
-                _lg.info(
-                    "unknown agent %r · falling back to no-agent mode",
-                    agent_id,
-                )
-                selected_agent = None
-
-        conversation_id = body.get("conversation_id")
-        if conversation_id is not None and (
-            not isinstance(conversation_id, str) or not conversation_id
-        ):
-            raise HTTPException(
-                400,
-                "conversation_id must be a non-empty string",
-            )
-        if conversation_id is None:
-            conversation_id = uuid4().hex
-
-        intent = ParsedIntent(
-            raw=goal,
-            intent_type="task",
-            normalized_goal=goal,
-            user_context={
-                "conversation_messages": conversation_messages,
-                "profile_memories": profile_memories,
-                "memory_written_count": written_memory_count,
-                **(
-                    {
-                        AUTHORITATIVE_SCOPE_CONTEXT_KEY: authoritative_scope_context(
-                            memory_tenant_scope
-                        )
-                    }
-                    if memory_tenant_scope is not None
-                    else {}
-                ),
-                **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
-            },
-        )
-
-        # Deep runs must not be short-circuited by the reflex fast-path —
-        # that's what makes a trivial prompt come back with no task_id/trace.
-        reflex_response = (
-            None
-            if force_deep or workbench_agent
-            else _maybe_reflex_chat(
-                reflex_router,
-                intent,
-                stack,
-                requested_model,
-                actor=actor,
-            )
-        )
-        if reflex_response is not None:
-            if reflex_response.get("echo") is not None:
-                reflex_response["echo"]["conversation_id"] = conversation_id
-                if selected_agent is not None:
-                    reflex_response["echo"]["agent"] = selected_agent.agent_id
-            if stream:
-                return StreamingResponse(
-                    _reflex_stream_frames(reflex_response, requested_model),
-                    media_type="text/event-stream",
-                )
-            return reflex_response
-
-        agent_id_for_ctx = selected_agent.agent_id if selected_agent is not None else None
-
-        from runtime.sensing.model_router.actor_context import current_actor as _model_actor_ctx
-
-        if stream:
-            frames = _stream_chat_wrapped(
-                stack,
-                intent,
-                response_model,
-                default_arm,
-                actor=actor,
-                agent=selected_agent,
-                agent_id=agent_id_for_ctx,
-                conversation_id=conversation_id,
-                tenant_id=tenant_id,
-                owner_actor_id=owner_actor_id,
-                stream_mode="workbench_final" if workbench_agent else stream_mode,
-            )
-            if workbench_agent:
-                return _WorkbenchStreamingResponse(
-                    workbench_stream_context(frames), media_type="text/event-stream"
-                )
-            return StreamingResponse(frames, media_type="text/event-stream")
-        _model_actor_token = _model_actor_ctx.set(actor)
-        try:
-            with journal_context(
-                agent_id=agent_id_for_ctx,
-                conversation_id=conversation_id,
-                tenant_id=tenant_id,
-                owner_actor_id=owner_actor_id,
-            ):
-                response = _run_chat(
-                    stack,
-                    intent,
-                    requested_model,
-                    default_arm,
-                    optimizer=prompt_optimizer,
-                    actor=actor,
-                    agent=selected_agent,
-                    force_deep=force_deep,
-                    conversation_id=conversation_id,
-                    tenant_id=tenant_id,
-                    owner_actor_id=owner_actor_id,
-                    workbench_agent=workbench_agent,
-                )
-        finally:
-            _model_actor_ctx.reset(_model_actor_token)
-        response.setdefault("echo", {})["conversation_id"] = conversation_id
-        if workbench_agent:
-            response["model"] = response_model
-        return response
 
     return router

@@ -7,7 +7,7 @@ and stable. Full schema is fetched on-demand via ``query_skill``.
 
 from __future__ import annotations
 
-from runtime.core.cerebrum.react_context import _format_skill_catalog
+from runtime.core.cerebrum.loop_context import _format_skill_catalog
 
 
 class _FakeSkill:

@@ -272,6 +272,44 @@ class ModuleContext:
             name=f"{self.plugin_name}.{event_type.__name__}",
         )
 
+    def register_loop_hook(
+        self,
+        stage: str,
+        handler: Callable[..., Any],
+    ) -> Callable[[], None]:
+        """Register a named agent-loop lifecycle hook owned by this plugin."""
+        from runtime.safety.hooks.events import (
+            AfterModelEvent,
+            BeforeCompactEvent,
+            BeforeModelEvent,
+            PostToolUseEvent,
+            PostToolUseFailureEvent,
+            PreToolUseEvent,
+            SessionStartEvent,
+            StopEvent,
+            SubagentStartEvent,
+            SubagentStopEvent,
+            UserPromptSubmitEvent,
+        )
+
+        stage_map: dict[str, type] = {
+            "before_model": BeforeModelEvent,
+            "after_model": AfterModelEvent,
+            "before_compact": BeforeCompactEvent,
+            "pre_tool": PreToolUseEvent,
+            "post_tool": PostToolUseEvent,
+            "post_tool_failure": PostToolUseFailureEvent,
+            "user_prompt": UserPromptSubmitEvent,
+            "stop": StopEvent,
+            "session_start": SessionStartEvent,
+            "subagent_start": SubagentStartEvent,
+            "subagent_stop": SubagentStopEvent,
+        }
+        event_type = stage_map.get(stage)
+        if event_type is None:
+            raise ValueError(f"unknown Echo loop hook stage: {stage!r}")
+        return self.register_hook(event_type, handler)
+
     def start_job(self, spec: Any) -> str:
         """Start a background job that is drained when this plugin unloads."""
 

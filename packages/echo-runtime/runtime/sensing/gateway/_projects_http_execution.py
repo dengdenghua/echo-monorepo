@@ -17,8 +17,15 @@ def require_project_initiation(d: ProjectsDeps, request: Request, project: Any) 
     """Refuse to drive a project whose initiation the owner has not approved."""
     if project.status not in {"planning", "running"}:
         return
-    state = initiation_state(d.scoped_store(request), project)
+    scoped = d.scoped_store(request)
+    state = initiation_state(scoped, project)
     if state in INITIATION_REQUIRED_STATES:
+        if getattr(project, "autonomy_mode", "governed") == "autopilot":
+            from runtime.projectos.owner_decisions import governance_view
+
+            init_view = governance_view(scoped, project).get("initiation") or {}
+            if init_view.get("staffing_available"):
+                return
         raise HTTPException(
             409,
             {

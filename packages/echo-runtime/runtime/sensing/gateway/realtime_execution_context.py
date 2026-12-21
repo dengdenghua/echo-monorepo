@@ -51,8 +51,8 @@ class RealtimeExecutionContext:
     approval_provider: Any = None
 
     def _initialize(self, runtime: Any, turn: Turn, agent: Any, intent: ParsedIntent) -> None:
+        from runtime.core.cerebrum.explicit_reads import _explicit_read_only_goal
         from runtime.core.cerebrum.pause_control import turn_wall_time_cap_s
-        from runtime.core.cerebrum.react_explicit_reads import _explicit_read_only_goal
         from runtime.core.cerebrum.todo_protocol import _is_read_only_analysis_goal
 
         # The intent has already passed the authenticated gateway. Still use

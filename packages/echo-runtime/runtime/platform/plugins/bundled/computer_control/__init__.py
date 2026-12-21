@@ -14,7 +14,7 @@ class ComputerControlPlugin(_AutomationPlugin):
         from runtime.execution.suckers.computer_skills import register_computer_skills
 
         register_computer_skills(registry, verify_tests=False)
-        runtime = getattr(self.ctx.skill_registry, "automation_runtime", None)
+        runtime = getattr(self.host_registry, "automation_runtime", None)
         if runtime is not None and runtime.vision_planner is not None:
             from runtime.execution.suckers.computer_use_loop import register_computer_use_loop
 
@@ -24,6 +24,10 @@ class ComputerControlPlugin(_AutomationPlugin):
                 journal=runtime.journal,
                 cancellation_check=self.loop_cancellation_check(),
             )
+            from runtime.execution.suckers.research_skills import managed_research_skill
+
+            if skill := managed_research_skill(self, office=True):
+                registry.register(skill, verify_tests=False)
 
     def loop_cancellation_check(self):
         generation = self._generation
@@ -33,7 +37,9 @@ class ComputerControlPlugin(_AutomationPlugin):
         from runtime.execution.suckers.computer_use_loop import make_computer_use_loop_skill
 
         with self._registration_lock:
-            runtime = self.ctx.skill_registry.automation_runtime
+            runtime = getattr(self.host_registry, "automation_runtime", None)
+            if runtime is None:
+                return
             if self.active and self.permitted_groups() and runtime.vision_planner is not None:
                 self.add_skill(
                     make_computer_use_loop_skill(
@@ -42,3 +48,7 @@ class ComputerControlPlugin(_AutomationPlugin):
                         cancellation_check=self.loop_cancellation_check(),
                     )
                 )
+                from runtime.execution.suckers.research_skills import managed_research_skill
+
+                if skill := managed_research_skill(self, office=True):
+                    self.add_skill(skill)

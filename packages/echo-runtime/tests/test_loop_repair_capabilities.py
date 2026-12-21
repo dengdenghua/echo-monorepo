@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from runtime.core.cerebrum.react_step_evaluator import RuntimeStepEvaluator
-from runtime.core.cerebrum.react_types import ReActResult
+from runtime.core.cerebrum.loop_types import ReActResult
+from runtime.core.cerebrum.step_evaluator import RuntimeStepEvaluator
 from runtime.execution.loops._controller_attempt import (
     _REPAIR_ATTEMPT_ALLOWED_SKILL_IDS,
 )
@@ -165,6 +165,7 @@ def test_default_loop_runner_gets_a_fresh_step_evaluator_per_attempt(
     )
     store.create(run)
     evaluators: list[object] = []
+    evaluations = []
 
     def default_runner(
         stack,
@@ -179,6 +180,12 @@ def test_default_loop_runner_gets_a_fresh_step_evaluator_per_attempt(
         step_evaluator=None,
     ):
         evaluators.append(step_evaluator)
+        rejection = {
+            "action": "read_file",
+            "observation": "[tool-call-protocol-error] invalid envelope",
+            "action_results": [],
+        }
+        evaluations.append((step_evaluator(rejection), step_evaluator(rejection)))
         return ReActResult(
             final_answer="attempt complete",
             success=True,
@@ -187,7 +194,7 @@ def test_default_loop_runner_gets_a_fresh_step_evaluator_per_attempt(
         )
 
     monkeypatch.setattr(
-        "runtime.core.cerebrum.react_loop.run_react_loop",
+        "runtime.execution.agent_loop.run_unified_agent_loop",
         default_runner,
     )
     controller = LoopController(
@@ -219,3 +226,9 @@ def test_default_loop_runner_gets_a_fresh_step_evaluator_per_attempt(
     assert len(evaluators) == 2
     assert all(isinstance(evaluator, RuntimeStepEvaluator) for evaluator in evaluators)
     assert evaluators[0] is not evaluators[1]
+    # A repeated rejection is deduplicated within each attempt. A repair
+    # attempt starts with a fresh hint budget and sees the same error again.
+    assert len(evaluations) == 2
+    for first, repeated in evaluations:
+        assert first is not None and first.category == "protocol_error"
+        assert repeated is None

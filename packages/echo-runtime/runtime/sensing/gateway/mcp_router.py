@@ -36,6 +36,7 @@ import contextlib
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 try:
@@ -50,6 +51,7 @@ except ImportError:  # pragma: no cover
     Request = None  # type: ignore[assignment, misc]
 
 from runtime.sensing._fastapi_guard import require_fastapi
+from runtime.sensing.gateway._mcp_config import McpConfigPartition, config_partitions
 
 # ═══════════════════════════════════════════════════════════
 # Known-server presets · one-click install for well-known MCPs
@@ -100,6 +102,8 @@ class McpRouter:
         default_factory=lambda: {"mcp_servers": {}},
     )
     runtime_state: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Mounted integrations must use the same partition as /api/mcp/config.
+    config_for_tenant: Callable[[str | None], McpConfigPartition] | None = None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -189,7 +193,7 @@ def _approve_and_activate_mcp(
 class _McpCtx:
     registry: Any
     require_auth: bool
-    config_states: dict[str, dict[str, Any]]
+    config_for_tenant: Callable[[str | None], McpConfigPartition]
     runtime: dict[str, dict[str, Any]]
     operator_dep: Callable[[Request], None]
 
@@ -209,10 +213,7 @@ def _runtime_key(name: str, tenant_id: str | None) -> str:
 
 
 def _config_for(ctx: _McpCtx, tenant_id: str | None) -> dict[str, Any]:
-    key = _tenant_key(tenant_id)
-    if key not in ctx.config_states:
-        ctx.config_states[key] = {"mcp_servers": {}}
-    return ctx.config_states[key]
+    return ctx.config_for_tenant(tenant_id).state
 
 
 def _resolve_oct_bridge_env(request: Any) -> dict[str, str]:
@@ -472,7 +473,7 @@ def _register_mcp_config_and_trust_routes(router: Any, ctx: _McpCtx) -> None:
         request: Request,
     ) -> dict[str, Any]:
         tenant_id = _tenant_id(request)
-        config_state = _config_for(ctx, tenant_id)
+        partition = ctx.config_for_tenant(tenant_id)
         servers = body.get("mcp_servers")
         if not isinstance(servers, dict):
             raise HTTPException(400, "mcp_servers must be an object")
@@ -517,8 +518,8 @@ def _register_mcp_config_and_trust_routes(router: Any, ctx: _McpCtx) -> None:
                     entry["error"] = status[name].get("error")
             elif not enabled and was_enabled:
                 status[name] = _unregister_runtime_mcp(ctx, name, tenant_id)
-        config_state["mcp_servers"] = normalized
-        return {**config_state, "_status": status}
+        partition.replace(normalized)
+        return {**partition.state, "_status": status}
 
     @router.get("/api/mcp/trust")
     def api_mcp_trust_list(request: Request) -> dict[str, Any]:
@@ -846,6 +847,7 @@ def create_mcp_router(
     *,
     registry: Any,
     initial_mcp_servers: Any = None,
+    config_dir: Path | None = None,
     identity_store: Any = None,
     require_auth: bool = False,
     jwt_secret: str | None = None,
@@ -884,14 +886,14 @@ def create_mcp_router(
     mcp_config_state: dict[str, Any] = {"mcp_servers": {}}
     # Configuration and runtime clients are tenant-owned.  A single process
     # may serve many tenants, so neither map may be keyed only by server name.
-    mcp_config_states: dict[str, dict[str, Any]] = {"__legacy__": mcp_config_state}
     mcp_runtime: dict[str, dict[str, Any]] = {}
     _seed_initial_mcp_servers(initial_mcp_servers, mcp_config_state)
+    resolve_config = config_partitions(mcp_config_state, config_dir)
 
     ctx = _McpCtx(
         registry=registry,
         require_auth=require_auth,
-        config_states=mcp_config_states,
+        config_for_tenant=resolve_config,
         runtime=mcp_runtime,
         operator_dep=operator_dep,
     )
@@ -902,8 +904,9 @@ def create_mcp_router(
 
     return McpRouter(
         router=router,
-        config_state=mcp_config_state,
+        config_state=resolve_config(None).state,
         runtime_state=mcp_runtime,
+        config_for_tenant=resolve_config,
     )
 
 

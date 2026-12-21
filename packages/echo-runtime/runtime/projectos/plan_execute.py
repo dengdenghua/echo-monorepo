@@ -8,7 +8,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from runtime.projectos.model import Milestone, Project, Task
+from runtime.projectos.model import (
+    Milestone,
+    Project,
+    Task,
+    normalize_model_tier_preset,
+)
 
 REPLAN_REQUIRED_MARKER = "[REPLAN_REQUIRED]"
 _STOPWORD_TOKENS = frozenset(
@@ -75,6 +80,37 @@ class ModelTierConfig:
         )
 
 
+_PRESET_DEFAULTS: dict[str, tuple[int, int, bool]] = {
+    "balanced": (3, 2, True),
+    "fast": (0, 2, False),
+    "frontier": (2, 3, True),
+}
+
+
+def resolve_model_tier_preset(preset: str, default_model: str) -> ModelTierConfig:
+    """Build a :class:`ModelTierConfig` from a named preset while honoring explicit env overrides."""
+    normalized = normalize_model_tier_preset(preset)
+    cadence_default, fail_default, replan_on_qa = _PRESET_DEFAULTS[normalized]
+    base = ModelTierConfig.from_env(default_model)
+    cadence = (
+        base.review_cadence_tasks
+        if os.environ.get("ECHO_PROJECTOS_REVIEW_CADENCE", "").strip()
+        else cadence_default
+    )
+    fail_limit = (
+        base.max_consecutive_failures_before_replan
+        if os.environ.get("ECHO_PROJECTOS_REPLAN_FAILURE_THRESHOLD", "").strip()
+        else fail_default
+    )
+    return ModelTierConfig(
+        planner_model=base.planner_model,
+        executor_model=base.executor_model,
+        review_cadence_tasks=cadence,
+        max_consecutive_failures_before_replan=fail_limit,
+        replan_on_qa_reject=replan_on_qa,
+    )
+
+
 @dataclass(frozen=True)
 class ReplanTrigger:
     """Context handed to the planner model when execution hits a redline or review cadence."""
@@ -91,10 +127,13 @@ class ReplanTrigger:
 class ReplanDecision:
     """Structured planner verdict on how execution should recover or continue."""
 
-    action: Literal["continue", "retry_with_guidance", "replan_milestone", "block"]
+    action: Literal[
+        "continue", "retry_with_guidance", "replan_milestone", "replan_project", "block"
+    ]
     reason: str = ""
     guidance: str = ""
     revised_tasks: list[Task] = field(default_factory=list)
+    revised_milestones: list[Milestone] = field(default_factory=list)
 
 
 ReplanHook = Callable[[Project, Milestone, ReplanTrigger, list[Task]], ReplanDecision]

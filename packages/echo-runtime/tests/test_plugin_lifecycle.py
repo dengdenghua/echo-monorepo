@@ -186,3 +186,67 @@ def test_plugin_lifecycle_router_requires_confirmation_and_audits(tmp_path: Path
     audit_text = audit_path.read_text(encoding="utf-8")
     assert "plugin_lifecycle_install" in audit_text
     assert "plugin_lifecycle_rollback" in audit_text
+
+
+def test_plugin_lifecycle_import_archive_installs_and_blocks_unsafe_zips(tmp_path: Path) -> None:
+    import base64
+    import io
+    import zipfile
+
+    managed = tmp_path / "managed"
+    source = _plugin(tmp_path / "sources", "1.0.0")
+    audit_path = tmp_path / "audit.jsonl"
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for file_path in sorted(source.rglob("*")):
+            if file_path.is_file():
+                rel = file_path.relative_to(source).as_posix()
+                zf.write(file_path, arcname=f"research-1.0.0/{rel}")
+    archive_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    app = FastAPI()
+    app.include_router(
+        create_plugins_router(
+            plugin_roots=[managed],
+            promotion_audit_path=audit_path,
+        )
+    )
+    client = TestClient(app)
+
+    # Missing confirm_install is rejected
+    unconfirmed = client.post(
+        "/api/plugins/lifecycle/import-archive",
+        json={"filename": "research-1.0.0.zip", "content_base64": archive_b64},
+    )
+    assert unconfirmed.status_code == 400
+
+    # Valid offline plugin archive installs and records audit + rollback history
+    imported = client.post(
+        "/api/plugins/lifecycle/import-archive",
+        json={
+            "filename": "research-1.0.0.zip",
+            "content_base64": archive_b64,
+            "confirm_install": True,
+        },
+    )
+    assert imported.status_code == 200
+    assert imported.json()["plugin_id"] == "research"
+    assert imported.json()["status"] == "committed"
+    assert _installed_version(managed) == "1.0.0"
+    assert "plugin_lifecycle_import_archive" in audit_path.read_text(encoding="utf-8")
+
+    # Unsafe Zip-Slip entry is rejected
+    evil_buf = io.BytesIO()
+    with zipfile.ZipFile(evil_buf, "w") as zf:
+        zf.writestr("../escape.txt", "boom")
+    evil_b64 = base64.b64encode(evil_buf.getvalue()).decode("ascii")
+    denied = client.post(
+        "/api/plugins/lifecycle/import-archive",
+        json={
+            "filename": "evil.zip",
+            "content_base64": evil_b64,
+            "confirm_install": True,
+        },
+    )
+    assert denied.status_code == 400

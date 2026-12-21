@@ -39,6 +39,8 @@ def _apply_composer_markers(*, validated: Any) -> tuple[bool, str, Any]:
                 context.setdefault("workflow_preset", f"{marker_mode}.mode")
                 if marker_mode == "goal":
                     context.setdefault("goal_mode", True)
+                elif marker_mode == "orchestrator":
+                    context.setdefault("orchestrator_mode", True)
                 metadata["context"] = context
                 next_block["metadata"] = metadata
                 patched_input.append(next_block)
@@ -86,6 +88,14 @@ def _route_simple_turn_model(*, text: str, validated: Any) -> Any:
         ) or ""
         _external_model_owner = lifecycle.external_model_owner(validated)
         _is_code_mode_for_routing = bool(_mode_str == "code" or _capability_mode_str)
+        _is_orchestrator_mode = bool(
+            isinstance(_user_ctx_for_complexity, dict)
+            and (
+                _user_ctx_for_complexity.get("orchestrator_mode") is True
+                or str(_user_ctx_for_complexity.get("workflow_mode") or "").strip().lower()
+                == "orchestrator"
+            )
+        )
         _verdict = estimate_turn_complexity(
             text,
             has_explicit_model=bool(
@@ -95,7 +105,7 @@ def _route_simple_turn_model(*, text: str, validated: Any) -> Any:
             is_code_mode=_is_code_mode_for_routing,
             is_swarm_mode=str(_mode_str).lower() in {"swarm", "swarms"},
             is_research_mode=str(_mode_str).lower() in {"deep", "deep_research", "research"},
-            is_goal_mode=bool(getattr(validated, "planning_mode", False)),
+            is_goal_mode=bool(getattr(validated, "planning_mode", False) or _is_orchestrator_mode),
             looks_tool_intent=looks_like_tool_intent(text),
             requires_todo_protocol=should_require_todo_protocol(
                 text,

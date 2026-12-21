@@ -103,8 +103,8 @@ def _observe_code_tool_result(
         ctx._green_verification_convergence_active = False
         ctx._green_convergence_todo_only = False
     if not is_error:
-        from runtime.core.cerebrum.react_guards import _concurrency_semantic_followup_guard
-        from runtime.core.cerebrum.react_types import ReActStep
+        from runtime.core.cerebrum.loop_guards import _concurrency_semantic_followup_guard
+        from runtime.core.cerebrum.loop_types import ReActStep
 
         try:
             args_json = bridge.json.dumps(call.input or {}, ensure_ascii=False, default=str)

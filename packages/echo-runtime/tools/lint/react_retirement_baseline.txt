@@ -1,0 +1,4 @@
+# Frozen compatibility shims allowed to import runtime.core.cerebrum.react_loop
+# Regenerate via: python tools/lint/react_retirement_check.py --write-baseline
+runtime/execution/agent_loop.py
+runtime/sensing/gateway/_realtime_agent_stream_drive_phases.py

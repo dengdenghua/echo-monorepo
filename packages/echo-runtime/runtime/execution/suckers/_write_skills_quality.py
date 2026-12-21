@@ -94,7 +94,14 @@ def _run_tests(
         argv = shlex.split(command)
     else:
         p = Path(str(resolved))
-        if (p / "pytest.ini").exists() or (p / "pyproject.toml").exists():
+        has_python_tests = (
+            (p / "pytest.ini").exists()
+            or (p / "pyproject.toml").exists()
+            or (p / "setup.cfg").exists()
+            or ((p / "tests").is_dir() and any((p / "tests").glob("*.py")))
+            or any(p.glob("test_*.py"))
+        )
+        if has_python_tests:
             # A sandboxed check must not need to write pytest's cache outside
             # the selected project.  Disabling the cache also keeps fixture
             # evaluations free from unrelated ``.pytest_cache`` diffs.

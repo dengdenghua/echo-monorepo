@@ -198,124 +198,63 @@ class LoopController(
             resume_checkpoint_id=build_loop_run_checkpoint(source)["id"],
         )
 
-    def _execute_locked(
-        self,
-        run_id: str,
-        *,
-        cancellation_token: CancellationToken | None = None,
-    ) -> LoopRun:
-        run = self.store.get(run_id)
-        if run is None:
-            raise KeyError(run_id)
-        if cancelled := self._check_for_cancellation(
+    def _fail_run_locked(self, run_id: str, error_text: str) -> LoopRun:
+        run = self.store.mutate(
             run_id,
-            cancellation_token=cancellation_token,
-        ):
-            return cancelled
-        if run.mode not in _VERIFIED_LOOP_MODES | _PRODUCT_LOOP_MODES:
-            verifier_result = _unsupported_mode_result(run.mode)
-            run = self.store.mutate(
-                run_id,
-                lambda current: current.model_copy(
-                    update={
-                        "status": LoopRunStatus.FAILED,
-                        "completed_at": _now_iso(),
-                        "last_error": verifier_result.summary,
-                        "last_verifier_result": verifier_result,
-                    }
-                ),
-            )
-            return self._finalize_learning(run)
-        requires_verifier = run.mode in _VERIFIED_LOOP_MODES
-        workspace_path = _resolve_workspace_path(run, self.workspace_manager)
-        supervisor_run = run.model_copy(update={"workspace_path": workspace_path})
-        if not self._supervisor_start(supervisor_run):
-            return self._latest_run(run_id)
+            lambda current, error_text=error_text: current.model_copy(
+                update={
+                    "status": LoopRunStatus.FAILED,
+                    "completed_at": _now_iso(),
+                    "last_error": error_text,
+                }
+            ),
+        )
+        return self._finalize_learning(run)
+
+    def _complete_without_verifier(
+        self, run_id: str, attempt_success: bool | None, error: str
+    ) -> LoopRun:
         run = self.store.mutate(
             run_id,
             lambda current: current.model_copy(
                 update={
-                    "workspace_path": workspace_path,
-                    "started_at": current.started_at or _now_iso(),
+                    "status": (
+                        LoopRunStatus.COMPLETED
+                        if attempt_success is not False
+                        else LoopRunStatus.FAILED
+                    ),
+                    "completed_at": current.completed_at or _now_iso(),
+                    "last_error": "" if attempt_success is not False else error,
                 }
             ),
         )
-        self._record_trace_run_started(run)
-        run = self._recover_interrupted_attempts(run_id)
-        if run.status == LoopRunStatus.INTERRUPTED:
-            return self._finalize_learning(run)
-        terminal = self._recover_verified_terminal_run(run_id)
-        if terminal is not None:
-            return terminal
-        run = self._latest_run(run_id)
-        if run.status == LoopRunStatus.REPAIRING and not self._supervisor_transition(
-            run,
-            TaskRunStatus.REPAIRING,
-        ):
-            return self._latest_run(run_id)
-        pending_verification = self._pending_verification_attempt(run)
-        if pending_verification is not None:
-            if not requires_verifier:
-                run = self.store.mutate(
-                    run_id,
-                    lambda current: current.model_copy(
-                        update={
-                            "status": (
-                                LoopRunStatus.COMPLETED
-                                if pending_verification.success is not False
-                                else LoopRunStatus.FAILED
-                            ),
-                            "completed_at": current.completed_at or _now_iso(),
-                            "last_error": (
-                                ""
-                                if pending_verification.success is not False
-                                else pending_verification.error
-                                or "runner did not complete successfully"
-                            ),
-                        }
-                    ),
-                )
-                return self._finalize_learning(run)
-            terminal = self._verify_attempt(
-                run_id,
-                pending_verification.attempt_index,
-                workspace_path,
-                cancellation_token=cancellation_token,
-            )
-            if terminal is not None:
-                return terminal
-            run = self._latest_run(run_id)
-        if self._attempts_exhausted_without_terminal(run):
-            run = self._fail_exhausted_after_recovery(run_id)
-            return self._finalize_learning(run)
-        if cancelled := self._check_for_cancellation(
-            run_id,
-            cancellation_token=cancellation_token,
-        ):
-            return cancelled
+        return self._finalize_learning(run)
+
+    def _run_attempt_loop(
+        self,
+        run_id: str,
+        run: LoopRun,
+        workspace_path: str,
+        *,
+        requires_verifier: bool,
+        cancellation_token: CancellationToken | None,
+    ) -> LoopRun:
         max_attempts = run.policy.max_attempts
         for attempt_index in range(len(run.attempts) + 1, max_attempts + 1):
             if cancelled := self._check_for_cancellation(
-                run_id,
-                cancellation_token=cancellation_token,
+                run_id, cancellation_token=cancellation_token
             ):
                 return cancelled
             run = self.store.mutate(
                 run_id,
                 lambda current: current.model_copy(
-                    update={
-                        "status": LoopRunStatus.RUNNING,
-                        "last_error": "",
-                    }
+                    update={"status": LoopRunStatus.RUNNING, "last_error": ""}
                 ),
             )
             if not self._supervisor_transition(run, TaskRunStatus.RUNNING):
                 return self._latest_run(run_id)
             prompt = self._build_attempt_prompt(run)
-            attempt = LoopAttempt(
-                attempt_index=attempt_index,
-                prompt=prompt,
-            )
+            attempt = LoopAttempt(attempt_index=attempt_index, prompt=prompt)
             run = self.store.mutate(
                 run_id,
                 lambda current, attempt=attempt: current.model_copy(
@@ -333,25 +272,21 @@ class LoopController(
             except Exception as exc:
                 if not self._supervisor_heartbeat(run_id):
                     return self._latest_run(run_id)
-                failure_category = _attempt_exception_category(exc)
-                error_text = _attempt_exception_error_text(
-                    exc,
-                    category=failure_category,
-                )
+                cat = _attempt_exception_category(exc)
+                err_text = _attempt_exception_error_text(exc, category=cat)
+                repairable = _attempt_exception_repairable(cat)
                 run = self._record_attempt_exception(
                     run_id,
                     attempt_index,
-                    error_text,
-                    category=failure_category,
+                    err_text,
+                    category=cat,
                     effect_summary={
                         "schema": "echo.loop.attempt_effect_summary.v2",
-                        "emitted_by": (
-                            "react_runtime_exception_contract"
-                            if _attempt_exception_repairable(failure_category)
-                            else "unknown"
-                        ),
-                        "complete": _attempt_exception_repairable(failure_category),
-                        "sealed": _attempt_exception_repairable(failure_category),
+                        "emitted_by": "react_runtime_exception_contract"
+                        if repairable
+                        else "unknown",
+                        "complete": repairable,
+                        "sealed": repairable,
                         "total_tool_count": 0,
                         "read_only_effect_count": 0,
                         "workspace_write_effect_count": 0,
@@ -359,35 +294,17 @@ class LoopController(
                         "external_effect_count": 0,
                         "indeterminate_effect_count": 0,
                         "unsealed_receipt_count": 0,
-                        "unknown_effect_count": (
-                            0 if _attempt_exception_repairable(failure_category) else 1
-                        ),
+                        "unknown_effect_count": 0 if repairable else 1,
                     },
                 )
-                if (
-                    not _attempt_exception_repairable(failure_category)
-                    or attempt_index >= max_attempts
-                ):
+                if not repairable or attempt_index >= max_attempts:
                     if not self._supervisor_heartbeat(run_id):
                         return self._latest_run(run_id)
-                    run = self.store.mutate(
-                        run_id,
-                        lambda current, error_text=error_text: current.model_copy(
-                            update={
-                                "status": LoopRunStatus.FAILED,
-                                "completed_at": _now_iso(),
-                                "last_error": error_text,
-                            }
-                        ),
-                    )
-                    return self._finalize_learning(run)
+                    return self._fail_run_locked(run_id, err_text)
                 run = self.store.mutate(
                     run_id,
-                    lambda current, error_text=error_text: current.model_copy(
-                        update={
-                            "status": LoopRunStatus.REPAIRING,
-                            "last_error": error_text,
-                        }
+                    lambda current, err_text=err_text: current.model_copy(
+                        update={"status": LoopRunStatus.REPAIRING, "last_error": err_text}
                     ),
                 )
                 if not self._supervisor_transition(run, TaskRunStatus.REPAIRING):
@@ -397,33 +314,14 @@ class LoopController(
                 return self._latest_run(run_id)
             run = self._record_attempt_result(run_id, attempt_index, react_result)
             if stopped := self._stopped_after_attempt(
-                run_id,
-                cancellation_token=cancellation_token,
-                latest_result=react_result,
+                run_id, cancellation_token=cancellation_token, latest_result=react_result
             ):
                 return stopped
             if not requires_verifier:
-                product_attempt_succeeded = react_result is not None and react_result.success
-                product_attempt_error = (
-                    "" if product_attempt_succeeded else "runner did not complete successfully"
+                ok = react_result is not None and react_result.success
+                return self._complete_without_verifier(
+                    run_id, ok, "" if ok else "runner did not complete successfully"
                 )
-                run = self.store.mutate(
-                    run_id,
-                    lambda current, product_attempt_succeeded=product_attempt_succeeded, product_attempt_error=product_attempt_error: (
-                        current.model_copy(
-                            update={
-                                "status": (
-                                    LoopRunStatus.COMPLETED
-                                    if product_attempt_succeeded
-                                    else LoopRunStatus.FAILED
-                                ),
-                                "completed_at": _now_iso(),
-                                "last_error": product_attempt_error,
-                            }
-                        )
-                    ),
-                )
-                return self._finalize_learning(run)
             terminal = self._verify_attempt(
                 run_id,
                 attempt_index,
@@ -436,3 +334,81 @@ class LoopController(
         if final_run is None:
             raise KeyError(run_id)
         return final_run
+
+    def _execute_locked(
+        self,
+        run_id: str,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> LoopRun:
+        run = self.store.get(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        if cancelled := self._check_for_cancellation(run_id, cancellation_token=cancellation_token):
+            return cancelled
+        if run.mode not in _VERIFIED_LOOP_MODES | _PRODUCT_LOOP_MODES:
+            verifier_result = _unsupported_mode_result(run.mode)
+            run = self.store.mutate(
+                run_id,
+                lambda current: current.model_copy(
+                    update={
+                        "status": LoopRunStatus.FAILED,
+                        "completed_at": _now_iso(),
+                        "last_error": verifier_result.summary,
+                        "last_verifier_result": verifier_result,
+                    }
+                ),
+            )
+            return self._finalize_learning(run)
+        requires_verifier = run.mode in _VERIFIED_LOOP_MODES
+        workspace_path = _resolve_workspace_path(run, self.workspace_manager)
+        if not self._supervisor_start(run.model_copy(update={"workspace_path": workspace_path})):
+            return self._latest_run(run_id)
+        run = self.store.mutate(
+            run_id,
+            lambda current: current.model_copy(
+                update={
+                    "workspace_path": workspace_path,
+                    "started_at": current.started_at or _now_iso(),
+                }
+            ),
+        )
+        self._record_trace_run_started(run)
+        run = self._recover_interrupted_attempts(run_id)
+        if run.status == LoopRunStatus.INTERRUPTED:
+            return self._finalize_learning(run)
+        if (terminal := self._recover_verified_terminal_run(run_id)) is not None:
+            return terminal
+        run = self._latest_run(run_id)
+        if run.status == LoopRunStatus.REPAIRING and not self._supervisor_transition(
+            run, TaskRunStatus.REPAIRING
+        ):
+            return self._latest_run(run_id)
+        pending = self._pending_verification_attempt(run)
+        if pending is not None:
+            if not requires_verifier:
+                return self._complete_without_verifier(
+                    run_id,
+                    pending.success,
+                    pending.error or "runner did not complete successfully",
+                )
+            terminal = self._verify_attempt(
+                run_id,
+                pending.attempt_index,
+                workspace_path,
+                cancellation_token=cancellation_token,
+            )
+            if terminal is not None:
+                return terminal
+            run = self._latest_run(run_id)
+        if self._attempts_exhausted_without_terminal(run):
+            return self._finalize_learning(self._fail_exhausted_after_recovery(run_id))
+        if cancelled := self._check_for_cancellation(run_id, cancellation_token=cancellation_token):
+            return cancelled
+        return self._run_attempt_loop(
+            run_id,
+            run,
+            workspace_path,
+            requires_verifier=requires_verifier,
+            cancellation_token=cancellation_token,
+        )

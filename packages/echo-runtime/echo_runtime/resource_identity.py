@@ -96,9 +96,7 @@ def photo_asset_reference(
     source_id = _library_id(library_id)
     locator = _relative_path(relative_path)
     revision = photo_asset_revision(size=size, mtime_ns=mtime_ns)
-    digest = hashlib.sha256(
-        f"{source_id}\x00{locator}\x00{revision}".encode()
-    ).hexdigest()
+    digest = hashlib.sha256(f"{source_id}\x00{locator}\x00{revision}".encode()).hexdigest()
     return PhotoAssetReference(source_id, digest, revision)
 
 

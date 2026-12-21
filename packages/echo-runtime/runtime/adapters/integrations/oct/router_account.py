@@ -50,20 +50,29 @@ if FASTAPI_AVAILABLE:
         max_tokens: int = 2048
 
 
-def create_account_router(
+def _link_to_response(link: OctLink) -> OctLinkResponse:
+    return OctLinkResponse(
+        oct_user_id=link.oct_user_id,
+        email=link.email,
+        linked_at=link.linked_at,
+        last_synced_at=link.last_synced_at,
+        credits=link.credits_snapshot or {},
+        token_invalid=bool(link.token_invalid),
+        token_invalid_reason=link.token_invalid_reason,
+    )
+
+
+def _make_oct_account_ops(
     *,
     config: OctConfig,
     link_store: OctLinkStore,
-    identity_store: Any = None,
-    require_auth: bool = False,
-    jwt_secret: str | None = None,
-    jwt_issuer: str | None = None,
-    jwt_audience: str | None = None,
-    http_client: Any = None,
-) -> Any:
-    require_fastapi(__name__)
-
-    router = APIRouter(prefix="/api/account/oct", tags=["oct"])
+    identity_store: Any,
+    require_auth: bool,
+    jwt_secret: str | None,
+    jwt_issuer: str | None,
+    jwt_audience: str | None,
+    http_client: Any,
+) -> dict[str, Any]:
     base = config.base_url.rstrip("/")
     timeout = config.request_timeout_seconds
 
@@ -97,19 +106,7 @@ def create_account_router(
             )
         return link
 
-    def _link_to_response(link: OctLink) -> OctLinkResponse:
-        return OctLinkResponse(
-            oct_user_id=link.oct_user_id,
-            email=link.email,
-            linked_at=link.linked_at,
-            last_synced_at=link.last_synced_at,
-            credits=link.credits_snapshot or {},
-            token_invalid=bool(link.token_invalid),
-            token_invalid_reason=link.token_invalid_reason,
-        )
-
     def _get(actor: str, link: OctLink, path: str, **params: Any) -> dict[str, Any]:
-        """带 dead-token 处理的网关 GET。"""
         try:
             return get_auth(
                 f"{base}{path}",
@@ -139,26 +136,28 @@ def create_account_router(
                 raise HTTPException(401, "oct 登录已过期 · 请重新登录") from exc
             raise HTTPException(502, f"oct gateway: {exc}") from exc
 
-    # ─── 绑定展示 / 刷新 / 解绑 ─────────────────────────
+    return {
+        "require_enabled": _require_enabled,
+        "actor": _actor,
+        "link_or_404": _link_or_404,
+        "get": _get,
+        "post": _post,
+    }
 
-    @router.get("", response_model=OctLinkResponse | None)
-    def show(request: Request) -> OctLinkResponse | None:
-        _require_enabled()
-        actor = _actor(request)
-        link = link_store.get(actor)
-        # "Not linked" is an ordinary account state, not a missing API
-        # resource. Returning JSON null keeps the workspace boot path free of
-        # expected 404 noise; mutation and usage routes still fail closed via
-        # _link_or_404 when a binding is actually required.
-        if link is None:
-            return None
-        # snapshot 为空时顺手刷一次
-        if not link.credits_snapshot:
-            return refresh(request)
-        return _link_to_response(link)
 
-    @router.post("/refresh", response_model=OctLinkResponse)
-    def refresh(request: Request) -> OctLinkResponse:
+def _register_oct_account_routes(
+    router: Any,
+    *,
+    link_store: OctLinkStore,
+    ops: dict[str, Any],
+) -> None:
+    _require_enabled = ops["require_enabled"]
+    _actor = ops["actor"]
+    _link_or_404 = ops["link_or_404"]
+    _get = ops["get"]
+    _post = ops["post"]
+
+    def _refresh_account(request: Request) -> OctLinkResponse:
         _require_enabled()
         actor = _actor(request)
         link = _link_or_404(actor)
@@ -168,20 +167,32 @@ def create_account_router(
         updated = link_store.update_credits(actor, snapshot, now=time.time())
         return _link_to_response(updated or link)
 
+    @router.get("", response_model=OctLinkResponse | None)
+    def show(request: Request) -> OctLinkResponse | None:
+        _require_enabled()
+        actor = _actor(request)
+        link = link_store.get(actor)
+        if link is None:
+            return None
+        if not link.credits_snapshot:
+            return _refresh_account(request)
+        return _link_to_response(link)
+
+    @router.post("/refresh", response_model=OctLinkResponse)
+    def refresh(request: Request) -> OctLinkResponse:
+        return _refresh_account(request)
+
     @router.delete("/link")
     def unlink(request: Request) -> dict[str, bool]:
         _require_enabled()
         actor = _actor(request)
         return {"unlinked": link_store.delete(actor)}
 
-    # ─── 会员 / 用量 / 签到 ─────────────────────────
-
     @router.get("/membership")
     def membership(request: Request) -> dict[str, Any]:
         _require_enabled()
         actor = _actor(request)
-        link = _link_or_404(actor)
-        return _get(actor, link, "/account/membership")
+        return _get(actor, _link_or_404(actor), "/account/membership")
 
     @router.get("/usage")
     def usage(request: Request, page: int = 1, page_size: int = 50) -> dict[str, Any]:
@@ -193,15 +204,12 @@ def create_account_router(
     def daily_claim(request: Request) -> dict[str, Any]:
         _require_enabled()
         actor = _actor(request)
-        link = _link_or_404(actor)
-        result = _post(actor, link, "/account/daily-claim", {})
+        result = _post(actor, _link_or_404(actor), "/account/daily-claim", {})
         try:
-            refresh(request)
+            _refresh_account(request)
         except Exception as exc:  # noqa: BLE001
             logger.debug("post-claim refresh failed: %s", exc)
         return result
-
-    # ─── 商品 / 预估 / 订单 ─────────────────────────
 
     @router.get("/goods")
     def goods(request: Request) -> dict[str, Any]:
@@ -213,10 +221,9 @@ def create_account_router(
     def estimate(body: EstimateRequest, request: Request) -> dict[str, Any]:
         _require_enabled()
         actor = _actor(request)
-        link = _link_or_404(actor)
         return _post(
             actor,
-            link,
+            _link_or_404(actor),
             "/billing/estimate",
             {
                 "model": body.model,
@@ -229,29 +236,49 @@ def create_account_router(
     def create_order(body: OrderRequest, request: Request) -> dict[str, Any]:
         _require_enabled()
         actor = _actor(request)
-        link = _link_or_404(actor)
         return _post(
             actor,
-            link,
+            _link_or_404(actor),
             "/billing/orders",
-            {
-                "goodsId": body.goods_id,
-                "currency": body.currency,
-            },
+            {"goodsId": body.goods_id, "currency": body.currency},
         )
 
     @router.get("/orders/{order_no}")
     def find_order(order_no: str, request: Request) -> dict[str, Any]:
         _require_enabled()
         actor = _actor(request)
-        link = _link_or_404(actor)
-        result = _get(actor, link, f"/billing/orders/{order_no}")
-        # 支付成功顺手刷余额
+        result = _get(actor, _link_or_404(actor), f"/billing/orders/{order_no}")
         if isinstance(result, dict) and result.get("status") == "PAID":
             try:
-                refresh(request)
+                _refresh_account(request)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("post-payment refresh failed: %s", exc)
         return result
 
+
+def create_account_router(
+    *,
+    config: OctConfig,
+    link_store: OctLinkStore,
+    identity_store: Any = None,
+    require_auth: bool = False,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    jwt_audience: str | None = None,
+    http_client: Any = None,
+) -> Any:
+    require_fastapi(__name__)
+
+    router = APIRouter(prefix="/api/account/oct", tags=["oct"])
+    ops = _make_oct_account_ops(
+        config=config,
+        link_store=link_store,
+        identity_store=identity_store,
+        require_auth=require_auth,
+        jwt_secret=jwt_secret,
+        jwt_issuer=jwt_issuer,
+        jwt_audience=jwt_audience,
+        http_client=http_client,
+    )
+    _register_oct_account_routes(router, link_store=link_store, ops=ops)
     return router

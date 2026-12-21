@@ -1,12 +1,12 @@
-from runtime.core.cerebrum.react_guards import _todo_protocol_completion_guard
-from runtime.core.cerebrum.react_parsing import _latest_todo_items
-from runtime.core.cerebrum.react_todo_protocol_guards import _has_tool_work_after_latest_todo
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_guards import _todo_protocol_completion_guard
+from runtime.core.cerebrum.loop_parsing import _latest_todo_items
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.core.cerebrum.todo_protocol import (
     context_mode,
     render_todo_protocol_guidance,
     should_require_todo_protocol,
 )
+from runtime.core.cerebrum.todo_protocol_guards import _has_tool_work_after_latest_todo
 
 
 def test_todo_protocol_skips_short_acknowledgements() -> None:

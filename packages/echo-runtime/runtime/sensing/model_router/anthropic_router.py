@@ -130,20 +130,7 @@ class AnthropicModelRouter(Provider, ModelRouter):
 
             current_cancellation_token().throw_if_cancelled()
 
-            system_text, user_assistant_msgs = _split_system(request.messages)
-
-            if request.images_b64 and user_assistant_msgs:
-                _attach_images_to_last_user(
-                    user_assistant_msgs,
-                    request.images_b64,
-                )
-
-            tool_dicts = [t.model_dump() for t in request.tools] if request.tools else None
-            system_arg, cached_msgs, cached_tools = _apply_prompt_cache_hints(
-                system_text,
-                user_assistant_msgs,
-                tool_dicts,
-            )
+            system_arg, cached_msgs, cached_tools = _prepare_cached_request_parts(request)
 
             # Extended thinking · capable models (Sonnet 4+, Opus 4+)
             # emit a separate thinking block when ``thinking={"type":
@@ -299,127 +286,119 @@ class AnthropicModelRouter(Provider, ModelRouter):
                 provider="anthropic",
             )
 
+    def _build_stream_kwargs(self, request: ModelRequest, model: str) -> dict[str, Any]:
+        system_arg, cached_msgs, cached_tools = _prepare_cached_request_parts(request)
+        create_kwargs: dict[str, Any] = {
+            "model": model,
+            "max_tokens": request.max_tokens,
+            "temperature": request.temperature,
+            "system": system_arg,
+            "messages": cached_msgs,
+        }
+        if cached_tools is not None:
+            create_kwargs["tools"] = cached_tools
+            if request.require_tool_use:
+                create_kwargs["tool_choice"] = {"type": "any"}
+        elif request.enable_thinking:
+            requested_budget = (
+                thinking_budget_for_effort(request.reasoning_effort, request.max_tokens)
+                if request.reasoning_effort
+                else request.thinking_budget
+            )
+            budget = min(requested_budget, max(1024, request.max_tokens - 256))
+            create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            create_kwargs["temperature"] = 1.0
+        return create_kwargs
+
+    def _build_stream_done_event(
+        self,
+        *,
+        span: Any,
+        model: str,
+        final_msg: Any,
+        stream_tool_calls: dict[str, ToolCall],
+        pending_tool: tuple[str | None, str | None],
+    ):
+        from .models import ModelStreamEvent
+
+        text, thinking = _extract_text_and_thinking(final_msg)
+        usage = getattr(final_msg, "usage", None)
+        in_tok = getattr(usage, "input_tokens", 0) if usage is not None else 0
+        out_tok = getattr(usage, "output_tokens", 0) if usage is not None else 0
+        cache_read = (getattr(usage, "cache_read_input_tokens", 0) if usage is not None else 0) or 0
+        cache_create = (
+            getattr(usage, "cache_creation_input_tokens", 0) if usage is not None else 0
+        ) or 0
+        usd = _estimate_usd(model, in_tok, out_tok)
+        stop_reason = getattr(final_msg, "stop_reason", None) or "stop"
+        record_gen_ai_cost(
+            span,
+            system="anthropic",
+            model=model,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            usd=usd,
+            finish_reasons=[stop_reason],
+        )
+        pending_id, pending_name = pending_tool
+        if pending_id and pending_name:
+            stream_tool_calls[pending_id] = ToolCall(
+                id=pending_id,
+                name=pending_name,
+                arguments_error="incomplete tool argument stream",
+            )
+        tool_calls = _tool_calls_from_content(
+            getattr(final_msg, "content", None), stream_tool_calls
+        )
+        return ModelStreamEvent(
+            type="done",
+            final=ModelResponse(
+                text=text,
+                thinking=thinking,
+                tool_calls=tool_calls,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cache_read_tokens=cache_read,
+                cache_creation_tokens=cache_create,
+                cost=CostEntry(tokens_in=in_tok, tokens_out=out_tok, usd=usd),
+                finish_reason=stop_reason,
+                model=model,
+                provider="anthropic",
+            ),
+        )
+
+    def _notify_stream_error(self, model: str, exc: Exception) -> None:
+        try:
+            from runtime.safety.hooks.runner import dispatch_notification
+
+            err_name = type(exc).__name__
+            is_rate = "RateLimit" in err_name or "429" in str(exc)
+            dispatch_notification(
+                kind="rate_limit" if is_rate else "provider_down",
+                details={
+                    "provider": "anthropic",
+                    "model": model,
+                    "error_type": err_name,
+                    "error_message": str(exc)[:200],
+                },
+            )
+        except (ConnectionError, TimeoutError, TypeError, ValueError) as notify_exc:
+            _logger.debug("notification dispatch failed: %s", notify_exc)
+
     def call_stream(self, request: ModelRequest):
-        """Real streaming via Anthropic SDK's ``messages.stream()``.
-
-        Yields ``ModelStreamEvent`` in roughly this shape:
-
-            thinking_delta* · 0..N chunks of the extended-thinking
-                              trace, emitted as the server produces
-                              them. Only present when the provider
-                              actually supports thinking blocks and
-                              honored our request flag — proxies
-                              like ``claude-mirror`` that strip
-                              ``thinking=enabled`` emit no thinking
-                              events and the reasoning comes through
-                              as inline ``<thinking>`` XML inside
-                              text_delta instead (the SSE consumer
-                              cleans that up on the ``done`` event).
-            text_delta+       · 1..N chunks of the visible reply body.
-            done              · exactly once, carrying the aggregated
-                                ``ModelResponse`` so cost tracking and
-                                the upstream ``_extract_text_and_thinking``
-                                re-clean pass run against the final
-                                message, not a partial view.
-
-        Implementation notes:
-            * Re-uses the same ``create_kwargs`` shape as ``call()``
-              (system prompt, thinking params, cache_control) — the
-              only difference is ``messages.stream()`` vs
-              ``messages.create()``. Keeping the two paths symmetric
-              means any request-side fix in one lands in the other
-              too.
-            * The ``done`` event's ``final`` carries a
-              ``ModelResponse`` built from the SDK's
-              ``stream.get_final_message()``, not from the deltas
-              we accumulated — so cost/usage numbers come from the
-              authoritative server count.
-            * Errors mirror ``call()`` behavior: dispatch a
-              ``rate_limit`` / ``provider_down`` notification, then
-              re-raise. Streaming consumers get an exception out of
-              ``next()`` / ``for`` on the generator; they should
-              treat it the same way as a ``call()`` exception.
-        """
+        """Real streaming via Anthropic SDK's ``messages.stream()``."""
         from .models import ModelStreamEvent
 
         model = request.model or self.default_model
-        with trace_stage(
-            "eyes.anthropic_stream",
-            **{"echo.model": model},
-        ) as span:
-            system_text, user_assistant_msgs = _split_system(request.messages)
-            if request.images_b64 and user_assistant_msgs:
-                _attach_images_to_last_user(
-                    user_assistant_msgs,
-                    request.images_b64,
-                )
-
-            tool_dicts = [t.model_dump() for t in request.tools] if request.tools else None
-            system_arg, cached_msgs, cached_tools = _apply_prompt_cache_hints(
-                system_text,
-                user_assistant_msgs,
-                tool_dicts,
-            )
-
-            create_kwargs: dict[str, Any] = {
-                "model": model,
-                "max_tokens": request.max_tokens,
-                "temperature": request.temperature,
-                "system": system_arg,
-                "messages": cached_msgs,
-            }
-            # Tool catalog · when the caller opted into native
-            # tool_use, translate our ``ToolSpec`` objects into
-            # Anthropic's expected dict shape. Tools and thinking
-            # are mutually exclusive per the API contract — tools
-            # wins because the caller explicitly passed a tool list
-            # (whereas enable_thinking defaults to on for Claude 4+
-            # via our fast-path heuristic).
-            if cached_tools is not None:
-                create_kwargs["tools"] = cached_tools
-                # ``{"type": "any"}`` forces *some* tool call without naming
-                # which — the agentic loop asks for it after a prose-only
-                # round so narration is not an available decode. Omitted
-                # otherwise so the default (auto) semantics are unchanged.
-                # See ``_LoopState.zero_action_rounds``.
-                if request.require_tool_use:
-                    create_kwargs["tool_choice"] = {"type": "any"}
-            elif request.enable_thinking:
-                requested_budget = (
-                    thinking_budget_for_effort(
-                        request.reasoning_effort,
-                        request.max_tokens,
-                    )
-                    if request.reasoning_effort
-                    else request.thinking_budget
-                )
-                budget = min(
-                    requested_budget,
-                    max(1024, request.max_tokens - 256),
-                )
-                create_kwargs["thinking"] = {
-                    "type": "enabled",
-                    "budget_tokens": budget,
-                }
-                create_kwargs["temperature"] = 1.0
-
-            # Per-tool_use state · Anthropic streams tool_use
-            # content as a ``content_block_start`` (carrying name
-            # and id) then a sequence of ``content_block_delta``
-            # with ``type=input_json_delta`` chunks, then a
-            # ``content_block_stop``. We buffer partial JSON here
-            # and emit one ``tool_use`` event per completed block.
+        with trace_stage("eyes.anthropic_stream", **{"echo.model": model}) as span:
+            create_kwargs = self._build_stream_kwargs(request, model)
             _tool_id: str | None = None
             _tool_name: str | None = None
             _tool_input_buf: list[str] = []
             _tool_initial_input: Any = {}
             _stream_tool_calls: dict[str, ToolCall] = {}
-
             final_msg: Any = None
             try:
-                # Cancellation: import lazily so the safety subpackage
-                # stays an optional dependency at import time. Polled
-                # before opening the stream and again per-chunk below.
                 from runtime.safety.approval.cancellation import (
                     OperationCancelled,
                     current_cancellation_token,
@@ -430,24 +409,11 @@ class AnthropicModelRouter(Provider, ModelRouter):
 
                 with self._client.messages.stream(**create_kwargs) as stream:
                     for event in stream:
-                        # Per-chunk cancellation check. If the client
-                        # disconnected mid-stream we close the underlying
-                        # stream and stop billing immediately.
                         if _cancel_token.is_cancelled:
                             with contextlib.suppress(Exception):
                                 stream.close()
-                            raise OperationCancelled(
-                                _cancel_token.reason or "cancelled mid-stream",
-                            )
+                            raise OperationCancelled(_cancel_token.reason or "cancelled mid-stream")
                         etype = getattr(event, "type", None)
-                        # Tool-use block lifecycle ·
-                        #   content_block_start · block announces
-                        #     ``type=tool_use`` with name + id
-                        #   content_block_delta with
-                        #     ``type=input_json_delta`` · buffered
-                        #     chunks of the input JSON
-                        #   content_block_stop · flush the buffer,
-                        #     parse, emit ``tool_use`` event
                         if etype == "content_block_start":
                             block = getattr(event, "content_block", None)
                             if block is not None and getattr(block, "type", None) == "tool_use":
@@ -465,10 +431,7 @@ class AnthropicModelRouter(Provider, ModelRouter):
                                     value=raw_json if _tool_input_buf else _tool_initial_input,
                                 )
                                 _stream_tool_calls[call.id] = call
-                                yield ModelStreamEvent(
-                                    type="tool_use",
-                                    tool_call=call,
-                                )
+                                yield ModelStreamEvent(type="tool_use", tool_call=call)
                                 _tool_id = None
                                 _tool_name = None
                                 _tool_input_buf = []
@@ -480,120 +443,26 @@ class AnthropicModelRouter(Provider, ModelRouter):
                             continue
                         dtype = getattr(delta, "type", None)
                         if dtype == "text_delta":
-                            text = getattr(delta, "text", "") or ""
-                            if text:
-                                yield ModelStreamEvent(
-                                    type="text_delta",
-                                    delta=text,
-                                )
+                            if text := (getattr(delta, "text", "") or ""):
+                                yield ModelStreamEvent(type="text_delta", delta=text)
                         elif dtype == "thinking_delta":
-                            t = getattr(delta, "thinking", "") or ""
-                            if t:
-                                yield ModelStreamEvent(
-                                    type="thinking_delta",
-                                    delta=t,
-                                )
+                            if t := (getattr(delta, "thinking", "") or ""):
+                                yield ModelStreamEvent(type="thinking_delta", delta=t)
                         elif dtype == "input_json_delta":
-                            # Buffer · emitted as a single tool_use
-                            # event on content_block_stop.
                             partial = getattr(delta, "partial_json", "") or ""
-                            if partial:  # noqa: SIM102
-                                # Guard against pathologically large tool
-                                # inputs (e.g. base64-encoded blobs). The
-                                # Anthropic API enforces its own limits, but
-                                # a defensive cap prevents unbounded memory
-                                # growth if those limits ever change.
-                                if sum(len(s) for s in _tool_input_buf) < 1_000_000:
-                                    _tool_input_buf.append(partial)
-                        # signature_delta and other unknown delta
-                        # types are ignored · not relevant to chat.
+                            if partial and sum(len(s) for s in _tool_input_buf) < 1_000_000:
+                                _tool_input_buf.append(partial)
                     final_msg = stream.get_final_message()
             except Exception as exc:
-                try:
-                    from runtime.safety.hooks.runner import (
-                        dispatch_notification,
-                    )
-
-                    err_name = type(exc).__name__
-                    is_rate = "RateLimit" in err_name or "429" in str(exc)
-                    dispatch_notification(
-                        kind="rate_limit" if is_rate else "provider_down",
-                        details={
-                            "provider": "anthropic",
-                            "model": model,
-                            "error_type": err_name,
-                            "error_message": str(exc)[:200],
-                        },
-                    )
-                except (ConnectionError, TimeoutError, TypeError, ValueError) as exc:
-                    _logger.debug("notification dispatch failed: %s", exc)
+                self._notify_stream_error(model, exc)
                 raise
 
-            text, thinking = _extract_text_and_thinking(final_msg)
-            in_tok = (
-                getattr(final_msg.usage, "input_tokens", 0) if hasattr(final_msg, "usage") else 0
-            )
-            out_tok = (
-                getattr(final_msg.usage, "output_tokens", 0) if hasattr(final_msg, "usage") else 0
-            )
-            cache_read = (
-                getattr(final_msg.usage, "cache_read_input_tokens", 0)
-                if hasattr(final_msg, "usage")
-                else 0
-            ) or 0
-            cache_create = (
-                getattr(final_msg.usage, "cache_creation_input_tokens", 0)
-                if hasattr(final_msg, "usage")
-                else 0
-            ) or 0
-            usd = _estimate_usd(model, in_tok, out_tok)
-
-            record_gen_ai_cost(
-                span,
-                system="anthropic",
+            yield self._build_stream_done_event(
+                span=span,
                 model=model,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                usd=usd,
-                finish_reasons=[
-                    getattr(final_msg, "stop_reason", None) or "stop",
-                ],
-            )
-
-            # Harvest tool_calls from the final message · these are
-            # also emitted live via ``tool_use`` events during the
-            # stream, but the ``done`` frame's ``ModelResponse``
-            # carries the full list for consumers that want a
-            # single source of truth.
-            if _tool_id and _tool_name:
-                _stream_tool_calls[_tool_id] = ToolCall(
-                    id=_tool_id,
-                    name=_tool_name,
-                    arguments_error="incomplete tool argument stream",
-                )
-            tool_calls = _tool_calls_from_content(
-                getattr(final_msg, "content", None), _stream_tool_calls
-            )
-
-            yield ModelStreamEvent(
-                type="done",
-                final=ModelResponse(
-                    text=text,
-                    thinking=thinking,
-                    tool_calls=tool_calls,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    cache_read_tokens=cache_read,
-                    cache_creation_tokens=cache_create,
-                    cost=CostEntry(
-                        tokens_in=in_tok,
-                        tokens_out=out_tok,
-                        usd=usd,
-                    ),
-                    finish_reason=(getattr(final_msg, "stop_reason", None) or "stop"),
-                    model=model,
-                    provider="anthropic",
-                ),
+                final_msg=final_msg,
+                stream_tool_calls=_stream_tool_calls,
+                pending_tool=(_tool_id, _tool_name),
             )
 
 
@@ -617,16 +486,39 @@ def _should_cache_system(text: str) -> bool:
     return len(text) >= max(_CACHE_MIN_CHARS, _MCC)
 
 
+def _prepare_cached_request_parts(
+    request: ModelRequest,
+) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """Partition static/volatile system blocks, attach images, and apply cache hints."""
+    system_text, volatile_sys, user_assistant_msgs = _split_system_partitioned(request.messages)
+    if request.images_b64 and user_assistant_msgs:
+        _attach_images_to_last_user(user_assistant_msgs, request.images_b64)
+    tool_dicts = [t.model_dump() for t in request.tools] if request.tools else None
+    return _apply_prompt_cache_hints(
+        system_text,
+        user_assistant_msgs,
+        tool_dicts,
+        volatile_system_text=volatile_sys,
+    )
+
+
 def _apply_prompt_cache_hints(
     system_text: str,
     messages: list[dict[str, Any]],
     tool_dicts: list[dict[str, Any]] | None,
+    *,
+    volatile_system_text: str = "",
 ) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]] | None]:
     from .prompt_cache import prepare_cached_messages, prepare_cached_tools
 
     has_system_cache = bool(system_text and _should_cache_system(system_text))
     system_arg: Any = None
-    if system_text:
+    if system_text and volatile_system_text:
+        static_block: dict[str, Any] = {"type": "text", "text": system_text}
+        if has_system_cache:
+            static_block["cache_control"] = {"type": "ephemeral"}
+        system_arg = [static_block, {"type": "text", "text": volatile_system_text}]
+    elif system_text:
         if has_system_cache:
             system_arg = [
                 {
@@ -637,6 +529,8 @@ def _apply_prompt_cache_hints(
             ]
         else:
             system_arg = system_text
+    elif volatile_system_text:
+        system_arg = volatile_system_text
     cached_tools = prepare_cached_tools(tool_dicts) if tool_dicts else None
     has_tools_cache = bool(
         cached_tools and any(isinstance(t, dict) and "cache_control" in t for t in cached_tools)
@@ -649,12 +543,18 @@ def _apply_prompt_cache_hints(
     return system_arg, cached_messages, cached_tools
 
 
-def _split_system(messages: list[Message]) -> tuple[str, list[dict]]:
-    sys_parts: list[str] = []
+def _split_system_partitioned(messages: list[Message]) -> tuple[str, str, list[dict]]:
+    """Split static system prefix, volatile system notes, and non-system turns."""
+    static_parts: list[str] = []
+    volatile_parts: list[str] = []
     rest: list[dict] = []
     for m in messages:
         if m.role == "system":
-            sys_parts.append(m.content)
+            text = str(m.content or "")
+            if getattr(m, "cache_volatile", False):
+                volatile_parts.append(text)
+            else:
+                static_parts.append(text)
         else:
             content = m.content
             # Normalize OpenAI-shaped ``image_url`` content blocks (built
@@ -668,7 +568,14 @@ def _split_system(messages: list[Message]) -> tuple[str, list[dict]]:
             if isinstance(content, list):
                 content = [_normalize_image_block(b) for b in content]
             rest.append({"role": m.role, "content": content})
-    return "\n\n".join(sys_parts), rest
+    return "\n\n".join(static_parts), "\n\n".join(volatile_parts), rest
+
+
+def _split_system(messages: list[Message]) -> tuple[str, list[dict]]:
+    static_sys, volatile_sys, rest = _split_system_partitioned(messages)
+    if static_sys and volatile_sys:
+        return f"{static_sys}\n\n{volatile_sys}", rest
+    return static_sys or volatile_sys, rest
 
 
 def _normalize_image_block(block: dict[str, Any]) -> dict[str, Any]:

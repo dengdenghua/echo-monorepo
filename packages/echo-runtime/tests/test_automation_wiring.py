@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 def test_computer_use_loop_registers_from_router_planner():
     from runtime.execution.suckers import SkillRegistry
@@ -78,7 +80,7 @@ class _RecordingRouter:
     """Captures the ModelRequest the planner sends and returns a done action."""
 
     def __init__(self) -> None:
-        self.last = None
+        self.last: Any = None
 
     def call(self, request):
         self.last = request
@@ -126,7 +128,7 @@ class _FakeTrack:
         from runtime.execution.suckers.browser_backend import Track
 
         self.track = track or Track.ELECTRON
-        self.calls = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_navigate = fail_navigate
 
     def available(self):
@@ -410,6 +412,8 @@ def test_planner_injects_grounding_into_prompt(tmp_path):
     rec = _RecordingRouter()
     planner = ModelRouterVisionPlanner(
         router=rec,
+        include_som_overlay=False,
+        window_enumerator=lambda: [],
         grounding=lambda: "On-screen windows:\n- Finder @ (0,0) 800x600",
     )
     planner.next_action(goal="open a file", screenshot_path=str(shot), history=[])
@@ -425,7 +429,9 @@ def test_planner_pure_pixel_without_grounding(tmp_path):
     shot = tmp_path / "s.png"
     shot.write_bytes(b"\x89PNG\r\n")
     rec = _RecordingRouter()
-    planner = ModelRouterVisionPlanner(router=rec)  # grounding=None (default)
+    planner = ModelRouterVisionPlanner(
+        router=rec, include_som_overlay=False, window_enumerator=lambda: []
+    )  # grounding=None (default)
     planner.next_action(goal="open a file", screenshot_path=str(shot), history=[])
 
     assert "On-screen windows" not in rec.last.messages[1].content
@@ -439,7 +445,12 @@ def test_planner_grounding_failure_is_swallowed(tmp_path):
 
     shot = tmp_path / "s.png"
     shot.write_bytes(b"\x89PNG\r\n")
-    planner = ModelRouterVisionPlanner(router=_RecordingRouter(), grounding=_boom)
+    planner = ModelRouterVisionPlanner(
+        router=_RecordingRouter(),
+        grounding=_boom,
+        include_som_overlay=False,
+        window_enumerator=lambda: [],
+    )
     # A failing grounding hook must NOT break the planner step.
     out = planner.next_action(goal="g", screenshot_path=str(shot), history=[])
     assert isinstance(out, dict)

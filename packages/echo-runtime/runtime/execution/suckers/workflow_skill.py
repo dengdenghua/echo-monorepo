@@ -9,12 +9,17 @@ schema, progress narration and result mapping.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from runtime.execution.workflow import (
+    PTC_READ_ONLY_TOOLS,
     WorkflowEngine,
     WorkflowObserver,
+    get_ptc_worker_pool,
+    is_warm_pool_enabled,
+    make_registry_tool_dispatcher,
 )
 
 from ._delegation_skills_common import _emit_orchestration_progress, _emit_workflow_settlement
@@ -23,13 +28,19 @@ from .registry import Skill, SkillRegistry
 _log = logging.getLogger("runtime.execution.suckers.workflow")
 
 _ENGINE: WorkflowEngine | None = None
+_DEFAULT_REGISTRY: SkillRegistry | None = None
 
 
 def get_workflow_engine() -> WorkflowEngine:
     """The process-wide workflow engine (deployment knobs defaulted)."""
     global _ENGINE
     if _ENGINE is None:
-        _ENGINE = WorkflowEngine()
+        tool_dispatch = (
+            make_registry_tool_dispatcher(_DEFAULT_REGISTRY)
+            if _DEFAULT_REGISTRY is not None
+            else None
+        )
+        _ENGINE = WorkflowEngine(tool_dispatch=tool_dispatch)
     return _ENGINE
 
 
@@ -208,6 +219,8 @@ ordinary thunk failure becomes `None`, a fatal error (bad option, cap \
 tripped, infrastructure fault) aborts the whole script.
 - `pipeline(items, *stages)` — run per-item stage chains concurrently; \
 an ordinary stage failure drops THAT item to `None`, fatals abort.
+- `await tool(name, arguments)` — run a read-only workspace/web tool \
+(e.g. `read_file`, `glob_files`, `grep_text`, `list_cwd`, `code_search`) inside the workflow when host tool dispatch is attached.
 
 The script ends with `return <json-value>` (top-level `await` allowed). \
 The return value must be plain JSON data. Do NOT assign a top-level \
@@ -226,8 +239,100 @@ pipelines) that fixed `call_agent_parallel` envelopes cannot express.
 """
 
 
+_PTC_MAX_RESULT_CHARS = 16_000
+
+_RUN_CODE_QUERY_DESCRIPTION = """\
+Execute a short read-only Python script in the isolated workflow sandbox to batch \
+and filter multiple file/code/web reads in one turn (Programmatic Tool Calling).
+
+Instead of issuing many sequential read/grep/glob calls that flood the context \
+window, write a script that calls `await tool(name, arguments)` (or \
+`await parallel([lambda: tool(...), ...])`), filters/aggregates the raw outputs \
+inside the sandbox, and returns ONLY the compact JSON summary via `return <value>`.
+
+Allowed read-only tools: `read_file`, `read_file_range`, `glob_files`, `grep_text`, \
+`list_cwd`, `file_stats`, `tree`, `code_analyze`, `code_search`, `code_find_symbol`, \
+`web_fetch`. `agent()` and write/shell tools are disabled.
+"""
+
+
+def _bound_ptc_result(value: Any, *, max_chars: int = _PTC_MAX_RESULT_CHARS) -> Any:
+    if value is None:
+        return None
+    try:
+        serialized = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        serialized = str(value)
+    if len(serialized) <= max_chars:
+        return value
+    return serialized[:max_chars] + "\n...[truncated]"
+
+
+def _make_ptc_query_handler(registry: SkillRegistry) -> Any:
+    async def _run_code_query(
+        *,
+        script: str,
+        args: dict[str, Any] | None = None,
+        max_tool_calls: int | None = None,
+        **_: Any,
+    ) -> dict[str, Any]:
+        """Run a bounded read-only PTC script against ``registry``."""
+        bounded_tools = min(max(1, int(max_tool_calls or 32)), 64)
+        engine = WorkflowEngine(
+            allow_agents=False,
+            max_total_agents=0,
+            max_total_tools=bounded_tools,
+            allowed_tools=PTC_READ_ONLY_TOOLS,
+            run_timeout_ms=30_000,
+            sync_timeout_ms=5_000,
+            tool_dispatch=make_registry_tool_dispatcher(registry),
+            worker_pool=(get_ptc_worker_pool() if is_warm_pool_enabled() else None),
+        )
+        try:
+            run = engine.start(
+                {
+                    "script": script,
+                    "meta": {
+                        "name": "run-code-query",
+                        "description": "Read-only programmatic tool query",
+                    },
+                    **({"args": args} if args is not None else {}),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 — sync validation failures surface as errors
+            return {
+                "success": False,
+                "toolsCalled": 0,
+                "error": str(exc) or exc.__class__.__name__,
+            }
+        try:
+            result = await run.result
+            if result.stop_reason != "completed":
+                return {
+                    "success": False,
+                    "runId": run.id,
+                    "toolsCalled": result.tools_called,
+                    "error": result.error or f"run_code_query {result.stop_reason}",
+                }
+            return {
+                "success": True,
+                "runId": run.id,
+                "toolsCalled": result.tools_called,
+                "result": _bound_ptc_result(result.value),
+            }
+        finally:
+            try:
+                await run.dispose()
+            except Exception:  # noqa: BLE001 — disposal is best-effort
+                _log.warning("run_code_query disposal failed", exc_info=True)
+
+    return _run_code_query
+
+
 def register_workflow_skills(registry: SkillRegistry) -> int:
-    """Register the ``workflow`` skill. Returns the count registered."""
+    """Register the ``workflow`` and ``run_code_query`` skills. Returns the count registered."""
+    global _DEFAULT_REGISTRY
+    _DEFAULT_REGISTRY = registry
     registry.register(
         Skill(
             name="workflow",
@@ -244,7 +349,22 @@ def register_workflow_skills(registry: SkillRegistry) -> int:
         ),
         replace=True,
     )
-    return 1
+    registry.register(
+        Skill(
+            name="run_code_query",
+            description=_RUN_CODE_QUERY_DESCRIPTION,
+            summary=(
+                "Batch and filter read-only file/code/web tool calls inside "
+                "an isolated Python script to save context tokens."
+            ),
+            affinity=["code", "search", "filesystem", "research", "workflow"],
+            cost_profile="low",
+            trusted_source="skill://public/run_code_query",
+            handler=_make_ptc_query_handler(registry),
+        ),
+        replace=True,
+    )
+    return 2
 
 
 __all__ = [

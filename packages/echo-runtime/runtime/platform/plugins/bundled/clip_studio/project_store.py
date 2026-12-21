@@ -272,9 +272,52 @@ def diagnose_project(project: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _apply_operation(project: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
-    kind = str(operation.get("type") or "")
-    tracks = project.setdefault("tracks", [])
+def _apply_cut_silences(
+    project: dict[str, Any],
+    operation: dict[str, Any],
+) -> dict[str, Any]:
+    track, clip = _find_clip(project, operation["clipId"])
+    if track.get("type") not in {"video", "audio"}:
+        raise ValueError("clip has no analyzable audio")
+    media = _find(project.get("media", []), clip["mediaId"], "media")
+    path = _local_media_path(media)
+    speed = max(0.1, float(clip.get("speed") or 1))
+    source_start = float(clip.get("sourceInSec") or 0)
+    source_end = float(
+        clip.get("sourceOutSec")
+        or source_start
+        + (float(clip.get("endSec") or 0) - float(clip.get("startSec") or 0)) * speed
+    )
+    silences = detect_silences(
+        path,
+        source_start=source_start,
+        source_end=source_end,
+        threshold_db=float(operation.get("thresholdDb", -40)),
+        min_silence_sec=float(operation.get("minSilenceSec", 0.5)),
+        pad_sec=float(operation.get("padSec", 0.1)),
+    )
+    timeline_ranges = [
+        (
+            float(clip["startSec"]) + (start - source_start) / speed,
+            float(clip["startSec"]) + (end - source_start) / speed,
+        )
+        for start, end in silences
+    ]
+    for start, end in reversed(timeline_ranges):
+        _remove_range_from_track(track, start, end, True)
+    return {
+        "clipId": clip["id"],
+        "removedSec": sum(end - start for start, end in timeline_ranges),
+        "ranges": [{"fromSec": start, "toSec": end} for start, end in timeline_ranges],
+    }
+
+
+def _apply_track_or_text_operation(
+    project: dict[str, Any],
+    tracks: list[dict[str, Any]],
+    kind: str,
+    operation: dict[str, Any],
+) -> dict[str, Any]:
     if kind == "add_track":
         track_type = str(operation.get("kind") or "video")
         if track_type not in {"video", "audio", "text"}:
@@ -386,54 +429,205 @@ def _apply_operation(project: dict[str, Any], operation: dict[str, Any]) -> dict
         else:
             clip["text"] = str(operation.get("text") or "")
         return {"clipId": clip["id"]}
-    if kind == "remove_range":
-        start = float(operation["fromSec"])
-        end = float(operation["toSec"])
-        if end <= start:
-            raise ValueError("toSec must be greater than fromSec")
-        selected = set(map(str, operation.get("trackIds") or []))
-        affected = 0
-        for track in tracks:
-            if track.get("locked") or (selected and str(track.get("id")) not in selected):
-                continue
-            affected += _remove_range_from_track(track, start, end, bool(operation.get("ripple")))
-        return {"fromSec": start, "toSec": end, "affectedClipCount": affected}
-    if kind == "cut_silences":
-        track, clip = _find_clip(project, operation["clipId"])
-        if track.get("type") not in {"video", "audio"}:
-            raise ValueError("clip has no analyzable audio")
-        media = _find(project.get("media", []), clip["mediaId"], "media")
-        path = _local_media_path(media)
-        speed = max(0.1, float(clip.get("speed") or 1))
-        source_start = float(clip.get("sourceInSec") or 0)
-        source_end = float(
-            clip.get("sourceOutSec")
-            or source_start
-            + (float(clip.get("endSec") or 0) - float(clip.get("startSec") or 0)) * speed
-        )
-        silences = detect_silences(
-            path,
-            source_start=source_start,
-            source_end=source_end,
-            threshold_db=float(operation.get("thresholdDb", -40)),
-            min_silence_sec=float(operation.get("minSilenceSec", 0.5)),
-            pad_sec=float(operation.get("padSec", 0.1)),
-        )
-        timeline_ranges = [
+    start = float(operation["fromSec"])
+    end = float(operation["toSec"])
+    if end <= start:
+        raise ValueError("toSec must be greater than fromSec")
+    selected = set(map(str, operation.get("trackIds") or []))
+    affected = 0
+    for track in tracks:
+        if track.get("locked") or (selected and str(track.get("id")) not in selected):
+            continue
+        affected += _remove_range_from_track(track, start, end, bool(operation.get("ripple")))
+    return {"fromSec": start, "toSec": end, "affectedClipCount": affected}
+
+
+def _apply_clip_motion_fx_or_keyframe(
+    tracks: list[dict[str, Any]],
+    track: dict[str, Any],
+    clip: dict[str, Any],
+    kind: str,
+    operation: dict[str, Any],
+) -> dict[str, Any]:
+    if kind == "remove_clip":
+        start = float(clip["startSec"])
+        duration = float(clip["endSec"]) - start
+        track["clips"].remove(clip)
+        if operation.get("ripple"):
+            _shift_clips(track, start, -duration)
+    elif kind == "move_clip":
+        duration = float(clip["endSec"]) - float(clip["startSec"])
+        clip["startSec"] = float(operation["toSec"])
+        clip["endSec"] = clip["startSec"] + duration
+        if operation.get("trackId") and operation["trackId"] != track["id"]:
+            destination = _find(tracks, operation["trackId"], "track")
+            track["clips"].remove(clip)
+            destination["clips"].append(clip)
+    elif kind == "trim_clip":
+        if "newStartSec" in operation:
+            clip["startSec"] = float(operation["newStartSec"])
+        if "newEndSec" in operation:
+            clip["endSec"] = float(operation["newEndSec"])
+        if float(clip["endSec"]) <= float(clip["startSec"]):
+            raise ValueError("trim creates an empty clip")
+        clip["durationSec"] = float(clip["endSec"]) - float(clip["startSec"])
+    elif kind == "split_clip":
+        at = float(operation["atSec"])
+        if not float(clip["startSec"]) < at < float(clip["endSec"]):
+            raise ValueError("split point is outside the clip")
+        clone = copy.deepcopy(clip)
+        clone["id"] = f"clip-{uuid4().hex[:10]}"
+        clone["startSec"] = at
+        clone["durationSec"] = float(clone["endSec"]) - at
+        clip["endSec"] = at
+        clip["durationSec"] = at - float(clip["startSec"])
+        track["clips"].append(clone)
+        return {"clipId": clip["id"], "createdClipId": clone["id"]}
+    elif kind == "duplicate_clip":
+        clone = copy.deepcopy(clip)
+        clone["id"] = _new_clip_id(track)
+        duration = float(clip["endSec"]) - float(clip["startSec"])
+        start = float(operation.get("atSec", float(clip["endSec"])))
+        clone["startSec"] = start
+        clone["endSec"] = start + duration
+        destination = track
+        if operation.get("trackId") and operation["trackId"] != track["id"]:
+            destination = _find(tracks, operation["trackId"], "track")
+            if destination.get("type") != track.get("type"):
+                raise ValueError("track type is incompatible")
+        destination["clips"].append(clone)
+        return {"clipId": clip["id"], "createdClipId": clone["id"]}
+    elif kind == "close_gap":
+        start = float(clip["startSec"])
+        previous_end = max(
             (
-                float(clip["startSec"]) + (start - source_start) / speed,
-                float(clip["startSec"]) + (end - source_start) / speed,
-            )
-            for start, end in silences
-        ]
-        for start, end in reversed(timeline_ranges):
-            _remove_range_from_track(track, start, end, True)
-        return {
-            "clipId": clip["id"],
-            "removedSec": sum(end - start for start, end in timeline_ranges),
-            "ranges": [{"fromSec": start, "toSec": end} for start, end in timeline_ranges],
+                float(other.get("endSec") or 0)
+                for other in track.get("clips", [])
+                if other is not clip and float(other.get("endSec") or 0) <= start
+            ),
+            default=0.0,
+        )
+        gap = max(0.0, start - previous_end)
+        _shift_clips(track, start, -gap)
+        return {"clipId": clip["id"], "closedGapSec": gap}
+    elif kind == "add_transition":
+        transition = {
+            "id": f"transition-{uuid4().hex[:10]}",
+            "type": str(operation.get("transitionType") or "crossfade"),
+            "durationSec": max(0.01, float(operation.get("durationSec") or 0.3)),
+            "edge": str(operation.get("edge") or "out"),
         }
-    if kind in {
+        clip.setdefault("transitions", []).append(transition)
+        return {"clipId": clip["id"], "transitionId": transition["id"]}
+    elif kind == "remove_transition":
+        transition = _find(
+            clip.setdefault("transitions", []), operation["transitionId"], "transition"
+        )
+        clip["transitions"].remove(transition)
+        return {"clipId": clip["id"], "transitionId": transition["id"]}
+    elif kind == "add_effect":
+        effect = {
+            "id": f"effect-{uuid4().hex[:10]}",
+            "type": str(operation.get("effectType") or "blur"),
+            "params": copy.deepcopy(operation.get("params") or {}),
+        }
+        clip.setdefault("effects", []).append(effect)
+        return {"clipId": clip["id"], "effectId": effect["id"]}
+    elif kind == "remove_effect":
+        effect = _find(clip.setdefault("effects", []), operation["effectId"], "effect")
+        clip["effects"].remove(effect)
+        return {"clipId": clip["id"], "effectId": effect["id"]}
+    elif kind == "set_color_grading":
+        clip["colorGrading"] = copy.deepcopy(operation.get("settings") or {})
+        return {"clipId": clip["id"], "colorGrading": clip["colorGrading"]}
+    elif kind == "set_clip_transform":
+        transform = clip.setdefault("transform", {})
+        limits = {
+            "x": (-4.0, 4.0),
+            "y": (-4.0, 4.0),
+            "scale": (0.01, 8.0),
+            "rotation": (-3600.0, 3600.0),
+            "opacity": (0.0, 1.0),
+        }
+        changed: dict[str, Any] = {}
+        for field, (minimum, maximum) in limits.items():
+            if field not in operation:
+                continue
+            value = max(minimum, min(maximum, float(operation[field])))
+            transform[field] = value
+            changed[field] = value
+        if "blendMode" in operation:
+            blend_mode = str(operation["blendMode"])
+            if blend_mode not in {"normal", "screen", "multiply", "add"}:
+                raise ValueError("unsupported blend mode")
+            transform["blendMode"] = blend_mode
+            changed["blendMode"] = blend_mode
+        if not changed:
+            raise ValueError("transform fields are required")
+        return {"clipId": clip["id"], "transform": copy.deepcopy(transform)}
+    elif kind == "set_keyframe":
+        property_name = str(operation.get("property") or "")
+        _validate_keyframe_property(clip, property_name)
+        at_sec = float(operation["atSec"])
+        if not float(clip["startSec"]) <= at_sec <= float(clip["endSec"]):
+            raise ValueError("keyframe is outside the clip")
+        value = float(operation["value"])
+        easing = str(operation.get("easing") or "linear")
+        if easing not in {"linear", "ease-in", "ease-out", "ease-in-out", "hold"}:
+            raise ValueError("unsupported keyframe easing")
+        keyframes = clip.setdefault("keyframes", {}).setdefault(property_name, [])
+        existing = next(
+            (item for item in keyframes if abs(float(item.get("atSec") or 0) - at_sec) < 1e-6),
+            None,
+        )
+        payload = {"atSec": at_sec, "value": value, "easing": easing}
+        if existing is None:
+            keyframes.append(payload)
+        else:
+            existing.update(payload)
+        keyframes.sort(key=lambda item: float(item.get("atSec") or 0))
+        return {"clipId": clip["id"], "property": property_name, "keyframe": payload}
+    elif kind == "remove_keyframe":
+        property_name = str(operation.get("property") or "")
+        at_sec = float(operation["atSec"])
+        keyframes = clip.setdefault("keyframes", {}).get(property_name, [])
+        before = len(keyframes)
+        keyframes[:] = [
+            item for item in keyframes if abs(float(item.get("atSec") or 0) - at_sec) >= 1e-6
+        ]
+        if len(keyframes) == before:
+            raise ValueError("keyframe not found")
+        if not keyframes:
+            clip["keyframes"].pop(property_name, None)
+        return {"clipId": clip["id"], "property": property_name, "atSec": at_sec}
+    elif kind == "set_clip":
+        clip["volume"] = max(0, min(2, float(operation.get("volume") or 0)))
+    else:
+        speed = max(0.1, min(20, float(operation.get("speed") or 1)))
+        source_duration = float(clip["endSec"]) - float(clip["startSec"])
+        clip["speed"] = speed
+        clip["endSec"] = float(clip["startSec"]) + source_duration / speed
+        clip["durationSec"] = source_duration / speed
+    return {"clipId": clip["id"]}
+
+
+_TRACK_TEXT_OPS = frozenset(
+    {
+        "add_track",
+        "set_track",
+        "remove_track",
+        "import_media",
+        "add_clip",
+        "add_text",
+        "import_srt",
+        "set_subtitle_style",
+        "set_text",
+        "remove_text_clip",
+        "remove_range",
+    }
+)
+_CLIP_EDIT_OPS = frozenset(
+    {
         "move_clip",
         "trim_clip",
         "remove_clip",
@@ -450,168 +644,20 @@ def _apply_operation(project: dict[str, Any], operation: dict[str, Any]) -> dict
         "set_clip_transform",
         "set_keyframe",
         "remove_keyframe",
-    }:
+    }
+)
+
+
+def _apply_operation(project: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
+    kind = str(operation.get("type") or "")
+    tracks = project.setdefault("tracks", [])
+    if kind in _TRACK_TEXT_OPS:
+        return _apply_track_or_text_operation(project, tracks, kind, operation)
+    if kind == "cut_silences":
+        return _apply_cut_silences(project, operation)
+    if kind in _CLIP_EDIT_OPS:
         track, clip = _find_clip(project, operation["clipId"])
-        if kind == "remove_clip":
-            start = float(clip["startSec"])
-            duration = float(clip["endSec"]) - start
-            track["clips"].remove(clip)
-            if operation.get("ripple"):
-                _shift_clips(track, start, -duration)
-        elif kind == "move_clip":
-            duration = float(clip["endSec"]) - float(clip["startSec"])
-            clip["startSec"] = float(operation["toSec"])
-            clip["endSec"] = clip["startSec"] + duration
-            if operation.get("trackId") and operation["trackId"] != track["id"]:
-                destination = _find(tracks, operation["trackId"], "track")
-                track["clips"].remove(clip)
-                destination["clips"].append(clip)
-        elif kind == "trim_clip":
-            if "newStartSec" in operation:
-                clip["startSec"] = float(operation["newStartSec"])
-            if "newEndSec" in operation:
-                clip["endSec"] = float(operation["newEndSec"])
-            if float(clip["endSec"]) <= float(clip["startSec"]):
-                raise ValueError("trim creates an empty clip")
-            clip["durationSec"] = float(clip["endSec"]) - float(clip["startSec"])
-        elif kind == "split_clip":
-            at = float(operation["atSec"])
-            if not float(clip["startSec"]) < at < float(clip["endSec"]):
-                raise ValueError("split point is outside the clip")
-            clone = copy.deepcopy(clip)
-            clone["id"] = f"clip-{uuid4().hex[:10]}"
-            clone["startSec"] = at
-            clone["durationSec"] = float(clone["endSec"]) - at
-            clip["endSec"] = at
-            clip["durationSec"] = at - float(clip["startSec"])
-            track["clips"].append(clone)
-            return {"clipId": clip["id"], "createdClipId": clone["id"]}
-        elif kind == "duplicate_clip":
-            clone = copy.deepcopy(clip)
-            clone["id"] = _new_clip_id(track)
-            duration = float(clip["endSec"]) - float(clip["startSec"])
-            start = float(operation.get("atSec", float(clip["endSec"])))
-            clone["startSec"] = start
-            clone["endSec"] = start + duration
-            destination = track
-            if operation.get("trackId") and operation["trackId"] != track["id"]:
-                destination = _find(tracks, operation["trackId"], "track")
-                if destination.get("type") != track.get("type"):
-                    raise ValueError("track type is incompatible")
-            destination["clips"].append(clone)
-            return {"clipId": clip["id"], "createdClipId": clone["id"]}
-        elif kind == "close_gap":
-            start = float(clip["startSec"])
-            previous_end = max(
-                (
-                    float(other.get("endSec") or 0)
-                    for other in track.get("clips", [])
-                    if other is not clip and float(other.get("endSec") or 0) <= start
-                ),
-                default=0.0,
-            )
-            gap = max(0.0, start - previous_end)
-            _shift_clips(track, start, -gap)
-            return {"clipId": clip["id"], "closedGapSec": gap}
-        elif kind == "add_transition":
-            transition = {
-                "id": f"transition-{uuid4().hex[:10]}",
-                "type": str(operation.get("transitionType") or "crossfade"),
-                "durationSec": max(0.01, float(operation.get("durationSec") or 0.3)),
-                "edge": str(operation.get("edge") or "out"),
-            }
-            clip.setdefault("transitions", []).append(transition)
-            return {"clipId": clip["id"], "transitionId": transition["id"]}
-        elif kind == "remove_transition":
-            transition = _find(
-                clip.setdefault("transitions", []), operation["transitionId"], "transition"
-            )
-            clip["transitions"].remove(transition)
-            return {"clipId": clip["id"], "transitionId": transition["id"]}
-        elif kind == "add_effect":
-            effect = {
-                "id": f"effect-{uuid4().hex[:10]}",
-                "type": str(operation.get("effectType") or "blur"),
-                "params": copy.deepcopy(operation.get("params") or {}),
-            }
-            clip.setdefault("effects", []).append(effect)
-            return {"clipId": clip["id"], "effectId": effect["id"]}
-        elif kind == "remove_effect":
-            effect = _find(clip.setdefault("effects", []), operation["effectId"], "effect")
-            clip["effects"].remove(effect)
-            return {"clipId": clip["id"], "effectId": effect["id"]}
-        elif kind == "set_color_grading":
-            clip["colorGrading"] = copy.deepcopy(operation.get("settings") or {})
-            return {"clipId": clip["id"], "colorGrading": clip["colorGrading"]}
-        elif kind == "set_clip_transform":
-            transform = clip.setdefault("transform", {})
-            limits = {
-                "x": (-4.0, 4.0),
-                "y": (-4.0, 4.0),
-                "scale": (0.01, 8.0),
-                "rotation": (-3600.0, 3600.0),
-                "opacity": (0.0, 1.0),
-            }
-            changed: dict[str, Any] = {}
-            for field, (minimum, maximum) in limits.items():
-                if field not in operation:
-                    continue
-                value = max(minimum, min(maximum, float(operation[field])))
-                transform[field] = value
-                changed[field] = value
-            if "blendMode" in operation:
-                blend_mode = str(operation["blendMode"])
-                if blend_mode not in {"normal", "screen", "multiply", "add"}:
-                    raise ValueError("unsupported blend mode")
-                transform["blendMode"] = blend_mode
-                changed["blendMode"] = blend_mode
-            if not changed:
-                raise ValueError("transform fields are required")
-            return {"clipId": clip["id"], "transform": copy.deepcopy(transform)}
-        elif kind == "set_keyframe":
-            property_name = str(operation.get("property") or "")
-            _validate_keyframe_property(clip, property_name)
-            at_sec = float(operation["atSec"])
-            if not float(clip["startSec"]) <= at_sec <= float(clip["endSec"]):
-                raise ValueError("keyframe is outside the clip")
-            value = float(operation["value"])
-            easing = str(operation.get("easing") or "linear")
-            if easing not in {"linear", "ease-in", "ease-out", "ease-in-out", "hold"}:
-                raise ValueError("unsupported keyframe easing")
-            keyframes = clip.setdefault("keyframes", {}).setdefault(property_name, [])
-            existing = next(
-                (item for item in keyframes if abs(float(item.get("atSec") or 0) - at_sec) < 1e-6),
-                None,
-            )
-            payload = {"atSec": at_sec, "value": value, "easing": easing}
-            if existing is None:
-                keyframes.append(payload)
-            else:
-                existing.update(payload)
-            keyframes.sort(key=lambda item: float(item.get("atSec") or 0))
-            return {"clipId": clip["id"], "property": property_name, "keyframe": payload}
-        elif kind == "remove_keyframe":
-            property_name = str(operation.get("property") or "")
-            at_sec = float(operation["atSec"])
-            keyframes = clip.setdefault("keyframes", {}).get(property_name, [])
-            before = len(keyframes)
-            keyframes[:] = [
-                item for item in keyframes if abs(float(item.get("atSec") or 0) - at_sec) >= 1e-6
-            ]
-            if len(keyframes) == before:
-                raise ValueError("keyframe not found")
-            if not keyframes:
-                clip["keyframes"].pop(property_name, None)
-            return {"clipId": clip["id"], "property": property_name, "atSec": at_sec}
-        elif kind == "set_clip":
-            clip["volume"] = max(0, min(2, float(operation.get("volume") or 0)))
-        else:
-            speed = max(0.1, min(20, float(operation.get("speed") or 1)))
-            source_duration = float(clip["endSec"]) - float(clip["startSec"])
-            clip["speed"] = speed
-            clip["endSec"] = float(clip["startSec"]) + source_duration / speed
-            clip["durationSec"] = source_duration / speed
-        return {"clipId": clip["id"]}
+        return _apply_clip_motion_fx_or_keyframe(tracks, track, clip, kind, operation)
     if kind == "add_marker":
         marker = {
             "id": f"marker-{uuid4().hex[:10]}",

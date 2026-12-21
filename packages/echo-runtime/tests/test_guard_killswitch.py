@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import pytest
 
-from runtime.core.cerebrum.react_guards import (
+from runtime.core.cerebrum.loop_guards import (
     GuardContext,
     GuardSpec,
     evaluate_guards,
 )
+from runtime.core.cerebrum.loop_types import ReActStep
 from runtime.core.cerebrum.react_loop import _disabled_guard_labels
-from runtime.core.cerebrum.react_types import ReActStep
 
 
 def _step(iteration: int, *, action: str = "") -> ReActStep:

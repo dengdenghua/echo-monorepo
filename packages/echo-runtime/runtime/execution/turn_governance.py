@@ -33,9 +33,18 @@ _CONTROL_TAG_LINE_RE = re.compile(
     r")\s*$",
     re.IGNORECASE,
 )
-_INLINE_DSML_BLOCK_RE = re.compile(
-    r"<[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}(?:function_calls|tool_calls|invoke)\b[\s\S]*?"
-    r"(?:</[|｜][^<>\n]{0,16}DSML[^<>\n]*>|$)",
+_DSML_CONTAINER_BLOCK_RE = re.compile(
+    r"<[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}(function_calls|tool_calls|calls)\b[^>]*>"
+    r"[\s\S]*?(?:</[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}\1\s*>|$)",
+    re.IGNORECASE,
+)
+_DSML_INVOKE_BLOCK_RE = re.compile(
+    r"<[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}invoke\b[^>]*>"
+    r"[\s\S]*?(?:</[|｜][^<>\n]{0,16}DSML[^<>\n]{0,16}invoke\s*>|$)",
+    re.IGNORECASE,
+)
+_DSML_ORPHAN_TAG_RE = re.compile(
+    r"</?[|｜][^<>\n]{0,16}DSML[^<>\n]*>",
     re.IGNORECASE,
 )
 _INLINE_TOOL_XML_BLOCK_RE = re.compile(
@@ -155,7 +164,9 @@ def _strip_control_tags_outside_fences(text: str) -> str:
             rebuilt.append(chunk)
             continue
         had_trailing_nl = chunk.endswith("\n")
-        cleaned = _INLINE_DSML_BLOCK_RE.sub("", chunk)
+        cleaned = _DSML_CONTAINER_BLOCK_RE.sub("", chunk)
+        cleaned = _DSML_INVOKE_BLOCK_RE.sub("", cleaned)
+        cleaned = _DSML_ORPHAN_TAG_RE.sub("", cleaned)
         cleaned = _INLINE_TOOL_XML_BLOCK_RE.sub("", cleaned)
         kept = [
             ln for ln in cleaned.splitlines(keepends=True) if not _CONTROL_TAG_LINE_RE.match(ln)
@@ -165,6 +176,11 @@ def _strip_control_tags_outside_fences(text: str) -> str:
             text_out += "\n"
         rebuilt.append(text_out)
     return "".join(rebuilt).strip()
+
+
+def strip_control_tags_outside_fences(text: str) -> str:
+    """Public alias for :func:`_strip_control_tags_outside_fences`."""
+    return _strip_control_tags_outside_fences(text)
 
 
 class ControlTagSanitizerMiddleware:
@@ -358,4 +374,5 @@ __all__ = [
     "register_turn_middleware",
     "engine_governance_snapshot",
     "reset_turn_governance_metrics",
+    "strip_control_tags_outside_fences",
 ]

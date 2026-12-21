@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from runtime.platform.process.service_provider import get_provider
 
@@ -34,6 +36,8 @@ class HookDecision:
     modified_args: dict[str, Any] | None = None
     modified_output: Any = None
     modified_prompt: str | None = None
+    modified_request: Any = None
+    modified_messages: list[Any] | None = None
 
     @classmethod
     def pass_through(cls) -> HookDecision:
@@ -55,8 +59,34 @@ class HookDecision:
     def modify_prompt(cls, prompt: str) -> HookDecision:
         return cls(modified_prompt=prompt)
 
+    @classmethod
+    def modify_request(cls, request: Any) -> HookDecision:
+        return cls(modified_request=request)
+
+    @classmethod
+    def modify_messages(cls, messages: list[Any]) -> HookDecision:
+        return cls(modified_messages=list(messages))
+
 
 HookHandler = Callable[[HookEvent], HookDecision | None]
+_EventT = TypeVar("_EventT", bound=HookEvent)
+_SCOPED_HANDLERS: ContextVar[dict[object, dict[type, HookHandler]] | None] = ContextVar(
+    "echo_scoped_hook_handlers", default=None
+)
+
+
+@contextmanager
+def scoped_handlers(
+    handlers: dict[type, HookHandler], *, scope: object | None = None
+) -> Iterator[None]:
+    """Stack local hooks, shadowing a parent run only when its scope is named."""
+    scopes = dict(_SCOPED_HANDLERS.get() or {})
+    scopes[scope if scope is not None else object()] = handlers
+    token = _SCOPED_HANDLERS.set(scopes)
+    try:
+        yield
+    finally:
+        _SCOPED_HANDLERS.reset(token)
 
 
 @dataclass
@@ -74,8 +104,8 @@ class HookRegistry:
 
     def register(
         self,
-        event_type: type,
-        handler: HookHandler,
+        event_type: type[_EventT],
+        handler: Callable[[_EventT], HookDecision | None],
     ) -> Callable[[], None]:
         """Register a handler and return an idempotent disposer.
 
@@ -86,7 +116,8 @@ class HookRegistry:
         """
 
         handlers = self._handlers.setdefault(event_type, [])
-        handlers.append(handler)
+        # Dispatch is by exact event type, so each bucket accepts its own subtype.
+        handlers.append(cast(HookHandler, handler))
 
         def dispose() -> None:
             current = self._handlers.get(event_type)
@@ -104,7 +135,11 @@ class HookRegistry:
     def handlers_for(self, event_type: type) -> list[HookHandler]:
         """Return handlers for this exact event type · subclasses
         have their own lists (no polymorphic match)."""
-        return list(self._handlers.get(event_type, []))
+        handlers = list(self._handlers.get(event_type, []))
+        for scoped in (_SCOPED_HANDLERS.get() or {}).values():
+            if event_type in scoped:
+                handlers.append(scoped[event_type])
+        return handlers
 
     def clear(self) -> None:
         """Wipe all registrations · used by tests for isolation."""

@@ -110,21 +110,6 @@ def test_priority_does_not_override_explicit_tool_ceiling(registry):
     assert "find_capability" not in {spec.name for spec in specs}
 
 
-def test_successful_discovery_does_not_count_as_recovered_execution():
-    from types import SimpleNamespace
-
-    from runtime.core.cerebrum._react_execution_results import _has_unrecovered_beak_failure
-
-    steps = [
-        SimpleNamespace(
-            action=SimpleNamespace(name=name),
-            result=SimpleNamespace(status=status, output={"ok": status == "success"}),
-        )
-        for name, status in [("cad_export", "failed"), ("find_capability", "success")]
-    ]
-    assert _has_unrecovered_beak_failure(steps)
-
-
 def test_fallback_is_available_in_real_agent_meta_registration():
     from runtime.execution.suckers.agent_meta_skills import register_agent_meta_skills
 
@@ -191,17 +176,3 @@ def test_ordinary_drawing_tool_request_does_not_force_standards_search(registry)
 @pytest.mark.parametrize("kwargs", [{"purpose": "unknown"}, {"standard_family": "unknown"}])
 def test_unknown_authority_options_are_rejected(registry, kwargs):
     assert _find(registry, query="公差", **kwargs)["ok"] is False
-
-
-def test_fallback_guidance_reaches_real_tool_turn(registry):
-    from runtime.core.cerebrum.react_prompt_contracts import SKILL_SELECTION_CONTRACT
-    from runtime.execution.tool_engine.executor import ToolExecutor
-    from runtime.safety.auth import TrustEngine
-    from tests.test_react_loop import _CapturingRouter, _FakeStack, _intent, run_react_loop
-
-    router = _CapturingRouter(["Final Answer: done"])
-    stack = _FakeStack(router)
-    stack.executor = ToolExecutor(registry, TrustEngine())
-    run_react_loop(stack, _intent("查找现有插件的替代能力"), agent=None)
-    system_text = str(router.requests[0].messages[0].content or "")
-    assert SKILL_SELECTION_CONTRACT in system_text

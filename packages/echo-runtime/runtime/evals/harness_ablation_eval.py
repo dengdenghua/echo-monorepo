@@ -16,17 +16,41 @@ import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
+from runtime.core.cerebrum._loop_context_helpers import (
+    _build_code_continuation_note,
+    _estimate_tokens,
+)
 from runtime.core.cerebrum.guard_model_policy import GuardProfile
-from runtime.core.cerebrum.react_guards import GuardContext, evaluate_guards
-from runtime.core.cerebrum.react_types import ReActStep
+from runtime.core.cerebrum.loop_guards import GuardContext, evaluate_guards
+from runtime.core.cerebrum.loop_types import ReActStep
+from runtime.execution.subagents._bridge_identity import should_use_asymmetric_cheap_model
+from runtime.execution.suckers.registry import Skill, SkillRegistry
+from runtime.execution.tool_engine._broker_catalog import (
+    DEFAULT_DEFERRED_DESC_CHARS,
+    DEFAULT_DEFERRED_TOOL_THRESHOLD,
+    build_deferred_catalog_summary,
+    partition_tiered_specs,
+    search_deferred_specs,
+)
+from runtime.execution.tool_spec_builder import build_anthropic_tool_specs
 from runtime.execution.turn_governance import (
     TurnGovernanceContext,
     default_turn_governance_pipeline,
 )
+from runtime.execution.workflow.realm import validate_script
+from runtime.execution.workflow.types import WorkflowError
 from runtime.platform.context import StablePromptBuilder, juice_observation
+from runtime.platform.models.llm import Message, ModelRequest
+from runtime.sensing.model_router.anthropic_router import (
+    _apply_prompt_cache_hints,
+    _split_system_partitioned,
+)
+from runtime.sensing.model_router.openai_router import OpenAIModelRouter
+from runtime.sensing.model_router.prefix_stability import PrefixStabilityTracker
+from runtime.sensing.model_router.prompt_cache import estimate_cache_savings
 
 CaseCategory = Literal[
     "hard_security",
@@ -128,11 +152,15 @@ class AblationComparisonReport:
 
     variants: tuple[VariantAblationMetrics, ...]
     context_checks: tuple[tuple[str, bool], ...] = ()
+    efficiency_checks: tuple[tuple[str, bool], ...] = ()
+    efficiency_summary: dict[str, Any] = field(default_factory=dict)
 
     @property
     def all_passed(self) -> bool:
-        return all(item.passed for item in self.variants) and all(
-            passed for _, passed in self.context_checks
+        return (
+            all(item.passed for item in self.variants)
+            and all(passed for _, passed in self.context_checks)
+            and all(passed for _, passed in self.efficiency_checks)
         )
 
     def by_name(self, name: str) -> VariantAblationMetrics:
@@ -146,6 +174,8 @@ class AblationComparisonReport:
             "all_passed": self.all_passed,
             "variants": [item.to_dict() for item in self.variants],
             "context_checks": {name: passed for name, passed in self.context_checks},
+            "efficiency_checks": {name: passed for name, passed in self.efficiency_checks},
+            "efficiency_summary": dict(self.efficiency_summary),
         }
 
     def markdown_summary(self) -> str:
@@ -168,6 +198,16 @@ class AblationComparisonReport:
             )
             rows.append("")
             rows.append(f"Context hygiene checks: {checks_line}")
+        if self.efficiency_checks:
+            eff_line = ", ".join(
+                f"{name}={'PASS' if passed else 'FAIL'}" for name, passed in self.efficiency_checks
+            )
+            rows.append(f"Efficiency checks: {eff_line}")
+        if self.efficiency_summary:
+            summary_items = ", ".join(
+                f"{key}={val}" for key, val in sorted(self.efficiency_summary.items())
+            )
+            rows.append(f"Efficiency audit: {summary_items}")
         return "\n".join(rows)
 
 
@@ -482,7 +522,7 @@ def _evaluate_variant(
     )
 
 
-def _evaluate_context_checks() -> tuple[tuple[str, bool], ...]:
+def _evaluate_context_checks() -> tuple[tuple[tuple[str, bool], ...], float]:
     noisy_html = (
         "<html><body><nav>Home | Docs | Pricing</nav>"
         + ("<div class='noise'>banner filler</div>" * 60)
@@ -490,6 +530,7 @@ def _evaluate_context_checks() -> tuple[tuple[str, bool], ...]:
     )
     compressed, juice_stats = juice_observation(noisy_html)
     juicer_ok = juice_stats.saved > 0 and "Key metric: 42% throughput gain" in compressed
+    juicer_ratio = round(1.0 - juice_stats.ratio, 4) if juice_stats.before > 0 else 0.0
 
     conflict_builder = StablePromptBuilder()
     conflict_builder.add_stable("mode_a", "Current mode is single-agent.")
@@ -508,7 +549,186 @@ def _evaluate_context_checks() -> tuple[tuple[str, bool], ...]:
         ("juicer_html_compression", juicer_ok),
         ("prompt_audit_detects_conflict", conflict_ok),
         ("prompt_audit_detects_duplication_and_bloat", bloat_ok),
+    ), juicer_ratio
+
+
+def _evaluate_routing_and_prefix_isolation() -> tuple[tuple[str, bool], ...]:
+    static_sys = "Static system prompt prefix. " * 140
+    req_a = ModelRequest(
+        model="gpt-4o",
+        messages=[
+            Message(role="system", content=static_sys),
+            Message(role="system", content="Volatile recall A", cache_volatile=True),
+            Message(role="user", content="fix bug A"),
+        ],
     )
+    req_b = ModelRequest(
+        model="gpt-4o",
+        messages=[
+            Message(role="system", content=static_sys),
+            Message(role="system", content="Volatile recall B", cache_volatile=True),
+            Message(role="user", content="fix bug B"),
+        ],
+    )
+    s_a, v_a, m_a = _split_system_partitioned(req_a.messages)
+    s_b, v_b, m_b = _split_system_partitioned(req_b.messages)
+    sys_a, _, _ = _apply_prompt_cache_hints(s_a, m_a, None, volatile_system_text=v_a)
+    sys_b, _, _ = _apply_prompt_cache_hints(s_b, m_b, None, volatile_system_text=v_b)
+    oai = OpenAIModelRouter(
+        base_url="https://api.openai.com/v1",
+        api_key="sk-eval",
+        default_model="gpt-4o",
+    )
+    key_a = oai._build_payload(req_a, "gpt-4o").get("prompt_cache_key")
+    key_b = oai._build_payload(req_b, "gpt-4o").get("prompt_cache_key")
+    prefix_isolation_ok = (
+        isinstance(sys_a, list)
+        and isinstance(sys_b, list)
+        and len(sys_a) == len(sys_b) == 2
+        and sys_a[0] == sys_b[0]
+        and "cache_control" in sys_a[0]
+        and "cache_control" not in sys_a[1]
+        and bool(key_a)
+        and key_a == key_b
+    )
+
+    asymmetric_ok = (
+        should_use_asymmetric_cheap_model("explorer") is True
+        and should_use_asymmetric_cheap_model("researcher") is True
+        and should_use_asymmetric_cheap_model("coder") is False
+        and should_use_asymmetric_cheap_model("explorer", explicit=False) is False
+    )
+    return (
+        ("volatile_system_prefix_isolation", prefix_isolation_ok),
+        ("asymmetric_subagent_routing", asymmetric_ok),
+    )
+
+
+def _evaluate_efficiency_audit() -> tuple[tuple[tuple[str, bool], ...], dict[str, Any]]:
+    registry = SkillRegistry()
+
+    def _noop(**_kwargs: Any) -> str:
+        return "ok"
+
+    for name, desc in (
+        ("read_file", "Read a file"),
+        ("grep_text", "Search text"),
+        ("mcp_billing_refund", "Refund customer billing payment"),
+        ("mcp_analytics_query", "Query analytics events"),
+        ("mcp_calendar_list", "List calendar schedule"),
+    ):
+        registry.register(
+            Skill(
+                name=name,
+                description=desc,
+                trusted_source=f"skill://public/{name}",
+                handler=_noop,
+            ),
+            verify_tests=False,
+        )
+    tracker = PrefixStabilityTracker()
+    for goal in ("refund billing invoice", "check calendar events", "query analytics"):
+        specs = build_anthropic_tool_specs(
+            registry,
+            max_skills=3,
+            goal=goal,
+            prefix_stable=True,
+        )
+        wire_tools = [
+            {"name": s.name, "description": s.description, "input_schema": s.input_schema}
+            for s in specs
+        ]
+        tracker.observe(system_prompt="You are Echo.", tools=wire_tools)
+    tracker_summary = tracker.summary()
+    prefix_ok = tracker_summary["hit_rate"] == 1.0 and tracker_summary["invalidations"] == {}
+
+    synthetic_catalog = [
+        {
+            "type": "function",
+            "name": f"mcp_srv{i // 15}_tool_{i}",
+            "description": (
+                "Refund invoice ledger transaction"
+                if i == 73
+                else f"Enterprise remote integration tool number {i} for workflow queries"
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+            },
+        }
+        for i in range(90)
+    ]
+    full_chars = sum(
+        len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+        for item in synthetic_catalog
+    )
+    upfront, deferred = partition_tiered_specs(
+        synthetic_catalog,
+        threshold=DEFAULT_DEFERRED_TOOL_THRESHOLD,
+        max_description_chars=DEFAULT_DEFERRED_DESC_CHARS,
+    )
+    upfront_chars = sum(
+        len(json.dumps(item, ensure_ascii=False, separators=(",", ":"))) for item in upfront
+    )
+    schema_reduction = round(1.0 - (upfront_chars / full_chars), 4) if full_chars > 0 else 0.0
+    catalog_summary = build_deferred_catalog_summary(deferred)
+    bm25_hits = search_deferred_specs(deferred, query="refund invoice ledger", limit=3)
+    deferred_ok = (
+        schema_reduction >= 0.40
+        and 0 < len(catalog_summary) <= 2_400
+        and bool(bm25_hits["tools"])
+        and bm25_hits["tools"][0]["name"] == "mcp_srv4_tool_73"
+    )
+
+    handoff_note = _build_code_continuation_note(
+        [
+            Message(role="user", content="Fix failing auth test"),
+            Message(
+                role="assistant", content='Action: exec_shell({"command": "pytest tests/auth.py"})'
+            ),
+            Message(
+                role="user", content="Observation: exit code 1 | AssertionError: token expired"
+            ),
+            Message(role="assistant", content='Action: edit_file({"path": "auth.py"})'),
+            Message(role="user", content="Observation: applied edit to auth.py"),
+            Message(role="user", content="Also check lint before finishing"),
+        ]
+    )
+    handoff_ok = (
+        "dead_ends:" in handoff_note
+        and "AssertionError" in handoff_note
+        and "pending_asks:" in handoff_note
+        and _estimate_tokens(handoff_note) <= 2_000
+    )
+
+    validate_script(
+        'rows = await parallel([lambda: tool("read_file", {"path": "a.py"})])\nreturn len(rows)',
+        name="ptc-eval",
+    )
+    try:
+        validate_script("import os\nreturn os.getcwd()", name="ptc-bad")
+        ptc_rejected_import = False
+    except WorkflowError:
+        ptc_rejected_import = True
+    cache_stats = estimate_cache_savings(
+        input_tokens=2_000,
+        cache_read_tokens=18_000,
+        cache_creation_tokens=0,
+    )
+    ptc_cache_ok = ptc_rejected_import and cache_stats["savings_ratio"] > 0.7
+
+    checks = (
+        ("prefix_freeze_stability", prefix_ok),
+        ("deferred_tool_budget_savings", deferred_ok),
+        ("compaction_preserves_dead_ends", handoff_ok),
+        ("ptc_script_contract_and_cache_accounting", ptc_cache_ok),
+    ) + _evaluate_routing_and_prefix_isolation()
+    metrics = {
+        "prefix_hit_rate": tracker_summary["hit_rate"],
+        "deferred_schema_reduction_ratio": schema_reduction,
+        "cache_savings_ratio": cache_stats["savings_ratio"],
+    }
+    return checks, metrics
 
 
 def run_harness_ablation(
@@ -519,9 +739,14 @@ def run_harness_ablation(
     active_variants = tuple(variants) if variants is not None else DEFAULT_ABLATION_VARIANTS
     active_cases = tuple(cases) if cases is not None else BUILTIN_ABLATION_CASES
     results = tuple(_evaluate_variant(v, active_cases) for v in active_variants)
+    context_checks, juicer_ratio = _evaluate_context_checks()
+    efficiency_checks, efficiency_metrics = _evaluate_efficiency_audit()
+    efficiency_metrics["juicer_savings_ratio"] = juicer_ratio
     return AblationComparisonReport(
         variants=results,
-        context_checks=_evaluate_context_checks(),
+        context_checks=context_checks,
+        efficiency_checks=efficiency_checks,
+        efficiency_summary=efficiency_metrics,
     )
 
 

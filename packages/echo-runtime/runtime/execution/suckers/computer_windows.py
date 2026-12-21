@@ -85,18 +85,25 @@ def focus_window_by_query(query: str) -> dict[str, Any]:
         return {"error": "missing window query"}
     lower = needle.lower()
     windows = list_desktop_windows(limit=100)
-    match = next(
-        (
+    matches = [win for win in windows if win["id"] == needle]
+    if lower.startswith("win32:") and not matches:
+        # A stale identity must never select a different window whose
+        # title/class happens to contain the requested identifier.
+        return {"error": "window identity no longer visible", "focus_lost": True}
+    if not matches:
+        matches = [win for win in windows if lower == str(win.get("title") or "").lower()]
+    if not matches:
+        matches = [
             win
             for win in windows
-            if win["id"] == needle
-            or lower in str(win.get("title") or "").lower()
+            if lower in str(win.get("title") or "").lower()
             or lower in str(win.get("app_name") or "").lower()
-        ),
-        None,
-    )
-    if match is None:
+        ]
+    if not matches:
         return {"error": f"no visible window matches {needle!r}"}
+    if len(matches) > 1 or (len(windows) == 100 and needle != matches[0]["id"]):
+        return {"error": "ambiguous window, specify a window ID", "focus_lost": True}
+    match = matches[0]
     activated = activate_window_target(match)
     if activated.get("error"):
         return activated

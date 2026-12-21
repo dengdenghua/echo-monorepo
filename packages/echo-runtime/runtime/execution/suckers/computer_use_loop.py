@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import re
 import sys
@@ -8,24 +7,38 @@ import time
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, cast
 
-from runtime.execution.misc.desktop_intent import recommend_execution_tier
 from runtime.execution.misc.desktop_request import MAX_DESKTOP_FILES, import_review, split_reviews
 from runtime.execution.misc.desktop_survey import wants_survey
 from runtime.safety.approval.cancellation import current_cancellation_token
 from runtime.safety.auth.path_guard import check_path
-from runtime.safety.privacy import require_local_router
-from runtime.sensing.model_router import Message, ModelRequest, ModelRouter
 
-from .computer_alternative_save import alternative_save, explicit_save
-from .computer_decision import complete_decision
+from ._computer_use_planner import (
+    _SYSTEM_PROMPT,
+    _VALID_ACTIONS,
+    ModelRouterVisionPlanner,
+    VisionPlanner,
+    _UIAPlanner,
+)
+from ._computer_use_planner import (
+    _UIA_SYSTEM as _UIA_SYSTEM,
+)
+from ._computer_use_planner import (
+    MockVisionPlanner as MockVisionPlanner,
+)
+from ._computer_use_planner import (
+    _compact_history as _compact_history,
+)
+from ._computer_use_planner import (
+    _parse_action_text as _parse_action_text,
+)
+from .computer_alternative_save import explicit_save
 from .computer_feedback import publish_intent_overlay
 from .computer_navigation import NavigationWatch, view_signature
 from .computer_outcome import Outcome, OutcomeProbe, bind_outcome
-from .computer_privacy_mask import enumerate_visible_windows, protected_observation
 from .computer_save_dialog import (
     Export,
     OpenTable,
@@ -48,10 +61,6 @@ from .computer_skills import (
 )
 from .computer_som import (
     build_uia_grounding_prompt,
-    format_uia_elements,
-    normalize_grounder_action,
-    parse_uitars_action_text,
-    prepare_vision_screenshot,
     screenshot_diff_ratio,
     screenshot_dimensions,
     screenshot_fingerprint,
@@ -73,7 +82,6 @@ from .computer_use_actions import (
 )
 from .computer_use_fast_path import (
     extract_element_rect,
-    plan_uia_fast_action,
     should_use_uia_fast_path,
     uia_tree_fingerprint,
 )
@@ -88,29 +96,14 @@ from .computer_use_guard import (
 )
 from .computer_use_schema import desktop_loop_schema
 from .computer_visual_buttons import (
-    VisualButton,
     button_candidates,
-    confirm_label,
-    read_visual_buttons,
 )
 from .computer_window_frame import WindowFrame, output_under_pointer, owns_pointer
 from .computer_window_survey import InspectionFailure, WindowSurvey
 from .computer_workflow import FileWorkflow, default_step_limit
 from .computer_workflow_resume import DesktopCheckpoints, DesktopTurn
-from .computer_workflow_windows import choose_window, declared_roles, named_windows, role_for_output
+from .computer_workflow_windows import declared_roles, role_for_output
 from .registry import Skill, SkillRegistry
-
-from ._computer_use_planner import (
-    _SYSTEM_PROMPT,
-    _UIA_SYSTEM,
-    _VALID_ACTIONS,
-    MockVisionPlanner,
-    ModelRouterVisionPlanner,
-    VisionPlanner,
-    _compact_history,
-    _parse_action_text,
-    _UIAPlanner,
-)
 
 
 def _handle_terminal_action(
@@ -974,10 +967,10 @@ def _run_computer_use_loop(
 
     if steering_hub is not None:
         steering_hub.register_run(run_id, goal=goal, guide_only=guide_only)
-    if guard is not None:
-        guard.start()
     loop_status = "finished"
     try:
+        if guard is not None:
+            guard.start()
         for iteration in range(max_iterations):
             if cancelled():
                 loop_status = "cancelled"
@@ -1793,69 +1786,73 @@ def _run_computer_use_loop(
                 )
             if wait_between_ms > 0 and not wait_interruptibly(wait_between_ms / 1000.0):
                 return stopped()
-    finally:
-        if guard is not None:
-            guard.stop()
-        if steering_hub is not None:
-            steering_hub.unregister_run(run_id, status=loop_status)
 
-    if workflow and history and effect_steps(history[-1]["action"]):
-        if file_turn and not steering_notes and "error" not in history[-1].get("result", {}):
-            previous_count = len(workflow.confirmed)
-            try:
-                phase = workflow.advance(wait_interruptibly, cancelled)
-            except Exception:
-                phase = "observer_error"
-            if phase == "cancelled" or cancelled():
-                return stopped()
-            if phase in {"row_evidence_invalid", "row_values_mismatch"}:
-                # The last permitted action has the same evidence contract
-                # as any earlier write. Never fall through to a second read
-                # that could turn a rejected comparison into success.
-                return _final(
-                    "needs_user_takeover",
-                    goal,
-                    history,
-                    screenshots_saved,
-                    reason=phase,
-                    iterations=max_iterations,
-                    uia_fast_steps=uia_fast_steps,
-                    vision_steps=vision_steps,
-                    redacted_regions=redacted_regions,
-                )
-            if (
-                phase == "pending"
-                and len(workflow.confirmed) > previous_count
-                and file_turn.boundary(workflow, observed_window)
-            ):
-                if len(workflow.confirmed) in file_turn.pauses:
-                    return review_stop(max_iterations, True)
-                return _final(
-                    "max_iterations",
-                    goal,
-                    history,
-                    screenshots_saved,
-                    reason=f"reached max_iterations={max_iterations} after a verified output",
-                    iterations=max_iterations,
-                    uia_fast_steps=uia_fast_steps,
-                    vision_steps=vision_steps,
-                    redacted_regions=redacted_regions,
-                )
-        final_check = terminal_action({"action": "done"}, max_iterations - 1)
-        if final_check is not None:
-            return final_check
-    return _final(
-        "max_iterations",
-        goal,
-        history,
-        screenshots_saved,
-        reason=f"reached max_iterations={max_iterations}",
-        iterations=max_iterations,
-        uia_fast_steps=uia_fast_steps,
-        vision_steps=vision_steps,
-        redacted_regions=redacted_regions,
-        steering_applied=list(steering_notes),
-    )
+        # The last action can still require a foreground check and file readback.
+        # Keep takeover active until that verification has returned.
+        if workflow and history and effect_steps(history[-1]["action"]):
+            if file_turn and not steering_notes and "error" not in history[-1].get("result", {}):
+                previous_count = len(workflow.confirmed)
+                try:
+                    phase = workflow.advance(wait_interruptibly, cancelled)
+                except Exception:
+                    phase = "observer_error"
+                if phase == "cancelled" or cancelled():
+                    return stopped()
+                if phase in {"row_evidence_invalid", "row_values_mismatch"}:
+                    # The last permitted action has the same evidence contract
+                    # as any earlier write. Never fall through to a second read
+                    # that could turn a rejected comparison into success.
+                    return _final(
+                        "needs_user_takeover",
+                        goal,
+                        history,
+                        screenshots_saved,
+                        reason=phase,
+                        iterations=max_iterations,
+                        uia_fast_steps=uia_fast_steps,
+                        vision_steps=vision_steps,
+                        redacted_regions=redacted_regions,
+                    )
+                if (
+                    phase == "pending"
+                    and len(workflow.confirmed) > previous_count
+                    and file_turn.boundary(workflow, observed_window)
+                ):
+                    if len(workflow.confirmed) in file_turn.pauses:
+                        return review_stop(max_iterations, True)
+                    return _final(
+                        "max_iterations",
+                        goal,
+                        history,
+                        screenshots_saved,
+                        reason=f"reached max_iterations={max_iterations} after a verified output",
+                        iterations=max_iterations,
+                        uia_fast_steps=uia_fast_steps,
+                        vision_steps=vision_steps,
+                        redacted_regions=redacted_regions,
+                    )
+            final_check = terminal_action({"action": "done"}, max_iterations - 1)
+            if final_check is not None:
+                return final_check
+        return _final(
+            "max_iterations",
+            goal,
+            history,
+            screenshots_saved,
+            reason=f"reached max_iterations={max_iterations}",
+            iterations=max_iterations,
+            uia_fast_steps=uia_fast_steps,
+            vision_steps=vision_steps,
+            redacted_regions=redacted_regions,
+            steering_applied=list(steering_notes),
+        )
+    finally:
+        try:
+            if guard is not None:
+                guard.stop()
+        finally:
+            if steering_hub is not None:
+                steering_hub.unregister_run(run_id, status=loop_status)
 
 
 def _dispatch_action(action: dict[str, Any]) -> dict[str, Any]:

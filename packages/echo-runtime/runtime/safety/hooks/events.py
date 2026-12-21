@@ -162,3 +162,51 @@ class PermissionDeniedEvent(HookEvent):
     sucker_id: str = ""
     args: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
+
+
+@dataclass
+class BeforeModelEvent(HookEvent):
+    """Fired immediately before the native model loop calls the LLM router.
+
+    Handlers can cancel the turn or return ``modified_request`` /
+    ``modified_messages`` to rewrite the outbound model request.
+    """
+
+    event_name: str = "BeforeModel"
+    model: str = ""
+    round_index: int = 0
+    messages: list[Any] = field(default_factory=list)
+    tools: list[Any] = field(default_factory=list)
+    request: Any = None
+    thread_id: str = ""
+
+
+@dataclass
+class AfterModelEvent(HookEvent):
+    """Fired after a native model round completes and usage is settled."""
+
+    event_name: str = "AfterModel"
+    model: str = ""
+    round_index: int = 0
+    text: str = ""
+    tool_calls: list[Any] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    thread_id: str = ""
+
+
+@dataclass
+class BeforeCompactEvent(HookEvent):
+    """Fired before automatic native context compaction evicts old exchanges.
+
+    Handlers may return ``modified_messages`` to supply custom compacted history.
+    """
+
+    event_name: str = "BeforeCompact"
+    model: str = ""
+    estimated_tokens: int = 0
+    budget_tokens: int = 0
+    message_count: int = 0
+    messages: list[Any] = field(default_factory=list)
+    thread_id: str = ""

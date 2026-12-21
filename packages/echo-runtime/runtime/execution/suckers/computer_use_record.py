@@ -23,8 +23,11 @@ break the live computer-use loop.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from runtime.execution.misc.computer_evidence import has_verified_outcome
+from runtime.memory.users._memory_intelligence import redact_sensitive_memory_text
 from runtime.platform.models.execution import (
     ExecutionResult,
     Step,
@@ -33,6 +36,8 @@ from runtime.platform.models.execution import (
     TrajectoryOutcome,
 )
 from runtime.platform.models.primitives import ArmId, SkillId, TaskId, new_id
+
+from .computer_use_guard import validate_action
 
 # Loop action ``kind`` → registered GUI skill name (``sucker_id``). These are
 # the names registered by ``computer_api_skills``; SkillForge replays a forged
@@ -50,6 +55,15 @@ _ACTION_TO_SKILL: dict[str, str] = {
 # Forge ignores trajectories with fewer than 2 steps (``propose`` skips
 # ``step_count < 2``); recording a 1-action run would be dead weight.
 _MIN_STEPS = 2
+_PRIVATE = re.compile(
+    r"密码|口令|验证码|动态码|密钥|银行卡|安全码|"
+    r"\b(?:password|passcode|passphrase|pin|otp|token|api[ _-]?key|secret|cvv|credit card)\b",
+    re.I,
+)
+
+
+def _private(value: str) -> bool:
+    return bool(_PRIVATE.search(value) or redact_sensitive_memory_text(value)[1])
 
 
 def loop_result_to_trajectory(loop_result: Any) -> Trajectory | None:
@@ -60,22 +74,39 @@ def loop_result_to_trajectory(loop_result: Any) -> Trajectory | None:
     """
     if not isinstance(loop_result, dict) or loop_result.get("status") != "success":
         return None
+    # Cross-application plans have checkpoint and dependency semantics which
+    # cannot be preserved in a flattened macro.
+    proof = loop_result.get("verification")
+    if isinstance(proof, dict) and proof.get("kind") == "files":
+        return None
+    if (
+        not has_verified_outcome("computer_use_loop", loop_result)
+        or loop_result.get("action_errors", 0)
+        or _private(str(loop_result.get("goal", "")))
+    ):
+        return None
 
     actions = loop_result.get("actions_taken") or []
+    if not isinstance(actions, list):
+        return None
     flat_actions: list[dict[str, Any]] = []
-    for action in actions:
+    for index, action in enumerate(actions):
         if not isinstance(action, dict):
+            return None
+        if action.get("action") == "done" and index == len(actions) - 1:
             continue
-        if action.get("action") == "batch" and isinstance(action.get("steps"), list):
-            for sub in action["steps"]:
-                if isinstance(sub, dict):
-                    flat_actions.append(sub)
+        if validate_action(action):
+            return None
+        if action.get("action") == "batch":
+            flat_actions.extend(action["steps"])
         elif action.get("action") == "zoom_click":
+            if not all(type(action.get(k)) is int for k in ("resolved_x", "resolved_y")):
+                return None
             flat_actions.append(
                 {
                     "action": "click",
-                    "x": int(action.get("resolved_x", action.get("x", 0))),
-                    "y": int(action.get("resolved_y", action.get("y", 0))),
+                    "x": action["resolved_x"],
+                    "y": action["resolved_y"],
                     "button": str(action.get("button", "left")),
                     "clicks": int(action.get("clicks", 1)),
                 }
@@ -85,10 +116,21 @@ def loop_result_to_trajectory(loop_result: Any) -> Trajectory | None:
 
     steps: list[Step] = []
     for action in flat_actions:
-        skill_name = _ACTION_TO_SKILL.get(action.get("action"))
-        if skill_name is None:
-            continue  # drop wait / unknown — not a reusable capability
-        args = {k: v for k, v in action.items() if k != "action"}
+        if action.get("action") == "wait":
+            continue
+        if action.get("action") == "type" and (
+            _private(action["text"]) or re.fullmatch(r"[\d -]{4,24}", action["text"])
+        ):
+            return None
+        skill_name = _ACTION_TO_SKILL.get(action["action"])
+        if skill_name is None or validate_action(action):
+            return None  # Never forge a partial trajectory after omitting an effect.
+        # Never replay planner annotations, transient UIA ids or proof metadata.
+        args = {
+            k: v
+            for k, v in action.items()
+            if k in {"x", "y", "button", "clicks", "text", "keys", "duration"}
+        }
         call = ToolCall(
             caller="computer_use_loop",
             sucker_id=SkillId(skill_name),
@@ -142,7 +184,17 @@ def record_successful_loop(journal: Any, loop_result: Any) -> Trajectory | None:
 # A non-success loop end. ``max_iterations`` / ``planner_gave_up`` / ``error``
 # all mean the loop failed to reach the goal — exactly the cases the
 # browser-desktop repair-recipe pipeline turns into deterministic repairs.
-_FAILURE_STATUSES = frozenset({"planner_gave_up", "error", "max_iterations", "timeout"})
+_FAILURE_STATUSES = frozenset(
+    {
+        "planner_gave_up",
+        "error",
+        "max_iterations",
+        "timeout",
+        "verification_failed",
+        "unverified",
+        "stuck",
+    }
+)
 
 
 def record_failed_loop(loop_result: Any, *, review_queue_path: Any = None) -> Any:
@@ -173,11 +225,17 @@ def record_failed_loop(loop_result: Any, *, review_queue_path: Any = None) -> An
     actions = loop_result.get("actions_taken") or []
     last_kind = "none"
     for action in reversed(actions):
-        if isinstance(action, dict) and action.get("action"):
+        if (
+            isinstance(action, dict)
+            and action.get("action")
+            and action["action"] not in ("done", "fail", "wait", "ask_user")
+        ):
             last_kind = str(action.get("action"))
             break
-    goal = str(loop_result.get("goal") or "")[:200]
-    reason = str(loop_result.get("reason") or "")[:300]
+    goal = str(loop_result.get("goal") or "")
+    reason = str(loop_result.get("reason") or "")
+    goal = "[private]" if _private(goal) else goal[:200]
+    reason = "[private]" if _private(reason) else reason[:300]
 
     try:
         from runtime.memory.learning.review_queue import ReviewQueue

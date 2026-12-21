@@ -45,6 +45,8 @@ from runtime.projectos.model import (
     Milestone,
     Project,
     Task,
+    normalize_autonomy_mode,
+    normalize_model_tier_preset,
     ready_tasks,
 )
 from runtime.projectos.plan_execute import (
@@ -62,10 +64,22 @@ QAEvaluator = Callable[[Task, Milestone], dict[str, Any]]  # -> {"approved", "re
 MilestoneGate = Callable[[Milestone, list[Task]], dict[str, Any]]  # -> {"met", "reason"}
 
 MAX_TASK_ATTEMPTS = 2
+MAX_PERSISTENT_TASK_ATTEMPTS = 6
 DEFAULT_RUN_MAX_TICKS = 50
 HARD_MAX_RUN_TICKS = 200
 MIN_RUN_TICKS = 1
 DEFAULT_TASK_CLAIM_TIMEOUT_SECONDS = 60 * 60
+
+
+def max_attempts_for_task(task: Task) -> int:
+    """Return allowed retry attempts based on node execution_depth."""
+    depth = getattr(task, "execution_depth", "standard")
+    if depth == "persistent":
+        return MAX_PERSISTENT_TASK_ATTEMPTS
+    if depth == "fast":
+        return 1
+    return MAX_TASK_ATTEMPTS
+
 
 # Shown on a human-required node that no human path can run yet. It is a
 # deliberate dead end: the node waits for a real person instead of being handed
@@ -180,6 +194,8 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
         milestone_spec: dict[str, Any] | None = None,
         icon: str | None = None,
         category: str | None = None,
+        autonomy_mode: str = "governed",
+        model_tier_preset: str = "balanced",
     ) -> Project:
         """Turn a one-line goal into a project with generated milestones.
 
@@ -210,6 +226,8 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
             origin=origin,
             icon=icon,
             category=category,
+            autonomy_mode=normalize_autonomy_mode(autonomy_mode),
+            model_tier_preset=normalize_model_tier_preset(model_tier_preset),
         )
         project, _resolved_milestones = self.store.create_project_plan(project, milestones)
         return project
@@ -257,6 +275,12 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
         from runtime.projectos.governance import INITIATION_REQUIRED_STATES, initiation_state
 
         initiation = initiation_state(self.store, project)
+        if (
+            project.autonomy_mode == "autopilot"
+            and initiation in INITIATION_REQUIRED_STATES
+            and self._try_autopilot_initiation(project, events)
+        ):
+            initiation = initiation_state(self.store, project)
         if initiation == "pending" or (
             initiation in INITIATION_REQUIRED_STATES and self._require_initiation_approval
         ):
@@ -287,11 +311,14 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
         from runtime.projectos.governance import budget_reached, phase_authorized
 
         if not phase_authorized(self.store, project.id, active):
-            return {
-                "events": [f"awaiting_phase_authorization:{active.id}"],
-                "project_status": project.status,
-                "current_ms": active.id,
-            }
+            if project.autonomy_mode in {"autopilot", "milestone_gate"}:
+                self._try_auto_authorize_phase(project, active, events)
+            if not phase_authorized(self.store, project.id, active):
+                return {
+                    "events": [f"awaiting_phase_authorization:{active.id}"],
+                    "project_status": project.status,
+                    "current_ms": active.id,
+                }
         phase_tasks = (
             self.store.tasks_for_milestone(active.id)
             if active.spec.get("ai_budget_usd") is not None
@@ -632,7 +659,7 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
                 "review_error": True,
                 "reason": f"qa error: {_error_text(exc)}",
             }
-            if task.attempts >= MAX_TASK_ATTEMPTS:
+            if task.attempts >= max_attempts_for_task(task):
                 task.status = "failed"
                 event = f"task_failed_qa_error:{task.id}"
             else:
@@ -685,7 +712,7 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
             is_qa_reject=True,
         ):
             return
-        if task.attempts >= MAX_TASK_ATTEMPTS:
+        if task.attempts >= max_attempts_for_task(task):
             task.status = "failed"
             event = f"task_failed_qa:{task.id}"
         else:
@@ -748,7 +775,7 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
         except Exception as exc:  # noqa: BLE001 — assignment is an injected hook
             interrupt_claimed_task(task, claim_id, events, commit)
             task.output = f"assignment error: {_error_text(exc)}"
-            if task.attempts >= MAX_TASK_ATTEMPTS:
+            if task.attempts >= max_attempts_for_task(task):
                 task.status = "failed"
                 event = f"task_failed_assignment:{task.id}"
             else:
@@ -769,6 +796,18 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
                     context_tasks = [task if item.id == task.id else item for item in tasks]
                     context = self._context(project, ms, context_tasks)
                     context["task_id"] = task.id
+                    context["execution_depth"] = getattr(task, "execution_depth", "standard")
+                    context["steering_notes"] = list(getattr(task, "steering_notes", []) or [])
+                    context["emit_heartbeat"] = lambda message, detail=None: self._audit(
+                        project.id,
+                        "task.heartbeat",
+                        {
+                            "task_id": task.id,
+                            "milestone_id": ms.id,
+                            "message": str(message)[:500],
+                            **(detail or {}),
+                        },
+                    )
                     if task.input.get("planner_guidance"):
                         context["planner_guidance"] = str(task.input["planner_guidance"])
                     if (
@@ -840,7 +879,7 @@ class ProjectEngine(ProjectInterventionMixin, ProjectEngineReviewMixin):
                     is_qa_reject=False,
                 ):
                     return
-                if task.attempts >= MAX_TASK_ATTEMPTS:
+                if task.attempts >= max_attempts_for_task(task):
                     task.status = "failed"
                     event = f"task_failed:{task.id}"
                 else:

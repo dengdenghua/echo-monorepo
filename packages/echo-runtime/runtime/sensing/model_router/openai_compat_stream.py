@@ -51,65 +51,65 @@ def _merge_stream_usage(chunk: dict[str, Any], totals: list[int]) -> None:
         totals[3] = cache_create
 
 
-def iter_openai_sse(
-    response: Any,
-    *,
-    model: str = "",
-    provider: str = "openai_compat",
-    cost_usd: float = 0.0,
-    cancelled: Callable[[], bool] | None = None,
-) -> Iterator[ModelStreamEvent]:
-    """Parse an httpx streaming response of OpenAI-compat SSE chunks.
+class _OpenAISseAssembler:
+    """Mutable accumulator for OpenAI-compat SSE chunks."""
 
-    Parameters
-    ----------
-    response
-        An ``httpx.Response`` opened with ``client.stream(...)`` that
-        exposes ``.iter_lines()``.
-    model
-        Model name echoed into the final ``ModelResponse``.
-    provider
-        Provider tag echoed into the final ``ModelResponse``.
-    cost_usd
-        Per-request cost estimate (most proxies don't report usage in
-        streaming mode · caller can fill this from a post-hoc lookup).
-    cancelled
-        Optional probe for an explicit caller cancellation. A cancelled
-        transport exits without logging a provider warning or emitting a
-        synthetic ``done`` event.
+    def __init__(self, *, model: str, provider: str, cost_usd: float) -> None:
+        self.model = model
+        self.provider = provider
+        self.cost_usd = cost_usd
+        self.accumulated: list[str] = []
+        self.accumulated_reasoning: list[str] = []
+        self.inline_reasoning_splitter = InlineReasoningSplitter()
+        self.tool_state: dict[int, dict[str, Any]] = {}
+        self.usage_totals = [0, 0, 0, 0]
+        self.finish_reason = "stop"
+        self.event_data_lines: list[str] = []
 
-    Yields
-    ------
-    ModelStreamEvent
-        ``text_delta`` for each content fragment, ``tool_call_delta``
-        for each tool-call fragment while it assembles, ``tool_use``
-        once per completed call, ``done`` once at the end with the
-        aggregated ``ModelResponse``.
-    """
-    accumulated: list[str] = []
-    accumulated_reasoning: list[str] = []
-    inline_reasoning_splitter = InlineReasoningSplitter()
-    tool_state: dict[int, dict[str, Any]] = {}
-    usage_totals = [0, 0, 0, 0]
-    finish_reason = "stop"
+    def _consume_tool_call_delta(
+        self,
+        *,
+        index: int,
+        call_id: str,
+        fn_name: Any,
+        args_piece: Any,
+    ) -> Iterator[ModelStreamEvent]:
+        slot = self.tool_state.setdefault(
+            index,
+            {"id": call_id, "name": "", "arguments": ""},
+        )
+        if call_id:
+            slot["id"] = call_id
+        if fn_name and str(fn_name) != slot["name"]:
+            slot["name"] = str(fn_name)
+            yield ModelStreamEvent(
+                type="tool_call_delta",
+                index=index,
+                call_id=slot["id"],
+                name=slot["name"],
+            )
+        if isinstance(args_piece, dict):
+            args_json = json.dumps(args_piece, ensure_ascii=False)
+            slot["arguments"] = args_json
+            yield ModelStreamEvent(
+                type="tool_call_delta",
+                index=index,
+                call_id=slot["id"],
+                name=slot["name"],
+                arguments_delta=args_json,
+            )
+        elif args_piece:
+            args_fragment = str(args_piece)
+            slot["arguments"] += args_fragment
+            yield ModelStreamEvent(
+                type="tool_call_delta",
+                index=index,
+                call_id=slot["id"],
+                name=slot["name"],
+                arguments_delta=args_fragment,
+            )
 
-    # Some OpenAI-compat upstreams (mimo, smaller community proxies)
-    # finish the model's output but never send ``data: [DONE]`` and
-    # never close the chunked transfer cleanly. Without catching the
-    # ReadTimeout here, the producer thread is stuck inside
-    # ``iter_lines`` indefinitely — the user sees "350 秒没新进展"
-    # and the interrupt button can't unstick it. Treating a timeout
-    # as a graceful stream end lets us yield a normal ``done`` event
-    # so the ReAct loop can finalise on whatever text we accumulated.
-    try:
-        line_iter = response.iter_lines()
-    except Exception:  # noqa: BLE001
-        line_iter = iter(())
-
-    event_data_lines: list[str] = []
-
-    def dispatch_payload(payload: str, *, parsed: Any = None):
-        nonlocal finish_reason
+    def dispatch_payload(self, payload: str, *, parsed: Any = None):
         if parsed is not None:
             chunk = parsed
         else:
@@ -122,35 +122,26 @@ def iter_openai_sse(
                 chunk = json.loads(payload)
             except json.JSONDecodeError:
                 return False
-        _merge_stream_usage(chunk, usage_totals)
+        _merge_stream_usage(chunk, self.usage_totals)
 
         choices = chunk.get("choices") or []
         if not choices:
             return False
         chunk_finish = choices[0].get("finish_reason")
         if isinstance(chunk_finish, str) and chunk_finish:
-            finish_reason = chunk_finish
+            self.finish_reason = chunk_finish
         delta = choices[0].get("delta") or {}
-        reasoning_piece = extract_openai_compat_reasoning(delta)
-        if reasoning_piece:
-            accumulated_reasoning.append(reasoning_piece)
-            yield ModelStreamEvent(
-                type="thinking_delta",
-                delta=reasoning_piece,
-            )
+        if reasoning_piece := extract_openai_compat_reasoning(delta):
+            self.accumulated_reasoning.append(reasoning_piece)
+            yield ModelStreamEvent(type="thinking_delta", delta=reasoning_piece)
 
-        raw_piece = _render_content_delta(delta.get("content"))
-        if raw_piece:
-            # Providers that inline reasoning in ``content`` as ``<think>…``
-            # (minimax-m3, measured) need it split out here, not downstream: a
-            # tag can straddle two chunks, so the splitter buffers a partial
-            # tag rather than emitting it as text.
-            piece, inline_reasoning = inline_reasoning_splitter.feed(raw_piece)
+        if raw_piece := _render_content_delta(delta.get("content")):
+            piece, inline_reasoning = self.inline_reasoning_splitter.feed(raw_piece)
             if inline_reasoning:
-                accumulated_reasoning.append(inline_reasoning)
+                self.accumulated_reasoning.append(inline_reasoning)
                 yield ModelStreamEvent(type="thinking_delta", delta=inline_reasoning)
             if piece:
-                accumulated.append(piece)
+                self.accumulated.append(piece)
                 yield ModelStreamEvent(type="text_delta", delta=piece)
 
         raw_tool_calls = delta.get("tool_calls") or []
@@ -158,108 +149,101 @@ def iter_openai_sse(
             for raw_call in raw_tool_calls:
                 if not isinstance(raw_call, dict):
                     continue
-                index = int(raw_call.get("index", 0) or 0)
-                slot = tool_state.setdefault(
-                    index,
-                    {"id": "", "name": "", "arguments": ""},
-                )
-                if raw_call.get("id"):
-                    slot["id"] = str(raw_call["id"])
                 fn = raw_call.get("function")
-                if isinstance(fn, dict):
-                    if fn.get("name") and str(fn["name"]) != slot["name"]:
-                        slot["name"] = str(fn["name"])
-                        yield ModelStreamEvent(
-                            type="tool_call_delta",
-                            index=index,
-                            call_id=slot["id"],
-                            name=slot["name"],
-                        )
-                    args_piece = fn.get("arguments")
-                    if isinstance(args_piece, dict):
-                        args_json = json.dumps(
-                            args_piece,
-                            ensure_ascii=False,
-                        )
-                        slot["arguments"] = args_json
-                        yield ModelStreamEvent(
-                            type="tool_call_delta",
-                            index=index,
-                            call_id=slot["id"],
-                            name=slot["name"],
-                            arguments_delta=args_json,
-                        )
-                    elif args_piece:
-                        args_fragment = str(args_piece)
-                        slot["arguments"] += args_fragment
-                        yield ModelStreamEvent(
-                            type="tool_call_delta",
-                            index=index,
-                            call_id=slot["id"],
-                            name=slot["name"],
-                            arguments_delta=args_fragment,
-                        )
+                yield from self._consume_tool_call_delta(
+                    index=int(raw_call.get("index", 0) or 0),
+                    call_id=str(raw_call["id"]) if raw_call.get("id") else "",
+                    fn_name=fn.get("name") if isinstance(fn, dict) else None,
+                    args_piece=fn.get("arguments") if isinstance(fn, dict) else None,
+                )
 
-        legacy_function_call = delta.get("function_call")
-        if isinstance(legacy_function_call, dict):
-            slot = tool_state.setdefault(
-                0,
-                {"id": "function_call_0", "name": "", "arguments": ""},
+        legacy_fn = delta.get("function_call")
+        if isinstance(legacy_fn, dict):
+            yield from self._consume_tool_call_delta(
+                index=0,
+                call_id="function_call_0",
+                fn_name=legacy_fn.get("name"),
+                args_piece=legacy_fn.get("arguments"),
             )
-            if (
-                legacy_function_call.get("name")
-                and str(legacy_function_call["name"]) != slot["name"]
-            ):
-                slot["name"] = str(legacy_function_call["name"])
-                yield ModelStreamEvent(
-                    type="tool_call_delta",
-                    index=0,
-                    call_id=slot["id"],
-                    name=slot["name"],
-                )
-            args_piece = legacy_function_call.get("arguments")
-            if isinstance(args_piece, dict):
-                args_json = json.dumps(
-                    args_piece,
-                    ensure_ascii=False,
-                )
-                slot["arguments"] = args_json
-                yield ModelStreamEvent(
-                    type="tool_call_delta",
-                    index=0,
-                    call_id=slot["id"],
-                    name=slot["name"],
-                    arguments_delta=args_json,
-                )
-            elif args_piece:
-                args_fragment = str(args_piece)
-                slot["arguments"] += args_fragment
-                yield ModelStreamEvent(
-                    type="tool_call_delta",
-                    index=0,
-                    call_id=slot["id"],
-                    name=slot["name"],
-                    arguments_delta=args_fragment,
-                )
         return False
 
-    def dispatch_or_buffer(value: str):
-        nonlocal event_data_lines
+    def dispatch_or_buffer(self, value: str):
         if value == "[DONE]":
-            return (yield from dispatch_payload(value))
+            return (yield from self.dispatch_payload(value))
         try:
             parsed_chunk = json.loads(value.strip())
         except json.JSONDecodeError:
-            event_data_lines.append(value)
+            self.event_data_lines.append(value)
             return False
-        return (yield from dispatch_payload(value, parsed=parsed_chunk))
+        return (yield from self.dispatch_payload(value, parsed=parsed_chunk))
 
-    def flush_event() -> bool:
-        if not event_data_lines:
+    def flush_event(self):
+        if not self.event_data_lines:
             return False
-        payload = "\n".join(event_data_lines)
-        event_data_lines.clear()
-        return (yield from dispatch_payload(payload))
+        payload = "\n".join(self.event_data_lines)
+        self.event_data_lines.clear()
+        return (yield from self.dispatch_payload(payload))
+
+    def finalize_events(self) -> Iterator[ModelStreamEvent]:
+        tool_calls: list[Any] = []
+        if self.tool_state:
+            for index in sorted(self.tool_state):
+                slot = self.tool_state[index]
+                tool_calls.append(
+                    tool_call_from_arguments(
+                        call_id=str(slot.get("id") or ""),
+                        name=str(slot.get("name") or ""),
+                        value=slot.get("arguments"),
+                    )
+                )
+                yield ModelStreamEvent(type="tool_use", tool_call=tool_calls[-1])
+
+        tail_content, tail_reasoning = self.inline_reasoning_splitter.flush()
+        if tail_reasoning:
+            self.accumulated_reasoning.append(tail_reasoning)
+            yield ModelStreamEvent(type="thinking_delta", delta=tail_reasoning)
+        if tail_content:
+            self.accumulated.append(tail_content)
+            yield ModelStreamEvent(type="text_delta", delta=tail_content)
+
+        yield ModelStreamEvent(
+            type="done",
+            final=ModelResponse(
+                text="".join(self.accumulated),
+                thinking="".join(self.accumulated_reasoning),
+                input_tokens=self.usage_totals[0],
+                output_tokens=self.usage_totals[1],
+                cache_read_tokens=self.usage_totals[2],
+                cache_creation_tokens=self.usage_totals[3],
+                model=self.model,
+                provider=self.provider,
+                tool_calls=tool_calls,
+                finish_reason=self.finish_reason,
+                cost=CostEntry(
+                    tokens_in=self.usage_totals[0],
+                    tokens_out=self.usage_totals[1],
+                    usd=self.cost_usd,
+                ),
+            ),
+        )
+
+
+def iter_openai_sse(
+    response: Any,
+    *,
+    model: str = "",
+    provider: str = "openai_compat",
+    cost_usd: float = 0.0,
+    cancelled: Callable[[], bool] | None = None,
+) -> Iterator[ModelStreamEvent]:
+    """Parse an httpx streaming response of OpenAI-compat SSE chunks."""
+    import logging as _logging
+
+    assembler = _OpenAISseAssembler(model=model, provider=provider, cost_usd=cost_usd)
+    try:
+        line_iter = response.iter_lines()
+    except Exception:  # noqa: BLE001
+        line_iter = iter(())
 
     while True:
         try:
@@ -269,12 +253,6 @@ def iter_openai_sse(
         except Exception as exc:  # noqa: BLE001
             if cancelled is not None and cancelled():
                 return
-            # httpx.ReadTimeout, httpx.RemoteProtocolError, transport
-            # errors all land here. Don't propagate — the caller (ReAct
-            # loop) treats an empty "done" as a finished step and can
-            # decide to re-prompt or finalise.
-            import logging as _logging
-
             _logging.getLogger(__name__).warning(
                 "openai-compat stream cut short (%s) — finalising on accumulated text",
                 exc.__class__.__name__,
@@ -284,7 +262,7 @@ def iter_openai_sse(
             line = line.decode("utf-8", errors="ignore")
         line = line.rstrip("\r")
         if not line:
-            if (yield from flush_event()):
+            if (yield from assembler.flush_event()):
                 break
             continue
         if line.startswith(":"):
@@ -292,65 +270,19 @@ def iter_openai_sse(
         if line.startswith("data:"):
             value = line[5:]
             value = value[1:] if value.startswith(" ") else value
-            if event_data_lines:
-                event_data_lines.append(value)
-            else:
-                if (yield from dispatch_or_buffer(value)):
-                    break
+            if assembler.event_data_lines:
+                assembler.event_data_lines.append(value)
+            elif (yield from assembler.dispatch_or_buffer(value)):
+                break
             continue
-        if not event_data_lines and (yield from dispatch_payload(line)):
+        if not assembler.event_data_lines and (yield from assembler.dispatch_payload(line)):
             break
 
     if cancelled is not None and cancelled():
         return
-
-    if event_data_lines:
-        yield from flush_event()
-
-    tool_calls: list[Any] = []
-    if tool_state:
-        for index in sorted(tool_state):
-            slot = tool_state[index]
-            tool_calls.append(
-                tool_call_from_arguments(
-                    call_id=str(slot.get("id") or ""),
-                    name=str(slot.get("name") or ""),
-                    value=slot.get("arguments"),
-                )
-            )
-            yield ModelStreamEvent(type="tool_use", tool_call=tool_calls[-1])
-
-    # Release anything the inline-reasoning splitter was holding back as a
-    # possible partial ``<think>`` tag. If the stream ended mid-tag it was
-    # literal text, so it belongs in the answer.
-    _tail_content, _tail_reasoning = inline_reasoning_splitter.flush()
-    if _tail_reasoning:
-        accumulated_reasoning.append(_tail_reasoning)
-        yield ModelStreamEvent(type="thinking_delta", delta=_tail_reasoning)
-    if _tail_content:
-        accumulated.append(_tail_content)
-        yield ModelStreamEvent(type="text_delta", delta=_tail_content)
-
-    yield ModelStreamEvent(
-        type="done",
-        final=ModelResponse(
-            text="".join(accumulated),
-            thinking="".join(accumulated_reasoning),
-            input_tokens=usage_totals[0],
-            output_tokens=usage_totals[1],
-            cache_read_tokens=usage_totals[2],
-            cache_creation_tokens=usage_totals[3],
-            model=model,
-            provider=provider,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason,
-            cost=CostEntry(
-                tokens_in=usage_totals[0],
-                tokens_out=usage_totals[1],
-                usd=cost_usd,
-            ),
-        ),
-    )
+    if assembler.event_data_lines:
+        yield from assembler.flush_event()
+    yield from assembler.finalize_events()
 
 
 def _render_content_delta(value: Any) -> str:

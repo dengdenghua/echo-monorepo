@@ -46,6 +46,241 @@ from runtime.sensing.gateway._device_flow_models import (
 )
 
 
+def _refresh_cleanup_conflict(exc: RefreshCleanupRequiredError) -> Any:
+    return HTTPException(status_code=409, detail=exc.detail)
+
+
+def _get_connector(registry: Any, cid: str) -> Any:
+    conn = registry.get(cid)
+    if conn is None:
+        raise HTTPException(404, f"connector not found: {cid}")
+    return conn
+
+
+def _register_connector_lifecycle_routes(
+    router: Any,
+    *,
+    registry: Any,
+    orchestrator: Any,
+    operator_dep: Any,
+) -> None:
+    @router.get("/api/connectors")
+    def list_connectors(
+        search: str | None = None,
+        ctype: str | None = Query(default=None, alias="type"),
+        limit: int = Query(default=500, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        conns = registry.list()
+        if ctype:
+            conns = [c for c in conns if c["type"] == ctype]
+        if search:
+            q = search.lower()
+            conns = [
+                c
+                for c in conns
+                if q in c["name"].lower()
+                or q in c["name_zh"].lower()
+                or q in c["description_zh"].lower()
+                or q in c["id"].lower()
+            ]
+        return {"connectors": conns[:limit], "total": len(conns)}
+
+    @router.get("/api/connectors/{connector_id}")
+    def connector_detail(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        state = registry._state().get(connector_id) or {}
+        return {
+            **conn.to_dict(
+                installed=bool(state.get("installed")), enabled=bool(state.get("enabled"))
+            ),
+            "mcp_config": conn.mcp_servers,
+            "cli": conn.cli,
+            "skills_dir": str(conn.skills_dir) if conn.skills_dir else None,
+            "examples_zh": conn.examples_zh,
+        }
+
+    @router.post(
+        "/api/connectors/{connector_id}/install",
+        dependencies=[Depends(operator_dep)],
+    )
+    def connector_install(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        return orchestrator.run_connector_lifecycle(
+            conn,
+            lambda: registry.install(connector_id),
+        )
+
+    @router.delete(
+        "/api/connectors/{connector_id}/install",
+        dependencies=[Depends(operator_dep)],
+    )
+    def connector_uninstall(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            removed = orchestrator.run_connector_lifecycle(
+                conn,
+                lambda: registry.uninstall(connector_id),
+                cancel_device_flow=True,
+            )
+        except RefreshCleanupRequiredError as exc:
+            raise _refresh_cleanup_conflict(exc) from exc
+        if not removed:
+            raise HTTPException(404, f"connector not installed: {connector_id}")
+        return {"installed": False, "connector_id": connector_id}
+
+    @router.post(
+        "/api/connectors/{connector_id}/enable",
+        dependencies=[Depends(operator_dep)],
+    )
+    async def connector_enable(connector_id: str, request: Request) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - an empty body means no grant supplied
+            body = {}
+        try:
+            if "grant_permissions" in body:
+                registry.grant_permissions(connector_id, body["grant_permissions"])
+            enabled = await asyncio.to_thread(
+                orchestrator.run_connector_lifecycle,
+                conn,
+                lambda: registry.set_enabled(connector_id, True),
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                409,
+                {"code": "PERMISSION_REVIEW_REQUIRED", "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not enabled:
+            raise HTTPException(404, f"connector not installed: {connector_id}")
+        return {"enabled": True, "connector_id": connector_id}
+
+    @router.post(
+        "/api/connectors/{connector_id}/disable",
+        dependencies=[Depends(operator_dep)],
+    )
+    def connector_disable(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            disabled = orchestrator.run_connector_lifecycle(
+                conn,
+                lambda: registry.set_enabled(connector_id, False),
+                cancel_device_flow=True,
+            )
+        except RefreshCleanupRequiredError as exc:
+            raise _refresh_cleanup_conflict(exc) from exc
+        if not disabled:
+            raise HTTPException(404, f"connector not installed: {connector_id}")
+        return {"enabled": False, "connector_id": connector_id}
+
+
+def _register_connector_auth_routes(
+    router: Any,
+    *,
+    registry: Any,
+    orchestrator: Any,
+    operator_dep: Any,
+) -> None:
+    @router.get("/api/connectors/{connector_id}/status")
+    def connector_status(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        return orchestrator.status(conn)
+
+    @router.post(
+        "/api/connectors/{connector_id}/connect",
+        dependencies=[Depends(operator_dep)],
+        response_model=DeviceFlowResponse,
+        response_model_exclude_unset=True,
+    )
+    async def connector_connect(connector_id: str, request: Request) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 — 无 body / 非 JSON 一律按空处理
+            body = {}
+        tokens = body.get("tokens") or None
+        run_cli = bool(body.get("run_cli"))
+
+        def connect_installed() -> dict[str, Any]:
+            if connector_id not in registry.installed_ids():
+                raise ValueError(f"connector not installed: {connector_id}")
+            if "grant_permissions" in body:
+                registry.grant_permissions(connector_id, body["grant_permissions"])
+            registry.require_permissions(connector_id)
+            return orchestrator.connect(conn, tokens=tokens, run_cli=run_cli)
+
+        try:
+            return await asyncio.to_thread(
+                orchestrator.run_connector_lifecycle,
+                conn,
+                connect_installed,
+            )
+        except RefreshCleanupRequiredError as exc:
+            raise _refresh_cleanup_conflict(exc) from exc
+        except PermissionError as exc:
+            raise HTTPException(
+                409,
+                {"code": "PERMISSION_REVIEW_REQUIRED", "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post(
+        "/api/connectors/{connector_id}/disconnect",
+        dependencies=[Depends(operator_dep)],
+    )
+    def connector_disconnect(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            return orchestrator.disconnect(conn)
+        except RefreshCleanupRequiredError as exc:
+            raise _refresh_cleanup_conflict(exc) from exc
+
+    @router.get(
+        "/api/connectors/{connector_id}/device-flow",
+        dependencies=[Depends(operator_dep)],
+        response_model=DeviceFlowResponse,
+        response_model_exclude_unset=True,
+    )
+    def connector_device_flow(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        return orchestrator.device_flow_status(conn)
+
+    @router.delete(
+        "/api/connectors/{connector_id}/device-flow",
+        dependencies=[Depends(operator_dep)],
+        response_model=DeviceFlowCancelResponse,
+        response_model_exclude_unset=True,
+    )
+    def connector_device_flow_cancel(
+        connector_id: str,
+        expected_flow_id: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        return orchestrator.cancel_device_flow(conn, expected_flow_id=expected_flow_id)
+
+    @router.get(
+        "/api/connectors/{connector_id}/headers",
+        dependencies=[Depends(operator_dep)],
+    )
+    def connector_headers(connector_id: str) -> dict[str, Any]:
+        conn = _get_connector(registry, connector_id)
+        try:
+            registry.require_permissions(connector_id, ["account.credentials"])
+        except PermissionError as exc:
+            raise HTTPException(
+                409,
+                {"code": "PERMISSION_REVIEW_REQUIRED", "message": str(exc)},
+            ) from exc
+        headers = orchestrator.resolve_headers(conn)
+        return {
+            "configured": bool(headers),
+            "header_names": sorted(str(name) for name in headers),
+        }
+
+
 def create_connector_router(
     *,
     registry: Any = None,
@@ -70,9 +305,7 @@ def create_connector_router(
 
     async def _auth_dep(request: Request) -> AsyncIterator[None]:
         from runtime.adapters.web_auth import _resolve_actor
-        from runtime.platform.capabilities.tenant_context import (
-            use_capability_scope,
-        )
+        from runtime.platform.capabilities.tenant_context import use_capability_scope
 
         _resolve_actor(
             request,
@@ -99,244 +332,10 @@ def create_connector_router(
         )
 
     router = APIRouter(tags=["connectors"], dependencies=[Depends(_auth_dep)])
-
-    def _refresh_cleanup_conflict(exc: RefreshCleanupRequiredError) -> Any:
-        return HTTPException(status_code=409, detail=exc.detail)
-
-    def _get_connector(cid: str) -> Any:
-        conn = registry.get(cid)
-        if conn is None:
-            raise HTTPException(404, f"connector not found: {cid}")
-        return conn
-
-    @router.get("/api/connectors")
-    def list_connectors(
-        search: str | None = None,
-        ctype: str | None = Query(default=None, alias="type"),
-        limit: int = Query(default=500, ge=1, le=1000),
-    ) -> dict[str, Any]:
-        conns = registry.list()
-        if ctype:
-            conns = [c for c in conns if c["type"] == ctype]
-        if search:
-            q = search.lower()
-            conns = [
-                c
-                for c in conns
-                if q in c["name"].lower()
-                or q in c["name_zh"].lower()
-                or q in c["description_zh"].lower()
-                or q in c["id"].lower()
-            ]
-        return {"connectors": conns[:limit], "total": len(conns)}
-
-    @router.get("/api/connectors/{connector_id}")
-    def connector_detail(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        state = registry._state().get(connector_id) or {}
-        return {
-            **conn.to_dict(
-                installed=bool(state.get("installed")), enabled=bool(state.get("enabled"))
-            ),
-            "mcp_config": conn.mcp_servers,
-            "cli": conn.cli,
-            "skills_dir": str(conn.skills_dir) if conn.skills_dir else None,
-            "examples_zh": conn.examples_zh,
-        }
-
-    @router.post(
-        "/api/connectors/{connector_id}/install",
-        dependencies=[Depends(_operator_dep)],
+    _register_connector_lifecycle_routes(
+        router, registry=registry, orchestrator=orchestrator, operator_dep=_operator_dep
     )
-    def connector_install(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        return orchestrator.run_connector_lifecycle(
-            conn,
-            lambda: registry.install(connector_id),
-        )
-
-    @router.delete(
-        "/api/connectors/{connector_id}/install",
-        dependencies=[Depends(_operator_dep)],
+    _register_connector_auth_routes(
+        router, registry=registry, orchestrator=orchestrator, operator_dep=_operator_dep
     )
-    def connector_uninstall(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        try:
-            removed = orchestrator.run_connector_lifecycle(
-                conn,
-                lambda: registry.uninstall(connector_id),
-                cancel_device_flow=True,
-            )
-        except RefreshCleanupRequiredError as exc:
-            raise _refresh_cleanup_conflict(exc) from exc
-        if not removed:
-            raise HTTPException(404, f"connector not installed: {connector_id}")
-        return {"installed": False, "connector_id": connector_id}
-
-    @router.post(
-        "/api/connectors/{connector_id}/enable",
-        dependencies=[Depends(_operator_dep)],
-    )
-    async def connector_enable(connector_id: str, request: Request) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001 - an empty body means no grant supplied
-            body = {}
-        try:
-            if "grant_permissions" in body:
-                registry.grant_permissions(connector_id, body["grant_permissions"])
-            enabled = await asyncio.to_thread(
-                orchestrator.run_connector_lifecycle,
-                conn,
-                lambda: registry.set_enabled(connector_id, True),
-            )
-        except PermissionError as exc:
-            raise HTTPException(
-                409,
-                {
-                    "code": "PERMISSION_REVIEW_REQUIRED",
-                    "message": str(exc),
-                },
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if not enabled:
-            raise HTTPException(404, f"connector not installed: {connector_id}")
-        return {"enabled": True, "connector_id": connector_id}
-
-    @router.post(
-        "/api/connectors/{connector_id}/disable",
-        dependencies=[Depends(_operator_dep)],
-    )
-    def connector_disable(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        try:
-            disabled = orchestrator.run_connector_lifecycle(
-                conn,
-                lambda: registry.set_enabled(connector_id, False),
-                cancel_device_flow=True,
-            )
-        except RefreshCleanupRequiredError as exc:
-            raise _refresh_cleanup_conflict(exc) from exc
-        if not disabled:
-            raise HTTPException(404, f"connector not installed: {connector_id}")
-        return {"enabled": False, "connector_id": connector_id}
-
-    @router.get("/api/connectors/{connector_id}/status")
-    def connector_status(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        return orchestrator.status(conn)
-
-    @router.post(
-        "/api/connectors/{connector_id}/connect",
-        dependencies=[Depends(_operator_dep)],
-        response_model=DeviceFlowResponse,
-        response_model_exclude_unset=True,
-    )
-    async def connector_connect(connector_id: str, request: Request) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        body: dict[str, Any] = {}
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001 — 无 body / 非 JSON 一律按空处理
-            body = {}
-        tokens = body.get("tokens") or None
-        run_cli = bool(body.get("run_cli"))
-
-        def connect_installed() -> dict[str, Any]:
-            if connector_id not in registry.installed_ids():
-                raise ValueError(f"connector not installed: {connector_id}")
-            if "grant_permissions" in body:
-                registry.grant_permissions(connector_id, body["grant_permissions"])
-            registry.require_permissions(connector_id)
-            return orchestrator.connect(
-                conn,
-                tokens=tokens,
-                run_cli=run_cli,
-            )
-
-        try:
-            return await asyncio.to_thread(
-                orchestrator.run_connector_lifecycle,
-                conn,
-                connect_installed,
-            )
-        except RefreshCleanupRequiredError as exc:
-            raise _refresh_cleanup_conflict(exc) from exc
-        except PermissionError as exc:
-            raise HTTPException(
-                409,
-                {
-                    "code": "PERMISSION_REVIEW_REQUIRED",
-                    "message": str(exc),
-                },
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-
-    @router.post(
-        "/api/connectors/{connector_id}/disconnect",
-        dependencies=[Depends(_operator_dep)],
-    )
-    def connector_disconnect(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        try:
-            return orchestrator.disconnect(conn)
-        except RefreshCleanupRequiredError as exc:
-            raise _refresh_cleanup_conflict(exc) from exc
-
-    @router.get(
-        "/api/connectors/{connector_id}/device-flow",
-        dependencies=[Depends(_operator_dep)],
-        response_model=DeviceFlowResponse,
-        response_model_exclude_unset=True,
-    )
-    def connector_device_flow(connector_id: str) -> dict[str, Any]:
-        """查询进行中的设备流授权(verification_uri / user_code / 剩余时效)。
-
-        前端弹窗被刷新/重开后靠这个接口恢复授权态,不必重新起一次 CLI 登录。
-        """
-        conn = _get_connector(connector_id)
-        return orchestrator.device_flow_status(conn)
-
-    @router.delete(
-        "/api/connectors/{connector_id}/device-flow",
-        dependencies=[Depends(_operator_dep)],
-        response_model=DeviceFlowCancelResponse,
-        response_model_exclude_unset=True,
-    )
-    def connector_device_flow_cancel(
-        connector_id: str,
-        expected_flow_id: str = Query(..., min_length=1, max_length=128),
-    ) -> dict[str, Any]:
-        """取消指定代际的设备流，迟到的旧弹窗不影响新授权。"""
-        conn = _get_connector(connector_id)
-        return orchestrator.cancel_device_flow(
-            conn,
-            expected_flow_id=expected_flow_id,
-        )
-
-    @router.get(
-        "/api/connectors/{connector_id}/headers",
-        dependencies=[Depends(_operator_dep)],
-    )
-    def connector_headers(connector_id: str) -> dict[str, Any]:
-        conn = _get_connector(connector_id)
-        try:
-            registry.require_permissions(connector_id, ["account.credentials"])
-        except PermissionError as exc:
-            raise HTTPException(
-                409,
-                {
-                    "code": "PERMISSION_REVIEW_REQUIRED",
-                    "message": str(exc),
-                },
-            ) from exc
-        headers = orchestrator.resolve_headers(conn)
-        return {
-            "configured": bool(headers),
-            "header_names": sorted(str(name) for name in headers),
-        }
-
     return router

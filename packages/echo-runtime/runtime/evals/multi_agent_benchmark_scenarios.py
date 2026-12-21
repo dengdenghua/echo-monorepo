@@ -14,7 +14,7 @@ from threading import Barrier
 from typing import Any
 
 from runtime.adapters.channels.operations import ChannelOperationsStore
-from runtime.core.cerebrum.react_goal_analysis import derive_effective_execution_goal
+from runtime.core.cerebrum.goal_analysis import derive_effective_execution_goal
 from runtime.execution.agents.group_fanout import run_group_fanout
 from runtime.execution.agents.team_patterns import select_team_pattern
 from runtime.execution.subagents.bridge import _compose_continuation_prompt

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from runtime.execution.subagents.react_drive import (
+from runtime.execution.subagents.loop_drive import (
     build_subagent_intent,
     run_subagent_react_loop,
 )
@@ -143,7 +143,7 @@ def test_run_subagent_react_loop_streams_text_and_concludes() -> None:
 def test_run_subagent_react_loop_emits_failed_on_react_error(
     monkeypatch,
 ) -> None:
-    import runtime.execution.subagents.react_drive as react_drive
+    import runtime.execution.subagents.loop_drive as react_drive
 
     def _erroring_loop(stack, intent, agent, **kwargs):
         yield {"type": "react_error", "message": "upstream boom"}
@@ -352,7 +352,7 @@ def test_bus_tool_and_conclude_events_carry_per_child_codename() -> None:
     instead of merging into one lane in the workbench substream.
     """
     from runtime.execution.subagents.event_bus import get_bus
-    from runtime.execution.subagents.react_drive import _SimpleToolCall
+    from runtime.execution.subagents.loop_drive import _SimpleToolCall
     from runtime.execution.suckers._ephemeral_events import (
         _emit_sub_tool_event,
     )
@@ -375,7 +375,7 @@ def test_bus_tool_and_conclude_events_carry_per_child_codename() -> None:
             tool_call=_SimpleToolCall(call_id="c1", name="web_search"),
             iteration=1,
         )
-        from runtime.execution.subagents.react_drive import run_subagent_react_loop
+        from runtime.execution.subagents.loop_drive import run_subagent_react_loop
 
         run_subagent_react_loop(
             _FakeStack(_ScriptedRouter(["Final Answer: 完成了"])),
@@ -457,7 +457,7 @@ def test_react_loop_forwards_tool_events_to_emitter(monkeypatch) -> None:
     """The react-loop path must mirror tool events onto the emitter (same
     shape as the mini-loop) so the bridge's round tracking populates the
     parent finish card's iteration count instead of reporting 0 rounds."""
-    import runtime.execution.subagents.react_drive as react_drive
+    import runtime.execution.subagents.loop_drive as react_drive
 
     def _scripted_loop(stack, intent, agent, **kwargs):  # noqa: ARG001
         yield {
@@ -524,7 +524,7 @@ class TestRestrictedDispatchGate:
     fall back to the mini-loop where both are enforced."""
 
     def test_dispatch_is_restricted_matrix(self) -> None:
-        from runtime.execution.subagents.react_drive import dispatch_is_restricted
+        from runtime.execution.subagents.loop_drive import dispatch_is_restricted
 
         assert dispatch_is_restricted(None, None) is False
         assert dispatch_is_restricted({}, {}) is False
@@ -541,7 +541,7 @@ class TestRestrictedDispatchGate:
     def _spy_react_drive(self, monkeypatch) -> list:
         from types import SimpleNamespace
 
-        import runtime.execution.subagents.react_drive as react_drive
+        import runtime.execution.subagents.loop_drive as react_drive
 
         calls: list[dict] = []
 
@@ -633,7 +633,7 @@ class TestChildApprovals:
     """A child agent must not approve its own gated actions."""
 
     def test_child_without_a_parent_approver_is_fail_closed(self, monkeypatch) -> None:
-        import runtime.execution.subagents.react_drive as react_drive
+        import runtime.execution.subagents.loop_drive as react_drive
         from runtime.core.cerebrum.react_loop import ReActResult
         from runtime.safety.approval.approval_gate import AutoDenyProvider
 

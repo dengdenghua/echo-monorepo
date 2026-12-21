@@ -23,22 +23,13 @@ that persistent team rooms have onto our one-shot fan-out.
 from __future__ import annotations
 
 import concurrent.futures as _cf
-import contextvars as _ctxvars
 import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
-from runtime.execution.agents.collaboration_quality import (
-    apply_semantic_review,
-    assess_collaboration_quality,
-    build_collaboration_delivery,
-    build_semantic_review_prompt,
-    parse_semantic_review,
-)
 from runtime.execution.agents.team_patterns import (
     is_team_presence_query,
-    pattern_member_role,
     pattern_role_label,
 )
 
@@ -507,6 +498,11 @@ def run_group_fanout(
     follows the roster within each round. Never raises — one member's failure is
     isolated.
     """
+    from runtime.execution.agents._group_fanout_helpers import (
+        finalize_fanout_result,
+        run_fanout_round,
+    )
+
     msg = (message or "").strip()
     if not msg:
         return {"ok": False, "error": "message is required", "replies": [], "count": 0, "spoke": 0}
@@ -573,224 +569,32 @@ def run_group_fanout(
             _LOG.warning("group member cancellation check failed: %s", exc)
             return False
 
-    def _run_round(round_no: int, transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        def _one(index: int, member: dict[str, Any]) -> dict[str, Any]:
-            agent_id = str(member.get("name") or member.get("agent_id"))
-            display = str(member.get("display_name") or agent_id)
-            pattern_role = pattern_member_role(pattern_id, index)
-            if round_no == 1:
-                angle = _member_angle_instruction(index, len(clean), member, pattern_id)
-                prompt = build_fanout_prompt(
-                    msg, speaker, roster, pattern_role=pattern_role, member_angle=angle
-                )
-            else:
-                prompt = build_debate_prompt(
-                    msg,
-                    speaker,
-                    roster,
-                    transcript,
-                    round_no=round_no,
-                    mentioned=mentioned,
-                    pattern_role=pattern_role,
-                )
-            rec: dict[str, Any] = {
-                "response_id": _response_id(
-                    turn_id,
-                    (round_no - 1) * len(clean) + index,
-                    agent_id,
-                ),
-                "agent_id": agent_id,
-                "display_name": display,
-                "reply": "",
-                "ok": False,
-                "error": None,
-                "round": round_no,
-                "pattern_role": pattern_role,
-                "validation": {
-                    "status": "pending",
-                    "reason": None,
-                    "attempt_count": 0,
-                    "attempts": [],
-                },
-            }
-
-            def _mark_cancelled() -> dict[str, Any]:
-                rec["cancelled"] = True
-                rec["error"] = "collaboration cancelled"
-                rec["validation"] = {
-                    "status": "cancelled",
-                    "reason": rec["error"],
-                    "attempt_count": len(attempts),
-                    "attempts": attempts,
-                }
-                return rec
-
-            attempts: list[dict[str, Any]] = []
-            try:
-                attempt_prompt = prompt
-                for attempt_index in range(quality_retries + 1):
-                    retry_quality = False
-                    for steering_restart in range(3):
-                        if _member_cancelled(agent_id):
-                            return _mark_cancelled()
-                        res = agent_caller(
-                            agent_id=agent_id,
-                            prompt=attempt_prompt,
-                            timeout_s=90,
-                        )
-                        # Cancellation wins over a simultaneously arriving result.
-                        # This prevents a late provider response from reappearing
-                        # after the user has stopped the collaboration.
-                        if _member_cancelled(agent_id):
-                            return _mark_cancelled()
-                        output = str(res.get("output") or "").strip()
-                        output_error = _error_output(output)
-                        transport_ok = bool(res.get("success"))
-                        rejection = str(res.get("error") or output_error or "").strip() or None
-                        attempts.append(
-                            {
-                                "attempt": len(attempts) + 1,
-                                "status": (
-                                    "accepted"
-                                    if transport_ok and output_error is None
-                                    else "rejected"
-                                ),
-                                "reason": rejection,
-                            }
-                        )
-                        if (
-                            transport_ok
-                            and output_error is not None
-                            and attempt_index < quality_retries
-                        ):
-                            attempt_prompt = (
-                                prompt
-                                + "\n\n<quality-retry>上一版回复未通过验收："
-                                + output_error
-                                + "。请直接重写并在本轮给出与原问题相关的具体判断、依据或明确阻塞；"
-                                + "不要解释返工过程。</quality-retry>"
-                            )
-                            retry_quality = True
-                            break
-                        rec["ok"] = transport_ok and output_error is None
-                        rec["reply"] = output if rec["ok"] else ""
-                        rec["error"] = rejection
-                        rec["validation"] = {
-                            "status": "accepted" if rec["ok"] else "rejected",
-                            "reason": rec["error"],
-                            "attempt_count": len(attempts),
-                            "attempts": attempts,
-                        }
-                        for audit_key in (
-                            "context_delivery",
-                            "context_engine_lifecycle",
-                            "session_compaction",
-                            "steering_count",
-                            "steering_generation",
-                            "steering_seq",
-                        ):
-                            if audit_key in res:
-                                rec[audit_key] = res[audit_key]
-                        committed = True
-                        if result_committer is not None:
-                            try:
-                                committed = bool(result_committer(dict(rec)))
-                            except Exception as exc:  # noqa: BLE001 - isolate callback faults
-                                _LOG.warning(
-                                    "group fanout result committer failed: %s",
-                                    exc,
-                                    exc_info=True,
-                                )
-                        if committed:
-                            break
-                        attempts[-1]["status"] = "superseded_by_steering"
-                        attempts[-1]["reason"] = "newer member steering arrived"
-                        if steering_restart == 2:
-                            rec["ok"] = False
-                            rec["reply"] = ""
-                            rec["error"] = "member steering did not stabilize; retry the member"
-                            rec["validation"] = {
-                                "status": "rejected",
-                                "reason": rec["error"],
-                                "attempt_count": len(attempts),
-                                "attempts": attempts,
-                            }
-                    if retry_quality:
-                        continue
-                    break
-            except Exception as exc:  # noqa: BLE001 — one member's failure is isolated
-                rec["error"] = f"{type(exc).__name__}: {exc}"
-                rec["validation"] = {
-                    "status": "rejected",
-                    "reason": rec["error"],
-                    "attempt_count": len(attempts) + 1,
-                    "attempts": [
-                        *attempts,
-                        {
-                            "attempt": len(attempts) + 1,
-                            "status": "rejected",
-                            "reason": rec["error"],
-                        },
-                    ],
-                }
-            return rec
-
-        def _cancelled_reply(index: int, member: dict[str, Any]) -> dict[str, Any]:
-            agent_id = str(member.get("name") or member.get("agent_id"))
-            return {
-                "response_id": _response_id(
-                    turn_id,
-                    (round_no - 1) * len(clean) + index,
-                    agent_id,
-                ),
-                "agent_id": agent_id,
-                "display_name": str(member.get("display_name") or agent_id),
-                "reply": "",
-                "ok": False,
-                "cancelled": True,
-                "error": "collaboration cancelled",
-                "round": round_no,
-                "pattern_role": pattern_member_role(pattern_id, index),
-                "validation": {
-                    "status": "cancelled",
-                    "reason": "collaboration cancelled",
-                    "attempt_count": 0,
-                    "attempts": [],
-                },
-            }
-
-        def _emit(reply: dict[str, Any]) -> None:
-            if on_reply is None:
-                return
-            try:
-                on_reply(dict(reply))
-            except Exception as exc:  # noqa: BLE001 - observability must not fail work
-                _LOG.warning("group fanout reply collector failed: %s", exc, exc_info=True)
-
-        if _cancelled():
-            results = [_cancelled_reply(index, member) for index, member in enumerate(clean)]
-            for reply in results:
-                _emit(reply)
-            return results
-
-        pool = _cf.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="group-fanout")
-        run_ctx = _ctxvars.copy_context
-        futures = {pool.submit(run_ctx().run, _one, i, m): (i, m) for i, m in enumerate(clean)}
-        results = _drain_round_futures(
-            pool,
-            futures,
-            cancelled=_cancelled,
-            cancelled_reply=_cancelled_reply,
-            emit=_emit,
-        )
-        order = {str(m.get("name") or m.get("agent_id")): i for i, m in enumerate(clean)}
-        results.sort(key=lambda r: order.get(r["agent_id"], len(order)))
-        return results
-
+    ctx: dict[str, Any] = {
+        "clean": clean,
+        "msg": msg,
+        "speaker": speaker,
+        "roster": roster,
+        "workers": workers,
+        "pattern_id": pattern_id,
+        "turn_id": turn_id,
+        "mentioned": mentioned,
+        "quality_retries": quality_retries,
+        "agent_caller": agent_caller,
+        "on_reply": on_reply,
+        "result_committer": result_committer,
+        "cancelled": _cancelled,
+        "member_cancelled": _member_cancelled,
+        "response_id_fn": _response_id,
+        "error_output_fn": _error_output,
+        "member_angle_fn": _member_angle_instruction,
+        "build_fanout_prompt_fn": build_fanout_prompt,
+        "build_debate_prompt_fn": build_debate_prompt,
+        "drain_round_futures_fn": _drain_round_futures,
+    }
     all_replies: list[dict[str, Any]] = []
     transcript: list[dict[str, Any]] = []
     for round_no in range(1, rounds + 1):
-        round_replies = _run_round(round_no, transcript)
+        round_replies = run_fanout_round(round_no, transcript, ctx)
         all_replies.extend(round_replies)
         if _cancelled():
             break
@@ -807,87 +611,18 @@ def run_group_fanout(
         if not transcript:
             break  # nobody spoke this round — no point debating into a void
 
-    spoke = sum(1 for r in all_replies if r["ok"] and r["reply"].strip())
-    attempt_count = sum(
-        max(1, int((reply.get("validation") or {}).get("attempt_count") or 1))
-        for reply in all_replies
+    return finalize_fanout_result(
+        msg=msg,
+        all_replies=all_replies,
+        transcript=transcript,
+        rounds=rounds,
+        mentioned=mentioned,
+        pattern_payload=pattern_payload,
+        capacity=capacity,
+        turn_id=turn_id,
+        semantic_reviewer=semantic_reviewer,
+        semantic_reviewer_agent_id=semantic_reviewer_agent_id,
+        cancelled=_cancelled(),
+        arbitrate_fn=arbitrate_group_fanout,
+        synthesize_fn=synthesize_group_fanout,
     )
-    quality_retry_count = max(0, attempt_count - len(all_replies))
-    recovered_after_retry_count = sum(
-        1
-        for reply in all_replies
-        if reply.get("ok") and int((reply.get("validation") or {}).get("attempt_count") or 1) > 1
-    )
-    quality = assess_collaboration_quality(msg, all_replies, pattern=pattern_payload)
-    # Outcome order is identical to reply order, including repeated agent ids
-    # across debate rounds, so zip preserves per-round quality identity.
-    for reply, outcome in zip(all_replies, quality.get("outcomes") or [], strict=False):
-        reply["quality"] = outcome if isinstance(outcome, dict) else None
-    arbitration = arbitrate_group_fanout(all_replies, turn_id=turn_id)
-    synthesis = synthesize_group_fanout(all_replies, arbitration)
-    delivery = build_collaboration_delivery(all_replies, quality)
-    if (
-        semantic_reviewer is not None
-        and not _cancelled()
-        and bool(quality.get("evidence_required"))
-    ):
-        valid_response_ids = {
-            str(item.get("response_id") or "")
-            for item in delivery.get("contributions") or []
-            if isinstance(item, dict) and str(item.get("response_id") or "")
-        }
-        try:
-            review_result = semantic_reviewer(
-                prompt=build_semantic_review_prompt(msg, delivery),
-                timeout_s=120,
-            )
-            if not review_result.get("success"):
-                raise RuntimeError(str(review_result.get("error") or "semantic reviewer failed"))
-            semantic_review = parse_semantic_review(
-                str(review_result.get("output") or ""),
-                valid_response_ids=valid_response_ids,
-                reviewer_agent_id=semantic_reviewer_agent_id,
-            )
-        except Exception as exc:  # noqa: BLE001 — fail closed, keep contributions visible
-            semantic_review = {
-                "schema": "echo.collaboration_semantic_review.v1",
-                "verdict": "review_failed",
-                "confidence": 0.0,
-                "accepted_response_ids": [],
-                "issues": [
-                    {
-                        "code": "reviewer_error",
-                        "message": f"{type(exc).__name__}: {exc}"[:1000],
-                    }
-                ],
-                "summary": "语义验证执行失败",
-                "reviewer_agent_id": semantic_reviewer_agent_id,
-            }
-        quality, delivery = apply_semantic_review(quality, delivery, semantic_review)
-    debate = (
-        {
-            "rounds": max([int(r.get("round") or 1) for r in all_replies], default=1),
-            "transcript": transcript,
-            "mentioned": mentioned or [],
-        }
-        if rounds > 1
-        else None
-    )
-    return {
-        "ok": spoke > 0,
-        "cancelled": _cancelled(),
-        "replies": all_replies,
-        "count": len(all_replies),
-        "spoke": spoke,
-        "attempt_count": attempt_count,
-        "quality_retry_count": quality_retry_count,
-        "recovered_after_retry_count": recovered_after_retry_count,
-        "dropped": capacity["dropped_members"],
-        "capacity": capacity,
-        "arbitration": arbitration,
-        "synthesis": synthesis,
-        "quality": quality,
-        "delivery": delivery,
-        "debate": debate,
-        "pattern": pattern_payload or None,
-    }

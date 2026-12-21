@@ -231,7 +231,7 @@ def _request_for_turn(
     if trusted_parent is not None:
         # Legacy direct Codex execution also needs the gateway's model/effort
         # promotion after the task guard rebuilt its narrow parent metadata.
-        from runtime.sensing.gateway._realtime_react_stream_helpers import (
+        from runtime.sensing.gateway._realtime_agent_stream_helpers import (
             _apply_codex_task_model_override,
         )
 
@@ -401,7 +401,7 @@ async def _stream_codex_session(
     saw_terminal = False
     live_steering_supported = True
     timeout_s = _turn_timeout_s()
-    from runtime.sensing.gateway.realtime_react_stream_drive_verify import (
+    from runtime.sensing.gateway.realtime_agent_stream_drive_verify import (
         _start_subagent_lifecycle_bridge,
     )
 

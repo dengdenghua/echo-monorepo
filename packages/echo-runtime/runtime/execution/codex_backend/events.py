@@ -348,6 +348,152 @@ def _turn_status(turn: Any) -> tuple[bool, str]:
     return normalized in {"completed", "complete", "success", "succeeded"}, raw
 
 
+def _translate_item_lifecycle_event(
+    method: str,
+    params: JsonObject,
+    state: CodexEventState,
+) -> list[dict[str, Any]]:
+    """Translate ``item/started`` and ``item/completed`` notifications."""
+    raw_item = params.get("item")
+    item = raw_item if isinstance(raw_item, dict) else {}
+    item_id = str(item.get("id") or "")
+    item_type = str(item.get("type") or "")
+
+    if item_type == "agentMessage" and method == "item/started":
+        _remember_agent_message_phase(state, item_id, item)
+        return []
+
+    if item_type == "agentMessage" and method == "item/completed":
+        events: list[dict[str, Any]] = []
+        text = _text(item.get("text"))
+        phase = _remember_agent_message_phase(state, item_id, item)
+        if text and item_id not in state.streamed_agent_items:
+            events.append(
+                _agent_message_delta(
+                    text,
+                    phase=phase,
+                    start_new_segment=True,
+                )
+            )
+        events.append({"type": "react_step_complete"})
+        return events
+
+    if item_type == "reasoning" and method == "item/completed":
+        events = []
+        if item_id not in state.streamed_reasoning_items:
+            pieces: list[str] = []
+            for key in ("summary", "content"):
+                value = item.get(key)
+                if isinstance(value, list):
+                    pieces.extend(str(part) for part in value if part)
+            rendered = _text("\n".join(pieces))
+            if rendered:
+                events.append({"type": "thinking_delta", "delta": rendered})
+        events.append({"type": "react_step_complete"})
+        return events
+
+    if item_type == "plan" and method == "item/completed":
+        text = _text(item.get("text"))
+        if not text:
+            return []
+        return [
+            {
+                "type": "commentary_delta",
+                "delta": text,
+                "public_status": True,
+                "start_new_segment": True,
+            },
+            {"type": "react_step_complete"},
+        ]
+
+    tool_name = _tool_name(item)
+    if not tool_name or not item_id:
+        return []
+    if method == "item/started":
+        if item_id in state.started_tool_items:
+            return []
+        state.started_tool_items.add(item_id)
+        return [
+            {
+                "type": "tool_start",
+                "tool_name": tool_name,
+                "tool_call_id": item_id,
+                "input_preview": _tool_input(item),
+                "public_description": _text(item.get("description"), limit=80),
+            }
+        ]
+
+    events = []
+    if item_id not in state.started_tool_items:
+        state.started_tool_items.add(item_id)
+        events.append(
+            {
+                "type": "tool_start",
+                "tool_name": tool_name,
+                "tool_call_id": item_id,
+                "input_preview": _tool_input(item),
+            }
+        )
+    completed: dict[str, Any] = {
+        "type": "tool_end",
+        "tool_name": tool_name,
+        "tool_call_id": item_id,
+        "status": _status(item.get("status")),
+        "output_preview": _tool_output(item),
+        "duration_ms": item.get("durationMs"),
+    }
+    if isinstance(item.get("exitCode"), int):
+        completed["exit_code"] = item["exitCode"]
+    if item_type == "fileChange":
+        completed["file_changes"] = _file_changes(item)
+    events.append(completed)
+    return events
+
+
+def _translate_turn_or_error_event(method: str, params: JsonObject) -> list[dict[str, Any]]:
+    """Translate ``turn/completed`` and ``error`` App Server notifications."""
+    if method == "turn/completed":
+        success, status = _turn_status(params.get("turn"))
+        turn = params.get("turn")
+        turn_obj = turn if isinstance(turn, dict) else {}
+        if status.casefold() in {"interrupted", "cancelled", "canceled"}:
+            return [
+                {
+                    "type": "react_cancelled",
+                    "reason": _text(turn_obj.get("error") or status, limit=_MAX_ERROR_CHARS),
+                }
+            ]
+        return [
+            {
+                "type": "react_completed",
+                "success": success,
+                "terminated_reason": status,
+                "completion_receipt": {
+                    "message": _public_error_text(turn_obj.get("error")),
+                    "codex_status": status,
+                },
+            }
+        ]
+
+    if params.get("willRetry") is True:
+        return [
+            {
+                "type": "commentary_delta",
+                "delta": _retry_status(params),
+                "public_status": True,
+                "start_new_segment": True,
+            }
+        ]
+    detail = params.get("error") or params.get("message") or params
+    return [
+        {
+            "type": "react_error",
+            "kind": "codex_app_server_error",
+            "message": _public_error_text(detail) or "Codex App Server error",
+        }
+    ]
+
+
 def _translate_notification(
     notification: Notification,
     state: CodexEventState,
@@ -357,7 +503,6 @@ def _translate_notification(
     Every returned event is bounded and JSON-compatible.  An empty list means
     the notification is valid but has no public Echo projection.
     """
-
     method = notification.method
     params: JsonObject = notification.params
 
@@ -411,152 +556,14 @@ def _translate_notification(
         return []
 
     if method in {"item/started", "item/completed"}:
-        raw_item = params.get("item")
-        item = raw_item if isinstance(raw_item, dict) else {}
-        item_id = str(item.get("id") or "")
-        item_type = str(item.get("type") or "")
-
-        if item_type == "agentMessage" and method == "item/started":
-            _remember_agent_message_phase(state, item_id, item)
-            return []
-
-        if item_type == "agentMessage" and method == "item/completed":
-            events: list[dict[str, Any]] = []
-            text = _text(item.get("text"))
-            phase = _remember_agent_message_phase(state, item_id, item)
-            if text and item_id not in state.streamed_agent_items:
-                events.append(
-                    _agent_message_delta(
-                        text,
-                        phase=phase,
-                        start_new_segment=True,
-                    )
-                )
-            events.append({"type": "react_step_complete"})
-            return events
-
-        if item_type == "reasoning" and method == "item/completed":
-            events = []
-            if item_id not in state.streamed_reasoning_items:
-                pieces: list[str] = []
-                for key in ("summary", "content"):
-                    value = item.get(key)
-                    if isinstance(value, list):
-                        pieces.extend(str(part) for part in value if part)
-                rendered = _text("\n".join(pieces))
-                if rendered:
-                    events.append({"type": "thinking_delta", "delta": rendered})
-            events.append({"type": "react_step_complete"})
-            return events
-
-        if item_type == "plan" and method == "item/completed":
-            text = _text(item.get("text"))
-            if not text:
-                return []
-            return [
-                {
-                    "type": "commentary_delta",
-                    "delta": text,
-                    "public_status": True,
-                    "start_new_segment": True,
-                },
-                {"type": "react_step_complete"},
-            ]
-
-        tool_name = _tool_name(item)
-        if not tool_name or not item_id:
-            return []
-        if method == "item/started":
-            if item_id in state.started_tool_items:
-                return []
-            state.started_tool_items.add(item_id)
-            return [
-                {
-                    "type": "tool_start",
-                    "tool_name": tool_name,
-                    "tool_call_id": item_id,
-                    "input_preview": _tool_input(item),
-                    "public_description": _text(item.get("description"), limit=80),
-                }
-            ]
-
-        # Some protocol items may be delivered completed without a matching
-        # live start after resume.  Synthesize the start so the native reducer
-        # can close a real item instead of silently dropping the completion.
-        events = []
-        if item_id not in state.started_tool_items:
-            state.started_tool_items.add(item_id)
-            events.append(
-                {
-                    "type": "tool_start",
-                    "tool_name": tool_name,
-                    "tool_call_id": item_id,
-                    "input_preview": _tool_input(item),
-                }
-            )
-        completed: dict[str, Any] = {
-            "type": "tool_end",
-            "tool_name": tool_name,
-            "tool_call_id": item_id,
-            "status": _status(item.get("status")),
-            "output_preview": _tool_output(item),
-            "duration_ms": item.get("durationMs"),
-        }
-        if isinstance(item.get("exitCode"), int):
-            completed["exit_code"] = item["exitCode"]
-        if item_type == "fileChange":
-            completed["file_changes"] = _file_changes(item)
-        events.append(completed)
-        return events
+        return _translate_item_lifecycle_event(method, params, state)
 
     if method == "thread/tokenUsage/updated":
         usage = params.get("tokenUsage")
         return [{"type": "throughput", "usage": usage if isinstance(usage, dict) else {}}]
 
-    if method == "turn/completed":
-        success, status = _turn_status(params.get("turn"))
-        turn = params.get("turn")
-        turn_obj = turn if isinstance(turn, dict) else {}
-        if status.casefold() in {"interrupted", "cancelled", "canceled"}:
-            return [
-                {
-                    "type": "react_cancelled",
-                    "reason": _text(turn_obj.get("error") or status, limit=_MAX_ERROR_CHARS),
-                }
-            ]
-        return [
-            {
-                "type": "react_completed",
-                "success": success,
-                "terminated_reason": status,
-                "completion_receipt": {
-                    "message": _public_error_text(turn_obj.get("error")),
-                    "codex_status": status,
-                },
-            }
-        ]
-
-    if method == "error":
-        if params.get("willRetry") is True:
-            # App Server can report a transient failure while its own retry
-            # loop is still active. Failing the public turn here would race
-            # and mask a later successful retry.
-            return [
-                {
-                    "type": "commentary_delta",
-                    "delta": _retry_status(params),
-                    "public_status": True,
-                    "start_new_segment": True,
-                }
-            ]
-        detail = params.get("error") or params.get("message") or params
-        return [
-            {
-                "type": "react_error",
-                "kind": "codex_app_server_error",
-                "message": _public_error_text(detail) or "Codex App Server error",
-            }
-        ]
+    if method in {"turn/completed", "error"}:
+        return _translate_turn_or_error_event(method, params)
 
     return []
 

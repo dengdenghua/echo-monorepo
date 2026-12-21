@@ -288,9 +288,12 @@ def diagnose_scene(scene: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
-    kind = str(operation.get("type") or "")
-    entities = scene.setdefault("entities", [])
+def _apply_entity_create_op(
+    scene: dict[str, Any],
+    entities: list[dict[str, Any]],
+    kind: str,
+    operation: dict[str, Any],
+) -> dict[str, Any]:
     if kind == "set_scene":
         for key in ("name", "scale", "position", "rotation", "skyColor", "background"):
             if key in operation:
@@ -300,7 +303,7 @@ def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
         entity_type = "character" if kind == "add_character" else "camera"
         entity_id = f"{entity_type}-{uuid4().hex[:10]}"
         if entity_type == "character":
-            entity = {
+            entity: dict[str, Any] = {
                 "id": entity_id,
                 "type": entity_type,
                 "name": str(operation.get("name") or "角色"),
@@ -347,44 +350,52 @@ def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
         }
         entities.append(entity)
         return {"entityId": entity_id, "assetId": asset_id}
-    if kind == "generate_model":
-        model_id = str(operation.get("modelId") or f"model-{uuid4().hex[:10]}")
-        matches = [item for item in entities if str(item.get("id", "")).startswith(model_id)]
-        if len(matches) > 1:
-            raise ValueError(f"model not found or ambiguous: {model_id}")
-        if matches and matches[0].get("type") != "model":
-            raise ValueError("entity is not a model")
-        raw_parts = operation.get("parts")
-        if not isinstance(raw_parts, list) or not 1 <= len(raw_parts) <= 64:
-            raise ValueError("parts must contain 1-64 primitives")
-        parts = [_model_part(item, index) for index, item in enumerate(raw_parts)]
-        bbox = _model_bbox(parts)
-        model = matches[0] if matches else {"id": model_id, "type": "model"}
-        model.update(
-            {
-                "name": str(operation.get("label") or model.get("name") or "程序化模型")[:40],
-                "position": _vector(
-                    operation.get("position", model.get("position", [0, 0, 0])), "position"
-                ),
-                "rotation": _vector(
-                    operation.get("rotation", model.get("rotation", [0, 0, 0])), "rotation"
-                ),
-                "scale": _vector(operation.get("scale", model.get("scale", [1, 1, 1])), "scale"),
-                "parts": parts,
-                "bbox": bbox,
-            }
-        )
-        if not matches:
-            entities.append(model)
-        warnings = _model_warnings(parts, bbox)
-        return {
-            "modelId": model["id"],
-            "replaced": bool(matches),
-            "parts": [part["name"] for part in parts],
-            "partDetails": parts,
+
+    model_id = str(operation.get("modelId") or f"model-{uuid4().hex[:10]}")
+    matches = [item for item in entities if str(item.get("id", "")).startswith(model_id)]
+    if len(matches) > 1:
+        raise ValueError(f"model not found or ambiguous: {model_id}")
+    if matches and matches[0].get("type") != "model":
+        raise ValueError("entity is not a model")
+    raw_parts = operation.get("parts")
+    if not isinstance(raw_parts, list) or not 1 <= len(raw_parts) <= 64:
+        raise ValueError("parts must contain 1-64 primitives")
+    parts = [_model_part(item, index) for index, item in enumerate(raw_parts)]
+    bbox = _model_bbox(parts)
+    model = matches[0] if matches else {"id": model_id, "type": "model"}
+    model.update(
+        {
+            "name": str(operation.get("label") or model.get("name") or "程序化模型")[:40],
+            "position": _vector(
+                operation.get("position", model.get("position", [0, 0, 0])), "position"
+            ),
+            "rotation": _vector(
+                operation.get("rotation", model.get("rotation", [0, 0, 0])), "rotation"
+            ),
+            "scale": _vector(operation.get("scale", model.get("scale", [1, 1, 1])), "scale"),
+            "parts": parts,
             "bbox": bbox,
-            "warnings": warnings,
         }
+    )
+    if not matches:
+        entities.append(model)
+    warnings = _model_warnings(parts, bbox)
+    return {
+        "modelId": model["id"],
+        "replaced": bool(matches),
+        "parts": [part["name"] for part in parts],
+        "partDetails": parts,
+        "bbox": bbox,
+        "warnings": warnings,
+    }
+
+
+def _apply_entity_edit_op(
+    scene: dict[str, Any],
+    entities: list[dict[str, Any]],
+    kind: str,
+    operation: dict[str, Any],
+) -> dict[str, Any]:
     if kind in {"remove_entity", "remove"}:
         entity = _find(entities, operation.get("entityId") or operation.get("id"))
         entities.remove(entity)
@@ -426,36 +437,43 @@ def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("label is required")
         entity["name"] = label[:40]
         return {"entityId": entity["id"]}
-    if kind == "set_environment":
-        target = scene.setdefault("scene", {})
-        if "skyColor" in operation:
-            target["skyColor"] = str(operation["skyColor"])
-        if "backgroundMode" in operation:
-            mode = str(operation["backgroundMode"])
-            if mode not in {"flat", "panorama"}:
-                raise ValueError("backgroundMode must be flat or panorama")
-            target["backgroundMode"] = mode
-        for key in ("showGround", "groundOpacity", "groundHeight"):
-            if key in operation:
-                target[key] = operation[key]
-        if "backgroundImage" in operation:
-            image = operation["backgroundImage"]
-            if image is not None:
-                image = str(image)
-                if not image.startswith("data:image/") or len(image) > 4_000_000:
-                    raise ValueError("backgroundImage must be a data image under 4 MB")
-            target["backgroundImage"] = image
-        if "backgroundImageName" in operation:
-            target["backgroundImageName"] = str(operation["backgroundImageName"] or "")[:120]
-        if "horizontalRotation" in operation:
-            target["horizontalRotation"] = max(
-                -180.0, min(180.0, float(operation["horizontalRotation"]))
-            )
-        if "sphereRadius" in operation:
-            target["sphereRadius"] = max(30.0, min(180.0, float(operation["sphereRadius"])))
-        if "showRoleLabels" in operation:
-            target["showRoleLabels"] = bool(operation["showRoleLabels"])
-        return {"sceneId": scene["id"]}
+    target = scene.setdefault("scene", {})
+    if "skyColor" in operation:
+        target["skyColor"] = str(operation["skyColor"])
+    if "backgroundMode" in operation:
+        mode = str(operation["backgroundMode"])
+        if mode not in {"flat", "panorama"}:
+            raise ValueError("backgroundMode must be flat or panorama")
+        target["backgroundMode"] = mode
+    for key in ("showGround", "groundOpacity", "groundHeight"):
+        if key in operation:
+            target[key] = operation[key]
+    if "backgroundImage" in operation:
+        image = operation["backgroundImage"]
+        if image is not None:
+            image = str(image)
+            if not image.startswith("data:image/") or len(image) > 4_000_000:
+                raise ValueError("backgroundImage must be a data image under 4 MB")
+        target["backgroundImage"] = image
+    if "backgroundImageName" in operation:
+        target["backgroundImageName"] = str(operation["backgroundImageName"] or "")[:120]
+    if "horizontalRotation" in operation:
+        target["horizontalRotation"] = max(
+            -180.0, min(180.0, float(operation["horizontalRotation"]))
+        )
+    if "sphereRadius" in operation:
+        target["sphereRadius"] = max(30.0, min(180.0, float(operation["sphereRadius"])))
+    if "showRoleLabels" in operation:
+        target["showRoleLabels"] = bool(operation["showRoleLabels"])
+    return {"sceneId": scene["id"]}
+
+
+def _apply_timeline_or_motion_op(
+    scene: dict[str, Any],
+    entities: list[dict[str, Any]],
+    kind: str,
+    operation: dict[str, Any],
+) -> dict[str, Any]:
     if kind == "add_camera_path":
         camera = _find(entities, operation["cameraId"])
         if camera.get("type") != "camera":
@@ -578,11 +596,48 @@ def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
         timeline.setdefault("tracks", []).append(track)
         timeline["durationSec"] = max(float(timeline.get("durationSec") or 0), start + duration)
         return {"trackId": track["id"]}
-    if kind == "remove_track":
-        tracks = scene.setdefault("timeline", {}).setdefault("tracks", [])
-        track = _find(tracks, operation["trackId"])
-        tracks.remove(track)
-        return {"trackId": track["id"]}
+    tracks = scene.setdefault("timeline", {}).setdefault("tracks", [])
+    track = _find(tracks, operation["trackId"])
+    tracks.remove(track)
+    return {"trackId": track["id"]}
+
+
+_SCENE_CREATE_OPS = frozenset(
+    {"set_scene", "add_character", "add_camera", "add_prop", "generate_model"}
+)
+_SCENE_EDIT_OPS = frozenset(
+    {
+        "remove_entity",
+        "remove",
+        "set_transform",
+        "set_pose",
+        "set_camera",
+        "rename",
+        "set_environment",
+    }
+)
+_SCENE_TIMELINE_OPS = frozenset(
+    {
+        "add_camera_path",
+        "set_camera_path",
+        "add_move_path",
+        "set_motion",
+        "remove_motion",
+        "add_animation_clip",
+        "remove_track",
+    }
+)
+
+
+def _apply(scene: dict[str, Any], operation: dict[str, Any]) -> dict[str, Any]:
+    kind = str(operation.get("type") or "")
+    entities = scene.setdefault("entities", [])
+    if kind in _SCENE_CREATE_OPS:
+        return _apply_entity_create_op(scene, entities, kind, operation)
+    if kind in _SCENE_EDIT_OPS:
+        return _apply_entity_edit_op(scene, entities, kind, operation)
+    if kind in _SCENE_TIMELINE_OPS:
+        return _apply_timeline_or_motion_op(scene, entities, kind, operation)
     raise ValueError(f"unsupported operation: {kind}")
 
 

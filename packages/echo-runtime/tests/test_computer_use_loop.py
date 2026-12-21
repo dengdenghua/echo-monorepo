@@ -225,7 +225,8 @@ class TestLoop:
             stop_on_error=False,
         )
 
-        assert result["status"] == "success"
+        assert result["status"] == "unverified"
+        assert result["verification"]["code"] == "no_effect_attempted"
         assert result["screenshots"] == [str(captured)]
         assert planner.calls[0]["screenshot_path"] == str(captured)
 
@@ -259,7 +260,7 @@ class TestLoop:
         assert "no readable artifact" in result["reason"]
         assert planner.calls == []
 
-    def test_done_exits_success(self, fake_pyautogui, tmp_path: Path):
+    def test_done_alone_is_not_independent_evidence(self, fake_pyautogui, tmp_path: Path):
         planner = MockVisionPlanner(
             actions=[
                 {"action": "done", "summary": "goal satisfied"},
@@ -274,9 +275,10 @@ class TestLoop:
             wait_between_ms=0,
             stop_on_error=False,
         )
-        assert r["status"] == "success"
+        assert r["status"] == "unverified"
         assert r["iterations"] == 1
-        assert r["summary"] == "goal satisfied"
+        assert r["summary"] == ""
+        assert r["ok"] is False
         assert len(r["screenshots"]) == 1
 
     def test_click_then_done(self, fake_pyautogui, tmp_path: Path):
@@ -295,7 +297,8 @@ class TestLoop:
             wait_between_ms=0,
             stop_on_error=False,
         )
-        assert r["status"] == "success"
+        assert r["status"] == "unverified"
+        assert r["reason"] == "no_visual_change"
         assert r["iterations"] == 2
         assert len(fake_pyautogui.clicks) == 1
         assert fake_pyautogui.clicks[0]["x"] == 500
@@ -357,7 +360,8 @@ class TestLoop:
             stop_on_error=False,
         )
         dt = _t.monotonic() - t0
-        assert r["status"] == "success"
+        assert r["status"] == "unverified"
+        assert r["reason"] == "no_effect_attempted"
         # Implementation note.
         assert dt >= 0.04
 
@@ -381,10 +385,7 @@ class TestLoop:
 
     def test_max_iterations_exit(self, fake_pyautogui, tmp_path: Path):
         planner = MockVisionPlanner(
-            actions=[
-                {"action": "click", "x": 10, "y": 10},
-            ]
-            * 10
+            actions=[{"action": "click", "x": x, "y": 10} for x in range(10, 20)]
         )  # Implementation note.
         r = _run_computer_use_loop(
             goal="infinite",
@@ -437,7 +438,9 @@ class TestLoop:
             wait_between_ms=0,
             stop_on_error=False,
         )
-        assert r["status"] == "success"
+        assert r["status"] == "unverified"
+        assert r["action_errors"] == 1
+        assert fake_pyautogui.clicks[0]["x"] == 500
         assert r["iterations"] == 3
 
     def test_unknown_action_rejected(self, fake_pyautogui, tmp_path: Path):
@@ -579,6 +582,61 @@ class TestAnthropicPlannerParsing:
 
 
 class TestModelRouterVisionPlanner:
+    @pytest.mark.parametrize("pixels", [True, False])
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            {"finish_reason": "length"},
+            {"finish_reason": "content_filter"},
+            {"finish_reason": "max_tokens"},
+            {"finish_reason": None},
+            {"tool_calls": [{"name": "click"}]},
+            {"text": None},
+            {"text": "click(10,20)", "finish_reason": "length"},
+        ],
+    )
+    def test_incomplete_actions_are_not_dispatched(self, tmp_path, pixels, reply):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from PIL import Image
+
+        shot = tmp_path / "frame.png"
+        if pixels:
+            with Image.new("RGB", (60, 60), "white") as im:
+                im.save(shot)
+        raw = (
+            '{"action":"click","x":10,"y":20}'
+            if pixels
+            else '{"action":"click_element","element_id":1}'
+        )
+        response = SimpleNamespace(**{"text": raw, **reply})
+        router = Mock()
+        router.call.return_value = response
+        planner = ModelRouterVisionPlanner(
+            router=router,
+            model="local",
+            window_enumerator=lambda: [],
+            include_som_overlay=False,
+        )
+        result = planner.next_action(
+            goal="Save a copy",
+            screenshot_path=str(shot) if pixels else "",
+            history=[],
+            uia_text="Save a copy",
+            uia_elements=[
+                {
+                    "index": 1,
+                    "name": "Save a copy",
+                    "control_type": "Button",
+                    "center": {"x": 10, "y": 20},
+                    "automation_id": "save",
+                }
+            ],
+        )
+        assert result["action"] == "fail" and "complete text" in result["reason"]
+        router.call.assert_called_once()
+
     def test_calls_router_with_images(self, tmp_path: Path):
         """Implementation note."""
         from runtime.sensing.model_router import MockModelRouter
@@ -589,7 +647,9 @@ class TestModelRouterVisionPlanner:
         router = MockModelRouter(
             response='{"action":"click","x":10,"y":20}',
         )
-        p = ModelRouterVisionPlanner(router=router, model="x")
+        p = ModelRouterVisionPlanner(
+            router=router, model="x", window_enumerator=lambda: [], include_som_overlay=False
+        )
         r = p.next_action(
             goal="g",
             screenshot_path=str(shot),
@@ -613,7 +673,9 @@ class TestModelRouterVisionPlanner:
 
         shot = tmp_path / "x.png"
         shot.write_bytes(b"\x89PNG" + b"0" * 50)
-        p = ModelRouterVisionPlanner(router=_Bad(), model="x")
+        p = ModelRouterVisionPlanner(
+            router=_Bad(), model="x", window_enumerator=lambda: [], include_som_overlay=False
+        )
         r = p.next_action(goal="g", screenshot_path=str(shot), history=[])
         assert r["action"] == "fail"
         assert "router call failed" in r["reason"]
@@ -624,6 +686,8 @@ class TestModelRouterVisionPlanner:
         p = ModelRouterVisionPlanner(
             router=MockModelRouter(response="{}"),
             model="x",
+            include_som_overlay=False,
+            window_enumerator=lambda: [],
         )
         r = p.next_action(
             goal="g",

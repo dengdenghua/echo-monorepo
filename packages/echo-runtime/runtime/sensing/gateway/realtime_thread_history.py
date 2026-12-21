@@ -73,6 +73,245 @@ def _collapse_near_identical_ai(messages: list[dict[str, Any]], incoming: dict[s
     return ratio >= 0.9
 
 
+def _flatten_failed_turn_without_drafts(turn: Turn, messages: list[dict[str, Any]]) -> None:
+    """Append user prompt, recovery anchor, and trailing error for a failed turn."""
+    failed_user = ""
+    user_id: Any = None
+    last_answer: str | None = None
+    error_item: Any = None
+    for item in turn.items:
+        t = getattr(item, "type", None)
+        if t == "userMessage":
+            failed_user = getattr(item, "text", "") or ""
+            user_id = getattr(item, "id", None)
+        elif t == "agentMessage" and (getattr(item, "message_kind", "answer") == "answer"):
+            text = (getattr(item, "text", "") or "").strip()
+            if text:
+                last_answer = text
+        elif t == "error":
+            error_item = item
+    if failed_user:
+        messages.append(
+            {
+                "type": "human",
+                "id": user_id,
+                "content": failed_user,
+            }
+        )
+    if last_answer:
+        messages.append(
+            {
+                "type": "system",
+                "id": None,
+                "content": (
+                    "Internal recovery context from an incomplete prior turn; "
+                    "use it for continuity but never quote this note.\n"
+                    f"{last_answer[:600]}"
+                ),
+                "additional_kwargs": {"hide_from_ui": True},
+            }
+        )
+    if error_item is not None:
+        message = getattr(error_item, "message", "") or ""
+        messages.append(
+            {
+                "type": "ai",
+                "id": getattr(error_item, "id", None),
+                "content": f"[上一轮任务失败。] {message}" if message else "[上一轮任务失败。]",
+                "additional_kwargs": {
+                    "error": {
+                        "message": message,
+                        "will_retry": False,
+                        "info": getattr(error_item, "error_info", None),
+                    },
+                },
+            }
+        )
+
+
+def _merge_pending_into_last_ai(
+    messages: list[dict[str, Any]],
+    reasoning: list[str],
+    plan: str | None,
+    tool_calls: list[dict[str, Any]],
+) -> bool:
+    """Merge trailing reasoning/plan/tool_calls into the most recent non-empty AI message."""
+    for message in reversed(messages):
+        if message.get("type") == "human":
+            return False
+        if message.get("type") != "ai":
+            continue
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+
+        incoming_kwargs = _build_ai_kwargs(reasoning, plan)
+        if incoming_kwargs:
+            existing_kwargs = message.setdefault("additional_kwargs", {})
+            if not isinstance(existing_kwargs, dict):
+                existing_kwargs = {}
+                message["additional_kwargs"] = existing_kwargs
+            incoming_reasoning = incoming_kwargs.get("reasoning_content")
+            if isinstance(incoming_reasoning, str) and incoming_reasoning.strip():
+                existing_reasoning = existing_kwargs.get("reasoning_content")
+                parts = [
+                    part
+                    for part in (
+                        existing_reasoning if isinstance(existing_reasoning, str) else "",
+                        incoming_reasoning,
+                    )
+                    if part.strip()
+                ]
+                existing_kwargs["reasoning_content"] = "\n\n".join(parts)
+            if "thinking_plan" in incoming_kwargs:
+                existing_kwargs["thinking_plan"] = incoming_kwargs["thinking_plan"]
+        if tool_calls:
+            calls = message.setdefault("tool_calls", [])
+            if not isinstance(calls, list):
+                calls = []
+                message["tool_calls"] = calls
+            seen = {
+                str(call.get("id") or "")
+                for call in calls
+                if isinstance(call, dict) and call.get("id")
+            }
+            for call in tool_calls:
+                call_id = str(call.get("id") or "")
+                if call_id and call_id in seen:
+                    continue
+                calls.append(dict(call))
+                if call_id:
+                    seen.add(call_id)
+        return True
+    return False
+
+
+def _flush_pending_turn_ai(
+    messages: list[dict[str, Any]],
+    current_turn_status: TurnStatus,
+    pending_reasoning: list[str],
+    pending_plan: str | None,
+    pending_tool_calls: list[dict[str, Any]],
+) -> tuple[list[str], str | None, list[dict[str, Any]]]:
+    """Flush buffered reasoning/plan/tool_calls into ``messages`` and reset buffers."""
+    if not pending_reasoning and pending_plan is None and not pending_tool_calls:
+        return pending_reasoning, pending_plan, pending_tool_calls
+    if current_turn_status == TurnStatus.COMPLETED and _merge_pending_into_last_ai(
+        messages, pending_reasoning, pending_plan, pending_tool_calls
+    ):
+        return [], None, []
+    ai: dict[str, Any] = {
+        "type": "ai",
+        "content": "",
+        "additional_kwargs": _build_ai_kwargs(pending_reasoning, pending_plan),
+    }
+    if pending_tool_calls:
+        ai["tool_calls"] = list(pending_tool_calls)
+    messages.append(ai)
+    return [], None, []
+
+
+def _tool_call_from_item(t: str | None, item: Any, artifacts: list[str]) -> dict[str, Any] | None:
+    """Convert ``commandExecution``, ``mcpToolCall``, ``subagent``, or ``fileChange`` into a tool call dict."""
+    if t == "commandExecution":
+        command = getattr(item, "command", "") or "command"
+        input_preview = getattr(item, "input_preview", None)
+        args: dict[str, Any] = {}
+        if isinstance(input_preview, dict):
+            args.update(input_preview)
+        elif input_preview is not None:
+            args["inputPreview"] = input_preview
+        args.setdefault("command", command)
+        args.setdefault("tool", command)
+        args.update(
+            {
+                "cwd": getattr(item, "cwd", None),
+                "output": getattr(item, "aggregated_output", "") or "",
+                "exit_code": getattr(item, "exit_code", None),
+                "networkAccess": getattr(item, "network_access", None),
+            }
+        )
+        return {"id": getattr(item, "id", ""), "name": command, "args": args, "type": "tool_call"}
+    if t == "mcpToolCall":
+        tool = getattr(item, "tool", "") or ""
+        arguments = _json_safe(getattr(item, "arguments", {}) or {})
+        if tool in {"__subagent_spawned__", "__subagent_finished__"}:
+            result = _json_safe(getattr(item, "result", None))
+            if isinstance(result, dict):
+                arguments = {**result, **arguments}
+            arguments.setdefault("status", getattr(getattr(item, "status", None), "value", None))
+            duration_ms = getattr(item, "duration_ms", None)
+            if duration_ms is not None:
+                arguments.setdefault("duration_ms", duration_ms)
+        return {
+            "id": getattr(item, "id", ""),
+            "name": f"{getattr(item, 'server', '')}.{tool}",
+            "args": arguments,
+            "type": "tool_call",
+            "timelineSequence": getattr(item, "timeline_sequence", None),
+            "parentItemId": getattr(item, "parent_item_id", None),
+            "phaseId": getattr(item, "phase_id", None),
+        }
+    if t == "subagent":
+        return {
+            "id": getattr(item, "id", ""),
+            "name": "subagent",
+            "args": {
+                "subagent_id": getattr(item, "subagent_id", ""),
+                "role": getattr(item, "role", None),
+                "name": getattr(item, "name", None),
+                "codename": getattr(item, "codename", None),
+                "avatar": getattr(item, "avatar", None),
+                "status": getattr(getattr(item, "status", None), "value", None),
+                "summary": getattr(item, "summary", None),
+                "error": getattr(item, "error", None),
+                "iteration_count": getattr(item, "iteration_count", None),
+                "files_touched": _json_safe(getattr(item, "files_touched", []) or []),
+            },
+            "type": "tool_call",
+            "timelineSequence": getattr(item, "timeline_sequence", None),
+            "parentItemId": getattr(item, "parent_item_id", None),
+            "phaseId": getattr(item, "phase_id", None),
+        }
+    if t == "fileChange":
+        changes = getattr(item, "changes", None) or []
+        for ch in changes:
+            p = getattr(ch, "path", None) if not isinstance(ch, dict) else ch.get("path")
+            if p:
+                artifacts.append(p)
+        return {
+            "id": getattr(item, "id", ""),
+            "name": "file_change",
+            "args": {
+                "changes": _json_safe(changes),
+                "grant_root": getattr(item, "grant_root", None),
+            },
+            "type": "tool_call",
+        }
+    return None
+
+
+def _todo_snapshot_from_item(item: Any, turn: Turn) -> list[dict[str, Any]]:
+    """Build legacy todo-list entries from one realtime ``todo-list`` item."""
+    plan = getattr(item, "plan", None) or []
+    snapshot: list[dict[str, Any]] = []
+    for entry in plan:
+        title = entry.get("title") if isinstance(entry, dict) else getattr(entry, "title", "")
+        status = (
+            entry.get("status") if isinstance(entry, dict) else getattr(entry, "status", "pending")
+        )
+        snapshot.append(
+            {
+                "content": title or "",
+                "status": status or "pending",
+                "objective_id": getattr(item, "objective_id", None) or turn.objective_id,
+                "task_id": getattr(item, "task_id", None) or turn.task_id,
+                "turn_id": turn.id,
+            }
+        )
+    return snapshot
+
+
 def _flatten_turns_to_messages(
     turns: list[Turn],
     *,
@@ -80,37 +319,6 @@ def _flatten_turns_to_messages(
 ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]] | None]:
     """Translate a realtime ``Turn[]`` snapshot into the legacy
     ``AgentThreadState`` triple (messages, artifacts, todos).
-
-    Mirrors the frontend ``conversationToAgentThreadState`` in
-    ``src/core/threads/realtime-adapter.ts`` so a thread looks the same
-    whether the sidebar loads it from the legacy store (this snapshot)
-    or rehydrates it live from the WebSocket.
-
-    Rules:
-      * userMessage     → ``HumanMessage``
-      * reasoning summary + plan → folded into ``additional_kwargs`` of the
-                          next ``AIMessage`` in the same turn. Summaries stay
-                          in the private ``reasoning_content`` lane; raw
-                          provider reasoning content is never copied
-      * agentMessage    → ``AIMessage`` (Thought/Action/Observation
-                          prefixes pass through; the frontend's
-                          ``splitReactTrace`` handles cleanup at render
-                          time)
-      * commandExecution / mcpToolCall / fileChange → tool_calls on the
-                          trailing AIMessage of the turn
-      * todo-list       → flat list at thread level (last write wins)
-      * fileChange      → paths collected into ``artifacts``
-      * error           → final synthetic AIMessage with
-                          ``additional_kwargs.error``
-
-    ``include_failed_drafts`` controls how a FAILED / INTERRUPTED turn's
-    intermediate agentMessage drafts are treated. When ``False`` (used by
-    the model-context adapter ``_conversation_messages_for_react``), only
-    the turn's user prompt and its final error are kept — the half-built
-    commentary / reasoning / tool chain of a failed turn would otherwise
-    leak stale task narrative into the next turn and make the model answer
-    the *previous* (unfinished) question instead of the user's new one.
-    The sidebar keeps ``True`` so the user can still review what happened.
     """
     messages: list[dict[str, Any]] = []
     artifacts: list[str] = []
@@ -124,165 +332,20 @@ def _flatten_turns_to_messages(
             TurnStatus.CANCELLED,
             TurnStatus.INTERRUPTED,
         )
-        # When not including failed drafts, drop every intermediate AI
-        # message (commentary / reasoning / tool chain) of a failed turn
-        # up front. The user prompt and any trailing error item are still
-        # appended below; the model context then only sees the *failed*
-        # fact, not the stale in-progress narrative it was building.
         if turn_failed and not include_failed_drafts:
-            # Keep the task objective (user prompt), the last concrete
-            # ``answer`` the turn produced (progress anchor) and the error
-            # (when present). Commentary checkpoints are still dropped —
-            # they are mid-flight narration, not a conclusion — but without
-            # the anchor the next turn cannot tell what the previous run was
-            # doing or how far it got.
-            failed_user = ""
-            user_id: Any = None
-            last_answer: str | None = None
-            error_item: Any = None
-            for item in turn.items:
-                t = getattr(item, "type", None)
-                if t == "userMessage":
-                    failed_user = getattr(item, "text", "") or ""
-                    user_id = getattr(item, "id", None)
-                elif t == "agentMessage" and (getattr(item, "message_kind", "answer") == "answer"):
-                    text = (getattr(item, "text", "") or "").strip()
-                    if text:
-                        last_answer = text
-                elif t == "error":
-                    error_item = item
-            if failed_user:
-                messages.append(
-                    {
-                        "type": "human",
-                        "id": user_id,
-                        "content": failed_user,
-                    }
-                )
-            if last_answer:
-                messages.append(
-                    {
-                        # This is private continuity data, not prior assistant
-                        # speech. A system role prevents providers from
-                        # imitating the truncation scaffold in the next public
-                        # answer (the source of visible "后文已省略" leaks).
-                        "type": "system",
-                        "id": None,
-                        "content": (
-                            "Internal recovery context from an incomplete prior turn; "
-                            "use it for continuity but never quote this note.\n"
-                            f"{last_answer[:600]}"
-                        ),
-                        # Recovery-only context for the next model turn. It is
-                        # deliberately bounded and must never render as a new
-                        # assistant answer in the conversation.
-                        "additional_kwargs": {"hide_from_ui": True},
-                    }
-                )
-            if error_item is not None:
-                message = getattr(error_item, "message", "") or ""
-                messages.append(
-                    {
-                        "type": "ai",
-                        "id": getattr(error_item, "id", None),
-                        "content": f"[上一轮任务失败。] {message}"
-                        if message
-                        else "[上一轮任务失败。]",
-                        "additional_kwargs": {
-                            "error": {
-                                "message": message,
-                                "will_retry": False,
-                                "info": getattr(error_item, "error_info", None),
-                            },
-                        },
-                    }
-                )
+            _flatten_failed_turn_without_drafts(turn, messages)
             continue
+
         pending_reasoning: list[str] = []
         pending_plan: str | None = None
         pending_tool_calls: list[dict[str, Any]] = []
 
-        def merge_into_last_ai(
-            reasoning: list[str],
-            plan: str | None,
-            tool_calls: list[dict[str, Any]],
-        ) -> bool:
-            for message in reversed(messages):
-                if message.get("type") == "human":
-                    return False
-                if message.get("type") != "ai":
-                    continue
-                content = message.get("content")
-                if not isinstance(content, str) or not content.strip():
-                    continue
-
-                incoming_kwargs = _build_ai_kwargs(reasoning, plan)
-                if incoming_kwargs:
-                    existing_kwargs = message.setdefault("additional_kwargs", {})
-                    if not isinstance(existing_kwargs, dict):
-                        existing_kwargs = {}
-                        message["additional_kwargs"] = existing_kwargs
-                    incoming_reasoning = incoming_kwargs.get("reasoning_content")
-                    if isinstance(incoming_reasoning, str) and incoming_reasoning.strip():
-                        existing_reasoning = existing_kwargs.get("reasoning_content")
-                        parts = [
-                            part
-                            for part in (
-                                existing_reasoning if isinstance(existing_reasoning, str) else "",
-                                incoming_reasoning,
-                            )
-                            if part.strip()
-                        ]
-                        existing_kwargs["reasoning_content"] = "\n\n".join(parts)
-                    if "thinking_plan" in incoming_kwargs:
-                        existing_kwargs["thinking_plan"] = incoming_kwargs["thinking_plan"]
-                if tool_calls:
-                    calls = message.setdefault("tool_calls", [])
-                    if not isinstance(calls, list):
-                        calls = []
-                        message["tool_calls"] = calls
-                    seen = {
-                        str(call.get("id") or "")
-                        for call in calls
-                        if isinstance(call, dict) and call.get("id")
-                    }
-                    for call in tool_calls:
-                        call_id = str(call.get("id") or "")
-                        if call_id and call_id in seen:
-                            continue
-                        calls.append(dict(call))
-                        if call_id:
-                            seen.add(call_id)
-                return True
-            return False
-
-        def flush_trailing_ai(current_turn_status: TurnStatus) -> None:
-            nonlocal pending_reasoning, pending_plan, pending_tool_calls
-            if not pending_reasoning and pending_plan is None and not pending_tool_calls:
-                return
-            if current_turn_status == TurnStatus.COMPLETED and merge_into_last_ai(
-                pending_reasoning, pending_plan, pending_tool_calls
-            ):
-                pending_reasoning = []
-                pending_plan = None
-                pending_tool_calls = []
-                return
-            ai: dict[str, Any] = {
-                "type": "ai",
-                "content": "",
-                "additional_kwargs": _build_ai_kwargs(pending_reasoning, pending_plan),
-            }
-            if pending_tool_calls:
-                ai["tool_calls"] = list(pending_tool_calls)
-            messages.append(ai)
-            pending_reasoning = []
-            pending_plan = None
-            pending_tool_calls = []
-
         for item in turn.items:
             t = getattr(item, "type", None)
             if t == "userMessage":
-                flush_trailing_ai(turn.status)
+                pending_reasoning, pending_plan, pending_tool_calls = _flush_pending_turn_ai(
+                    messages, turn.status, pending_reasoning, pending_plan, pending_tool_calls
+                )
                 messages.append(
                     {
                         "type": "human",
@@ -291,100 +354,22 @@ def _flatten_turns_to_messages(
                     }
                 )
             elif t == "reasoning":
-                # ``content`` contains provider chain-of-thought and is
-                # intentionally excluded from every user-facing legacy
-                # snapshot. A readable ``summary`` remains reasoning metadata;
-                # it must never be promoted to public commentary.
                 summary = getattr(item, "summary", None) or []
                 if summary:
                     pending_reasoning.append("\n".join(summary))
             elif t == "plan":
                 pending_plan = getattr(item, "text", "") or pending_plan
-            elif t == "commandExecution":
-                command = getattr(item, "command", "") or "command"
-                input_preview = getattr(item, "input_preview", None)
-                args: dict[str, Any] = {}
-                if isinstance(input_preview, dict):
-                    args.update(input_preview)
-                elif input_preview is not None:
-                    args["inputPreview"] = input_preview
-                args.setdefault("command", command)
-                args.setdefault("tool", command)
-                args.update(
-                    {
-                        "cwd": getattr(item, "cwd", None),
-                        "output": getattr(item, "aggregated_output", "") or "",
-                        "exit_code": getattr(item, "exit_code", None),
-                        "networkAccess": getattr(item, "network_access", None),
-                    }
-                )
-                pending_tool_calls.append(
-                    {
-                        "id": getattr(item, "id", ""),
-                        "name": command,
-                        "args": args,
-                        "type": "tool_call",
-                    }
-                )
-            elif t == "mcpToolCall":
-                tool = getattr(item, "tool", "") or ""
-                arguments = _json_safe(getattr(item, "arguments", {}) or {})
-                # Lifecycle finish markers carry their durable identity and
-                # outcome in ``result``. The legacy transcript only has one
-                # tool-call payload lane, so merge that public envelope into
-                # args; otherwise replay degrades to ``args: {}`` after a
-                # refresh even though the realtime item was complete.
-                if tool in {"__subagent_spawned__", "__subagent_finished__"}:
-                    result = _json_safe(getattr(item, "result", None))
-                    if isinstance(result, dict):
-                        arguments = {**result, **arguments}
-                    arguments.setdefault(
-                        "status", getattr(getattr(item, "status", None), "value", None)
-                    )
-                    duration_ms = getattr(item, "duration_ms", None)
-                    if duration_ms is not None:
-                        arguments.setdefault("duration_ms", duration_ms)
-                pending_tool_calls.append(
-                    {
-                        "id": getattr(item, "id", ""),
-                        "name": f"{getattr(item, 'server', '')}.{tool}",
-                        "args": arguments,
-                        "type": "tool_call",
-                        "timelineSequence": getattr(item, "timeline_sequence", None),
-                        "parentItemId": getattr(item, "parent_item_id", None),
-                        "phaseId": getattr(item, "phase_id", None),
-                    }
-                )
-            elif t == "subagent":
-                pending_tool_calls.append(
-                    {
-                        "id": getattr(item, "id", ""),
-                        "name": "subagent",
-                        "args": {
-                            "subagent_id": getattr(item, "subagent_id", ""),
-                            "role": getattr(item, "role", None),
-                            "name": getattr(item, "name", None),
-                            "codename": getattr(item, "codename", None),
-                            "avatar": getattr(item, "avatar", None),
-                            "status": getattr(getattr(item, "status", None), "value", None),
-                            "summary": getattr(item, "summary", None),
-                            "error": getattr(item, "error", None),
-                            "iteration_count": getattr(item, "iteration_count", None),
-                            "files_touched": _json_safe(getattr(item, "files_touched", []) or []),
-                        },
-                        "type": "tool_call",
-                        "timelineSequence": getattr(item, "timeline_sequence", None),
-                        "parentItemId": getattr(item, "parent_item_id", None),
-                        "phaseId": getattr(item, "phase_id", None),
-                    }
-                )
+            elif t in {"commandExecution", "mcpToolCall", "subagent", "fileChange"}:
+                tc = _tool_call_from_item(t, item, artifacts)
+                if tc is not None:
+                    pending_tool_calls.append(tc)
             elif t == "agentMessage":
                 message_kind = getattr(item, "message_kind", "answer") or "answer"
                 additional_kwargs = _build_ai_kwargs(pending_reasoning, pending_plan)
                 additional_kwargs["message_kind"] = message_kind
                 if message_kind == "commentary":
                     additional_kwargs["public_progress"] = True
-                ai = {
+                ai: dict[str, Any] = {
                     "type": "ai",
                     "id": getattr(item, "id", None),
                     "content": getattr(item, "text", "") or "",
@@ -392,14 +377,8 @@ def _flatten_turns_to_messages(
                 }
                 if pending_tool_calls:
                     ai["tool_calls"] = list(pending_tool_calls)
-                pending_reasoning = []
-                pending_plan = None
-                pending_tool_calls = []
+                pending_reasoning, pending_plan, pending_tool_calls = [], None, []
                 if _collapse_near_identical_ai(messages, ai):
-                    # A guard-rejected draft + its near-identical retry would
-                    # otherwise both persist; keep only the newest copy. Real
-                    # tool calls attached to the earlier copy (todo_update etc.)
-                    # are preserved so no action is lost from the transcript.
                     merged = ai
                     prev_tool_calls = messages[-1].get("tool_calls")
                     if prev_tool_calls:
@@ -408,56 +387,12 @@ def _flatten_turns_to_messages(
                     messages[-1] = merged
                 else:
                     messages.append(ai)
-            elif t == "fileChange":
-                changes = getattr(item, "changes", None) or []
-                for ch in changes:
-                    p = getattr(ch, "path", None) if not isinstance(ch, dict) else ch.get("path")
-                    if p:
-                        artifacts.append(p)
-                pending_tool_calls.append(
-                    {
-                        "id": getattr(item, "id", ""),
-                        "name": "file_change",
-                        "args": {
-                            # FileChange is a pydantic model — the legacy
-                            # ThreadStateStore json.dumps()s this snapshot, so
-                            # raw model objects would raise TypeError and the
-                            # whole turn-state write gets silently swallowed
-                            # (updated_at frozen at thread creation). Normalise
-                            # to plain dicts before handing off.
-                            "changes": _json_safe(changes),
-                            "grant_root": getattr(item, "grant_root", None),
-                        },
-                        "type": "tool_call",
-                    }
-                )
             elif t == "todo-list":
-                plan = getattr(item, "plan", None) or []
-                snapshot: list[dict[str, Any]] = []
-                for entry in plan:
-                    title = (
-                        entry.get("title")
-                        if isinstance(entry, dict)
-                        else getattr(entry, "title", "")
-                    )
-                    status = (
-                        entry.get("status")
-                        if isinstance(entry, dict)
-                        else getattr(entry, "status", "pending")
-                    )
-                    snapshot.append(
-                        {
-                            "content": title or "",
-                            "status": status or "pending",
-                            "objective_id": getattr(item, "objective_id", None)
-                            or turn.objective_id,
-                            "task_id": getattr(item, "task_id", None) or turn.task_id,
-                            "turn_id": turn.id,
-                        }
-                    )
-                todos = snapshot
+                todos = _todo_snapshot_from_item(item, turn)
             elif t == "error":
-                flush_trailing_ai(turn.status)
+                pending_reasoning, pending_plan, pending_tool_calls = _flush_pending_turn_ai(
+                    messages, turn.status, pending_reasoning, pending_plan, pending_tool_calls
+                )
                 message = getattr(item, "message", "") or ""
                 messages.append(
                     {
@@ -474,15 +409,14 @@ def _flatten_turns_to_messages(
                     }
                 )
 
-        flush_trailing_ai(turn.status)
+        _flush_pending_turn_ai(
+            messages, turn.status, pending_reasoning, pending_plan, pending_tool_calls
+        )
 
         completed_at = getattr(turn, "completed_at", None)
         started_at = getattr(turn, "started_at", None)
         if completed_at is not None and started_at is not None:
-            turn_duration_ms = max(
-                0,
-                int((completed_at - started_at).total_seconds() * 1000),
-            )
+            turn_duration_ms = max(0, int((completed_at - started_at).total_seconds() * 1000))
             for message in messages[turn_message_start:]:
                 if message.get("type") != "ai":
                     continue
@@ -545,7 +479,7 @@ def _history_image_blocks(
 
     if budget <= 0 or byte_budget <= 0:
         return [], 0
-    from runtime.core.cerebrum._react_context_attachments import (
+    from runtime.core.cerebrum._loop_context_attachments import (
         _image_blocks_from_attachments,
     )
 
@@ -604,6 +538,62 @@ def _tool_summary_note(item: dict[str, Any], anchor: str = "") -> str | None:
     )
 
 
+def _compact_automation_replay(
+    messages: list[dict[str, Any]],
+    attachments: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Keep the literal user request in view across multiple resumptions.
+
+    Only compact generated progress within an uninterrupted chain of plain
+    user continuations. An unrelated turn, attachment or missing original
+    request cannot be bridged by an assistant answer or a stored summary.
+    This affects model context only. The log and UI retain every event.
+    """
+    from runtime.execution.misc.desktop_intent import (
+        is_desktop_continuation,
+        is_research_continuation,
+        research_tool_for_goal,
+    )
+    from runtime.execution.misc.desktop_request import desktop_request
+
+    if not messages or messages[-1].get("type") != "human":
+        return messages
+    desktop = research = True
+    for i in range(len(messages) - 1, -1, -1):
+        item = messages[i]
+        if item.get("type") != "human":
+            continue
+        text = item.get("content")
+        if (
+            not isinstance(text, str)
+            or not text.strip()
+            or len(text) > 2400
+            or item.get("id") in attachments
+        ):
+            return messages
+        text = text.strip()
+        if i != len(messages) - 1 and (
+            (desktop and desktop_request(text)) or (research and research_tool_for_goal(text))
+        ):
+            result = messages[:i]
+            for entry in messages[i:]:
+                if entry.get("type") == "ai":
+                    meta = entry.get("additional_kwargs")
+                    if isinstance(meta, dict) and meta.get("public_progress") is True:
+                        continue
+                    # Don't count generated tool summaries against the
+                    # replay budget. They were already omitted after trimming.
+                    if entry.get("tool_calls"):
+                        entry = {**entry, "tool_calls": []}
+                result.append(entry)
+            return result
+        desktop = desktop and is_desktop_continuation(text)
+        research = research and is_research_continuation(text)
+        if not (desktop or research):
+            return messages
+    return messages
+
+
 def _conversation_messages_for_react(
     turns: list[Turn],
     *,
@@ -640,6 +630,11 @@ def _conversation_messages_for_react(
         include_failed_drafts=False,
     )
     attachments_by_id = _user_message_attachments_by_id(turns) if max_history_images > 0 else {}
+    if max_messages > 0 and legacy_messages:
+        legacy_messages = _compact_automation_replay(
+            legacy_messages,
+            attachments_by_id if max_history_images > 0 else _user_message_attachments_by_id(turns),
+        )
     role_by_type = {
         "human": "user",
         "ai": "assistant",
@@ -752,9 +747,35 @@ def _conversation_messages_for_react(
             content_blocks.append({"type": "text", "text": text})
         content_blocks.extend(blocks)
         entry["content"] = content_blocks
+    if any(entry.get("_tool_note") for entry in history):
+        history = _without_automation_notes(history)
     for entry in history:
         entry.pop("_tool_note", None)
     return history
+
+
+def _without_automation_notes(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep real turns and all policy messages in place for bound computer tasks.
+
+    Generated notes can quote untrusted web text and interrupt a provider's
+    required leading system block. The live tool scope and checkpoint already
+    provide progress. Never hoist the notes or copy them into assistant text.
+    """
+    from runtime.execution.misc.desktop_intent import previous_research_goal, research_tool_for_goal
+    from runtime.execution.misc.desktop_request import desktop_request
+
+    latest = history[-1] if history else {}
+    goal = latest.get("content")
+    if latest.get("role") != "user" or not isinstance(goal, str):
+        return history
+    context = {"conversation_messages": history}
+    if not (
+        previous_research_goal(goal, context)
+        or research_tool_for_goal(goal)
+        or desktop_request(goal, context)
+    ):
+        return history
+    return [m for m in history if not (m.get("_tool_note") is True and m.get("role") == "system")]
 
 
 def _build_ai_kwargs(
