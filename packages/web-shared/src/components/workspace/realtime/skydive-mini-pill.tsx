@@ -569,7 +569,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
       aria-label={isZh ? "Echo 悬浮语音球" : "Echo Mini Voice Pill"}
       style={dragStyle}
       className={cn(
-        "flex flex-col gap-2 rounded-[28px] border border-border/55 bg-popover/92 px-3 py-2 text-popover-foreground shadow-[0_18px_48px_-14px_rgba(15,23,42,0.28)] backdrop-blur-xl dark:shadow-[0_20px_52px_-12px_rgba(0,0,0,0.62)]",
+        "flex flex-col gap-2 rounded-[28px] border border-border/55 bg-popover/95 px-3 py-2 text-popover-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_18px_48px_-14px_rgba(15,23,42,0.28)] backdrop-blur-xl dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_20px_52px_-12px_rgba(0,0,0,0.62)]",
         standalone
           ? "relative w-full max-w-[436px]"
           : "fixed bottom-6 left-1/2 z-[115] w-[min(92vw,420px)] -translate-x-1/2",

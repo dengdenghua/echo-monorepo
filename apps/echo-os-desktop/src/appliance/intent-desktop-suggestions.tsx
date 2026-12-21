@@ -260,6 +260,51 @@ export function IntentDesktopSuggestions({
 
       {mode === "pure" && lead && !urgent ? (
         <AmbientDisclosure title={lead.title}>{insights}</AmbientDisclosure>
+      ) : mode === "pure" && urgent && whisper ? (
+        <>
+          <ProactiveAmbientWhisper
+            whisper={whisper}
+            theme={theme}
+            refreshing={proactiveInsightsRefreshing}
+            onExecute={onExecuteWhisper}
+            onEdit={onEditWhisper}
+            onDismiss={onDismissWhisper}
+            onRefreshInsights={onRefreshProactiveInsights}
+          />
+          {cards.length > 0 && (
+            <AmbientDisclosure title={`还有 ${cards.length} 项待续接建议`}>
+              <AmbientContextRack
+                cards={cards}
+                theme={theme}
+                onExecute={onExecuteWhisper}
+                onEdit={onEditWhisper}
+                onInspectTask={onInspectTask}
+                onDismiss={onDismissWhisper}
+              />
+            </AmbientDisclosure>
+          )}
+        </>
+      ) : mode === "pure" && urgent && !whisper && cards.length > 1 ? (
+        <>
+          <AmbientContextRack
+            cards={cards.slice(0, 1)}
+            theme={theme}
+            onExecute={onExecuteWhisper}
+            onEdit={onEditWhisper}
+            onInspectTask={onInspectTask}
+            onDismiss={onDismissWhisper}
+          />
+          <AmbientDisclosure title={`还有 ${cards.length - 1} 项待续接建议`}>
+            <AmbientContextRack
+              cards={cards.slice(1)}
+              theme={theme}
+              onExecute={onExecuteWhisper}
+              onEdit={onEditWhisper}
+              onInspectTask={onInspectTask}
+              onDismiss={onDismissWhisper}
+            />
+          </AmbientDisclosure>
+        </>
       ) : (
         insights
       )}

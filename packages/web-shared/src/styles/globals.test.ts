@@ -69,4 +69,10 @@ describe("global appearance chrome rules", () => {
       );
     }
   });
+
+  it("preserves explicit rounded-full buttons for circular voice orbs", () => {
+    expect(css).toMatch(
+      /:root\s+\[data-slot="button"\]\.rounded-full\s*\{\s*border-radius:\s*var\(--appearance-radius-pill\)\s*!important;\s*\}/,
+    );
+  });
 });

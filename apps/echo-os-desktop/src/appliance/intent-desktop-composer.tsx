@@ -425,6 +425,7 @@ export function IntentDesktopComposer({
         <button
           type="button"
           data-testid="intent-live-voice-orb"
+          data-prominent={!canSubmitIntent ? "true" : undefined}
           onClick={() =>
             window.dispatchEvent(
               new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
@@ -435,7 +436,7 @@ export function IntentDesktopComposer({
           aria-label="实时语音与看屏 (Alt+V)"
           title="实时语音与原生看屏 (Alt+V)"
           className={cn(
-            "flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
+            "intent-live-voice-orb flex size-8 shrink-0 items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35",
             !canSubmitIntent
               ? "bg-foreground text-background shadow-xs hover:bg-foreground/90 hover:scale-105"
               : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10",

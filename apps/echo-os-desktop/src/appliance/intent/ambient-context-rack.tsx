@@ -67,7 +67,7 @@ export function AmbientContextRack({
               className="size-3.5 shrink-0 text-core dark:text-cyan-300"
               aria-hidden
             />
-            <span className="max-w-[11rem] truncate text-micro font-medium text-foreground">
+            <span className="max-w-[18rem] truncate text-micro font-medium text-foreground sm:max-w-[22rem]">
               {card.title}
             </span>
             <button

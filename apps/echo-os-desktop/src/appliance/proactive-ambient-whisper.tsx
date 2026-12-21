@@ -50,16 +50,11 @@ export function ProactiveAmbientWhisper({
         <span className="flex size-2 shrink-0 rounded-full bg-cyan-400 animate-pulse" />
         <span className="hidden shrink-0 items-center gap-1 rounded-full bg-core/10 px-2 py-0.5 text-micro font-medium text-cyan-700 sm:inline-flex dark:text-cyan-300">
           <SparklesIcon className="size-3 shrink-0" aria-hidden />
-          <span>{whisper.eyebrow}</span>
+          <span>{whisper.eyebrow.replace(/^主动感知\s*·\s*/, "") || whisper.eyebrow}</span>
         </span>
-        <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
           {whisper.title}
         </span>
-        {whisper.detail && (
-          <span className="hidden min-w-0 truncate text-micro text-muted-foreground md:inline">
-            · {whisper.detail}
-          </span>
-        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

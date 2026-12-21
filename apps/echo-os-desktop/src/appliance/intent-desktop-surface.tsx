@@ -330,7 +330,8 @@ export function IntentDesktopSurface({
     () => new Map(agents.map((agent) => [agent.id, agent])),
     [agents],
   );
-  const defaultAgent = agentById.get(DEFAULT_AGENT_ID) ?? agents[0] ?? null;
+  const defaultAgent =
+    agentById.get(DEFAULT_AGENT_ID) ?? agentById.get("echo") ?? agents[0] ?? null;
   const selectedAgent =
     (selectedAgentId ? agentById.get(selectedAgentId) : undefined) ??
     defaultAgent;

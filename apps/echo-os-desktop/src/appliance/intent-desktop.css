@@ -178,6 +178,25 @@
   border-radius: 14px;
 }
 
+.intent-stage .intent-entry > button.intent-live-voice-orb {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 50%;
+}
+
+.intent-stage .intent-entry > button.intent-live-voice-orb[data-prominent="true"] {
+  color: var(--background);
+  background: var(--foreground);
+  box-shadow: 0 4px 12px rgb(15 23 42 / 18%);
+}
+
+.intent-stage .intent-entry > button.intent-live-voice-orb[data-prominent="true"]:hover {
+  color: var(--background);
+  background: color-mix(in oklab, var(--foreground) 88%, transparent);
+}
+
 .intent-stage
   .intent-entry
   > button:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) {
