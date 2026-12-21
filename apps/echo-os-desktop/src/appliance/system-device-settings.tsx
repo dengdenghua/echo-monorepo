@@ -114,7 +114,7 @@ export interface SystemDeviceSettingsProps {
 
 function SettingsCard({ children }: { children: React.ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+    <section className="overflow-hidden rounded-2xl border border-border/55 bg-card/88 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] backdrop-blur-xl">
       {children}
     </section>
   );
@@ -132,8 +132,15 @@ function SettingsRow({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="grid min-h-20 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 border-b border-border px-4 py-4 last:border-b-0 xl:flex xl:gap-4 xl:px-5">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-core/10 text-core">
+    <div className="grid min-h-20 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 border-b border-border/45 px-4 py-4 last:border-b-0 xl:flex xl:gap-4 xl:px-5">
+      <span
+        className="grid size-10 shrink-0 place-items-center rounded-xl bg-core/10 text-core"
+        style={{
+          backgroundColor:
+            "color-mix(in srgb, var(--echo-wallpaper-accent, var(--core)) 14%, transparent)",
+          color: "var(--echo-wallpaper-accent, var(--core))",
+        }}
+      >
         <Icon className="size-5" />
       </span>
       <span className="min-w-0 flex-1">
@@ -198,7 +205,8 @@ function ControlSlider({
     <div className="flex w-full min-w-0 items-center gap-3 xl:w-64">
       <input
         aria-label={label}
-        className="w-full accent-blue-600"
+        className="w-full"
+        style={{ accentColor: "var(--echo-wallpaper-accent, #0284c7)" }}
         type="range"
         min={0}
         max={100}
@@ -530,6 +538,9 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                   void preloadWallpaperImage(
                     desktopWallpaperSources(wallpaperTone, item.id).url,
                   );
+                const isFlagship5K =
+                  item.id !== "daycycle" &&
+                  DESKTOP_SCENES.some((scene) => scene.id === item.id);
                 return (
                   <button
                     key={item.id}
@@ -538,10 +549,20 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                     aria-pressed={selected}
                     onPointerDown={warmFullRes}
                     onClick={() => props.onWallpaperChange?.(item.id)}
-                    className={`overflow-hidden rounded-xl border bg-card p-1.5 text-left transition ${
+                    style={
+                      selected
+                        ? {
+                            borderColor:
+                              "var(--echo-wallpaper-accent, var(--core))",
+                            boxShadow:
+                              "0 0 0 2px color-mix(in srgb, var(--echo-wallpaper-accent, var(--core)) 30%, transparent)",
+                          }
+                        : undefined
+                    }
+                    className={`overflow-hidden rounded-xl border bg-card/90 p-1.5 text-left transition ${
                       selected
                         ? "border-core/40 ring-2 ring-core/30"
-                        : "border-border hover:border-core/45 hover:bg-foreground/[0.03]"
+                        : "border-border/60 hover:border-core/45 hover:bg-foreground/[0.03]"
                     }`}
                   >
                     <span
@@ -560,6 +581,14 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                         <img className="echo-scene-night absolute inset-0 size-full object-cover"
                           src={desktopWallpaperThumbUrl("graphite", item.id)} alt="" decoding="async" />
                       )}
+                      {isFlagship5K && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-1.5 top-1.5 rounded-full bg-black/50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-white/95 backdrop-blur-md"
+                        >
+                          5K
+                        </span>
+                      )}
                     </span>
                     <span className="mt-2 flex items-center justify-between gap-1.5 px-1 text-xs font-medium">
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -573,7 +602,12 @@ export function SystemDeviceSettings(props: SystemDeviceSettingsProps) {
                         <span className="truncate">{item.label}</span>
                       </span>
                       {selected ? (
-                        <CheckCircle2Icon className="size-4 shrink-0 text-core" />
+                        <CheckCircle2Icon
+                          className="size-4 shrink-0 text-core"
+                          style={{
+                            color: "var(--echo-wallpaper-accent, var(--core))",
+                          }}
+                        />
                       ) : null}
                     </span>
                   </button>

@@ -3754,7 +3754,8 @@ export async function launchEchoShellApp(options = {}) {
                 window.echo.system.getCapabilities(),
                 window.echo.systemControls.getState(),
                 window.echo.echoBrowser ? window.echo.echoBrowser.getStatus() : Promise.resolve(null),
-              ]).then(async ([ver, base, sysCaps, ctrlState, browserStatus]) => {
+                window.echo.shell && window.echo.shell.getVoicePillState ? window.echo.shell.getVoicePillState() : Promise.resolve(null),
+              ]).then(async ([ver, base, sysCaps, ctrlState, browserStatus, voicePillState]) => {
                 if (base !== ${JSON.stringify(backendBaseURL)}) throw new Error("Wrong gateway");
                 const managedOrigin = ${JSON.stringify(assets?.origin || "")};
                 if (managedOrigin && (location.origin !== managedOrigin ||
@@ -3784,6 +3785,13 @@ export async function launchEchoShellApp(options = {}) {
                       Object.prototype.hasOwnProperty.call(ctrlState, "wifi"),
                   ),
                   echoBrowserStatus: browserStatus,
+                  voicePillBridgeReady: Boolean(
+                    window.echo.shell &&
+                      typeof window.echo.shell.openVoicePill === "function" &&
+                      typeof window.echo.shell.toggleVoicePill === "function" &&
+                      typeof window.echo.shell.getVoicePillState === "function",
+                  ),
+                  voicePillState,
                 });
               }).catch((err) => {
                 window.echoIPC.send("echo:smoke:report", {
@@ -3826,6 +3834,7 @@ export async function launchEchoShellApp(options = {}) {
         !fullReport.hasWindowEcho ||
         !fullReport.rootMounted ||
         !fullReport.isEchoShell ||
+        !fullReport.voicePillBridgeReady ||
         (fullReport.managedBackend && !devUrl && !fullReport.ownerReady) ||
         (autoStartBackend && !fullReport.backendReady) ||
         fullReport.ipcBackendBaseURL !== backendBaseURL ||

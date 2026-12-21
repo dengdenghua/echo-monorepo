@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import {
+  AudioLinesIcon,
   BellIcon,
   BluetoothIcon,
   CheckIcon,
@@ -26,6 +27,7 @@ interface AudioSinkItem {
   isDefault?: boolean;
 }
 
+import { OPEN_SKYDIVE_MINI_EVENT } from "@/components/workspace/realtime/skydive-mini-pill";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { MacBatteryIcon } from "./mac-battery-icon";
 import { cn } from "@/lib/utils";
@@ -498,6 +500,15 @@ export function MacControlCenter({
                   type="button"
                   data-testid={`control-center-audio-sink-${sink.id}`}
                   onClick={() => void selectSink(sink.id)}
+                  style={
+                    sink.isDefault
+                      ? {
+                          backgroundColor:
+                            "color-mix(in srgb, var(--echo-wallpaper-accent, var(--core)) 16%, transparent)",
+                          color: "var(--echo-wallpaper-accent, var(--core))",
+                        }
+                      : undefined
+                  }
                   className={cn(
                     "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-micro transition",
                     sink.isDefault
@@ -512,6 +523,36 @@ export function MacControlCenter({
             </div>
           )}
         </label>
+        <button
+          type="button"
+          data-testid="control-center-voice-pill-tile"
+          className="mac-control-network mt-1.5 !h-11 w-full !py-1.5 text-left"
+          data-liquid-surface="thick"
+          onClick={() => {
+            onClose();
+            window.dispatchEvent(
+              new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                detail: { autoStart: true },
+              }),
+            );
+          }}
+        >
+          <span
+            className="mac-control-round !size-7"
+            style={{
+              backgroundColor:
+                "color-mix(in srgb, var(--echo-wallpaper-accent, var(--core)) 16%, transparent)",
+              color: "var(--echo-wallpaper-accent, var(--core))",
+            }}
+          >
+            <AudioLinesIcon className="!size-3.5" />
+          </span>
+          <span className="flex min-w-0 items-baseline gap-2">
+            <strong>悬浮语音球</strong>
+            <small className="!mt-0 text-[11px] opacity-75">Alt+V</small>
+          </span>
+          <ChevronRightIcon className="ml-auto size-3.5 opacity-40" />
+        </button>
         <div className="mac-control-footer">
           <span className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1">

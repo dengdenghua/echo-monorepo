@@ -3598,11 +3598,11 @@
 .macos-desktop-root.mac-liquid-crystal .mac-control-center::before {
   position: absolute;
   z-index: -1;
-  inset: -5px;
+  inset: 0;
   content: "";
   pointer-events: none;
   background: rgba(232, 232, 232, 0.035);
-  border-radius: 27px;
+  border-radius: inherit;
   backdrop-filter: blur(13px) saturate(132%);
   -webkit-backdrop-filter: blur(13px) saturate(132%);
 }

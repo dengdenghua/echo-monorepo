@@ -591,10 +591,15 @@
 .macos-desktop-root .mac-control-center {
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 42px);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   scroll-padding-block: 10px;
+}
+
+.macos-desktop-root .mac-control-center::-webkit-scrollbar {
+  display: none;
 }
 
 .macos-desktop-root[data-liquid-tuning="default"]:not(

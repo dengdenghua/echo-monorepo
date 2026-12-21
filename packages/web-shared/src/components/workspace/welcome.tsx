@@ -1,4 +1,5 @@
 import {
+  AudioLinesIcon,
   BarChart3Icon,
   BriefcaseIcon,
   CodeIcon,
@@ -11,6 +12,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { useAssistantActivity } from "@/core/assistant/activity";
 import { AssistantTaskLink } from "./assistant-task-link";
+import { OPEN_SKYDIVE_MINI_EVENT } from "./realtime/skydive-mini-pill";
 import { EchoLockup } from "@/components/brand/echo-wordmark";
 import { type Agent } from "@/core/agents";
 import type { ComposerImageInjectionDetail } from "@/components/workspace/chat-input-box/helpers";
@@ -172,6 +174,25 @@ export function Welcome({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            data-testid="welcome-live-voice-cta"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                  detail: { autoStart: true },
+                }),
+              )
+            }
+            className="mb-3 inline-flex items-center gap-2 rounded-full border border-border/55 bg-card/55 px-3.5 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur-md transition-all duration-150 hover:border-foreground/20 hover:bg-card/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <AudioLinesIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {locale.startsWith("zh")
+                ? "实时语音与看屏 · Alt+V"
+                : "Live Voice & Screen · Alt+V"}
+            </span>
+          </button>
         </div>
       )}
     </div>

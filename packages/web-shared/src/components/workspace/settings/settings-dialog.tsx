@@ -312,16 +312,16 @@ export function SettingsDialog(props: SettingsDialogProps) {
           className={cn(
             // Keep the nav quiet: one active tint and a
             // slim leading accent are enough for hierarchy.
-            "group/sec relative flex h-[44px] w-auto min-w-max items-center gap-2 rounded-lg px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            "group/sec relative flex h-[44px] w-auto min-w-max items-center gap-2 rounded-xl px-2.5 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
             !narrowDialog && "min-[900px]:h-9 min-[900px]:w-full",
             disabled
               ? "cursor-not-allowed opacity-40"
               : "cursor-pointer text-muted-foreground hover:bg-muted/70 hover:text-foreground",
             active &&
               cn(
-                "bg-primary/8 font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-primary/75",
+                "bg-foreground/[0.075] font-medium text-foreground after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-[2px] after:rounded-t after:bg-foreground/45",
                 !narrowDialog &&
-                  "min-[900px]:after:hidden min-[900px]:before:absolute min-[900px]:before:bottom-2 min-[900px]:before:left-0 min-[900px]:before:top-2 min-[900px]:before:w-[2px] min-[900px]:before:rounded-r min-[900px]:before:bg-primary/70",
+                  "min-[900px]:after:hidden min-[900px]:before:absolute min-[900px]:before:bottom-2 min-[900px]:before:left-0 min-[900px]:before:top-2 min-[900px]:before:w-[2px] min-[900px]:before:rounded-r min-[900px]:before:bg-foreground/45",
               ),
           )}
         >
@@ -410,7 +410,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     >
       <DialogContent
         closeLabel={t.common.close}
-        className="flex h-[min(760px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden overflow-y-clip p-0 sm:max-w-5xl md:max-w-6xl"
+        className="flex h-[min(760px,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden overflow-y-clip border-border/55 bg-popover/96 p-0 shadow-[0_28px_72px_-18px_rgba(15,23,42,0.32)] backdrop-blur-2xl sm:max-w-5xl md:max-w-6xl dark:shadow-[0_32px_80px_-14px_rgba(0,0,0,0.68)]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           titleRef.current?.focus();
@@ -427,7 +427,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         }
         aria-describedby={undefined}
       >
-        <DialogHeader className="shrink-0 gap-0 border-b border-border/60 px-5 pb-4 pt-5 text-left sm:px-6">
+        <DialogHeader className="shrink-0 gap-0 border-b border-border/50 px-5 pb-4 pt-5 text-left sm:px-6">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12">
             <DialogTitle
               ref={titleRef}

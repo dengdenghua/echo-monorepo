@@ -11,6 +11,7 @@ vi.mock("@/core/agents/active", () => ({
   useActiveAgentId: () => null,
 }));
 
+import { OPEN_SKYDIVE_MINI_EVENT } from "./realtime/skydive-mini-pill";
 import { Welcome } from "./welcome";
 
 describe("Welcome heading semantics", () => {
@@ -48,5 +49,24 @@ describe("Welcome starters", () => {
     expect(starters.querySelectorAll("button")).toHaveLength(4);
     expect(screen.getByRole("button", { name: /代码实现/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /排查定位/ })).toBeInTheDocument();
+  });
+
+  it("opens the live voice pill when clicking the whisper-quiet voice CTA", () => {
+    const opened = vi.fn();
+    const listen = (event: Event) => {
+      if (event instanceof CustomEvent) opened(event.detail);
+    };
+    window.addEventListener(OPEN_SKYDIVE_MINI_EVENT, listen);
+    try {
+      renderWithProviders(<Welcome agentName="echo" />, { locale: "zh-CN" });
+      const starters = screen.getByRole("group", { name: "从一个例子开始" });
+      expect(starters.querySelectorAll("button")).toHaveLength(4);
+      const cta = screen.getByTestId("welcome-live-voice-cta");
+      expect(starters.contains(cta)).toBe(false);
+      cta.click();
+      expect(opened).toHaveBeenCalledWith({ autoStart: true });
+    } finally {
+      window.removeEventListener(OPEN_SKYDIVE_MINI_EVENT, listen);
+    }
   });
 });
