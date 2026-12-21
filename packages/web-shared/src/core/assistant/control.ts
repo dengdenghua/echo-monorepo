@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { untypedApi } from "@/core/api/request";
 import { getAuthSessionRevision } from "@/core/auth/api";
 import { getBackendBaseURL } from "@/core/config";
+import { isRecord } from "@/core/utils/guards";
 import { useAssistantScope } from "./scope";
 
 export type ApprovalPolicyMode =
@@ -82,6 +83,11 @@ export interface AssistantVoiceStatus {
   schema: string;
   neural_tts_available: boolean;
   neural_stt_available: boolean;
+  realtime_webrtc_available?: boolean;
+  realtime_live_available?: boolean;
+  realtime_transport?: string;
+  realtime_ws_path?: string | null;
+  realtime_model?: string | null;
   provider: string;
   config_source?: "env" | "custom_models" | null;
   tts_model?: string | null;
@@ -356,8 +362,8 @@ export async function requestNeuralTranscription(
       signal: opts.signal,
       reason: "assistant neural STT endpoint pending OpenAPI snapshot regeneration",
     });
-    const parsed = (await response.json()) as { text?: unknown };
-    const transcript = typeof parsed?.text === "string" ? parsed.text.trim() : "";
+    const parsed: unknown = await response.json();
+    const transcript = isRecord(parsed) && typeof parsed.text === "string" ? parsed.text.trim() : "";
     return transcript || null;
   } catch {
     return null;

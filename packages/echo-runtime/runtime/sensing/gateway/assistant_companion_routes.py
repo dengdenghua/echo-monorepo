@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, WebSocket
 from pydantic import BaseModel, Field
 
 from runtime.platform.assistant_pulse import (
@@ -18,10 +18,14 @@ from runtime.platform.assistant_voice import (
     MAX_AUDIO_BYTES,
     create_realtime_voice_session,
     get_voice_status,
+    resolve_gemini_live_model,
+    resolve_gemini_voice_config,
     synthesize_speech,
     transcribe_audio,
 )
+from runtime.platform.gemini_live_bridge import relay_gemini_live_websocket
 from runtime.safety.auth.scope import TenantScope
+from runtime.safety.auth.websocket_auth import authenticate_websocket
 
 
 class PulseTopicBody(BaseModel):
@@ -184,6 +188,23 @@ def register_companion_routes(
                 "fallback": "neural_tts_whisper",
                 "reason": "realtime_session_upstream_error",
             }
+
+    @router.websocket("/voice/gemini-live")
+    async def assistant_voice_gemini_live(websocket: WebSocket) -> None:
+        auth = await authenticate_websocket(websocket)
+        if auth is None:
+            return
+        g_base, g_key, _, _, _ = resolve_gemini_voice_config()
+        if not g_key:
+            await websocket.close(code=1011, reason="gemini live unavailable")
+            return
+        await websocket.accept(subprotocol=auth.subprotocol)
+        await relay_gemini_live_websocket(
+            websocket,
+            base_url=g_base,
+            api_key=g_key,
+            live_model=resolve_gemini_live_model(),
+        )
 
 
 __all__ = ["register_companion_routes"]

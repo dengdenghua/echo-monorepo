@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { externalFetch } from "@/core/api/request";
 import { getToken } from "@/core/auth/api";
+import { openAuthenticatedWebSocket } from "@/core/auth/websocket";
 import { getBackendBaseURL } from "@/core/config";
 import { isBoolean, isNumber, isOneOf, isString, nullable, objectOf, optional } from "@/core/utils/guards";
 
@@ -15,7 +16,8 @@ export type RealtimeVoicePhase =
 
 export interface RealtimeVoiceSessionInfo {
   available: boolean;
-  transport: "webrtc" | "fallback";
+  transport: "webrtc" | "gemini_live_ws" | "fallback";
+  ws_path?: string;
   fallback?: string;
   model?: string;
   voice?: string;
@@ -51,7 +53,8 @@ export interface UseRealtimeVoiceWebRtcOptions {
 const isVoiceSession = objectOf({
   available: isBoolean,
   transport: (value): value is RealtimeVoiceSessionInfo["transport"] =>
-    isOneOf(value, ["webrtc", "fallback"]),
+    isOneOf(value, ["webrtc", "gemini_live_ws", "fallback"]),
+  ws_path: optional(isString),
   fallback: optional(isString),
   model: optional(isString),
   voice: optional(isString),
@@ -60,6 +63,67 @@ const isVoiceSession = objectOf({
   expires_at: optional(nullable(isNumber)),
   reason: optional(isString),
 });
+
+export function downsampleFloat32ToPcm16(
+  input: Float32Array,
+  inputSampleRate: number,
+  targetSampleRate = 16000,
+): Int16Array {
+  if (input.length === 0) return new Int16Array(0);
+  if (inputSampleRate <= targetSampleRate) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, input[i] ?? 0));
+      out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+    }
+    return out;
+  }
+  const ratio = inputSampleRate / targetSampleRate;
+  const newLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Int16Array(newLen);
+  for (let i = 0; i < newLen; i += 1) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j += 1) {
+      sum += input[j] ?? 0;
+      count += 1;
+    }
+    const sample = count > 0 ? sum / count : 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+  }
+  return out;
+}
+
+export function pcm16BytesToFloat32(buffer: ArrayBuffer): Float32Array {
+  const view = new DataView(buffer);
+  const sampleCount = Math.floor(buffer.byteLength / 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    out[i] = view.getInt16(i * 2, true) / 0x8000;
+  }
+  return out;
+}
+
+export function buildGeminiLiveWebSocketUrl(
+  wsPath: string,
+  backendBaseUrl: string,
+): string {
+  const normalizedPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
+  const trimmedBase = backendBaseUrl.trim().replace(/\/+$/, "");
+  if (trimmedBase) {
+    const parsed = new URL(trimmedBase);
+    const proto = parsed.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${parsed.host}${normalizedPath}`;
+  }
+  if (typeof window !== "undefined" && window.location) {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}${normalizedPath}`;
+  }
+  return `ws://127.0.0.1:18310${normalizedPath}`;
+}
 
 const isVoicePacket = objectOf({
   type: isString,
@@ -191,6 +255,13 @@ export function useRealtimeVoiceWebRtc(
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const sinkGainRef = useRef<GainNode | null>(null);
+  const playbackSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nextPlayTimeRef = useRef(0);
+  const outputSampleRateRef = useRef(24000);
   const micStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const assistantBufRef = useRef("");
@@ -199,7 +270,49 @@ export function useRealtimeVoiceWebRtc(
   const lastImageSigRef = useRef<string | null>(null);
   const lastImageSentAtRef = useRef(0);
 
+  const stopPlaybackQueue = useCallback(() => {
+    for (const source of playbackSourcesRef.current) {
+      try {
+        source.stop();
+        source.disconnect();
+      } catch {
+        // Ignore nodes that already stopped.
+      }
+    }
+    playbackSourcesRef.current.clear();
+    nextPlayTimeRef.current = 0;
+  }, []);
+
   const disconnect = useCallback(() => {
+    stopPlaybackQueue();
+    if (processorRef.current) {
+      try {
+        processorRef.current.onaudioprocess = null;
+        processorRef.current.disconnect();
+      } catch {}
+      processorRef.current = null;
+    }
+    if (sinkGainRef.current) {
+      try {
+        sinkGainRef.current.disconnect();
+      } catch {}
+      sinkGainRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try {
+        void audioCtxRef.current.close();
+      } catch {}
+      audioCtxRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        if (wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: "close" }));
+        }
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
     try {
       dcRef.current?.close();
     } catch {}
@@ -224,7 +337,7 @@ export function useRealtimeVoiceWebRtc(
     lastImageSigRef.current = null;
     lastImageSentAtRef.current = 0;
     setPhase("idle");
-  }, []);
+  }, [stopPlaybackQueue]);
 
   useEffect(() => disconnect, [disconnect]);
 
@@ -233,9 +346,12 @@ export function useRealtimeVoiceWebRtc(
       imageUrl: string,
       frameOptions?: { signature?: string | null; minIntervalMs?: number; force?: boolean },
     ): boolean => {
-      const dc = dcRef.current;
-      if (!dc || dc.readyState !== "open") return false;
       if (!imageUrl || !imageUrl.startsWith("data:image/")) return false;
+      const dc = dcRef.current;
+      const ws = wsRef.current;
+      const dcOpen = Boolean(dc && dc.readyState === "open");
+      const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
+      if (!dcOpen && !wsOpen) return false;
 
       const sig = frameOptions?.signature ?? null;
       const force = Boolean(frameOptions?.force);
@@ -249,24 +365,44 @@ export function useRealtimeVoiceWebRtc(
         }
       }
 
-      const limit = Math.max(1, Math.floor(maxRetainedImages));
-      const evict: string[] = [];
-      while (imageItemIdsRef.current.length >= limit) {
-        const oldest = imageItemIdsRef.current.shift();
-        if (oldest) evict.push(oldest);
+      if (dcOpen && dc) {
+        const limit = Math.max(1, Math.floor(maxRetainedImages));
+        const evict: string[] = [];
+        while (imageItemIdsRef.current.length >= limit) {
+          const oldest = imageItemIdsRef.current.shift();
+          if (oldest) evict.push(oldest);
+        }
+
+        imageSeqRef.current += 1;
+        const itemId = `sf_${imageSeqRef.current}`;
+        const events = buildRealtimeImageFrameEvents(itemId, imageUrl, evict);
+        try {
+          for (const evt of events) {
+            dc.send(JSON.stringify(evt));
+          }
+        } catch {
+          return false;
+        }
+        imageItemIdsRef.current.push(itemId);
+      } else if (wsOpen && ws) {
+        const splitIdx = imageUrl.indexOf(";base64,");
+        if (splitIdx < 0) return false;
+        const mimeType = imageUrl.slice(5, splitIdx).split(";", 1)[0]?.trim() || "image/jpeg";
+        const dataBase64 = imageUrl.slice(splitIdx + 8);
+        if (!dataBase64) return false;
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "image",
+              mime_type: mimeType,
+              data_base64: dataBase64,
+            }),
+          );
+        } catch {
+          return false;
+        }
       }
 
-      imageSeqRef.current += 1;
-      const itemId = `sf_${imageSeqRef.current}`;
-      const events = buildRealtimeImageFrameEvents(itemId, imageUrl, evict);
-      try {
-        for (const evt of events) {
-          dc.send(JSON.stringify(evt));
-        }
-      } catch {
-        return false;
-      }
-      imageItemIdsRef.current.push(itemId);
       if (sig) lastImageSigRef.current = sig;
       lastImageSentAtRef.current = now;
       return true;
@@ -275,18 +411,24 @@ export function useRealtimeVoiceWebRtc(
   );
 
   const bargeIn = useCallback(() => {
+    stopPlaybackQueue();
     const dc = dcRef.current;
     if (dc && dc.readyState === "open") {
       try {
         dc.send(JSON.stringify({ type: "response.cancel" }));
       } catch {}
     }
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "barge_in" }));
+      } catch {}
+    }
     setPhase((prev) => (prev === "speaking" ? "connected" : prev));
-  }, []);
+  }, [stopPlaybackQueue]);
 
   const connect = useCallback(async (): Promise<boolean> => {
     if (
-      typeof RTCPeerConnection === "undefined" ||
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getUserMedia
     ) {
@@ -301,6 +443,222 @@ export function useRealtimeVoiceWebRtc(
 
     try {
       const session = await requestRealtimeVoiceSession({ voice, instructions });
+      if (session.available && session.transport === "gemini_live_ws" && session.ws_path) {
+        if (typeof WebSocket === "undefined") {
+          setPhase("fallback");
+          onFallback?.("websocket_unsupported");
+          return false;
+        }
+        const wsUrl = buildGeminiLiveWebSocketUrl(session.ws_path, getBackendBaseURL());
+        const ws = openAuthenticatedWebSocket(wsUrl, getToken());
+        ws.binaryType = "arraybuffer";
+        wsRef.current = ws;
+
+        const playPcmChunk = (buffer: ArrayBuffer) => {
+          const ctx = audioCtxRef.current;
+          if (!ctx || buffer.byteLength < 2) return;
+          const samples = pcm16BytesToFloat32(buffer);
+          if (samples.length === 0) return;
+          const audioBuffer = ctx.createBuffer(1, samples.length, outputSampleRateRef.current);
+          audioBuffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.connect(ctx.destination);
+          const startAt = Math.max(ctx.currentTime, nextPlayTimeRef.current);
+          nextPlayTimeRef.current = startAt + audioBuffer.duration;
+          playbackSourcesRef.current.add(source);
+          source.onended = () => {
+            playbackSourcesRef.current.delete(source);
+            if (playbackSourcesRef.current.size === 0) {
+              setPhase((prev) => (prev === "speaking" ? "connected" : prev));
+            }
+          };
+          source.start(startAt);
+          setPhase("speaking");
+        };
+
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const timer = window.setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              reject(new Error("gemini_live_ready_timeout"));
+            }
+          }, 12_000);
+          const settleOk = () => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve();
+            }
+          };
+          const settleErr = (reason: string) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              reject(new Error(reason));
+            }
+          };
+          ws.onopen = () => {
+            try {
+              ws.send(
+                JSON.stringify({
+                  type: "init",
+                  voice,
+                  instructions,
+                  tools: toolsRef.current ?? [],
+                }),
+              );
+            } catch (err) {
+              settleErr(err instanceof Error ? err.message : "gemini_live_init_failed");
+            }
+          };
+          ws.onmessage = (event) => {
+            if (event.data instanceof ArrayBuffer) {
+              playPcmChunk(event.data);
+              return;
+            }
+            try {
+              const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+              const kind = typeof msg.type === "string" ? msg.type : "";
+              if (kind === "ready") {
+                if (typeof msg.output_sample_rate === "number" && msg.output_sample_rate > 0) {
+                  outputSampleRateRef.current = msg.output_sample_rate;
+                }
+                settleOk();
+              } else if (kind === "assistant_transcript" && typeof msg.delta === "string") {
+                assistantBufRef.current += msg.delta;
+                setLiveTranscript(assistantBufRef.current);
+                onAssistantTranscript?.(assistantBufRef.current, false);
+              } else if (kind === "user_transcript" && typeof msg.text === "string") {
+                onSpeechStartedRef.current?.();
+                onUserTranscript?.(msg.text);
+              } else if (kind === "interrupted") {
+                stopPlaybackQueue();
+                assistantBufRef.current = "";
+                setPhase("connected");
+                onSpeechStartedRef.current?.();
+              } else if (kind === "turn_complete") {
+                const final = assistantBufRef.current;
+                assistantBufRef.current = "";
+                setPhase("connected");
+                if (final) onAssistantTranscript?.(final, true);
+              } else if (
+                kind === "tool_call" &&
+                typeof msg.call_id === "string" &&
+                typeof msg.name === "string"
+              ) {
+                const handler = onToolCallRef.current;
+                const callId = msg.call_id;
+                const name = msg.name;
+                const rawArgs = typeof msg.arguments === "string" ? msg.arguments : "{}";
+                const run = handler
+                  ? handler(name, rawArgs).catch((err: unknown) => ({
+                      ok: false,
+                      error: err instanceof Error ? err.message : String(err),
+                    }))
+                  : Promise.resolve({ ok: false, error: `unhandled_tool:${name}` });
+                void run.then((output) => {
+                  if (ws.readyState === WebSocket.OPEN) {
+                    try {
+                      ws.send(
+                        JSON.stringify({
+                          type: "tool_response",
+                          call_id: callId,
+                          name,
+                          output,
+                        }),
+                      );
+                    } catch {
+                      // Socket closing; ignore.
+                    }
+                  }
+                });
+              } else if (kind === "error") {
+                const reason =
+                  typeof msg.reason === "string" ? msg.reason : "gemini_live_upstream_error";
+                if (!settled) {
+                  settleErr(reason);
+                } else {
+                  disconnect();
+                  setError(reason);
+                  setPhase("fallback");
+                  onFallback?.(reason);
+                }
+              }
+            } catch {
+              // Ignore non-JSON control frames.
+            }
+          };
+          ws.onerror = () => settleErr("gemini_live_ws_error");
+          ws.onclose = () => {
+            if (!settled) settleErr("gemini_live_ws_closed");
+          };
+        });
+
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        micStreamRef.current = micStream;
+
+        const AudioCtxCtor =
+          typeof window !== "undefined"
+            ? (window.AudioContext ??
+              (window as unknown as { webkitAudioContext?: typeof AudioContext })
+                .webkitAudioContext)
+            : undefined;
+        if (AudioCtxCtor) {
+          const audioCtx = new AudioCtxCtor();
+          audioCtxRef.current = audioCtx;
+          if (audioCtx.state === "suspended") {
+            await audioCtx.resume().catch(() => {});
+          }
+          if (
+            typeof audioCtx.createMediaStreamSource === "function" &&
+            typeof audioCtx.createScriptProcessor === "function" &&
+            typeof audioCtx.createGain === "function"
+          ) {
+            const source = audioCtx.createMediaStreamSource(micStream);
+            const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+            const silentGain = audioCtx.createGain();
+            silentGain.gain.value = 0;
+            processor.onaudioprocess = (ev) => {
+              if (ws.readyState !== WebSocket.OPEN) return;
+              const pcm = downsampleFloat32ToPcm16(
+                ev.inputBuffer.getChannelData(0),
+                audioCtx.sampleRate,
+                16000,
+              );
+              if (pcm.length > 0) {
+                try {
+                  ws.send(pcm.buffer);
+                } catch {
+                  // Ignore send failures during shutdown.
+                }
+              }
+            };
+            source.connect(processor);
+            processor.connect(silentGain);
+            silentGain.connect(audioCtx.destination);
+            processorRef.current = processor;
+            sinkGainRef.current = silentGain;
+          }
+        }
+
+        setPhase("connected");
+        return true;
+      }
+
+      if (typeof RTCPeerConnection === "undefined") {
+        setPhase("fallback");
+        onFallback?.("webrtc_unsupported");
+        return false;
+      }
+
       if (
         !session.available ||
         session.transport !== "webrtc" ||
@@ -429,6 +787,7 @@ export function useRealtimeVoiceWebRtc(
     onAssistantTranscript,
     onFallback,
     onUserTranscript,
+    stopPlaybackQueue,
     voice,
   ]);
 

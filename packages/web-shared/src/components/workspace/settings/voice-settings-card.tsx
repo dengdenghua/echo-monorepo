@@ -43,6 +43,7 @@ interface VoiceSettingsCopy {
   description: string;
   neuralReady: string;
   geminiReady: string;
+  geminiLiveReady: string;
   browserMode: string;
   sourceEnv: string;
   sourceCustomModels: string;
@@ -63,6 +64,7 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
       "控制 Echo 小助理实时语音播报与 Whisper 录音转写，优先使用神经语音并在离线时自动回退至浏览器原生语音。",
     neuralReady: "神经语音 + Whisper 已就绪",
     geminiReady: "Gemini 神经语音已就绪",
+    geminiLiveReady: "Gemini Live 全双工实时语音已就绪",
     browserMode: "浏览器原生语音",
     sourceEnv: "来自环境变量配置",
     sourceCustomModels: "已自动复用 OpenAI 模型凭证",
@@ -82,6 +84,7 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
       "Controls Echo live speech playback and Whisper fallback transcription, gracefully falling back to browser speech when unconfigured.",
     neuralReady: "Neural TTS + Whisper Ready",
     geminiReady: "Gemini Neural Voice Ready",
+    geminiLiveReady: "Gemini Live Full-Duplex Ready",
     browserMode: "Browser Native Speech",
     sourceEnv: "Configured via environment",
     sourceCustomModels: "Bridged from saved OpenAI model config",
@@ -102,6 +105,7 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
       "Echo の音声読み上げと Whisper 録音文字起こしを管理します。未設定時はブラウザ標準音声へ自動フォールバックします。",
     neuralReady: "ニューラル音声 + Whisper 利用可能",
     geminiReady: "Gemini ニューラル音声利用可能",
+    geminiLiveReady: "Gemini Live 全二重音声利用可能",
     browserMode: "ブラウザ標準音声",
     sourceEnv: "環境変数から設定済み",
     sourceCustomModels: "保存済み OpenAI モデル設定を自動連携",
@@ -122,6 +126,7 @@ const COPY: Record<Locale, VoiceSettingsCopy> = {
       "Echo 실시간 음성 응답과 Whisper 녹음 변환을 관리하며, 미설정 시 브라우저 기본 음성으로 자동 전환됩니다.",
     neuralReady: "신경망 음성 + Whisper 준비됨",
     geminiReady: "Gemini 신경망 음성 준비됨",
+    geminiLiveReady: "Gemini Live 전이중 실시간 음성 준비됨",
     browserMode: "브라우저 기본 음성",
     sourceEnv: "환경 변수로 구성됨",
     sourceCustomModels: "저장된 OpenAI 모델 자격 증명 자동 연동",
@@ -157,6 +162,7 @@ export function VoiceSettingsCard() {
 
   const neuralReady = Boolean(status?.neural_tts_available);
   const isGeminiProvider = status?.provider === "gemini";
+  const isGeminiLiveReady = isGeminiProvider && Boolean(status?.realtime_live_available);
   const voices = status?.voices?.length ? status.voices : DEFAULT_VOICES;
 
   const [selectedVoice, setSelectedVoice] = useState<string>(readSavedVoice);
@@ -285,9 +291,11 @@ export function VoiceSettingsCard() {
               )}
             >
               {neuralReady
-                ? isGeminiProvider
-                  ? copy.geminiReady
-                  : copy.neuralReady
+                ? isGeminiLiveReady
+                  ? copy.geminiLiveReady
+                  : isGeminiProvider
+                    ? copy.geminiReady
+                    : copy.neuralReady
                 : copy.browserMode}
             </span>
             {neuralReady && status?.config_source ? (
@@ -351,7 +359,9 @@ export function VoiceSettingsCard() {
           </Select>
           {neuralReady && status?.tts_model && status?.stt_model ? (
             <span className="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-micro text-muted-foreground">
-              {status.tts_model} / {status.stt_model}
+              {status.realtime_model
+                ? `${status.realtime_model} · ${status.tts_model} / ${status.stt_model}`
+                : `${status.tts_model} / ${status.stt_model}`}
             </span>
           ) : null}
         </div>

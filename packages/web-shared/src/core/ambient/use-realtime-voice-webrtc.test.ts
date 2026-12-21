@@ -2,9 +2,12 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  buildGeminiLiveWebSocketUrl,
   buildRealtimeImageFrameEvents,
   buildRealtimeSessionUpdate,
   buildRealtimeToolOutputEvents,
+  downsampleFloat32ToPcm16,
+  pcm16BytesToFloat32,
   requestRealtimeVoiceSession,
   useRealtimeVoiceWebRtc,
 } from "./use-realtime-voice-webrtc";
@@ -268,5 +271,143 @@ describe("useRealtimeVoiceWebRtc", () => {
     const session = await requestRealtimeVoiceSession({ voice: "nova" });
     expect(session.available).toBe(false);
     expect(session.transport).toBe("fallback");
+  });
+
+  it("converts PCM16 audio and builds Gemini Live WebSocket URLs", () => {
+    const src = new Float32Array([0, 0.5, -0.5, 1, -1, 0]);
+    const pcm = downsampleFloat32ToPcm16(src, 32000, 16000);
+    expect(pcm.length).toBe(3);
+    const restored = pcm16BytesToFloat32(pcm.buffer);
+    expect(restored.length).toBe(3);
+    expect(Math.abs(restored[0] - 0.25)).toBeLessThan(0.01);
+    expect(Math.abs(restored[2] + 0.5)).toBeLessThan(0.01);
+
+    expect(
+      buildGeminiLiveWebSocketUrl("/api/assistant/voice/gemini-live", "http://127.0.0.1:18310/"),
+    ).toBe("ws://127.0.0.1:18310/api/assistant/voice/gemini-live");
+    expect(
+      buildGeminiLiveWebSocketUrl("/api/assistant/voice/gemini-live", "https://echo.example"),
+    ).toBe("wss://echo.example/api/assistant/voice/gemini-live");
+  });
+
+  it("connects via gemini_live_ws, sends throttled images, handles tool calls, and barges in", async () => {
+    const sent: Record<string, unknown>[] = [];
+    let latestWs: FakeWs | null = null;
+    class FakeWs {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string | ArrayBuffer }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(public url: string) {
+        latestWs = this;
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: "ready",
+              model: "gemini-2.5-flash-native-audio-latest",
+              output_sample_rate: 24000,
+            }),
+          });
+        });
+      }
+      send(payload: string | ArrayBuffer) {
+        if (typeof payload === "string") {
+          sent.push(JSON.parse(payload) as Record<string, unknown>);
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    vi.stubGlobal("WebSocket", FakeWs);
+    vi.stubGlobal("RTCPeerConnection", undefined);
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }),
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          available: true,
+          transport: "gemini_live_ws",
+          ws_path: "/api/assistant/voice/gemini-live",
+          model: "gemini-2.5-flash-native-audio-latest",
+        }),
+      })),
+    );
+
+    const onToolCall = vi.fn().mockResolvedValue({ ok: true });
+    const onSpeechStarted = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useRealtimeVoiceWebRtc({ voice: "nova", onToolCall, onSpeechStarted }),
+    );
+
+    let connected = false;
+    await act(async () => {
+      connected = await result.current.connect();
+    });
+    expect(connected).toBe(true);
+    expect(result.current.connected).toBe(true);
+    expect(sent[0]).toMatchObject({ type: "init", voice: "nova" });
+
+    // Throttled screen frame upload over Gemini Live WS
+    expect(
+      result.current.sendScreenFrame("data:image/jpeg;base64,IMG1", {
+        signature: "s1",
+        minIntervalMs: 2000,
+      }),
+    ).toBe(true);
+    expect(sent[1]).toEqual({
+      type: "image",
+      mime_type: "image/jpeg",
+      data_base64: "IMG1",
+    });
+    expect(
+      result.current.sendScreenFrame("data:image/jpeg;base64,IMG1", {
+        signature: "s1",
+        minIntervalMs: 2000,
+      }),
+    ).toBe(false);
+
+    // Tool call dispatch -> tool_response
+    await act(async () => {
+      latestWs?.onmessage?.({
+        data: JSON.stringify({
+          type: "tool_call",
+          call_id: "g1",
+          name: "computer_status",
+          arguments: "{}",
+        }),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onToolCall).toHaveBeenCalledWith("computer_status", "{}");
+    expect(sent[2]).toEqual({
+      type: "tool_response",
+      call_id: "g1",
+      name: "computer_status",
+      output: { ok: true },
+    });
+
+    // Interruption + barge-in
+    act(() => {
+      latestWs?.onmessage?.({ data: JSON.stringify({ type: "interrupted" }) });
+    });
+    expect(onSpeechStarted).toHaveBeenCalledOnce();
+    act(() => {
+      result.current.bargeIn();
+    });
+    expect(sent[3]).toEqual({ type: "barge_in" });
+    unmount();
   });
 });

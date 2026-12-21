@@ -18,10 +18,8 @@ import {
   shouldSpeculativelyPrewarm,
   speculativePrewarmSpeech,
 } from "@/core/ambient/voice-computer-bridge";
-import {
-  fetchComputerCopilotStatus,
-  type ComputerRoutePreviewResponse,
-} from "@/core/computer/api";
+import type { ComputerCopilotActiveRun, ComputerRoutePreviewResponse } from "@/core/computer/api";
+import { watchCopilotRun } from "@/core/computer/copilot-target";
 import {
   requestNeuralSpeechAudio,
   requestNeuralTranscription,
@@ -146,7 +144,7 @@ export function useEchoLiveCompanion({
   const neuralAvailable = Boolean(voiceStatus?.neural_tts_available);
   const neuralSttAvailable = Boolean(voiceStatus?.neural_stt_available);
   const realtimeVoiceAvailable = Boolean(
-    voiceStatus?.realtime_webrtc_available ?? neuralAvailable,
+    voiceStatus?.realtime_webrtc_available || voiceStatus?.realtime_live_available,
   );
   const availableVoices = voiceStatus?.voices ?? [];
   const selectedVoice =
@@ -251,25 +249,43 @@ export function useEchoLiveCompanion({
     await liveWatch.askWithCurrentFrame("");
   }, [liveWatch]);
 
-  // Last known active Computer Co-Pilot run (polled while voice is live). When
-  // set, final utterances steer that run instead of starting a new chat turn.
-  const copilotRunRef = useRef<{ run_id: string; takeover_requested: boolean } | null>(
-    null,
-  );
-  const routeToCopilot = useCallback((text: string, fallback: () => void): boolean => {
-    const run = copilotRunRef.current;
+  // Capture speech before transcription or the duplex silence timer can be
+  // overtaken by a status change. A rejected correction remains a draft.
+  type Run = Pick<ComputerCopilotActiveRun, "run_id" | "takeover_requested"> | null;
+  const copilotRunRef = useRef<Run>(null);
+  const speech = useRef<{ run: Run; stop?: Promise<boolean> } | null>(null);
+  const beginSpeech = useCallback(() => {
+    speech.current ??= { run: copilotRunRef.current };
+    return speech.current;
+  }, []);
+  const routeToCopilot = useCallback((text: string, keepDraft: () => void): boolean => {
+    const target = beginSpeech();
+    speech.current = null;
+    const run = target.run;
+    if (target.stop) {
+      // The interim and final transcripts belong to the same utterance.
+      void target.stop.then((ok) => {
+        if (!ok || !isVoiceStopPhrase(text)) keepDraft();
+      });
+      return true;
+    }
+    if (run?.run_id !== copilotRunRef.current?.run_id || copilotRunRef.current?.takeover_requested) {
+      keepDraft();
+      return true;
+    }
     const decision = decideVoiceRoute(text, run);
     if (decision === "chat" || !run) return false;
     void dispatchVoiceToCopilot(text, decision, run.run_id).then((accepted) => {
-      if (!accepted) fallback();
+      if (!accepted) keepDraft();
     });
     return true;
-  }, []);
+  }, [beginSpeech]);
 
   const handleTranscript = useCallback(
     (finalText: string) => {
       if (!channel || activeChannel.current !== channel) return;
       if (duplexEnabledRef.current && onVoiceAutoSend) {
+        beginSpeech();
         return;
       }
       if (
@@ -282,7 +298,7 @@ export function useEchoLiveCompanion({
       void attachLiveFrameIfWatching();
       onVoiceTranscript(finalText);
     },
-    [attachLiveFrameIfWatching, channel, onVoiceAutoSend, onVoiceTranscript, routeToCopilot],
+    [attachLiveFrameIfWatching, beginSpeech, channel, onVoiceAutoSend, onVoiceTranscript, routeToCopilot],
   );
 
   const handleUtteranceComplete = useCallback(
@@ -291,9 +307,7 @@ export function useEchoLiveCompanion({
       if (!clean || !channel || activeChannel.current !== channel) return;
       if (
         routeToCopilot(clean, () => {
-          if (activeChannel.current !== channel) return;
-          if (onVoiceAutoSend) onVoiceAutoSend({ text: clean });
-          else onVoiceTranscript(clean);
+          if (activeChannel.current === channel) onVoiceTranscript(clean);
         })
       ) {
         return;
@@ -671,7 +685,10 @@ export function useEchoLiveCompanion({
     instructions: REALTIME_COMPUTER_INSTRUCTIONS,
     tools: REALTIME_COMPUTER_TOOLS,
     onToolCall: runRealtimeComputerTool,
-    onSpeechStarted: () => pushLiveScreenKeyframe(1000),
+    onSpeechStarted: () => {
+      beginSpeech();
+      pushLiveScreenKeyframe(1000);
+    },
     maxRetainedImages: 1,
     onUserTranscript: (text) => {
       if (!text.trim()) return;
@@ -738,27 +755,18 @@ export function useEchoLiveCompanion({
   const isSpeaking =
     voice.speaking || neuralSpeaking || realtimeWebRtc.speaking;
 
+  const trackVoiceTarget = isListening || neuralTranscribing;
   useEffect(() => {
-    if (!isListening || typeof window === "undefined") {
+    if (!trackVoiceTarget || typeof window === "undefined") {
       copilotRunRef.current = null;
+      speech.current = null;
       return;
     }
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const status = await fetchComputerCopilotStatus();
-        if (!cancelled) copilotRunRef.current = status?.active_run ?? null;
-      } catch {
-        if (!cancelled) copilotRunRef.current = null;
-      }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), COPILOT_STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [isListening]);
+    return watchCopilotRun((run) => {
+      copilotRunRef.current = run;
+      if (mediaRecorderRef.current) beginSpeech();
+    }, COPILOT_STATUS_POLL_MS);
+  }, [beginSpeech, trackVoiceTarget]);
 
   // Mid-speech responsiveness ("act as you speak"):
   // 1. If a Computer Co-Pilot run is active and interim speech already matches
@@ -773,10 +781,10 @@ export function useEchoLiveCompanion({
       return;
     }
 
-    const activeRun = copilotRunRef.current;
+    const target = beginSpeech();
+    const activeRun = target.run;
     if (activeRun && !activeRun.takeover_requested && isVoiceStopPhrase(interim)) {
-      activeRun.takeover_requested = true;
-      void dispatchVoiceToCopilot(interim, "stop", activeRun.run_id);
+      target.stop ??= dispatchVoiceToCopilot(interim, "stop", activeRun.run_id);
       return;
     }
 
@@ -800,7 +808,7 @@ export function useEchoLiveCompanion({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [voice.interimTranscript]);
+  }, [beginSpeech, voice.interimTranscript]);
   const showLiveStrip =
     isListening ||
     neuralTranscribing ||

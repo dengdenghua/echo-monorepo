@@ -34,6 +34,8 @@ DEFAULT_REALTIME_VOICE_MODEL = "gpt-4o-realtime-preview"
 DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 DEFAULT_GEMINI_STT_MODEL = "gemini-3.5-transcribe"
+DEFAULT_GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-latest"
+GEMINI_LIVE_WS_PATH = "/api/assistant/voice/gemini-live"
 _GEMINI_VOICE_MAP: dict[str, str] = {
     "nova": "Aoede",
     "alloy": "Puck",
@@ -199,6 +201,11 @@ def resolve_gemini_voice_config() -> tuple[str, str, str, str, str]:
     return DEFAULT_GEMINI_API_BASE, "", tts_model, stt_model, ""
 
 
+def resolve_gemini_live_model() -> str:
+    """Return the configured Gemini Live bidiGenerateContent model id."""
+    return (os.environ.get("ECHO_GEMINI_LIVE_MODEL") or DEFAULT_GEMINI_LIVE_MODEL).strip()
+
+
 def get_voice_status() -> dict[str, Any]:
     """Report whether neural speech synthesis / transcription is configured."""
     _, api_key, tts_model, stt_model = resolve_neural_voice_config()
@@ -216,6 +223,9 @@ def get_voice_status() -> dict[str, Any]:
             "neural_tts_available": True,
             "neural_stt_available": True,
             "realtime_webrtc_available": True,
+            "realtime_live_available": True,
+            "realtime_transport": "webrtc",
+            "realtime_ws_path": None,
             "realtime_model": (
                 os.environ.get("ECHO_REALTIME_VOICE_MODEL") or DEFAULT_REALTIME_VOICE_MODEL
             ).strip(),
@@ -234,7 +244,10 @@ def get_voice_status() -> dict[str, Any]:
             "neural_tts_available": True,
             "neural_stt_available": True,
             "realtime_webrtc_available": False,
-            "realtime_model": None,
+            "realtime_live_available": True,
+            "realtime_transport": "gemini_live_ws",
+            "realtime_ws_path": GEMINI_LIVE_WS_PATH,
+            "realtime_model": resolve_gemini_live_model(),
             "provider": "gemini",
             "config_source": g_source,
             "tts_model": g_tts_model,
@@ -248,6 +261,9 @@ def get_voice_status() -> dict[str, Any]:
         "neural_tts_available": False,
         "neural_stt_available": False,
         "realtime_webrtc_available": False,
+        "realtime_live_available": False,
+        "realtime_transport": "fallback",
+        "realtime_ws_path": None,
         "realtime_model": None,
         "provider": "browser",
         "config_source": None,
@@ -471,6 +487,20 @@ def create_realtime_voice_session(
     """
     base_url, api_key, _, _ = resolve_neural_voice_config()
     if not api_key:
+        _, g_key, _, _, _ = resolve_gemini_voice_config()
+        if g_key:
+            safe_voice = (voice or "nova").strip().lower()
+            if safe_voice not in _ALLOWED_VOICE_IDS:
+                safe_voice = "nova"
+            live_model = (model or resolve_gemini_live_model()).strip()
+            return {
+                "available": True,
+                "transport": "gemini_live_ws",
+                "ws_path": GEMINI_LIVE_WS_PATH,
+                "fallback": "neural_tts_whisper",
+                "model": live_model,
+                "voice": safe_voice,
+            }
         return {
             "available": False,
             "transport": "fallback",

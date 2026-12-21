@@ -206,12 +206,19 @@ def test_voice_upload_is_bounded_and_provider_errors_are_private(monkeypatch) ->
         assert "private provider details" not in response.text
 
 
-def test_realtime_voice_session_fallback_and_ephemeral_token(monkeypatch) -> None:
+def test_realtime_voice_session_fallback_and_ephemeral_token(tmp_path: Path, monkeypatch) -> None:
     from runtime.platform.assistant_voice import create_realtime_voice_session
 
-    monkeypatch.delenv("ECHO_VOICE_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_MEDIA_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+    for var in (
+        "ECHO_VOICE_API_KEY",
+        "OPENAI_MEDIA_API_KEY",
+        "OPENAI_API_KEY",
+        "ECHO_GEMINI_VOICE_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
 
     with _build_client() as client:
         resp = client.post("/api/assistant/voice/realtime-session", json={"voice": "nova"})
@@ -276,8 +283,19 @@ def test_gemini_neural_voice_from_custom_models_and_wav_route(
     assert body["neural_tts_available"] is True
     assert body["neural_stt_available"] is True
     assert body["realtime_webrtc_available"] is False
+    assert body["realtime_live_available"] is True
+    assert body["realtime_transport"] == "gemini_live_ws"
+    assert body["realtime_ws_path"] == "/api/assistant/voice/gemini-live"
     assert body["config_source"] == "custom_models"
     assert "AQ.saved-gemini-secret" not in status_resp.text
+
+    rt_resp = client.post("/api/assistant/voice/realtime-session", json={"voice": "nova"})
+    assert rt_resp.status_code == 200
+    rt_body = rt_resp.json()
+    assert rt_body["available"] is True
+    assert rt_body["transport"] == "gemini_live_ws"
+    assert rt_body["ws_path"] == "/api/assistant/voice/gemini-live"
+    assert "AQ.saved-gemini-secret" not in rt_resp.text
 
     # 1. Gemini TTS returning WAV bytes
     wav_payload = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 24
@@ -396,3 +414,218 @@ def test_gemini_stt_normalizes_codec_mime_types(tmp_path: Path, monkeypatch) -> 
     transcribe_audio(b"m4a-bytes", content_type="audio/x-m4a", client=fake_stt)
     sent_mime_3 = fake_stt.calls[2][1]["json"]["contents"][0]["parts"][1]["inlineData"]["mimeType"]
     assert sent_mime_3 == "audio/mp4"
+
+
+def test_gemini_live_bridge_protocol_and_relay(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import base64
+    from contextlib import asynccontextmanager
+
+    from runtime.platform.gemini_live_bridge import (
+        build_gemini_live_setup,
+        build_gemini_live_ws_url,
+        encode_client_message_for_gemini,
+        parse_gemini_live_server_event,
+        relay_gemini_live_websocket,
+    )
+
+    # 1. URL & setup schema sanitization
+    ws_url = build_gemini_live_ws_url("https://generativelanguage.googleapis.com/v1beta", "AQ.k")
+    assert ws_url.startswith(
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
+    )
+    setup = build_gemini_live_setup(
+        "gemini-2.5-flash-native-audio-latest",
+        voice="nova",
+        instructions="你是 Echo",
+        tools=[
+            {
+                "name": "computer_status",
+                "description": "status",
+                "parameters": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"verbose": {"type": "boolean"}},
+                },
+            }
+        ],
+    )
+    decl = setup["setup"]["tools"][0]["functionDeclarations"][0]
+    assert setup["setup"]["model"] == "models/gemini-2.5-flash-native-audio-latest"
+    assert setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Aoede"
+    assert "additionalProperties" not in decl["parameters"]
+    assert "$schema" not in decl["parameters"]
+
+    # 2. Encoder & parser roundtrip checks
+    pcm_in = b"\x01\x00\x02\x00"
+    assert encode_client_message_for_gemini("audio_pcm", pcm_in) == {
+        "realtimeInput": {
+            "audio": {
+                "mimeType": "audio/pcm;rate=16000",
+                "data": base64.b64encode(pcm_in).decode("ascii"),
+            }
+        }
+    }
+    img_pkt = encode_client_message_for_gemini(
+        "json",
+        {"type": "image", "image_url": "data:image/png;base64,AAAA"},
+    )
+    assert img_pkt == {"realtimeInput": {"video": {"mimeType": "image/png", "data": "AAAA"}}}
+    assert encode_client_message_for_gemini("json", {"type": "barge_in"}) is None
+    assert encode_client_message_for_gemini(
+        "json", {"type": "tool_response", "call_id": "c1", "name": "computer_status", "output": {"ok": True}}
+    ) == {
+        "toolResponse": {
+            "functionResponses": [
+                {"id": "c1", "name": "computer_status", "response": {"result": {"ok": True}}}
+            ]
+        }
+    }
+    parsed = parse_gemini_live_server_event(
+        {
+            "serverContent": {
+                "modelTurn": {
+                    "parts": [
+                        {
+                            "inlineData": {
+                                "mimeType": "audio/pcm;rate=24000",
+                                "data": base64.b64encode(b"\x03\x00\x04\x00").decode("ascii"),
+                            }
+                        }
+                    ]
+                },
+                "inputTranscription": {"text": "你好"},
+                "outputTranscription": {"text": "在的"},
+                "interrupted": True,
+                "turnComplete": True,
+            },
+            "toolCall": {
+                "functionCalls": [{"id": "fc1", "name": "computer_status", "args": {"verbose": True}}]
+            },
+        }
+    )
+    assert ("audio_pcm", b"\x03\x00\x04\x00") in parsed
+    assert ("json", {"type": "user_transcript", "text": "你好"}) in parsed
+    assert ("json", {"type": "assistant_transcript", "delta": "在的", "is_final": False}) in parsed
+    assert ("json", {"type": "interrupted"}) in parsed
+    assert ("json", {"type": "turn_complete"}) in parsed
+    assert (
+        "json",
+        {"type": "tool_call", "call_id": "fc1", "name": "computer_status", "arguments": '{"verbose": true}'},
+    ) in parsed
+
+    # 3. Full WebSocket route relay test with mocked Gemini upstream
+    monkeypatch.setenv("ECHO_DATA_DIR", str(tmp_path))
+    for var in ("ECHO_VOICE_API_KEY", "OPENAI_MEDIA_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    (tmp_path / "custom_models.json").write_text(
+        json.dumps(
+            {
+                "gemini-google": {
+                    "id": "gemini-google",
+                    "provider": "gemini",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "api_key": "AQ.saved-gemini-secret",
+                    "enabled": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    upstream_received: list[dict] = []
+
+    class _FakeUpstream:
+        def __init__(self) -> None:
+            self._queue: asyncio.Queue[str] = asyncio.Queue()
+            self._closed = False
+
+        async def send(self, raw: str) -> None:
+            data = json.loads(raw)
+            upstream_received.append(data)
+            if "setup" in data:
+                await self._queue.put(json.dumps({"setupComplete": {}}))
+            elif "realtimeInput" in data and "audio" in data["realtimeInput"]:
+                await self._queue.put(
+                    json.dumps(
+                        {
+                            "serverContent": {
+                                "modelTurn": {
+                                    "parts": [
+                                        {
+                                            "inlineData": {
+                                                "mimeType": "audio/pcm;rate=24000",
+                                                "data": base64.b64encode(b"\x05\x00\x06\x00").decode("ascii"),
+                                            }
+                                        }
+                                    ]
+                                },
+                                "outputTranscription": {"text": "收到"},
+                            },
+                            "toolCall": {
+                                "functionCalls": [
+                                    {"id": "c9", "name": "computer_status", "args": {}}
+                                ]
+                            },
+                        }
+                    )
+                )
+            elif "toolResponse" in data:
+                await self._queue.put(json.dumps({"serverContent": {"turnComplete": True}}))
+
+        async def recv(self) -> str:
+            return await self._queue.get()
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            return await self._queue.get()
+
+    @asynccontextmanager
+    async def _fake_connect(url: str):
+        assert "AQ.saved-gemini-secret" in url
+        yield _FakeUpstream()
+
+    async def _patched_relay(ws, **kwargs):
+        return await relay_gemini_live_websocket(ws, upstream_connect=_fake_connect, **kwargs)
+
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.assistant_companion_routes.relay_gemini_live_websocket",
+        _patched_relay,
+    )
+
+    with _build_client() as client:
+        with client.websocket_connect("/api/assistant/voice/gemini-live") as ws:
+            ws.send_json({"type": "init", "voice": "nova", "instructions": "hi"})
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            assert "AQ.saved-gemini-secret" not in json.dumps(ready)
+
+            ws.send_bytes(b"\x01\x00\x02\x00")
+            pcm_out = ws.receive_bytes()
+            assert pcm_out == b"\x05\x00\x06\x00"
+            tx = ws.receive_json()
+            assert tx == {"type": "assistant_transcript", "delta": "收到", "is_final": False}
+            tc = ws.receive_json()
+            assert tc == {
+                "type": "tool_call",
+                "call_id": "c9",
+                "name": "computer_status",
+                "arguments": "{}",
+            }
+            ws.send_json(
+                {
+                    "type": "tool_response",
+                    "call_id": "c9",
+                    "name": "computer_status",
+                    "output": {"ok": True},
+                }
+            )
+            done = ws.receive_json()
+            assert done == {"type": "turn_complete"}
+            ws.send_json({"type": "close"})
+
+    assert any("realtimeInput" in pkt and "audio" in pkt["realtimeInput"] for pkt in upstream_received)
+    assert any("toolResponse" in pkt for pkt in upstream_received)
