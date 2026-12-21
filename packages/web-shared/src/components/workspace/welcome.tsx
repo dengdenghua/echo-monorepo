@@ -117,7 +117,7 @@ export function Welcome({
     <div
       data-composer-welcome="true"
       className={cn(
-        "mx-auto flex w-full flex-col items-center justify-center px-5 pt-6 pb-4 text-center sm:px-8",
+        "mx-auto flex w-full flex-col items-center justify-center px-5 pt-8 pb-5 text-center sm:px-8",
         className,
       )}
     >
@@ -162,7 +162,7 @@ export function Welcome({
                 type="button"
                 onClick={() => fillComposer(prompt)}
                 title={prompt}
-                className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl border border-border/65 bg-card/60 px-3 py-1.5 text-xs font-medium text-foreground/80 transition-colors duration-150 hover:border-primary/30 hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none sm:min-h-9 sm:rounded-full sm:px-4"
+                className="inline-flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-full border border-border/60 bg-card/70 px-3.5 py-1.5 text-xs font-medium text-foreground/80 shadow-2xs transition-all duration-150 hover:-translate-y-px hover:border-foreground/20 hover:bg-card hover:text-foreground hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:min-h-9 sm:px-4"
               >
                 <Icon
                   className="size-4 shrink-0 text-muted-foreground"

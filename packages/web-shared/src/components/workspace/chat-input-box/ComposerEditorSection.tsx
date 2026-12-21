@@ -192,7 +192,7 @@ export function ComposerEditorSection({
             onPaste={onPaste}
             rows={1}
             className={cn(
-              "min-h-14 w-full resize-none overflow-y-auto bg-transparent pb-2 pt-3 text-ui-body leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60",
+              "min-h-14 w-full resize-none overflow-y-auto bg-transparent pb-1.5 pt-3.5 text-[15px] leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60",
               editorExpanded ? "min-h-48 max-h-[45vh]" : "max-h-56",
               activeComposerMode === "orchestrator"
                 ? "pl-[8.5rem]"
@@ -202,7 +202,7 @@ export function ComposerEditorSection({
                     ? "pl-[5.25rem]"
                     : composerRefs.length > 0
                       ? "pl-1.5"
-                      : "pl-3",
+                      : "pl-4",
               showExpandToggle ? "pr-9" : "pr-3",
             )}
           />

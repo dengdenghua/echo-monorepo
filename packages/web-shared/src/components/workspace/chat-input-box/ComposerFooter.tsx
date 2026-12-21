@@ -1,9 +1,8 @@
 import {
   ArrowUpIcon,
-  CrosshairIcon,
+  AudioLinesIcon,
   FlagIcon,
   Loader2Icon,
-  MonitorIcon,
   PaperclipIcon,
   PlayIcon,
   SquareIcon,
@@ -27,7 +26,9 @@ import { PreviewRefreshIndicator } from "../preview-refresh-indicator";
 import { ComposerModelControl } from "./ComposerModelControl";
 import type { ComputerPlanKind } from "./useComposerComputerPlan";
 import { ComposerToolsMenu } from "./ComposerToolsMenu";
+import { DesktopModeControl } from "./DesktopModeControl";
 import { StreamingSendActions } from "./StreamingSendActions";
+import { OPEN_SKYDIVE_MINI_EVENT } from "../realtime/skydive-mini-pill";
 import type {
   PendingContextFile,
   WorkspaceFileInjectionDetail,
@@ -68,7 +69,7 @@ export interface ComposerFooterProps {
   onComputerPlan?: (kind: ComputerPlanKind) => void;
   insertGuideSurface?: () => void;
   activeDesktopSurface?: "computer" | "guide" | null;
-  onToggleDesktopCopilotMode?: () => void;
+  onSelectDesktopSurface?: (surface: "computer" | "guide" | null) => void;
   pluginsLoading: boolean;
   pluginsError: unknown;
   enabledPlugins: ComponentProps<typeof ComposerToolsMenu>["enabledPlugins"];
@@ -154,7 +155,7 @@ export function ComposerFooter({
   onComputerPlan,
   insertGuideSurface,
   activeDesktopSurface,
-  onToggleDesktopCopilotMode,
+  onSelectDesktopSurface,
   pluginsLoading,
   pluginsError,
   enabledPlugins,
@@ -208,6 +209,12 @@ export function ComposerFooter({
   const sendLabel = t.chatInputBox.send;
   const stopLabel = t.chatInputBox.stop;
   const activeStopLabel = isStopping ? t.chatInputBox.stopping : stopLabel;
+  const hasAnyPayload =
+    hasDraftPayload || pendingImages.length > 0 || pendingFiles.length > 0;
+  const voiceIsPrimary =
+    !hasAnyPayload && status !== "streaming" && !onResume;
+  const isZh = locale.toLowerCase().startsWith("zh");
+  const voiceLabel = isZh ? "实时语音对话 (Alt+V)" : "Live voice (Alt+V)";
 
   return (
     <>
@@ -249,7 +256,7 @@ export function ComposerFooter({
           if (imageInputRef.current) imageInputRef.current.value = "";
         }}
       />
-      <div className="composer-footer flex min-h-10 flex-wrap items-center justify-between gap-1 px-2 pb-2 pt-1 sm:gap-2">
+      <div className="composer-footer flex min-h-10 flex-wrap items-center justify-between gap-1 px-2.5 pb-2.5 pt-1 sm:gap-2">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
           <ComposerToolsMenu
             open={toolsMenuOpen}
@@ -318,49 +325,23 @@ export function ComposerFooter({
           <div className="composer-footer__secondary contents">
             <PreviewRefreshIndicator />
           </div>
-          {!isGroupConversation && onToggleDesktopCopilotMode && (
+          {!isGroupConversation && onSelectDesktopSurface && (
             <div className="composer-footer__secondary contents">
-              <button
-                type="button"
-                data-testid="composer-copilot-toggle"
+              <DesktopModeControl
+                activeSurface={activeDesktopSurface ?? null}
+                onSelectSurface={onSelectDesktopSurface}
                 disabled={Boolean(disabled) || status === "streaming"}
-                onClick={onToggleDesktopCopilotMode}
-                aria-pressed={activeDesktopSurface !== null && activeDesktopSurface !== undefined}
-                title={
-                  activeDesktopSurface === "guide"
-                    ? "同屏指引（仅画框）· 点击切换同屏共驾"
-                    : activeDesktopSurface === "computer"
-                      ? "同屏共驾已开启 · 点击关闭"
-                      : "开启同屏指引 / 共驾"
-                }
-                aria-label={
-                  activeDesktopSurface === "guide"
-                    ? "同屏指引（仅画框）"
-                    : activeDesktopSurface === "computer"
-                      ? "同屏共驾"
-                      : "开启同屏指引 / 共驾"
-                }
-                className={cn(
-                  "flex size-[42px] shrink-0 items-center justify-center rounded-lg outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-40 sm:size-7",
-                  activeDesktopSurface
-                    ? "bg-primary/12 text-primary hover:bg-primary/20"
-                    : "text-muted-foreground opacity-70 hover:bg-muted/60 hover:text-foreground hover:opacity-100",
-                )}
-              >
-                {activeDesktopSurface === "guide" ? (
-                  <CrosshairIcon className="size-4" aria-hidden="true" />
-                ) : (
-                  <MonitorIcon className="size-4" aria-hidden="true" />
-                )}
-              </button>
+              />
             </div>
           )}
           {(!isGroupConversation || resolvedPermissionMode !== "default") && (
-            <div className="composer-footer__secondary contents">
-              <span
-                className="mx-0.5 h-3.5 w-px shrink-0 bg-border/60"
-                aria-hidden="true"
-              />
+            <div
+              className={cn(
+                "composer-footer__secondary inline-flex shrink-0 items-center",
+                resolvedPermissionMode === "default" &&
+                  "opacity-55 transition-opacity hover:opacity-100 focus-within:opacity-100",
+              )}
+            >
               <PermissionIndicator
                 mode={resolvedPermissionMode}
                 activeTask={status === "streaming" || status === "submitted"}
@@ -433,6 +414,28 @@ export function ComposerFooter({
               onReasoningEffortChange={onReasoningEffortChange}
             />
           </div>
+          <button
+            type="button"
+            data-testid="composer-voice-orb"
+            disabled={Boolean(disabled)}
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent(OPEN_SKYDIVE_MINI_EVENT, {
+                  detail: { autoStart: true },
+                }),
+              )
+            }
+            title={voiceLabel}
+            aria-label={voiceLabel}
+            className={cn(
+              "flex size-[42px] shrink-0 items-center justify-center rounded-full transition-all duration-base active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-40 sm:size-8",
+              voiceIsPrimary
+                ? "bg-foreground text-background shadow-xs hover:bg-foreground/90"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+            )}
+          >
+            <AudioLinesIcon className="size-4" aria-hidden="true" />
+          </button>
           {status === "streaming" && hasDraftPayload ? (
             <>
               <StreamingSendActions
@@ -451,7 +454,7 @@ export function ComposerFooter({
                 onClick={onStop}
                 disabled={isStopping}
                 aria-busy={isStopping}
-                className="flex size-[42px] items-center justify-center rounded-lg border border-border bg-muted/60 text-muted-foreground transition-all duration-base hover:border-destructive/25 hover:bg-destructive/10 hover:text-destructive active:scale-95 disabled:cursor-wait disabled:opacity-70 sm:size-8"
+                className="flex size-[42px] items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground transition-all duration-base hover:border-destructive/25 hover:bg-destructive/10 hover:text-destructive active:scale-95 disabled:cursor-wait disabled:opacity-70 sm:size-8"
                 title={activeStopLabel}
                 aria-label={activeStopLabel}
               >
@@ -475,7 +478,7 @@ export function ComposerFooter({
               onClick={onStop}
               disabled={isStopping}
               aria-busy={isStopping}
-              className="flex size-[42px] items-center justify-center rounded-lg border border-border bg-muted/60 text-muted-foreground transition-all duration-base hover:border-destructive/25 hover:bg-destructive/10 hover:text-destructive active:scale-95 disabled:cursor-wait disabled:opacity-70 sm:size-8"
+              className="flex size-[42px] items-center justify-center rounded-full border border-border bg-muted/60 text-muted-foreground transition-all duration-base hover:border-destructive/25 hover:bg-destructive/10 hover:text-destructive active:scale-95 disabled:cursor-wait disabled:opacity-70 sm:size-8"
               title={activeStopLabel}
               aria-label={activeStopLabel}
             >
@@ -492,16 +495,13 @@ export function ComposerFooter({
                 />
               )}
             </button>
-          ) : onResume &&
-            !hasDraftPayload &&
-            pendingImages.length === 0 &&
-            pendingFiles.length === 0 ? (
+          ) : onResume && !hasAnyPayload ? (
             <button
               type="button"
               data-testid="chat-resume-button"
               onClick={onResume}
               disabled={isBusy || submissionBlocked || isStopping}
-              className="flex h-[42px] items-center gap-1.5 rounded-lg bg-foreground px-3 text-xs font-medium text-background transition-all duration-base hover:bg-foreground/90 active:scale-95 disabled:opacity-50 sm:h-8 sm:px-2.5"
+              className="flex h-[42px] items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background transition-all duration-base hover:bg-foreground/90 active:scale-95 disabled:opacity-50 sm:h-8 sm:px-3"
               title={composerActionsCopy(locale).resumeHint}
             >
               <PlayIcon className="size-3" fill="currentColor" aria-hidden="true" />
@@ -512,19 +512,15 @@ export function ComposerFooter({
               type="button"
               onClick={onSubmit}
               data-testid="chat-send-button"
-              disabled={
-                (!hasDraftPayload &&
-                  pendingImages.length === 0 &&
-                  pendingFiles.length === 0) ||
-                isBusy ||
-                submissionBlocked
-              }
+              disabled={!hasAnyPayload || isBusy || submissionBlocked}
               className={cn(
-                "flex size-[42px] items-center justify-center rounded-lg transition-all duration-base sm:size-8",
+                "flex size-[42px] items-center justify-center rounded-full transition-all duration-base sm:size-8",
                 isDeepResearchMode
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 active:scale-95"
                   : "bg-foreground text-background hover:bg-foreground/90 active:scale-95",
-                "disabled:bg-transparent disabled:text-muted-foreground disabled:cursor-not-allowed disabled:hover:bg-muted/60 disabled:hover:text-muted-foreground",
+                voiceIsPrimary
+                  ? "disabled:bg-transparent disabled:text-muted-foreground/45 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                  : "disabled:bg-transparent disabled:text-muted-foreground disabled:cursor-not-allowed disabled:hover:bg-muted/60 disabled:hover:text-muted-foreground",
               )}
               // A disabled send button should say why it is disabled.
               title={

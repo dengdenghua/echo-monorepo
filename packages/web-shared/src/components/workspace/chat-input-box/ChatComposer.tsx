@@ -622,12 +622,6 @@ export function ChatComposer({
     [activeDesktopSurface, insertCapabilityRef, removeCapabilityRef],
   );
 
-  const toggleDesktopCopilotMode = useCallback(() => {
-    if (!activeDesktopSurface) selectDesktopSurface("guide");
-    else if (activeDesktopSurface === "guide") selectDesktopSurface("computer");
-    else selectDesktopSurface(null);
-  }, [activeDesktopSurface, selectDesktopSurface]);
-
   const showExpandToggle =
     editorExpanded || visibleDraft.length > 140 || visibleDraft.includes("\n");
 
@@ -751,10 +745,10 @@ export function ChatComposer({
         {...dragHandlers}
         className={cn(
           "group relative",
-          "rounded-2xl border border-border/75 bg-card/95 backdrop-blur-md shadow-[0_1px_4px_rgba(15,23,42,0.04)]",
+          "rounded-[24px] border border-border/70 bg-card/95 backdrop-blur-md shadow-[0_2px_16px_-4px_rgba(15,23,42,0.06)]",
           "transition-[background-color,border-color,box-shadow] duration-base ease-out",
           "hover:border-border-default",
-          "focus-within:border-border-strong/70 focus-within:bg-card focus-within:ring-1 focus-within:ring-border-strong/20 focus-within:shadow-[0_4px_16px_-6px_rgba(0,0,0,0.08)]",
+          "focus-within:border-foreground/20 focus-within:bg-card focus-within:shadow-[0_6px_28px_-8px_rgba(15,23,42,0.12)]",
           isDragOver &&
             "border-primary/60 bg-primary/[0.03] ring-2 ring-primary/20",
           className,
@@ -763,7 +757,7 @@ export function ChatComposer({
         {isDragOver ? (
           <div
             data-testid="composer-drop-overlay"
-            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs"
+            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[24px] border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs"
           >
             <span className="rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary">
               {workspaceInteractionsCopy(locale).dropFiles}
@@ -939,7 +933,7 @@ export function ChatComposer({
           insertComputerSurface={insertComputerSurface}
           insertGuideSurface={insertGuideSurface}
           activeDesktopSurface={activeDesktopSurface}
-          onToggleDesktopCopilotMode={toggleDesktopCopilotMode}
+          onSelectDesktopSurface={selectDesktopSurface}
           pluginsLoading={pluginsLoading}
           pluginsError={pluginsError}
           enabledPlugins={enabledPlugins}

@@ -84,8 +84,19 @@ function EchoComposerToolbarInner({
   const viewportRef = useRef<HTMLDivElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
+  const [rolesExpanded, setRolesExpanded] = useState(false);
+
+  const runningDispatches = useMemo(
+    () => extractDelegationDispatches(events).filter((d) => d.status === "running"),
+    [events],
+  );
+  const showRoleRail = rolesExpanded || runningDispatches.length > 0;
 
   useLayoutEffect(() => {
+    if (!showRoleRail) {
+      setEdges((old) => (old.left || old.right ? { left: false, right: false } : old));
+      return;
+    }
     const viewport = viewportRef.current;
     const chips = chipsRef.current;
     if (!viewport || !chips) return;
@@ -103,17 +114,12 @@ function EchoComposerToolbarInner({
       observer?.disconnect();
       viewport.removeEventListener("scroll", measure);
     };
-  }, []);
+  }, [showRoleRail]);
 
   function scrollRoles(direction: number) {
     const viewport = viewportRef.current;
     if (viewport) viewport.scrollBy({ left: direction * Math.max(1, viewport.clientWidth - 80) });
   }
-
-  const runningDispatches = useMemo(
-    () => extractDelegationDispatches(events).filter((d) => d.status === "running"),
-    [events],
-  );
 
   const runningLabels = useMemo(() => {
     const map = new Map<string, string>();
@@ -182,51 +188,73 @@ function EchoComposerToolbarInner({
         data-testid="echo-quick-mention-bar"
         className="hidden min-w-0 items-center gap-1.5 pb-0.5 sm:flex"
       >
-        <span className="inline-flex shrink-0 items-center gap-1 text-micro text-muted-foreground">
+        <button
+          type="button"
+          data-testid="echo-roles-toggle"
+          aria-expanded={showRoleRail}
+          onClick={() => setRolesExpanded((prev) => !prev)}
+          className={cn(
+            "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2.5 text-micro font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+            showRoleRail
+              ? "border-primary/30 bg-primary/8 text-foreground"
+              : "border-border-subtle bg-card/70 text-muted-foreground hover:border-primary/35 hover:bg-muted/70 hover:text-foreground",
+          )}
+        >
           <AtSignIcon className="size-3" aria-hidden="true" />
           <span>{copy.assignTo}</span>
-        </span>
-        <div className="relative min-w-0 flex-1">
-          <div
-            ref={viewportRef}
-            data-before={edges.left || undefined}
-            data-after={edges.right || undefined}
-            className="echo-quick-role-viewport overflow-x-auto overscroll-x-contain scroll-px-11 motion-safe:scroll-smooth [scrollbar-width:none]"
-          >
-            <div ref={chipsRef} className="flex w-max items-center gap-1.5">
-              {roles.map((role) => (
-                <button
-                  key={role.id}
-                  type="button"
-                  onClick={() => onInsertMention(`@${role.id} `)}
-                  className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-micro font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground focus-visible:outline-offset-[-2px]"
-                >
-                  @{role.chipLabel}
-                </button>
-              ))}
+          <ChevronRightIcon
+            className={cn(
+              "size-3 opacity-70 transition-transform motion-reduce:transition-none",
+              showRoleRail && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+        {showRoleRail ? (
+          <div className="relative min-w-0 flex-1">
+            <div
+              ref={viewportRef}
+              data-before={edges.left || undefined}
+              data-after={edges.right || undefined}
+              className="echo-quick-role-viewport overflow-x-auto overscroll-x-contain scroll-px-11 motion-safe:scroll-smooth [scrollbar-width:none]"
+            >
+              <div ref={chipsRef} className="flex w-max items-center gap-1.5">
+                {roles.map((role) => (
+                  <button
+                    key={role.id}
+                    type="button"
+                    onClick={() => onInsertMention(`@${role.id} `)}
+                    className="inline-flex h-6 shrink-0 items-center rounded-full border border-border-subtle bg-card/80 px-2.5 text-micro font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/70 hover:text-foreground focus-visible:outline-offset-[-2px]"
+                  >
+                    @{role.chipLabel}
+                  </button>
+                ))}
+              </div>
             </div>
+            {(["left", "right"] as const).map((side) => {
+              const before = side === "left";
+              const Icon = before ? ChevronLeftIcon : ChevronRightIcon;
+              return (
+                <button
+                  key={side}
+                  type="button"
+                  aria-label={before ? copy.previousRoles : copy.nextRoles}
+                  aria-hidden={!edges[side]}
+                  disabled={!edges[side]}
+                  onClick={() => scrollRoles(before ? -1 : 1)}
+                  className={cn(
+                    "absolute inset-y-0 flex w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground motion-safe:transition-opacity disabled:pointer-events-none disabled:opacity-0",
+                    before ? "left-0" : "right-0",
+                  )}
+                >
+                  <Icon className="size-3.5" aria-hidden="true" />
+                </button>
+              );
+            })}
           </div>
-          {(["left", "right"] as const).map((side) => {
-            const before = side === "left";
-            const Icon = before ? ChevronLeftIcon : ChevronRightIcon;
-            return (
-              <button
-                key={side}
-                type="button"
-                aria-label={before ? copy.previousRoles : copy.nextRoles}
-                aria-hidden={!edges[side]}
-                disabled={!edges[side]}
-                onClick={() => scrollRoles(before ? -1 : 1)}
-                className={cn(
-                  "absolute inset-y-0 flex w-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground motion-safe:transition-opacity disabled:pointer-events-none disabled:opacity-0",
-                  before ? "left-0" : "right-0",
-                )}
-              >
-                <Icon className="size-3.5" aria-hidden="true" />
-              </button>
-            );
-          })}
-        </div>
+        ) : (
+          <div className="min-w-0 flex-1" />
+        )}
         <EchoLiveCompanionPills companion={liveCompanion} />
       </div>
     </div>

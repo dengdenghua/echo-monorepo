@@ -149,4 +149,64 @@ describe("global composer quick actions, expandable editor, and shortcut hint", 
     );
     expect(screen.queryByTestId("pasted-text-clip")).not.toBeInTheDocument();
   });
+
+  it("opens an explicit 3-option desktop mode picker and clears active mode in one click", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ChatInputBox mode="react" threadId="ux-desktop-mode-picker" />,
+      { locale: "zh-CN" },
+    );
+
+    const trigger = screen.getByTestId("composer-copilot-toggle");
+    expect(trigger).toHaveTextContent("同屏");
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("composer-copilot-clear")).not.toBeInTheDocument();
+
+    await user.click(trigger);
+    expect(await screen.findByTestId("desktop-mode-option-chat")).toHaveTextContent("普通对话");
+    expect(screen.getByTestId("desktop-mode-option-guide")).toHaveTextContent("同屏指引");
+    expect(screen.getByTestId("desktop-mode-option-computer")).toHaveTextContent("同屏共驾");
+
+    await user.click(screen.getByTestId("desktop-mode-option-guide"));
+    expect(screen.getByTestId("composer-copilot-toggle")).toHaveTextContent("同屏指引");
+    expect(screen.getByTestId("composer-copilot-toggle")).toHaveAttribute("aria-pressed", "true");
+
+    const clearBtn = screen.getByTestId("composer-copilot-clear");
+    await user.click(clearBtn);
+    expect(screen.getByTestId("composer-copilot-toggle")).toHaveTextContent("同屏");
+    expect(screen.getByTestId("composer-copilot-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("composer-copilot-clear")).not.toBeInTheDocument();
+  });
+
+  it("dispatches autoStart Skydive Mini event from the voice orb and swaps focus when typing", async () => {
+    const user = userEvent.setup();
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => {
+      events.push(event as CustomEvent);
+    };
+    window.addEventListener("echo:open-skydive-mini", listener);
+    try {
+      renderWithProviders(
+        <ChatInputBox mode="react" threadId="ux-voice-orb" />,
+        { locale: "zh-CN" },
+      );
+
+      const voiceOrb = screen.getByTestId("composer-voice-orb");
+      const sendBtn = screen.getByTestId("chat-send-button");
+      expect(sendBtn).toBeDisabled();
+      expect(voiceOrb.className).toContain("bg-foreground");
+
+      await user.click(voiceOrb);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toEqual({ autoStart: true });
+
+      const input = screen.getByTestId("chat-composer-input");
+      fireEvent.change(input, { target: { value: "你好 Echo" } });
+      expect(sendBtn).toBeEnabled();
+      expect(voiceOrb).toBeInTheDocument();
+      expect(voiceOrb.className).not.toContain("bg-foreground");
+    } finally {
+      window.removeEventListener("echo:open-skydive-mini", listener);
+    }
+  });
 });

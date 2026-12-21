@@ -98,6 +98,12 @@ describe("EchoComposerToolbar", () => {
       <EchoComposerToolbar isLoading={false} events={[]} onInsertMention={vi.fn()} />,
       { locale: "zh-CN" },
     );
+    const toggle = screen.getByTestId("echo-roles-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".echo-quick-role-viewport")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     const viewport = container.querySelector<HTMLDivElement>(".echo-quick-role-viewport")!;
     const previous = () => screen.queryByRole("button", { name: "向前浏览角色" });
     const next = () => screen.queryByRole("button", { name: "向后浏览角色" });

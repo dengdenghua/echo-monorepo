@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 import {
@@ -31,6 +32,8 @@ export function EchoLiveCompanionPills({
   companion: EchoLiveCompanionState;
   compact?: boolean;
 }) {
+  const { locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith("zh");
   const {
     copy,
     screen,
@@ -94,7 +97,7 @@ export function EchoLiveCompanionPills({
           type="button"
           onClick={toggleRealtimeWebRtc}
           aria-pressed={realtimeWebRtc.connected || realtimeWebRtc.connecting}
-          title="WebRTC Full-Duplex Live Voice"
+          title={isZh ? "实时全双工语音对话" : "Full-duplex live voice"}
           className={cn(
             "inline-flex shrink-0 items-center gap-1 rounded-full border font-medium transition-colors",
             compact ? "min-h-8 px-2.5 text-xs" : "h-6 px-2 text-micro",
@@ -113,7 +116,15 @@ export function EchoLiveCompanionPills({
             )}
             aria-hidden="true"
           />
-          <span>{realtimeWebRtc.connected ? "Live" : "RTC"}</span>
+          <span>
+            {realtimeWebRtc.connected
+              ? isZh
+                ? "实时中"
+                : "Live"
+              : isZh
+                ? "实时语音"
+                : "Live"}
+          </span>
         </button>
       ) : null}
 
