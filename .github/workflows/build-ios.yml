@@ -1,0 +1,66 @@
+name: Build iOS App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/echo-ios/**"
+      - ".github/workflows/build-ios.yml"
+  pull_request:
+    paths:
+      - "apps/echo-ios/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test-ios:
+    name: XcodeGen + XCTest + Unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app | tail -n 1)
+          echo "Using ${XCODE_APP}"
+          sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate EchoIOS Xcode project
+        working-directory: apps/echo-ios
+        run: xcodegen generate
+
+      - name: Run EchoIOSTests on iOS Simulator
+        working-directory: apps/echo-ios
+        run: |
+          xcodebuild test \
+            -project EchoIOS.xcodeproj \
+            -scheme EchoIOS \
+            -destination 'platform=iOS Simulator,name=iPhone 15' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build EchoIOS.xcarchive and package IPA
+        working-directory: apps/echo-ios
+        run: |
+          mkdir -p build/Payload
+          xcodebuild archive \
+            -project EchoIOS.xcodeproj \
+            -scheme EchoIOS \
+            -configuration Release \
+            -archivePath build/EchoIOS.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          cp -R build/EchoIOS.xcarchive/Products/Applications/EchoIOS.app build/Payload/
+          (cd build && zip -r -y EchoIOS_v1.2.0.ipa Payload)
+
+      - name: Upload EchoIOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-ios-ipa
+          path: apps/echo-ios/build/EchoIOS_v1.2.0.ipa
+          if-no-files-found: error
