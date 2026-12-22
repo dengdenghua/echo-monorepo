@@ -28,6 +28,7 @@ interface AudioSinkItem {
 }
 
 import { OPEN_SKYDIVE_MINI_EVENT } from "@/components/workspace/realtime/skydive-mini-pill";
+import type { DesktopTheme } from "@/appliance/intent/intent-surface-helpers";
 import { EchoAppIcon } from "@/core/icons/echo-app-icons";
 import { MacBatteryIcon } from "./mac-battery-icon";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,8 @@ export function MacControlCenter({
   onOpenSuperDevice,
   focusMode,
   onToggleFocusMode,
+  desktopTheme,
+  onSelectDesktopTheme,
   systemControls,
   onSetWifiEnabled,
   onSetBluetoothEnabled,
@@ -58,6 +61,8 @@ export function MacControlCenter({
   onOpenSuperDevice?: () => void;
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
+  desktopTheme?: DesktopTheme;
+  onSelectDesktopTheme?: (theme: DesktopTheme) => void;
   systemControls?: SystemControlState | null;
   onSetWifiEnabled?: (enabled: boolean) => Promise<unknown> | unknown;
   onSetBluetoothEnabled?: (enabled: boolean) => Promise<unknown> | unknown;
@@ -304,7 +309,10 @@ export function MacControlCenter({
       <button
         className="mac-panel-scrim"
         type="button"
-        onClick={onClose}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
         aria-label="关闭控制中心"
       />
       <section
@@ -523,6 +531,49 @@ export function MacControlCenter({
             </div>
           )}
         </label>
+        {onSelectDesktopTheme && (
+          <button
+            type="button"
+            data-testid="control-center-theme-toggle"
+            className={cn(
+              "mac-control-network mt-1.5 !h-10 w-full !py-1.5 text-left",
+              desktopTheme === "theme-dark" && "is-on",
+            )}
+            data-liquid-surface="thick"
+            aria-pressed={desktopTheme === "theme-dark"}
+            onClick={() => {
+              const next: DesktopTheme =
+                desktopTheme === "theme-dark" ? "theme-white" : "theme-dark";
+              onSelectDesktopTheme(next);
+            }}
+          >
+            <span
+              className={cn(
+                "mac-control-round !size-7",
+                desktopTheme === "theme-dark" && "is-on",
+              )}
+            >
+              {desktopTheme === "theme-dark" ? (
+                <MoonIcon className="!size-3.5" />
+              ) : (
+                <SunIcon className="!size-3.5" />
+              )}
+            </span>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <strong>外观</strong>
+              <small className="!mt-0 text-[11px] opacity-75">
+                {desktopTheme === "theme-dark"
+                  ? "石墨深色"
+                  : desktopTheme === "theme-glass"
+                    ? "神经玻璃"
+                    : "雪白浅色"}
+              </small>
+            </span>
+            <span className="ml-auto text-[11px] opacity-65">
+              {desktopTheme === "theme-dark" ? "切至雪白" : "切至石墨深色"}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           data-testid="control-center-voice-pill-tile"

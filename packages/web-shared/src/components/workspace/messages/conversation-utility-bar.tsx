@@ -60,6 +60,94 @@ export function buildTurnSearchItems(
   return items;
 }
 
+function clearSearchHighlights(container: Element | null): void {
+  if (!container) return;
+  const marks = container.querySelectorAll("mark[data-echo-search-hit]");
+  for (const mark of marks) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(document.createTextNode(mark.textContent ?? ""), mark);
+    parent.normalize();
+  }
+}
+
+function applySearchHighlights(
+  container: Element | null,
+  rawQuery: string,
+  activeIndex: number,
+): number {
+  clearSearchHighlights(container);
+  const needle = rawQuery.trim().toLowerCase();
+  if (!container || !needle) return 0;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (
+        parent.closest(
+          "script, style, textarea, input, button, [data-testid='conversation-search-bar']",
+        )
+      ) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      const value = node.nodeValue;
+      if (!value || !value.toLowerCase().includes(needle)) {
+        return NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    if (current instanceof Text) {
+      textNodes.push(current);
+    }
+    current = walker.nextNode();
+  }
+  const createdMarks: HTMLElement[] = [];
+  const maxMarks = 80;
+  for (const textNode of textNodes) {
+    if (createdMarks.length >= maxMarks) break;
+    const text = textNode.nodeValue ?? "";
+    const lower = text.toLowerCase();
+    let idx = lower.indexOf(needle);
+    if (idx === -1) continue;
+    const frag = document.createDocumentFragment();
+    let cursor = 0;
+    while (idx !== -1 && createdMarks.length < maxMarks) {
+      if (idx > cursor) {
+        frag.appendChild(document.createTextNode(text.slice(cursor, idx)));
+      }
+      const mark = document.createElement("mark");
+      mark.setAttribute("data-echo-search-hit", "true");
+      mark.className = "rounded-xs bg-amber-300/35 text-inherit px-0.5";
+      mark.textContent = text.slice(idx, idx + needle.length);
+      frag.appendChild(mark);
+      createdMarks.push(mark);
+      cursor = idx + needle.length;
+      idx = lower.indexOf(needle, cursor);
+    }
+    if (cursor < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+  if (createdMarks.length > 0) {
+    const safeIdx =
+      ((activeIndex % createdMarks.length) + createdMarks.length) %
+      createdMarks.length;
+    const active = createdMarks[safeIdx];
+    if (active) {
+      active.setAttribute("data-echo-search-active", "true");
+      active.className =
+        "rounded-xs bg-amber-400/85 text-slate-950 px-0.5 ring-1 ring-amber-500/60";
+      active.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    }
+  }
+  return createdMarks.length;
+}
+
 function formatSec(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
 }
@@ -90,6 +178,7 @@ export function ConversationUtilityBar({
   const [query, setQuery] = useState("");
   const [matchCursor, setMatchCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const latestHumanPrompt = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -161,6 +250,21 @@ export function ConversationUtilityBar({
 
   const activeIdx = matches.length > 0 ? matchCursor % matches.length : 0;
 
+  useEffect(() => {
+    const logContainer =
+      rootRef.current
+        ?.closest('[data-message-scroll-root="true"]')
+        ?.querySelector('[role="log"]') ?? null;
+    if (!searchOpen || !query.trim()) {
+      clearSearchHighlights(logContainer);
+      return;
+    }
+    applySearchHighlights(logContainer, query, activeIdx);
+    return () => {
+      clearSearchHighlights(logContainer);
+    };
+  }, [searchOpen, query, activeIdx, messages.length]);
+
   const jumpTo = (nextIdx: number) => {
     if (matches.length === 0) return;
     const wrapped = (nextIdx + matches.length) % matches.length;
@@ -180,14 +284,74 @@ export function ConversationUtilityBar({
 
   return (
     <div
+      ref={rootRef}
       className={cn(
-        "pointer-events-none absolute top-2 right-[calc(var(--chat-controls-right-inset,0px)+0.75rem)] z-20 flex flex-col items-end gap-1.5 transition-opacity duration-150",
+        "pointer-events-none absolute top-1.5 right-[calc(var(--chat-controls-right-inset,0px)+0.75rem)] z-30 flex max-w-[calc(100%-var(--chat-controls-right-inset,0px)-1.5rem)] items-center gap-1 transition-opacity duration-150",
         searchOpen || vitals?.stalled
           ? "opacity-100"
           : "opacity-0 group-hover/conversation:opacity-100 focus-within:opacity-100",
       )}
     >
-      <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/40 bg-background/75 px-1.5 py-0.5 text-micro text-muted-foreground/80 shadow-xs backdrop-blur-sm">
+      <div className="pointer-events-auto flex h-8 items-center gap-1 rounded-full border border-border/50 bg-background/90 px-1.5 text-micro text-muted-foreground shadow-xs backdrop-blur-md">
+        {searchOpen && (
+          <div
+            data-testid="conversation-search-bar"
+            className="flex items-center gap-1 pr-1"
+          >
+            <input
+              ref={inputRef}
+              aria-label="搜索对话关键词"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setMatchCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  jumpTo(e.shiftKey ? activeIdx - 1 : activeIdx + 1);
+                } else if (e.key === "Escape") {
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="检索当前对话…"
+              className="h-6 w-36 bg-transparent pl-1 text-xs text-foreground outline-none placeholder:text-muted-foreground sm:w-44"
+            />
+            <span className="font-mono text-micro text-muted-foreground">
+              {matches.length > 0 ? `${activeIdx + 1} / ${matches.length}` : "0 / 0"}
+            </span>
+            <button
+              type="button"
+              aria-label="上一处"
+              disabled={matches.length === 0}
+              onClick={() => jumpTo(activeIdx - 1)}
+              className="inline-flex size-5 items-center justify-center rounded-full hover:bg-muted disabled:opacity-40"
+            >
+              <ChevronUpIcon className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="下一处"
+              disabled={matches.length === 0}
+              onClick={() => jumpTo(activeIdx + 1)}
+              className="inline-flex size-5 items-center justify-center rounded-full hover:bg-muted disabled:opacity-40"
+            >
+              <ChevronDownIcon className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="关闭对话搜索"
+              onClick={() => {
+                setSearchOpen(false);
+                setQuery("");
+              }}
+              className="inline-flex size-5 items-center justify-center rounded-full hover:bg-muted"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
+          </div>
+        )}
         {showVitals && vitals && (
           <span
             data-testid="stream-vitals-pill"
@@ -255,62 +419,6 @@ export function ConversationUtilityBar({
           </button>
         )}
       </div>
-
-      {searchOpen && (
-        <div
-          data-testid="conversation-search-bar"
-          className="pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-popover/95 px-2 py-1 text-xs shadow-md backdrop-blur"
-        >
-          <input
-            ref={inputRef}
-            aria-label="搜索对话关键词"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setMatchCursor(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                jumpTo(e.shiftKey ? activeIdx - 1 : activeIdx + 1);
-              } else if (e.key === "Escape") {
-                setSearchOpen(false);
-              }
-            }}
-            placeholder="检索当前对话…"
-            className="h-6 w-40 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-          />
-          <span className="font-mono text-micro text-muted-foreground">
-            {matches.length > 0 ? `${activeIdx + 1} / ${matches.length}` : "0 / 0"}
-          </span>
-          <button
-            type="button"
-            aria-label="上一处"
-            disabled={matches.length === 0}
-            onClick={() => jumpTo(activeIdx - 1)}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-40"
-          >
-            <ChevronUpIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="下一处"
-            disabled={matches.length === 0}
-            onClick={() => jumpTo(activeIdx + 1)}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted disabled:opacity-40"
-          >
-            <ChevronDownIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="关闭对话搜索"
-            onClick={() => setSearchOpen(false)}
-            className="inline-flex size-5 items-center justify-center rounded hover:bg-muted"
-          >
-            <XIcon className="size-3.5" />
-          </button>
-        </div>
-      )}
       {compareOpen ? (
         <Suspense fallback={null}>
           <SplitCompareDialog

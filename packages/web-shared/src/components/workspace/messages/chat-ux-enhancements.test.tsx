@@ -105,6 +105,40 @@ describe("Chat UX enhancements (P1+P2+P3)", () => {
     expect(onSelectTurn).toHaveBeenCalledWith("human:2");
   });
 
+  it("ConversationUtilityBar highlights matching text nodes with <mark> inside the message log", () => {
+    renderWithProviders(
+      <div data-message-scroll-root="true">
+        <div role="log">
+          <p>检查 alpha 模块与 beta 服务</p>
+        </div>
+        <ConversationUtilityBar
+          threadId="thr-hl"
+          messages={[{ id: "m1", type: "human", content: "检查 alpha 模块与 beta 服务" }]}
+          messageTurns={[{ key: "human:1", groupIndexes: [0] }]}
+          groupedMessages={[
+            {
+              key: "human:1",
+              messages: [{ id: "m1", type: "human" as const, content: "检查 alpha 模块与 beta 服务" }],
+            },
+          ] as never}
+          onSelectTurn={vi.fn()}
+        />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索当前对话" }));
+    fireEvent.change(screen.getByLabelText("搜索对话关键词"), {
+      target: { value: "alpha" },
+    });
+    const mark = document.querySelector("mark[data-echo-search-hit]");
+    expect(mark).not.toBeNull();
+    expect(mark?.textContent).toBe("alpha");
+    expect(mark).toHaveAttribute("data-echo-search-active", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭对话搜索" }));
+    expect(document.querySelector("mark[data-echo-search-hit]")).toBeNull();
+  });
+
   it("SelectionQuotePopover floats on selection and emits quote & side-question events", () => {
     const quotes: CustomEvent[] = [];
     const sides: CustomEvent[] = [];

@@ -194,15 +194,17 @@ export function migratePromptBranches(threadId: string, messages: readonly Messa
 export function useHydrateMessageBranches(
   threadId?: string | null,
   messages?: readonly Message[],
+  options?: { enabled?: boolean },
 ): void {
   const revision = useSyncExternalStore(subscribe, getVersion, getVersion);
+  const enabled = options?.enabled !== false;
   useEffect(() => {
     if (threadId && messages?.length) migratePromptBranches(threadId, messages);
   }, [threadId, messages, revision]);
   useEffect(() => {
-    if (!isSyncableThreadId(threadId)) return;
+    if (!enabled || !isSyncableThreadId(threadId)) return;
     void hydrateThreadBranchesFromBackend(threadId);
-  }, [threadId]);
+  }, [enabled, threadId]);
 }
 
 function notify(): void {

@@ -108,7 +108,14 @@ export async function getDesktopWorkArea(
  */
 export function getDesktopWorkAreaSync(): ScreenWorkArea {
   if (typeof window === "undefined") return DEFAULT_WORK_AREA;
-  if (cachedWorkArea) return cachedWorkArea;
+  const hasNativeBounds = Boolean(window.echo?.window?.getScreenBounds);
+  if (hasNativeBounds && cachedWorkArea) {
+    return {
+      ...cachedWorkArea,
+      width: Math.min(cachedWorkArea.width, window.innerWidth),
+      height: Math.min(cachedWorkArea.height, window.innerHeight),
+    };
+  }
   return {
     x: 0,
     y: 0,

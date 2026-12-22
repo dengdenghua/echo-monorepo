@@ -130,13 +130,29 @@ export function SplitCompareDialog({
     .join("|");
 
   const targetOptions = useMemo<CompareTargetOption[]>(() => {
-    const modelTargets: CompareTargetOption[] = models
-      .filter((m) => Boolean(m.name))
-      .map((m) => ({
-        id: `model:${m.name}`,
-        label: m.display_name || m.name,
-        model: m.name,
-      }));
+    const seenBase = new Set<string>();
+    const seenLabel = new Set<string>();
+    const modelTargets: CompareTargetOption[] = [];
+    const orderedModels = [...models].sort((a, b) => {
+      const aIsVariant = (a.name || "").includes("::") ? 1 : 0;
+      const bIsVariant = (b.name || "").includes("::") ? 1 : 0;
+      return aIsVariant - bIsVariant;
+    });
+    for (const m of orderedModels) {
+      const rawName = (m.name || "").trim();
+      if (!rawName) continue;
+      const baseKey = rawName.split("::")[0]!.trim().toLowerCase();
+      const label = (m.display_name || rawName).trim();
+      const labelKey = label.toLowerCase();
+      if (seenBase.has(baseKey) || seenLabel.has(labelKey)) continue;
+      seenBase.add(baseKey);
+      seenLabel.add(labelKey);
+      modelTargets.push({
+        id: `model:${rawName}`,
+        label,
+        model: rawName,
+      });
+    }
     return [...modelTargets, ...BUILTIN_ENGINE_TARGETS];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelsSignature]);
@@ -185,10 +201,24 @@ export function SplitCompareDialog({
       const allBuiltin = prev.every((c) => c.targetId.startsWith("engine:"));
       const hasRealModels = targetOptions.some((o) => o.id.startsWith("model:"));
       if (allBuiltin && hasRealModels && prev.every((c) => c.status === "idle")) {
-        return prev.map((col, idx) => ({
-          ...col,
-          targetId: targetOptions[idx % targetOptions.length]!.id,
-        }));
+        const pickedIds: string[] = [];
+        const pickedLabels: string[] = [];
+        return prev.map((col, idx) => {
+          const distinct =
+            targetOptions.find(
+              (o) =>
+                !pickedIds.includes(o.id) &&
+                !pickedLabels.includes(o.label.trim().toLowerCase()),
+            ) ??
+            targetOptions.find((o) => !pickedIds.includes(o.id)) ??
+            targetOptions[idx % targetOptions.length]!;
+          pickedIds.push(distinct.id);
+          pickedLabels.push(distinct.label.trim().toLowerCase());
+          return {
+            ...col,
+            targetId: distinct.id,
+          };
+        });
       }
       const needsFix = prev.some((col) => !validIds.has(col.targetId));
       if (!needsFix) return prev;

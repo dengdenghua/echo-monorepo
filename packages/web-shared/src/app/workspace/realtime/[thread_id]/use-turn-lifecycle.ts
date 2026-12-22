@@ -428,7 +428,9 @@ export function useConversationTurnSenders(
   // The hidden continuation prompt is reserved for recovering a failed task.
   const recoverable =
     !stopped && (Boolean(thread.error) || thread.lastTurnStatus === "failed");
-  useHydrateMessageBranches(threadId, thread.messages);
+  useHydrateMessageBranches(threadId, thread.messages, {
+    enabled: thread.messages.length > 0,
+  });
   useAdoptCompareWinnerHandler(thread, threadId);
   useRegenerateHandler(
     thread,

@@ -65,10 +65,10 @@ export function IntentDesktopTaskSection({
   return (
     <div
       className={cn(
-        "w-full max-w-[780px] xl:max-w-[880px] flex-col items-center gap-3.5 px-1 pb-6",
+        "w-full max-w-[780px] xl:max-w-[880px] flex-col items-center gap-3.5 px-1 pb-6 [@media(max-height:760px)]:gap-2.5",
         mode === "pure" || backgroundSuppressed
           ? "pointer-events-none invisible absolute inset-x-5 top-0 z-10 mx-auto flex translate-y-3 opacity-0 transition-opacity duration-75"
-          : "pointer-events-none relative z-20 mt-4 flex shrink-0 transition-[opacity,transform] duration-200 ease-out",
+          : "pointer-events-none relative z-20 mt-4 flex shrink-0 transition-[opacity,transform] duration-200 ease-out [@media(max-height:760px)]:mt-2.5",
       )}
       aria-hidden={mode === "pure" || backgroundSuppressed || undefined}
     >

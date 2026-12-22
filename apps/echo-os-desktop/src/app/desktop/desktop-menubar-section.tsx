@@ -241,6 +241,7 @@ export function DesktopMenuBarSection({
             spaces={windowActions.desktopSpaces.spaces}
             activeSpaceId={windowActions.desktopSpaces.activeSpaceId}
             onSelectSpace={windowActions.desktopSpaces.switchSpace}
+            onDeleteSpace={windowActions.desktopSpaces.deleteSpace}
             onCreateSpace={() => {
               windowActions.desktopSpaces.createSpace();
             }}

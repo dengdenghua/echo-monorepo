@@ -175,8 +175,10 @@
 }
 
 .macos-desktop-root.theme-glass {
-  --liquid-fill-floor-ultra-thin: 24%;
-  --liquid-fill-floor-thin: 30%;
+  --liquid-fill-floor-ultra-thin: 52%;
+  --liquid-fill-floor-thin: 60%;
+  --liquid-fill-floor-regular: 70%;
+  --liquid-fill-floor-thick: 80%;
 }
 
 .macos-desktop-root.theme-dark [data-task-card="true"] {
@@ -187,10 +189,10 @@
 }
 
 .macos-desktop-root.theme-glass [data-task-card="true"] {
-  background: color-mix(in srgb, var(--echo-surface) 46%, transparent);
+  background: color-mix(in srgb, var(--echo-surface) 72%, transparent);
   border: 1px solid var(--echo-line-strong);
   box-shadow: var(--echo-shadow-raised);
-  backdrop-filter: blur(var(--echo-blur-glass)) saturate(140%);
+  backdrop-filter: blur(var(--echo-blur-glass)) saturate(145%);
 }
 
 .macos-desktop-root:is(.theme-dark, .theme-glass) [data-task-card="true"] h4 {
@@ -244,10 +246,22 @@
 }
 
 .macos-desktop-root.theme-glass [data-intent-composer] {
-  background: color-mix(in srgb, var(--echo-surface) 42%, transparent);
+  background: color-mix(in srgb, var(--echo-surface) 70%, transparent);
   border-color: var(--echo-line-strong);
   box-shadow: var(--echo-shadow-raised);
-  backdrop-filter: blur(var(--echo-blur-glass)) saturate(140%);
+  backdrop-filter: blur(var(--echo-blur-glass)) saturate(145%);
+}
+
+.macos-desktop-root.theme-glass [data-intent-composer] :is(input, textarea)::placeholder {
+  color: rgba(241, 245, 249, 0.78);
+}
+
+.macos-desktop-root.theme-glass [data-testid="desktop-suggestion-chip"],
+.macos-desktop-root.theme-glass [data-intent-chip="true"] {
+  background: rgba(15, 23, 42, 0.62);
+  color: rgba(248, 250, 252, 0.94);
+  border-color: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(18px) saturate(135%);
 }
 
 .macos-desktop-root:is(.theme-dark, .theme-glass)

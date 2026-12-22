@@ -19,8 +19,18 @@ export function useDesktopMode({
   actor: string;
   taskProjection: EchoTaskProjectionResponse | null;
 }) {
-  const [desktopMode, setDesktopMode] = useState<DesktopMode>(
+  const [desktopMode, setDesktopModeState] = useState<DesktopMode>(
     () => readPersistedDesktopMode() ?? "pure",
+  );
+  const setDesktopMode = useCallback(
+    (value: DesktopMode | ((prev: DesktopMode) => DesktopMode)) => {
+      setDesktopModeState((prev) => {
+        const next = typeof value === "function" ? value(prev) : value;
+        persistDesktopMode(next);
+        return next;
+      });
+    },
+    [],
   );
   const [focusMode, setFocusMode] = useState<boolean>(
     () =>
@@ -28,11 +38,14 @@ export function useDesktopMode({
       "true",
   );
   const desktopModeActorRef = useRef(actor);
+  const desktopModeRef = useRef(desktopMode);
+  desktopModeRef.current = desktopMode;
+  const preFocusDesktopModeRef = useRef<DesktopMode | null>(null);
 
   useEffect(() => {
     if (desktopModeActorRef.current === actor) return;
     desktopModeActorRef.current = actor;
-    setDesktopMode(readPersistedDesktopMode() ?? "pure");
+    setDesktopModeState(readPersistedDesktopMode() ?? "pure");
     setFocusMode(
       readActorScopedStorageValue("echo:desktop-focus-mode:v1", actor) ===
         "true",
@@ -60,6 +73,16 @@ export function useDesktopMode({
   const toggleFocusMode = useCallback(() => {
     setFocusMode((prev) => {
       const next = !prev;
+      if (next) {
+        preFocusDesktopModeRef.current = desktopModeRef.current;
+      } else {
+        const restoreMode = preFocusDesktopModeRef.current;
+        preFocusDesktopModeRef.current = null;
+        if (restoreMode === "workspace" && desktopModeRef.current !== "workspace") {
+          setDesktopModeState("workspace");
+          persistDesktopMode("workspace");
+        }
+      }
       toast.info(next ? "已开启深度专注" : "已退出深度专注", {
         description: next
           ? "已自动隐藏桌面图标、背景卡片与桌宠 (⌥⇧F)"
@@ -75,12 +98,12 @@ export function useDesktopMode({
       (taskProjection.counts.active ?? 0) > 0 ||
       pendingApprovalCount(taskProjection) > 0
     ) {
-      setDesktopMode("workspace");
+      setDesktopModeState("workspace");
     }
   }, [taskProjection]);
 
   const handleToggleDesktopMode = useCallback(() => {
-    setDesktopMode((prev) => {
+    setDesktopModeState((prev) => {
       const next = prev === "pure" ? "workspace" : "pure";
       persistDesktopMode(next);
       toast.info(

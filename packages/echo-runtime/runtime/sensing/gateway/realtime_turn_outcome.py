@@ -531,7 +531,13 @@ def _record_task_run_finished(
         try:
             from runtime.platform.process._task_supervisor_models import TaskRunStatus
 
-            supervisor_status = "disconnected" if status == "interrupted" else status
+            user_cancelled = getattr(
+                turn, "outcome_reason", None
+            ) == "user_cancelled" or "用户停止" in str(getattr(turn, "interrupt_reason", "") or "")
+            if status == "interrupted":
+                supervisor_status = "cancelled" if user_cancelled else "disconnected"
+            else:
+                supervisor_status = status
             supervisor_status = supervisor_status if supervisor_status != "unknown" else "failed"
             supervisor_task_id = turn.task_id or turn.id
             metadata: dict[str, Any] = {

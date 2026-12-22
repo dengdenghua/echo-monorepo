@@ -128,7 +128,7 @@ async function bootstrap() {
               <BackendBootstrapOverlay />
               {/* One toaster for the whole app shell: the desktop and in-process
                   workbench routes share it, and the menu bar stays visible. */}
-              <Toaster position="top-right" offset={{ top: 40, right: 16 }} />
+              <Toaster position="bottom-right" offset={{ bottom: 64, right: 16 }} />
             </AuthProvider>
           </I18nProvider>
         </ThemeProvider>

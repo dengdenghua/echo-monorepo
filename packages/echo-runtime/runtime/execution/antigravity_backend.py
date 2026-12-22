@@ -532,21 +532,30 @@ def _build_argv(binary: str, model: str, effort: str | None) -> list[str]:
 async def _stop(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
+    if os.name == "nt" and process.pid:
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(
+                subprocess.run,
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        try:
+            await asyncio.wait_for(process.wait(), 1.5)
+            return
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            with contextlib.suppress(ProcessLookupError):
+                await process.wait()
+            return
     with contextlib.suppress(ProcessLookupError):
         process.terminate()
     try:
         await asyncio.wait_for(process.wait(), 3)
     except TimeoutError:
-        if os.name == "nt" and process.pid:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(
-                    subprocess.run,
-                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                )
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         with contextlib.suppress(ProcessLookupError):

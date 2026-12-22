@@ -315,106 +315,118 @@ export function EdgeSuperHubDrawer({
   }
 
   return (
-    <aside
-      data-testid="edge-superhub-drawer"
-      aria-label="AI 超级中转站抽屉"
-      data-liquid-surface="thick"
-      onDragOver={(event) => {
-        event.preventDefault();
-        if (!dragOver) setDragOver(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node)) {
-          setDragOver(false);
-        }
-      }}
-      onDrop={handleDrop}
-      className={cn(
-        "echo-glass-specular fixed right-3 top-1/2 z-[88] flex max-h-[72vh] w-[356px] max-w-[calc(100vw-24px)] -translate-y-1/2 flex-col rounded-3xl border bg-background/86 p-3.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.42)] backdrop-blur-2xl transition-all dark:bg-zinc-950/86",
-        dragOver
-          ? "echo-superhub-drag-halo border-amber-400 ring-2 ring-amber-400/50"
-          : "border-white/35 dark:border-white/15",
-      )}
-    >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 text-white shadow-sm">
-            <PackageIcon className="size-3.5" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="whitespace-nowrap text-[12px] font-semibold text-foreground">
-                AI 超级中转站
-              </h2>
-              {items.length > 0 && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-micro font-semibold text-amber-600 dark:text-amber-300">
-                  {items.length}
-                </span>
-              )}
+    <>
+      <button
+        type="button"
+        aria-label="关闭中转站"
+        data-testid="edge-superhub-scrim"
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(false);
+        }}
+        className="fixed inset-0 z-[86] cursor-default bg-black/20 backdrop-blur-[1px]"
+      />
+      <aside
+        data-testid="edge-superhub-drawer"
+        aria-label="AI 超级中转站抽屉"
+        data-liquid-surface="thick"
+        data-desktop-interactive
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!dragOver) setDragOver(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+            setDragOver(false);
+          }
+        }}
+        onDrop={handleDrop}
+        className={cn(
+          "echo-glass-specular fixed right-3 top-1/2 z-[88] flex max-h-[72vh] w-[364px] max-w-[calc(100vw-24px)] -translate-y-1/2 flex-col rounded-3xl border bg-background/95 p-3.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.42)] backdrop-blur-2xl transition-all dark:bg-zinc-950/95",
+          dragOver
+            ? "echo-superhub-drag-halo border-amber-400 ring-2 ring-amber-400/50"
+            : "border-white/35 dark:border-white/15",
+        )}
+      >
+        <div className="mb-2.5 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 text-white shadow-sm">
+                <PackageIcon className="size-3.5" />
+              </span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h2 className="whitespace-nowrap text-[12px] font-semibold text-foreground">
+                  AI 超级中转站
+                </h2>
+                {items.length > 0 && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-micro font-semibold text-amber-600 dark:text-amber-300">
+                    {items.length}
+                  </span>
+                )}
+              </div>
             </div>
-            <p className="truncate text-micro text-muted-foreground">
-              拖入碎片暂存 · 多选打包一键喂 AI
-            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <input
+                ref={fileInputRef}
+                data-testid="edge-superhub-file-input"
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  if (event.target.files?.length) {
+                    void pushFiles(event.target.files);
+                    event.target.value = "";
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                data-testid="edge-superhub-upload-btn"
+                title="选择图片或文件暂存（支持直接拖入）"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+              >
+                <PaperclipIcon className="size-3" />
+                + 文件
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                title="同步本机剪贴板"
+                onClick={() => void handleSyncLocal()}
+                className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
+              >
+                <ClipboardPasteIcon className="size-3" />
+                收入
+              </button>
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="清空中转站"
+                  onClick={() => {
+                    setSelectedIds([]);
+                    void clipboard.clear();
+                  }}
+                  className="grid size-6 place-items-center rounded-lg text-muted-foreground hover:bg-black/5 hover:text-destructive dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <Trash2Icon className="size-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="收起中转站"
+                onClick={() => setOpen(false)}
+                className="grid size-6 place-items-center rounded-lg text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10 cursor-pointer"
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            </div>
           </div>
+          <p className="text-micro text-muted-foreground">
+            拖入碎片暂存 · 多选打包一键喂 AI
+          </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <input
-            ref={fileInputRef}
-            data-testid="edge-superhub-file-input"
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              if (event.target.files?.length) {
-                void pushFiles(event.target.files);
-                event.target.value = "";
-              }
-            }}
-          />
-          <button
-            type="button"
-            disabled={busy}
-            data-testid="edge-superhub-upload-btn"
-            title="选择图片或文件暂存（支持直接拖入）"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
-          >
-            <PaperclipIcon className="size-3" />
-            + 文件
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            title="同步本机剪贴板"
-            onClick={() => void handleSyncLocal()}
-            className="inline-flex items-center gap-1 rounded-lg bg-black/[0.05] px-2 py-1 text-micro font-medium text-foreground hover:bg-black/[0.09] dark:bg-white/[0.08] cursor-pointer"
-          >
-            <ClipboardPasteIcon className="size-3" />
-            收入
-          </button>
-          {items.length > 0 && (
-            <button
-              type="button"
-              aria-label="清空中转站"
-              onClick={() => {
-                setSelectedIds([]);
-                void clipboard.clear();
-              }}
-              className="grid size-6 place-items-center rounded-lg text-muted-foreground hover:bg-black/5 hover:text-destructive dark:hover:bg-white/10 cursor-pointer"
-            >
-              <Trash2Icon className="size-3" />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="收起中转站"
-            onClick={() => setOpen(false)}
-            className="grid size-6 place-items-center rounded-lg text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10 cursor-pointer"
-          >
-            <XIcon className="size-3.5" />
-          </button>
-        </div>
-      </div>
 
       {dragOver && (
         <div className="mb-2 flex items-center justify-center gap-1.5 rounded-2xl border border-dashed border-amber-400 bg-amber-500/10 py-3 text-micro font-medium text-amber-600 dark:text-amber-300">
@@ -680,5 +692,6 @@ export function EdgeSuperHubDrawer({
         </button>
       </div>
     </aside>
+    </>
   );
 }

@@ -121,6 +121,8 @@ def _desktop_fallback(request: Request, safe_path: str, body: bytes) -> JSONResp
         if kind:
             items = [item for item in items if item["kind"] == kind]
         return JSONResponse(items)
+    if request.method == "GET" and safe_path in ("v1/albums", "v1/models", "v1/apps"):
+        return JSONResponse([])
     if safe_path == "v1/search" and request.method in ("GET", "POST"):
         query = request.query_params.get("query", "")
         raw_top_k = request.query_params.get("top_k")
@@ -243,6 +245,14 @@ def create_storage_proxy_router(
                     headers={"Retry-After": "2"},
                 )
             raise
+
+        if (
+            upstream.status_code == 404
+            and request.method == "GET"
+            and safe_path in ("v1/albums", "v1/models", "v1/apps")
+        ):
+            await upstream.aclose()
+            return JSONResponse([])
 
         async def _stream() -> AsyncIterator[bytes]:
             try:

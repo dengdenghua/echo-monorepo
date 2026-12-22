@@ -410,9 +410,31 @@ function extractEchoUiSpec(
   return null;
 }
 
+function sanitizeEphemeralText(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\((?:file|https?):\/\/[^)]+\)/gi, "$1")
+    .replace(/file:\/\/\/[^\s)\]>]+/gi, (uri) => {
+      const clean = uri.replace(/[),.;:]+$/, "");
+      const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+      const name = idx >= 0 ? clean.slice(idx + 1) : clean;
+      try {
+        return decodeURIComponent(name) || "";
+      } catch {
+        return name;
+      }
+    })
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|[\s(（])\*([^*\n]+)\*(?=[\s).,;!?。，；！？）]|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
 function splitMarkdownTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return trimmed.split("|").map((cell) => cell.trim());
+  return trimmed.split("|").map((cell) => sanitizeEphemeralText(cell.trim()));
 }
 
 function isTableSeparatorLine(line: string): boolean {
@@ -447,11 +469,13 @@ function extractMarkdownTable(summary: string): {
       end += 1;
     }
     if (rows.length > 0) {
-      const intro = lines
-        .slice(0, i)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .join(" ");
+      const intro = sanitizeEphemeralText(
+        lines
+          .slice(0, i)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .join(" "),
+      );
       return { intro, headers, rows };
     }
   }
@@ -472,7 +496,7 @@ function extractChecklistItems(summary: string): {
     if (checkboxMatch) {
       items.push({
         id: `chk-${items.length}`,
-        text: checkboxMatch[2]!.trim(),
+        text: sanitizeEphemeralText(checkboxMatch[2]!.trim()),
         checked: checkboxMatch[1] !== " ",
       });
       continue;
@@ -481,7 +505,7 @@ function extractChecklistItems(summary: string): {
     if (bulletMatch) {
       items.push({
         id: `chk-${items.length}`,
-        text: bulletMatch[1]!.trim(),
+        text: sanitizeEphemeralText(bulletMatch[1]!.trim()),
         checked: false,
       });
       continue;
@@ -492,7 +516,7 @@ function extractChecklistItems(summary: string): {
   }
   if (items.length < 2) return null;
   return {
-    intro: introLines.join(" "),
+    intro: sanitizeEphemeralText(introLines.join(" ")),
     items,
   };
 }
@@ -536,7 +560,9 @@ export function parseEphemeralResult(
     }
   }
 
-  const normalizedSummary = stripEchoUiFences(summary) || summary;
+  const normalizedSummary = sanitizeEphemeralText(
+    stripEchoUiFences(summary) || summary,
+  );
 
   if (artifacts.length > 0) {
     return {
@@ -548,9 +574,10 @@ export function parseEphemeralResult(
     };
   }
 
-  const bullets = normalizedSummary
+  const rawNormalized = stripEchoUiFences(summary) || summary;
+  const bullets = rawNormalized
     .split(/\r?\n|(?<=[。！？；])\s+/)
-    .map((part) => part.trim().replace(/^[-*•]\s+/, ""))
+    .map((part) => sanitizeEphemeralText(part.trim().replace(/^[-*•]\s+/, "")))
     .filter(Boolean)
     .slice(0, 6);
 

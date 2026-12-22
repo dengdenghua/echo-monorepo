@@ -51,6 +51,19 @@ export function ThreadTitle({
   // header has an anchor on the left side (otherwise justify-between
   // throws the right-side actions hard to one edge and the header looks
   // Implementation note.
+  const isLoadingExisting =
+    !resolvedTitle && !isNewThread && thread.isThreadLoading;
+  if (isLoadingExisting) {
+    return (
+      <span
+        aria-label={t.common.loading}
+        className={cn(
+          "inline-block h-4 max-w-[min(48vw,38rem)] truncate text-sm font-medium text-muted-foreground/80",
+          className,
+        )}
+      />
+    );
+  }
   const fallback = resolvedTitle
     ? null
     : isNewThread

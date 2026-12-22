@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getAPIClient } from "@/core/api";
 import { untypedApi } from "@/core/api/request";
@@ -7,6 +7,7 @@ import { getControlPlaneBaseURL } from "@/core/config";
 import { toHashRouterShellUrl } from "@/core/router/hash-shell-url";
 import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { deriveThreadTitle } from "@/core/threads/sidebar";
+import type { AgentThread } from "@/core/threads/types";
 import { isAbsolutePath, joinPath } from "@/lib/path-utils";
 
 import {
@@ -129,6 +130,7 @@ export function useThreadIdentity({
   isNewThread,
   localStartedThreadIdRef,
 }: ThreadQueryScope) {
+  const queryClient = useQueryClient();
   const threadIdentityQuery = useQuery({
     queryKey: ["thread", "identity", threadId],
     enabled:
@@ -136,6 +138,18 @@ export function useThreadIdentity({
       Boolean(threadId) &&
       localStartedThreadIdRef.current !== threadId,
     queryFn: async () => getAPIClient().threads.get(threadId),
+    placeholderData: () => {
+      if (!threadId || isNewThread) return undefined;
+      const lists = queryClient.getQueriesData<AgentThread[]>({
+        queryKey: ["threads", "search"],
+      });
+      for (const [, list] of lists) {
+        if (!Array.isArray(list)) continue;
+        const found = list.find((item) => item?.thread_id === threadId);
+        if (found) return found;
+      }
+      return undefined;
+    },
     refetchOnWindowFocus: false,
     retry: false,
   });

@@ -12,6 +12,7 @@ import {
   PlusIcon,
   SearchIcon,
   SparklesIcon,
+  XIcon,
 } from "lucide-react";
 
 import type { DesktopMode } from "@/appliance/intent-desktop-surface";
@@ -59,6 +60,7 @@ export interface MacWorkspaceDropdownProps {
   activeSpaceId?: string;
   onSelectSpace?: (id: string) => void;
   onCreateSpace?: () => void;
+  onDeleteSpace?: (id: string) => void;
 }
 
 export function MacWorkspaceDropdown({
@@ -72,6 +74,7 @@ export function MacWorkspaceDropdown({
   activeSpaceId,
   onSelectSpace,
   onCreateSpace,
+  onDeleteSpace,
 }: MacWorkspaceDropdownProps) {
   const [entry, setEntry] = useState<
     "pointer" | "first" | "last" | "selected" | null
@@ -281,51 +284,52 @@ export function MacWorkspaceDropdown({
 
           {(onApplyLayoutPreset || onAutoTile) && (
             <>
-              <button
-                type="button"
-                aria-expanded={showLayouts}
-                onClick={() => setShowLayouts((value) => !value)}
-                className="mac-menu-item mac-workspace-layouts"
-              >
-                <LayoutGridIcon className="size-4 shrink-0" aria-hidden />
-                <span className="flex-1 text-left">办公预设</span>
-                <ChevronDownIcon
-                  className="mac-workspace-chevron size-3.5"
-                  aria-hidden
-                />
-              </button>
-              {showLayouts && (
+              {onAutoTile && (
+                <button
+                  type="button"
+                  data-testid="workspace-auto-tile"
+                  onClick={() => {
+                    close();
+                    onAutoTile();
+                  }}
+                  className="mac-menu-item mac-workspace-tile"
+                >
+                  <LayoutGridIcon className="size-4 shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">平铺当前桌面窗口</span>
+                </button>
+              )}
+              {onApplyLayoutPreset && (
+                <button
+                  type="button"
+                  aria-expanded={showLayouts}
+                  onClick={() => setShowLayouts((value) => !value)}
+                  className="mac-menu-item mac-workspace-layouts"
+                >
+                  <Columns2Icon className="size-4 shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">办公预设</span>
+                  <ChevronDownIcon
+                    className="mac-workspace-chevron size-3.5"
+                    aria-hidden
+                  />
+                </button>
+              )}
+              {showLayouts && onApplyLayoutPreset && (
                 <div className="mac-layout-grid grid grid-cols-2 gap-1 px-1.5 py-1">
-                  {onApplyLayoutPreset &&
-                    presets.map(({ id, name, icon: Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        data-testid={`workspace-preset-${id}`}
-                        onClick={() => {
-                          close();
-                          onApplyLayoutPreset(id);
-                        }}
-                        className="mac-workspace-preset flex items-center justify-center gap-1.5"
-                      >
-                        <Icon className="size-3.5" aria-hidden />
-                        <span>{name}</span>
-                      </button>
-                    ))}
-                  {onAutoTile && (
+                  {presets.map(({ id, name, icon: Icon }) => (
                     <button
+                      key={id}
                       type="button"
-                      data-testid="workspace-auto-tile"
+                      data-testid={`workspace-preset-${id}`}
                       onClick={() => {
                         close();
-                        onAutoTile();
+                        onApplyLayoutPreset(id);
                       }}
-                      className="mac-workspace-preset mac-workspace-tile col-span-2 flex items-center justify-center gap-1.5"
+                      className="mac-workspace-preset flex items-center justify-center gap-1.5"
                     >
-                      <LayoutGridIcon className="size-3.5" aria-hidden />
-                      <span>平铺当前桌面窗口</span>
+                      <Icon className="size-3.5" aria-hidden />
+                      <span>{name}</span>
                     </button>
-                  )}
+                  ))}
                 </div>
               )}
             </>
@@ -357,20 +361,39 @@ export function MacWorkspaceDropdown({
               {spaces.length > 1 && (
                 <div className="flex flex-wrap gap-1 px-1.5 pb-1.5">
                   {spaces.map((space) => (
-                    <button
+                    <div
                       key={space.id}
-                      type="button"
-                      aria-pressed={space.id === activeSpace?.id}
-                      disabled={!onSelectSpace}
-                      onClick={() => {
-                        close();
-                        onSelectSpace?.(space.id);
-                      }}
-                      title={space.name}
-                      className="mac-workspace-space max-w-full truncate"
+                      className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-border/50 bg-background/50 pr-0.5"
                     >
-                      {space.name}
-                    </button>
+                      <button
+                        type="button"
+                        aria-pressed={space.id === activeSpace?.id}
+                        disabled={!onSelectSpace}
+                        onClick={() => {
+                          close();
+                          onSelectSpace?.(space.id);
+                        }}
+                        title={space.name}
+                        className="mac-workspace-space max-w-full truncate"
+                      >
+                        {space.name}
+                      </button>
+                      {onDeleteSpace && (
+                        <button
+                          type="button"
+                          data-testid={`dropdown-delete-space-${space.id}`}
+                          aria-label={`关闭 ${space.name}`}
+                          title={`关闭 ${space.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onDeleteSpace(space.id);
+                          }}
+                          className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                        >
+                          <XIcon className="size-2.5" aria-hidden />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}

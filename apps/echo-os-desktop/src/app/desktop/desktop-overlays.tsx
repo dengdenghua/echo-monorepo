@@ -354,6 +354,8 @@ export function DesktopOverlays({
             onOpenSettings={appLauncher.openSystemSettings}
             onOpenLiquidGlass={appLauncher.openLiquidGlass}
             onOpenSuperDevice={() => appLauncher.setSuperDeviceOpen(true)}
+            desktopTheme={appearance.theme}
+            onSelectDesktopTheme={appearance.setTheme}
             focusMode={focusMode}
             onToggleFocusMode={toggleFocusMode}
             systemControls={systemControlsState.systemControls}
@@ -577,7 +579,7 @@ export function DesktopOverlays({
             data-testid="desktop-operator-floating-pill"
             data-desktop-interactive
             onClick={() => intentRunner.setOperatorPipOpen(true)}
-            className="fixed right-5 top-11 z-[65] inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-card/85 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl transition-transform hover:scale-[1.03] active:scale-[0.98]"
+            className="fixed bottom-14 right-5 z-[45] inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-card/85 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl transition-transform hover:scale-[1.03] active:scale-[0.98]"
           >
             <span className="size-2 animate-pulse rounded-full bg-emerald-400" />
             <PictureInPicture2Icon className="size-3.5 text-core" />

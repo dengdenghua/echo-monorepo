@@ -308,6 +308,29 @@ describe("Echo desktop shell · controls, spotlight & dynamic pill", () => {  it
     ).not.toBeInTheDocument();
   });
 
+  it("renders close buttons for virtual desktops when multiple spaces exist and invokes onDeleteSpace", async () => {
+    const user = userEvent.setup();
+    const onDeleteSpace = vi.fn();
+    render(
+      <MacWorkspaceDropdown
+        desktopMode="workspace"
+        onToggleMode={vi.fn()}
+        spaces={[
+          { id: "space-1", name: "桌面 1" },
+          { id: "space-2", name: "桌面 2" },
+        ]}
+        activeSpaceId="space-1"
+        onSelectSpace={vi.fn()}
+        onDeleteSpace={onDeleteSpace}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "空间与模式控制" }));
+    const deleteBtn = screen.getByTestId("dropdown-delete-space-space-2");
+    expect(deleteBtn).toHaveAttribute("aria-label", "关闭 桌面 2");
+    await user.click(deleteBtn);
+    expect(onDeleteSpace).toHaveBeenCalledWith("space-2");
+  });
+
   it("renders local file search results and clipboard history inside MacSpotlight", async () => {
     const win = window as unknown as Record<string, unknown>;
     const prevEcho = win.echo;

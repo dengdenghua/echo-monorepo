@@ -158,6 +158,7 @@ export function useRealtimeThread(
   const replayCache = args.replayCache ?? defaultReplayCacheRef.current;
   // Delivery watches for in-flight turn/start requests.
   const turnDeliveryWatchesRef = useRef<Set<TurnDeliveryWatch>>(new Set());
+  const stopReconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const onReducerDiagnostic = useCallback(
     (diagnostic: ReducerDiagnostic): void => {
@@ -323,6 +324,10 @@ export function useRealtimeThread(
         clearTimeout(timer);
       }
       timers.clear();
+      if (stopReconcileTimerRef.current) {
+        clearTimeout(stopReconcileTimerRef.current);
+        stopReconcileTimerRef.current = null;
+      }
       setConnected(false);
     };
   }, [
@@ -600,7 +605,19 @@ export function useRealtimeThread(
         reason: "turn interrupted",
       });
     }
-  }, [args.threadId, resume]);
+    if (stopReconcileTimerRef.current) {
+      clearTimeout(stopReconcileTimerRef.current);
+    }
+    const reconcileEpoch = threadEpoch;
+    stopReconcileTimerRef.current = setTimeout(() => {
+      stopReconcileTimerRef.current = null;
+      if (!isCurrentThreadClient(reconcileEpoch, client)) return;
+      const latestTurn = stateRef.current.turns.at(-1);
+      if (latestTurn?.id === turnId && latestTurn.status === "inProgress") {
+        void resume();
+      }
+    }, 700);
+  }, [args.threadId, isCurrentThreadClient, resume, threadEpoch]);
 
   const compact = useCallback<UseRealtimeThreadValue["compact"]>(
     async (options) => {

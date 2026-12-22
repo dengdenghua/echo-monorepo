@@ -482,6 +482,19 @@ export function deriveThreadTitle(thread: {
   metadata?: Record<string, unknown>;
   values?: Record<string, unknown>;
 }): string {
+  const valuesTitle = cleanDisplayText(thread.values?.["title"]);
+  const titleSource = thread.metadata?.["title_source"];
+  const titlePinned = thread.metadata?.["title_pinned"] === true;
+  if (
+    (titlePinned || titleSource === "user" || titleSource === "provider") &&
+    valuesTitle &&
+    valuesTitle !== "New chat" &&
+    valuesTitle !== "New task" &&
+    !isGeneratedTeamThreadTitle(thread, valuesTitle)
+  ) {
+    return truncateThreadTitle(valuesTitle);
+  }
+
   const metaTitle = cleanDisplayText(thread.metadata?.["title"]);
   if (metaTitle && !isGeneratedTeamThreadTitle(thread, metaTitle)) {
     return truncateThreadTitle(metaTitle);
@@ -506,7 +519,6 @@ export function deriveThreadTitle(thread: {
       }
     }
   }
-  const valuesTitle = cleanDisplayText(thread.values?.["title"]);
   if (
     valuesTitle &&
     valuesTitle !== "New chat" &&

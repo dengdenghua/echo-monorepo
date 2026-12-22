@@ -767,9 +767,9 @@ export function useDesktopWindowActions({
     ? windows.find((win) => win.id === focusedWin)?.title
     : null;
   const menuBarActiveApp =
-    desktopMode === "pure"
+    desktopMode === "pure" || !focusedWindowTitle
       ? "ECHO OS"
-      : !focusedWindowTitle || focusedWindowTitle === "文件"
+      : focusedWindowTitle === "文件"
         ? "文件管理器"
         : focusedWindowTitle;
 

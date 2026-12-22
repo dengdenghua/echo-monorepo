@@ -560,4 +560,23 @@ describe("EphemeralResultSurface", () => {
     expect(onFollowUp.mock.calls[0]?.[1]).toContain("极速带宽");
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("strips raw markdown markers and file:/// URIs from brief and artifact summaries", () => {
+    const briefTask = makeCompletedTask({
+      title: "季度汇总",
+      summary:
+        "### **核心结论**\n已导出 [季度报告](file:///C:/Users/demo/q4-report.pdf) 与 `raw.csv`，详见 file:///C:/Users/demo/notes.txt",
+    });
+    const brief = parseEphemeralResult(briefTask);
+    expect(brief?.kind).toBe("brief");
+    if (brief?.kind === "brief") {
+      const joined = brief.bullets.join(" ");
+      expect(joined).not.toContain("**");
+      expect(joined).not.toContain("file:///");
+      expect(joined).not.toContain("`");
+      expect(joined).toContain("核心结论");
+      expect(joined).toContain("季度报告");
+      expect(joined).toContain("notes.txt");
+    }
+  });
 });

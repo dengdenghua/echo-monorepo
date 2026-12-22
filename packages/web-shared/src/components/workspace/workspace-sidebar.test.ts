@@ -673,4 +673,23 @@ describe("workspace sidebar thread status lights", () => {
       rollupThreadsRunStatus([{ href: "/workspace/realtime/t-completed" }], statuses),
     ).toEqual({ status: "completed", activeCount: 0 });
   });
+
+  test("prefers user-pinned values.title over sidebar_title_source and first prompt", async () => {
+    const { deriveThreadTitle } = await import("@/core/threads/sidebar");
+    expect(
+      deriveThreadTitle({
+        thread_id: "thr-pinned",
+        metadata: {
+          title: "旧标题",
+          title_source: "user",
+          title_pinned: true,
+        },
+        values: {
+          title: "HTTP 协议对比实测",
+          sidebar_title_source: "用 Markdown 表格对比 HTTP/1.1、HTTP/2",
+          messages: [{ type: "human", content: "用 Markdown 表格对比 HTTP/1.1、HTTP/2" }],
+        },
+      }),
+    ).toBe("HTTP 协议对比实测");
+  });
 });

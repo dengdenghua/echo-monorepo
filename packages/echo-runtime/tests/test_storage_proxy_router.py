@@ -130,3 +130,51 @@ def test_storage_proxy_reuses_shared_async_client_and_closes_on_shutdown(monkeyp
         assert len(created) == 1
         assert created[0].is_closed is False
     assert created[0].is_closed is True
+
+
+def test_storage_proxy_desktop_fallback_serves_empty_albums_list(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.delenv("ECHO_STORAGE_AUTOSTART", raising=False)
+    monkeypatch.setattr(storage_skills, "_base_url", lambda: "http://127.0.0.1:8767")
+    monkeypatch.setattr(storage_skills, "_storage_token", lambda: "private-storage-token")
+    fake_provider = SimpleNamespace(source_id="src-local", manager=SimpleNamespace())
+    monkeypatch.setattr(
+        "runtime.storage.desktop_provider.desktop_file_manager",
+        lambda: fake_provider,
+    )
+
+    def fail_connect(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline", request=request)
+
+    app = FastAPI()
+    app.include_router(
+        create_storage_proxy_router(
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(fail_connect))
+        )
+    )
+    client = TestClient(app)
+    for path in ("v1/albums", "v1/models", "v1/apps"):
+        resp = client.get(f"/api/storage/{path}")
+        assert resp.status_code == 200
+        assert resp.json() == []
+
+
+def test_storage_proxy_returns_empty_list_when_upstream_404_on_albums(monkeypatch) -> None:
+    monkeypatch.setattr(storage_skills, "_base_url", lambda: "http://127.0.0.1:8767")
+    monkeypatch.setattr(storage_skills, "_storage_token", lambda: "private-storage-token")
+    app = FastAPI()
+    app.include_router(
+        create_storage_proxy_router(
+            http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(404, json={"detail": "Not Found"})
+                )
+            )
+        )
+    )
+    client = TestClient(app)
+    for path in ("v1/albums", "v1/models", "v1/apps"):
+        resp = client.get(f"/api/storage/{path}")
+        assert resp.status_code == 200
+        assert resp.json() == []

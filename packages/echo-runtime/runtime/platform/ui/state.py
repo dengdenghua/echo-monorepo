@@ -26,7 +26,10 @@ class AppState:
         # duplicate it through ``journal_path``. Health/self-check, thread
         # storage inference and operators must not report a durable learning
         # journal as "in-memory".
-        injected_path = getattr(journal, "_path", None) if journal is not None else None
+        inner_journal = (
+            getattr(journal, "_inner", None) if isinstance(journal, StreamingJournal) else journal
+        )
+        injected_path = getattr(inner_journal, "_path", None) if inner_journal is not None else None
         if journal_path is None and isinstance(injected_path, Path):
             journal_path = injected_path
         self.journal_path = journal_path
@@ -64,14 +67,12 @@ class AppState:
             pass
 
         trace_store = None
-        if trace_store_path is not None and (
-            (journal is None and journal_path) or isinstance(journal, JSONLJournal)
-        ):
+        if trace_store_path is not None:
             from runtime.memory.diagnostics.trace_store import AgentTraceStore
 
             trace_store = AgentTraceStore(trace_store_path)
-            if isinstance(journal, JSONLJournal):
-                journal.attach_trace_store(trace_store)
+            if isinstance(inner_journal, JSONLJournal):
+                inner_journal.attach_trace_store(trace_store)
         self.trace_store = trace_store
         self.task_supervisor = None
         try:

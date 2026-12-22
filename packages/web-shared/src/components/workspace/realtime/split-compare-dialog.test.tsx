@@ -6,8 +6,12 @@ import {
   SplitCompareDialog,
 } from "./split-compare-dialog";
 
+const modelMocks = vi.hoisted(() => ({
+  models: [{ name: "gpt-4o", display_name: "GPT-4o" }],
+}));
+
 vi.mock("@/core/models/hooks", () => ({
-  useModels: () => ({ models: [{ name: "gpt-4o", display_name: "GPT-4o" }] }),
+  useModels: () => ({ models: modelMocks.models }),
 }));
 
 vi.mock("@/core/i18n/hooks", () => ({
@@ -158,5 +162,37 @@ describe("SplitCompareDialog", () => {
     expect(retryButtons).toHaveLength(2);
     fireEvent.click(retryButtons[0]!);
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("deduplicates model options and defaults columns to two distinct targets", async () => {
+    const previous = modelMocks.models;
+    modelMocks.models = [
+      { name: "gemini-3.5-flash-lite::1m", display_name: "Gemini 3.5 Flash Lite" },
+      { name: "gemini-3.5-flash-lite", display_name: "Gemini 3.5 Flash Lite" },
+      { name: "gemini-3.5-pro", display_name: "Gemini 3.5 Pro" },
+    ];
+    try {
+      render(
+        <SplitCompareDialog
+          open
+          onOpenChange={vi.fn()}
+          threadId="thread-cmp"
+          initialPrompt="Compare distinct models"
+        />,
+      );
+      const selects = await screen.findAllByRole("combobox");
+      expect(selects.length).toBeGreaterThanOrEqual(2);
+      const firstSelect = selects[0]!;
+      const secondSelect = selects[1]!;
+      const flashOptions = Array.from(firstSelect.querySelectorAll("option")).filter(
+        (opt) => opt.textContent?.toLowerCase().includes("gemini 3.5 flash lite"),
+      );
+      expect(flashOptions).toHaveLength(1);
+      expect(flashOptions[0]?.value).toBe("model:gemini-3.5-flash-lite");
+      expect((firstSelect as HTMLSelectElement).value).toBe("model:gemini-3.5-flash-lite");
+      expect((secondSelect as HTMLSelectElement).value).toBe("model:gemini-3.5-pro");
+    } finally {
+      modelMocks.models = previous;
+    }
   });
 });

@@ -142,14 +142,16 @@ function LightweightCodeBlock({
   code,
   language,
   wrap,
+  showCursor = true,
 }: {
   code: string;
   language: string;
   wrap: boolean;
+  showCursor?: boolean;
 }) {
   // Exactly the same <pre> shape the Shiki output uses, enhanced with
-  // synchronous lexical colors matched to Shiki's palette so streaming code
-  // highlights in real time with zero geometry shift on settle.
+  // synchronous lexical colors matched to Shiki's palette so code renders
+  // immediately with zero grey-skeleton flash or geometry shift on settle.
   const tokens = useMemo(
     () => tokenizeStreamingCode(code, language),
     [code, language],
@@ -163,7 +165,7 @@ function LightweightCodeBlock({
           : "whitespace-pre",
       )}
     >
-      <code data-testid="streaming-highlighted-code">
+      <code data-testid={showCursor ? "streaming-highlighted-code" : "settled-fallback-code"}>
         {tokens.map((tok, idx) =>
           tok.kind === "plain" ? (
             tok.text
@@ -174,34 +176,10 @@ function LightweightCodeBlock({
           ),
         )}
       </code>
-      <span className="inline-block w-0.5 h-4 bg-primary/60 ml-0.5 align-middle animate-pulse" />
+      {showCursor && (
+        <span className="inline-block w-0.5 h-4 bg-primary/60 ml-0.5 align-middle animate-pulse" />
+      )}
     </pre>
-  );
-}
-
-/**
- * Placeholder for a SETTLED (historical) code block whose first shiki
- * highlight has not arrived yet. Readers reloading a conversation should
- * never watch raw code "morph" into highlighted code — a neutral skeleton
- * holds the geometry (same p-4 padding, one row per source line at
- * leading-6 rhythm) until the real render is ready. Static bars only, no
- * shimmer/pulse: this is a wait state, not live activity.
- */
-function SettledCodeSkeleton({ code }: { code: string }) {
-  const lines = Math.max(code.split("\n").length, 1);
-  return (
-    <div className="flex flex-col p-4" aria-hidden="true">
-      {Array.from({ length: lines }, (_, i) => (
-        <div key={i} className="flex h-6 items-center">
-          <div
-            className={cn(
-              "h-3 rounded-sm bg-muted-foreground/10",
-              i % 3 === 2 ? "w-2/3" : "w-full",
-            )}
-          />
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -437,18 +415,18 @@ export const CodeBlock = ({
               // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized via DOMPurify before state/cache insertion.
               dangerouslySetInnerHTML={{ __html: html }}
             />
-          ) : isStreaming ? (
+          ) : (
             <div
               className="w-full min-w-0 overflow-auto overscroll-x-contain"
               data-testid="code-block-scroll"
             >
-              <LightweightCodeBlock code={code} language={language} wrap={wrap} />
+              <LightweightCodeBlock
+                code={code}
+                language={language}
+                wrap={wrap}
+                showCursor={isStreaming}
+              />
             </div>
-          ) : (
-            // Settled historical block still waiting for its first
-            // highlight: show a geometry-stable placeholder instead of
-            // flashing raw text that later "reorganizes" into colors.
-            <SettledCodeSkeleton code={code} />
           )}
           {!isStreaming && folded && (
             <div className="absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-background/95 to-transparent pt-6 pb-2">

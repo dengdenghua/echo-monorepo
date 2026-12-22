@@ -93,8 +93,9 @@ export function MessageListScrollButton({
       className="right-auto -translate-x-1/2"
       style={{
         // Keep the affordance centered in the reading surface above the
-        // absolutely-positioned composer, avoiding overlap with wide tables.
-        bottom: "calc(var(--chat-input-overlay-height, 160px) + 12px)",
+        // absolutely-positioned composer, avoiding overlap with wide tables
+        // and compact utility bars.
+        bottom: "calc(var(--chat-input-overlay-height, 148px) + 14px)",
         left: "calc(50% - var(--chat-controls-right-inset, 0px) / 2)",
       }}
     >

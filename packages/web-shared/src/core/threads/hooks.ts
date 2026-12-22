@@ -500,6 +500,19 @@ export function useRenameThread() {
       await apiClient.threads.renameTitle(threadId, title);
     },
     onSuccess(_, { threadId, title }) {
+      const patchThread = <T extends AgentThread>(t: T): T => ({
+        ...t,
+        values: {
+          ...t.values,
+          title,
+        },
+        metadata: {
+          ...(t.metadata ?? {}),
+          title,
+          title_source: "user",
+          title_pinned: true,
+        },
+      });
       queryClient.setQueriesData(
         {
           queryKey: ["threads", "search"],
@@ -507,20 +520,18 @@ export function useRenameThread() {
         },
         (oldData: Array<AgentThread> | undefined) => {
           if (!oldData) return oldData;
-          return oldData.map((t) => {
-            if (t.thread_id === threadId) {
-              return {
-                ...t,
-                values: {
-                  ...t.values,
-                  title,
-                },
-              };
-            }
-            return t;
-          });
+          return oldData.map((t) =>
+            t.thread_id === threadId ? patchThread(t) : t,
+          );
         },
       );
+      queryClient.setQueryData<AgentThread>(
+        ["thread", "identity", threadId],
+        (oldThread) => (oldThread ? patchThread(oldThread) : oldThread),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ["thread", "identity", threadId],
+      });
     },
   });
 }

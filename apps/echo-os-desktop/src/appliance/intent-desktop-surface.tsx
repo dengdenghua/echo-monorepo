@@ -461,6 +461,13 @@ export function IntentDesktopSurface({
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (
+      backgroundSuppressed ||
+      (typeof document !== "undefined" &&
+        document.documentElement.dataset.echoFocusMode === "true")
+    ) {
+      return;
+    }
+    if (
       target.closest(
         "button, a, input, select, textarea, [role='button'], [role='tab'], [role='dialog'], [data-desktop-interactive], [data-task-card]",
       )
@@ -547,9 +554,9 @@ export function IntentDesktopSurface({
       {/* 桌面主要视口区域 */}
       <div
         className={cn(
-          "relative flex flex-1 flex-col items-center px-6",
+          "relative flex min-h-0 flex-1 flex-col items-center px-6",
           mode === "workspace"
-            ? "justify-start overflow-y-auto pt-5 pb-28 md:pr-28 lg:pr-6"
+            ? "justify-start overflow-y-auto pt-5 pb-32 [@media(max-height:760px)]:pt-2.5 md:pr-28 lg:pr-6"
             : "intent-canvas min-h-0 overflow-y-auto",
         )}
       >

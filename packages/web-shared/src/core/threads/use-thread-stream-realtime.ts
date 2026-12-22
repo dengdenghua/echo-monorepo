@@ -22,6 +22,7 @@ import {
   type StreamVitals,
   type ThreadConnectionPhase,
 } from "@/core/realtime";
+import { COMPANION_ACTIVITY_EVENT } from "@/core/realtime/companion-activity";
 import type {
   Conversation,
   Item,
@@ -327,6 +328,13 @@ export function useThreadStreamRealtime(
     }
     // Edge: busy -> idle -> call onFinish with the final state.
     if (previous.isLoading && !isLoading) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(COMPANION_ACTIVITY_EVENT));
+      }
+      if (modelControlCache) {
+        void modelControlCache.invalidateQueries({ queryKey: ["assistant", "activity"] });
+        void modelControlCache.invalidateQueries({ queryKey: ["tasks"] });
+      }
       try {
         callbacksRef.current.onFinish?.(mapped);
       } catch (e) {
@@ -339,6 +347,7 @@ export function useThreadStreamRealtime(
     isCurrentThreadEpoch,
     isLoading,
     mapped,
+    modelControlCache,
     setSendErrorForEpoch,
     threadEpoch,
   ]);
@@ -413,6 +422,13 @@ export function useThreadStreamRealtime(
     operation.promise = (async () => {
       try {
         await interrupt(activeTaskId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(COMPANION_ACTIVITY_EVENT));
+        }
+        if (modelControlCache) {
+          void modelControlCache.invalidateQueries({ queryKey: ["assistant", "activity"] });
+          void modelControlCache.invalidateQueries({ queryKey: ["tasks"] });
+        }
       } finally {
         if (stopInFlightRef.current === operation) {
           stopInFlightRef.current = null;
