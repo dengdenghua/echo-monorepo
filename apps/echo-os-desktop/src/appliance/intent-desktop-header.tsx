@@ -129,9 +129,7 @@ export function IntentModeQuickBar({
           "group inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-micro font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
           theme === "theme-white"
             ? "border-white/40 bg-white/45 text-foreground/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
-            : theme === "theme-glass"
-              ? "border-white/22 bg-slate-950/60 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-slate-950/75"
-              : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
+            : "border-white/22 bg-slate-950/62 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-slate-950/78",
         )}
         title={`点击在【极简意图态】与【多窗口工作台】间切换 (快捷键: ${modeShortcutLabel})`}
         aria-label="双态形态切换"
@@ -163,9 +161,7 @@ export function IntentModeQuickBar({
             "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-micro font-medium backdrop-blur-md transition-colors active:scale-[0.98]",
             theme === "theme-white"
               ? "border-black/10 bg-white/44 text-foreground/82 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] hover:bg-white/68"
-              : theme === "theme-glass"
-                ? "border-white/22 bg-slate-950/60 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-slate-950/75"
-                : "border-white/14 bg-white/[0.06] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-white/[0.13]",
+              : "border-white/22 bg-slate-950/62 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-slate-950/78",
           )}
         >
           <Columns2Icon

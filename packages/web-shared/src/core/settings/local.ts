@@ -4,6 +4,7 @@ import {
   readActorScopedStorageValue,
 } from "../auth/scoped-storage";
 import { emitSettingsChanged, eventBus } from "../events";
+import { normalizePermissionMode } from "../permissions";
 import type { AgentThreadContext, ReasoningEffort } from "../threads";
 import { isRecord } from "../utils/guards";
 
@@ -112,6 +113,7 @@ function isReasoningEffort(value: unknown): value is ReasoningEffort {
 interface ThreadContextOverride {
   model_scope?: "system" | "task";
   reasoning_effort?: ReasoningEffort;
+  permission_mode?: "bypassPermissions";
 }
 
 function isBrowser(): boolean {
@@ -287,6 +289,12 @@ function getThreadContextOverride(
     if (isReasoningEffort(parsed.reasoning_effort)) {
       override.reasoning_effort = parsed.reasoning_effort;
     }
+    if (
+      typeof parsed.permission_mode === "string" &&
+      normalizePermissionMode(parsed.permission_mode) === "bypassPermissions"
+    ) {
+      override.permission_mode = "bypassPermissions";
+    }
     return override;
   } catch {
     return undefined;
@@ -435,15 +443,23 @@ export function saveThreadLocalSettings(
   // thread model and immediately roll the picker back.
   saveThreadModelName(threadId, settings.context.model_name);
   const isTaskScoped = settings.context.model_scope === "task";
-  saveThreadContextOverride(
-    threadId,
-    isTaskScoped
+  const threadBypass =
+    settings.context.permission_mode === "bypassPermissions"
+      ? "bypassPermissions"
+      : undefined;
+  const nextOverride: ThreadContextOverride | undefined =
+    isTaskScoped || threadBypass
       ? {
-          model_scope: "task",
-          reasoning_effort: settings.context.reasoning_effort,
+          ...(isTaskScoped
+            ? {
+                model_scope: "task" as const,
+                reasoning_effort: settings.context.reasoning_effort,
+              }
+            : {}),
+          ...(threadBypass ? { permission_mode: threadBypass } : {}),
         }
-      : undefined,
-  );
+      : undefined;
+  saveThreadContextOverride(threadId, nextOverride);
   const globalSettings = getLocalSettings();
   saveLocalSettings({
     ...settings,
@@ -460,6 +476,11 @@ export function saveThreadLocalSettings(
       reasoning_effort: isTaskScoped
         ? globalSettings.context.reasoning_effort
         : settings.context.reasoning_effort,
+      // Keep full-access bypass scoped to the thread where the user enabled it
+      // so new conversations do not silently inherit bypassPermissions.
+      permission_mode: threadBypass
+        ? globalSettings.context.permission_mode
+        : settings.context.permission_mode,
     },
   });
 }

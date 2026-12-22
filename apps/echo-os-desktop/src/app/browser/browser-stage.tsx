@@ -1,5 +1,6 @@
 import type { BrowserTab } from "@/components/browser/browser-store";
 import type { WebviewTabHandle } from "@/components/browser/webview-tab";
+import { PanelLoading } from "@/components/ui/progress-line";
 import { DEVICE_STAGE } from "@/core/browser/device-stage";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,13 @@ import {
   TabletIcon,
   XIcon,
 } from "lucide-react";
-import { lazy, Suspense, type MutableRefObject, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
 
 const WebviewTab = lazy(() =>
   import("@/components/browser/webview-tab").then((module) => ({
@@ -78,6 +85,9 @@ export function BrowserStage({
   openPreviewExternally: () => void;
 }) {
   const { t } = useI18n();
+  useEffect(() => {
+    void import("@/components/browser/webview-tab");
+  }, []);
   const activeStage = DEVICE_STAGE[activeDevice];
   const activeScale =
     activeDevice === "desktop"
@@ -202,10 +212,10 @@ export function BrowserStage({
         >
           <Suspense
             fallback={
-              <div
-                className="size-full animate-pulse bg-muted/25"
-                role="status"
-                aria-label="加载网页内容"
+              <PanelLoading
+                label="正在准备浏览视图"
+                caption="正在准备浏览视图…"
+                className="h-full bg-background pt-6"
               />
             }
           >

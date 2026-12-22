@@ -1,5 +1,6 @@
 import { lazy, Suspense, useContext } from "react";
 
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { PanelLoading } from "@/components/ui/progress-line";
 import { I18nContext } from "@/core/i18n/context";
 import { settingsControlsCopy } from "@/core/i18n/locales/settings-controls";
@@ -47,6 +48,39 @@ export const OS_AGENT_SETTINGS_ITEMS = [
 
 export type OsAgentSettingsSection =
   (typeof OS_AGENT_SETTINGS_ITEMS)[number]["id"];
+
+export function preloadOsAgentSettingsSection(
+  section: OsAgentSettingsSection,
+): void {
+  switch (section) {
+    case "models":
+      void import("./model-settings-page");
+      break;
+    case "tools":
+      void import("./mcp-settings-page");
+      break;
+    case "memory":
+      void import("./memory-settings-page");
+      break;
+    case "conversation":
+      void import("./conversation-settings-page");
+      break;
+    case "notification":
+      void import("./notification-settings-page");
+      break;
+    case "subscription":
+      void import("./subscription-settings-page");
+      break;
+    case "privacy":
+      void import("./privacy-settings-page");
+      break;
+    case "about":
+      void import("./about-settings-page");
+      break;
+    default:
+      break;
+  }
+}
 
 export function SystemAgentSettingsContent({
   section,
@@ -125,5 +159,19 @@ export function SystemAgentSettingsContent({
       break;
   }
 
-  return <Suspense fallback={<PanelLoading label={labels.loadingSettings} className="min-h-64" />}>{content}</Suspense>;
+  return (
+    <ErrorBoundary key={section}>
+      <Suspense
+        fallback={
+          <PanelLoading
+            label={labels.loadingSettings}
+            caption={labels.loadingSettings}
+            className="min-h-64"
+          />
+        }
+      >
+        {content}
+      </Suspense>
+    </ErrorBoundary>
+  );
 }

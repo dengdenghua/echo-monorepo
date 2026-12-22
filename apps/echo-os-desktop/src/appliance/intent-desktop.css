@@ -379,6 +379,15 @@
     0 1px 9px var(--intent-wall-shadow);
 }
 
+:is(.theme-dark, .theme-glass) .intent-insights-toggle {
+  background: rgba(8, 15, 28, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(248, 250, 252, 0.94);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
 .intent-insights-toggle > span:first-child {
   width: 6px;
   height: 6px;

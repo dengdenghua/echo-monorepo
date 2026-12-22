@@ -286,11 +286,26 @@ export async function manageCloudSkill(
 // several seconds; bound it so callers always leave their pending state.
 const CLOUD_INSTALLED_TIMEOUT_MS = 30_000;
 
-export async function fetchCloudInstalled(): Promise<CloudInstalledStatus> {
-  return looseBody(await apiGet("/api/agent-market/cloud/installed", {
-    signal: AbortSignal.timeout(CLOUD_INSTALLED_TIMEOUT_MS),
-    errorMessage: httpStatus("Cloud installed status failed"),
-  }), guards.isCloudInstalledStatus);
+export async function fetchCloudInstalled(opts?: {
+  scope?: "skills" | "plugins";
+  signal?: AbortSignal;
+}): Promise<CloudInstalledStatus> {
+  const timeoutSignal = AbortSignal.timeout(CLOUD_INSTALLED_TIMEOUT_MS);
+  const signal =
+    opts?.signal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([opts.signal, timeoutSignal])
+      : opts?.signal ?? timeoutSignal;
+  const url = opts?.scope
+    ? `/api/agent-market/cloud/installed?scope=${encodeURIComponent(opts.scope)}`
+    : "/api/agent-market/cloud/installed";
+  return looseBody(
+    await untypedApi.fetch("get", url, {
+      reason: "the OpenAPI snapshot has not yet added the optional scope=skills|plugins query param",
+      signal,
+      errorMessage: httpStatus("Cloud installed status failed"),
+    }).then((r) => r.json()),
+    guards.isCloudInstalledStatus,
+  );
 }
 
 /** Workbench navigation needs only this package's current lifecycle checks. */

@@ -418,8 +418,17 @@ export function UnifiedModelControl({
 
   const codexLoading =
     engine === "codex" && (account.isPending || profile.isPending);
+  const cachedCodexModel = useMemo(
+    () =>
+      recentRoutes.find((route) => route.engine === "codex" && route.model)
+        ?.model ?? null,
+    [recentRoutes],
+  );
   const triggerLoading =
-    codexLoading && !selected && (!wireValue || wireValue === "auto");
+    codexLoading &&
+    !selected &&
+    !cachedCodexModel &&
+    Boolean(wireValue && wireValue !== "auto");
   const label = codexSignedOut
     ? ux.notSignedIn
     : triggerLoading
@@ -427,7 +436,9 @@ export function UnifiedModelControl({
       : selected?.display_name ||
         (wireValue && wireValue !== "auto"
           ? wireValue.replace(/^(?:codebuddy|antigravity|dsh|acp)\//, "")
-          : copy.default);
+          : cachedCodexModel && engine === "codex"
+            ? cachedCodexModel
+            : copy.default);
   const visibleCatalog = useMemo(
     () =>
       catalog.filter((model) => visibleEngines.includes(model.executionEngine)),

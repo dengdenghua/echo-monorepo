@@ -138,4 +138,20 @@ describe("per-thread model persistence", () => {
 
     expect(observed).toEqual(["big-pickle"]);
   });
+
+  it("scopes bypassPermissions to the thread where it was enabled", () => {
+    const base = getThreadLocalSettings("thread-bypass");
+    saveThreadLocalSettings("thread-bypass", {
+      ...base,
+      context: { ...base.context, permission_mode: "bypassPermissions" },
+    });
+
+    expect(getThreadLocalSettings("thread-bypass").context.permission_mode).toBe(
+      "bypassPermissions",
+    );
+    expect(getLocalSettings().context.permission_mode).toBe("default");
+    expect(getThreadLocalSettings("thread-fresh").context.permission_mode).toBe(
+      "default",
+    );
+  });
 });

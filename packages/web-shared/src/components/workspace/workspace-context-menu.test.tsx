@@ -611,4 +611,35 @@ describe("WorkspaceContextMenu docked rail inside ChatPageLayout", () => {
     await user.click(trigger);
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
+
+  it("deduplicates cross-area and absolute contextArtifacts in Outputs", async () => {
+    artifactsState.artifacts = [
+      "workspace-output:final:r4_demo.html",
+      "workspace-output:output:r4_demo.html",
+      "/mnt/user-data/outputs/r4_demo.html",
+      "E:/workspaces/t1/output/r4_demo.html",
+    ];
+    try {
+      renderWithProviders(
+        <WorkspaceContextMenu
+          workDir="E:/workspaces/t1"
+          events={[]}
+          onOpenDiff={vi.fn()}
+          onOpenFile={vi.fn()}
+          environment={{
+            workLocation: { kind: "local" },
+            folder: "E:/workspaces/t1",
+            engine: "opencode",
+            modelLabel: "GPT-5.5",
+          }}
+        />,
+        { locale: "en-US" },
+      );
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Session status" }));
+      expect(screen.getAllByRole("menuitem", { name: "r4_demo.html" })).toHaveLength(1);
+    } finally {
+      artifactsState.artifacts = [];
+    }
+  });
 });

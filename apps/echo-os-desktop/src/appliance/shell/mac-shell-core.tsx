@@ -632,6 +632,8 @@ export function MacMenuBar({
           <button
             type="button"
             onClick={onOpenTV}
+            onMouseEnter={() => void import("@/app/tv/page")}
+            onFocus={() => void import("@/app/tv/page")}
             aria-label="娱乐模式"
             title="切换到娱乐大屏模式"
             className="mac-status-icon"

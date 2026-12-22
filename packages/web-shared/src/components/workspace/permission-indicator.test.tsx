@@ -25,8 +25,8 @@ describe("<PermissionIndicator />", () => {
     expect(trigger).toBeInTheDocument();
     expect(trigger).toHaveAccessibleName("Permissions: Full access");
     expect(trigger).toHaveTextContent("Full access");
-    expect(trigger.className).toContain("text-muted-foreground");
-    expect(trigger.querySelector(".text-warning")).toBeInTheDocument();
+    expect(trigger.className).toContain("text-warning");
+    expect(trigger.className).toContain("border-warning/35");
     expect(trigger.className).not.toContain("border-amber");
     expect(trigger.className).not.toContain("bg-amber");
 

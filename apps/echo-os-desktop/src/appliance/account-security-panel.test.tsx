@@ -65,6 +65,7 @@ vi.mock(
       { id: "models", label: "模型与 Codex" },
       { id: "tools", label: "工具、技能与 MCP" },
     ],
+    preloadOsAgentSettingsSection: vi.fn(),
     SystemAgentSettingsContent: ({ section }: { section: string }) => (
       <div data-testid="embedded-agent-settings">{section}</div>
     ),

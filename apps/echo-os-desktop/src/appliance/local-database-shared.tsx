@@ -33,10 +33,10 @@ export function ToolbarSearch({
   const { t } = useI18n();
   const copy = t.storage;
   return (
-    <div className="flex min-w-0 max-w-full flex-1 items-center gap-1 rounded-md border border-border bg-card px-2 shadow-[var(--shadow-xs)] sm:min-w-[300px]">
+    <div className="flex min-w-0 max-w-full flex-1 items-center gap-1 rounded-md border border-border bg-card px-2 shadow-[var(--shadow-xs)] sm:min-w-[360px]">
       <div className="flex min-w-0 flex-1 items-center">
         <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="ml-2 hidden shrink-0 text-xs text-muted-foreground xl:inline">
+        <span className="ml-2 hidden shrink-0 text-xs text-muted-foreground 2xl:inline">
           {label}
         </span>
         <Input
@@ -46,7 +46,7 @@ export function ToolbarSearch({
             if (event.key === "Enter") runSearch();
           }}
           placeholder={copy.toolbar.searchPlaceholder}
-          className="h-8 min-w-36 border-0 bg-transparent px-1 text-sm shadow-none focus-visible:ring-0"
+          className="h-8 min-w-44 border-0 bg-transparent px-1 text-sm shadow-none placeholder:text-xs focus-visible:ring-0"
         />
       </div>
       <Button

@@ -42,6 +42,7 @@ import {
 import {
   OS_AGENT_SETTINGS_ITEMS,
   SystemAgentSettingsContent,
+  preloadOsAgentSettingsSection,
   type OsAgentSettingsSection,
 } from "@/components/workspace/settings/system-agent-settings-content";
 
@@ -138,6 +139,12 @@ export function AccountSecurityPanel({
       mainScrollRef.current.scrollTop = 0;
     }
   }, [open, section, agentSection]);
+
+  useEffect(() => {
+    if (open) {
+      preloadOsAgentSettingsSection("models");
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open || !isDeviceOperator) {

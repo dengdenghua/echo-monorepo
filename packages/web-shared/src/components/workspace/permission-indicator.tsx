@@ -112,7 +112,7 @@ export function PermissionIndicator({
             className={cn(
               "flex items-center gap-1.5 text-ui font-medium transition-colors duration-base disabled:cursor-not-allowed disabled:opacity-50",
               isBypassMode
-                ? "h-[42px] rounded-lg px-1.5 text-muted-foreground hover:bg-muted/55 hover:text-foreground sm:h-8"
+                ? "h-[42px] rounded-lg border border-warning/35 bg-warning/10 px-2 text-warning hover:bg-warning/15 sm:h-8"
                 : compact
                   ? "h-[42px] rounded-lg px-1.5 text-muted-foreground hover:bg-muted/55 hover:text-foreground sm:h-8"
                   : cn(

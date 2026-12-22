@@ -44,7 +44,10 @@ import {
   WorkbenchTabHeader,
   type WorkbenchTab,
 } from "./agent-workbench-panel/workbench-tab-header";
-import { BrowserTabPage } from "./agent-workbench-panel/browser-tab-page";
+import {
+  BrowserTabPage,
+  type BrowserPreviewSource,
+} from "./agent-workbench-panel/browser-tab-page";
 import { AgentKanbanView } from "./agent-workbench-panel/agent-kanban-view";
 import type { MemberReadingPositions } from "./agent-workbench-panel/use-member-reading-position";
 import { useBoundProjectState } from "./agent-workbench-panel/project-os-tab";
@@ -462,14 +465,22 @@ function AgentWorkbenchPanelImpl({
   const [dismissedTabs, setDismissedTabs] = useState<
     ReadonlySet<AgentWorkbenchTabId>
   >(() => new Set());
-  const artifactCount = useOptionalArtifacts()?.artifacts.length ?? 0;
+  const artifactsCtx = useOptionalArtifacts();
+  const artifactCount = artifactsCtx?.artifacts.length ?? 0;
   const hasArtifacts = artifactCount > 0;
-  // Browser tab source: while the run streams, the inline srcDoc blocks are
-  // the freshest view; once the run settles a deployed URL wins. The override
-  // lets the user flip between the two when both exist.
-  const [browserSourceOverride, setBrowserSourceOverride] = useState<
-    "deployed" | "inline" | null
-  >(null);
+  const previewableArtifactPath = useMemo(() => {
+    const isWebArtifact = (p: string) => /\.(?:html?|svg)$/i.test(p.trim());
+    const sel = artifactsCtx?.selectedArtifact;
+    if (sel && isWebArtifact(sel)) return sel;
+    const list = artifactsCtx?.artifacts ?? [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const candidate = list[i];
+      if (candidate && isWebArtifact(candidate)) return candidate;
+    }
+    return null;
+  }, [artifactsCtx?.artifacts, artifactsCtx?.selectedArtifact]);
+  const [browserSourceOverride, setBrowserSourceOverride] =
+    useState<BrowserPreviewSource | null>(null);
 
   useEffect(() => {
     if (!onClose) return;
@@ -746,23 +757,30 @@ function AgentWorkbenchPanelImpl({
   // Browser tab content, shared by the empty shell and the main render path.
   const canShowDeployedPreview = Boolean(resultPreviewUrl);
   const canShowInlinePreview = Boolean(browserPreviewBlocks);
-  const autoBrowserSource: "deployed" | "inline" | "session" =
-    canShowDeployedPreview && (runSettled || !canShowInlinePreview)
+  const canShowArtifactPreview = Boolean(previewableArtifactPath && threadId);
+  const autoBrowserSource: BrowserPreviewSource =
+    canShowDeployedPreview &&
+    (runSettled || (!canShowInlinePreview && !canShowArtifactPreview))
       ? "deployed"
       : canShowInlinePreview
         ? "inline"
-        : canShowDeployedPreview
-          ? "deployed"
-          : "session";
-  const browserPreviewSource =
+        : canShowArtifactPreview
+          ? "artifact"
+          : canShowDeployedPreview
+            ? "deployed"
+            : "session";
+  const browserPreviewSource: BrowserPreviewSource =
     (browserSourceOverride === "deployed" && canShowDeployedPreview) ||
-    (browserSourceOverride === "inline" && canShowInlinePreview)
+    (browserSourceOverride === "inline" && canShowInlinePreview) ||
+    (browserSourceOverride === "artifact" && canShowArtifactPreview) ||
+    browserSourceOverride === "session"
       ? browserSourceOverride
       : autoBrowserSource;
   const browserTabPage = (
     <BrowserTabPage
       canShowDeployedPreview={canShowDeployedPreview}
       canShowInlinePreview={canShowInlinePreview}
+      previewableArtifactPath={previewableArtifactPath}
       browserPreviewSource={browserPreviewSource}
       setBrowserSourceOverride={setBrowserSourceOverride}
       resultPreviewUrl={resultPreviewUrl}

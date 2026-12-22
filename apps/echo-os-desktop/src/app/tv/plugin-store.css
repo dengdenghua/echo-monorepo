@@ -132,7 +132,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45em;
+  column-gap: 0.45em;
+  row-gap: 0.4em;
   margin-top: 0.5em;
 }
 

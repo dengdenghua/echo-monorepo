@@ -154,13 +154,24 @@ export function TVPluginStore({
     enabled: !isAccountFree,
     staleTime: 60_000,
     retry: false,
-    queryFn: () =>
-      listCapabilities({
+    queryFn: ({ signal }) => {
+      const timeoutSignal =
+        typeof AbortSignal !== "undefined" &&
+        typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(10_000)
+          : undefined;
+      const combinedSignal =
+        timeoutSignal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([signal, timeoutSignal])
+          : signal;
+      return listCapabilities({
         source: "echo",
         limit: 500,
         offset: 0,
         includeManual: showDesktopExtras,
-      }),
+        signal: combinedSignal,
+      });
+    },
   });
 
   const pluginsQuery = useQuery({
@@ -676,9 +687,17 @@ export function TVPluginStore({
         <div className="tv-store-head-actions">
           <div className="tv-store-stats" aria-live="polite">
             <span>
-              大屏精选 {catalogQuery.isPending && !isAccountFree ? "…" : tvCatalogTotal} 项 ·{" "}
-              {installedCount} 项已启用
+              大屏精选{" "}
+              {tvCatalogTotal > 0
+                ? tvCatalogTotal
+                : catalogQuery.isPending && !isAccountFree
+                  ? "…"
+                  : 0}{" "}
+              项 · {installedCount} 项已启用
               {hiddenDesktopCount > 0 ? ` · 已过滤 ${hiddenDesktopCount} 项桌面工具` : ""}
+              {!isAccountFree && catalogQuery.isPending && tvCatalogTotal > 0
+                ? " · 同步在线目录中"
+                : ""}
             </span>
           </div>
           <button
@@ -737,7 +756,7 @@ export function TVPluginStore({
           {hubPluginsCopy.accountFreeHint}
         </p>
       )}
-      {!isAccountFree && catalogQuery.isPending && (
+      {!isAccountFree && catalogQuery.isPending && tvCatalogTotal === 0 && (
         <p className="tv-muted">正在读取客厅应用与技能目录…</p>
       )}
       {!isAccountFree && catalogQuery.isError && (

@@ -373,3 +373,34 @@ it("renders dedicated artifact empty copy instead of preview empty copy", () => 
   expect(screen.queryByText("暂无预览内容")).not.toBeInTheDocument();
   expect(screen.queryByText("生成代码后将自动显示预览")).not.toBeInTheDocument();
 });
+
+it("deduplicates workspace-output refs against mounted/absolute written snapshots", () => {
+  artifact.files = ["workspace-output:output:r4_demo.html"];
+  renderWithProviders(
+    <ArtifactInlinePreviewEmbedded
+      threadId="thread-1"
+      workDir="E:/workspaces/thread-1"
+      allEvents={[
+        {
+          id: "w1",
+          name: "write_file",
+          status: "done",
+          startedAt: 1,
+          iteration: 0,
+          input: { path: "E:\\workspaces\\thread-1\\output\\r4_demo.html", content: "<h1>hi</h1>" },
+        },
+        {
+          id: "w2",
+          name: "write_file",
+          status: "done",
+          startedAt: 2,
+          iteration: 0,
+          input: { path: "/mnt/user-data/outputs/r4_demo.html", content: "<h1>hi</h1>" },
+        },
+      ]}
+    />,
+    { locale: "zh-CN" },
+  );
+
+  expect(screen.getAllByText("r4_demo.html")).toHaveLength(1);
+});

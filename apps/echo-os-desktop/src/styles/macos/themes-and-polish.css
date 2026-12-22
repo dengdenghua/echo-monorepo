@@ -1359,7 +1359,8 @@ html[data-echo-theme] [data-sonner-toast] [data-description] {
   input[type="range"] {
   background: linear-gradient(
     to right,
-    rgba(255, 255, 255, 0.9) var(--mac-control-progress, 50%),
+    color-mix(in srgb, var(--color-core, #38bdf8) 78%, white)
+      var(--mac-control-progress, 50%),
     rgba(255, 255, 255, 0.16) var(--mac-control-progress, 50%)
   );
   border: 1px solid rgba(255, 255, 255, 0.16);

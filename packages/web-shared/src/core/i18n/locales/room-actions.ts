@@ -39,10 +39,10 @@ const zh = {
   room: "协作房间消息",
   empty: "还没有协作消息",
   profile: "查看成员信息",
-  focus: "个人专注",
-  full: "团队工作台",
-  restore: "当前为个人专注模式，点击展开组织与完整团队工作台",
-  simplify: "当前为团队工作台，点击切换个人专注模式（收起组织与进阶菜单）",
+  focus: "已精简导航",
+  full: "精简导航",
+  restore: "当前为个人专注模式，点击展开完整左侧导航与组织入口",
+  simplify: "当前为完整导航，点击收起组织与进阶菜单进入专注模式",
 };
 
 const en: typeof zh = {
@@ -85,10 +85,10 @@ const en: typeof zh = {
   room: "Collaboration messages",
   empty: "No messages yet",
   profile: "View profile",
-  focus: "Personal focus",
-  full: "Team workbench",
-  restore: "Personal Focus mode active — click to expand Team Workbench",
-  simplify: "Team Workbench active — click to switch to Personal Focus mode",
+  focus: "Focused nav",
+  full: "Focus nav",
+  restore: "Compact focus nav active — click to show all sidebar items",
+  simplify: "Full nav active — click to simplify sidebar for focus mode",
 };
 
 const ja: typeof zh = {
@@ -131,10 +131,10 @@ const ja: typeof zh = {
   room: "共同作業のメッセージ",
   empty: "メッセージはまだありません",
   profile: "プロフィールを表示",
-  focus: "個人フォーカス",
-  full: "チーム作業台",
-  restore: "個人フォーカス表示中 — クリックでチームワークベンチを表示",
-  simplify: "チームワークベンチ表示中 — クリックで個人フォーカスに切替",
+  focus: "集中ナビ中",
+  full: "集中ナビ",
+  restore: "個人フォーカス表示中 — クリックでサイドバーの全項目を展開",
+  simplify: "通常ナビ表示中 — クリックでサイドバーを簡略化",
 };
 
 const ko: typeof zh = {
@@ -177,10 +177,10 @@ const ko: typeof zh = {
   room: "협업 메시지",
   empty: "아직 메시지가 없습니다",
   profile: "프로필 보기",
-  focus: "개인 집중",
-  full: "팀 워크벤치",
-  restore: "개인 집중 모드 — 클릭하여 팀 워크벤치 펼치기",
-  simplify: "팀 워크벤치 모드 — 클릭하여 개인 집중 모드로 전환",
+  focus: "집중 탐색 중",
+  full: "집중 탐색",
+  restore: "집중 모드 — 클릭하여 사이드바 전체 항목 표시",
+  simplify: "전체 탐색 — 클릭하여 사이드바를 단순화",
 };
 
 export function roomActionCopy(locale: string) {

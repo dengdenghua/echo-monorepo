@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { useWorkspaceArtifacts } from "@/core/artifacts/use-workspace-artifacts";
+import { dedupeArtifactRefs } from "@/core/artifacts/workspace-outputs";
 import { useSidebar } from "@/components/ui/sidebar";
 import { env } from "@/env";
 
@@ -103,8 +104,8 @@ export function ArtifactsProvider({
     if (!fallbackArtifacts || fallbackArtifacts.length === 0) return;
     setArtifacts((prev) =>
       prev.length === 0
-        ? fallbackArtifacts
-        : Array.from(new Set([...prev, ...fallbackArtifacts])),
+        ? dedupeArtifactRefs(fallbackArtifacts, [], threadId ?? undefined)
+        : dedupeArtifactRefs(prev, fallbackArtifacts, threadId ?? undefined),
     );
   }, [fallbackArtifacts]);
 

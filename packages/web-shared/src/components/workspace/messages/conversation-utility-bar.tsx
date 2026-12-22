@@ -286,10 +286,12 @@ export function ConversationUtilityBar({
     <div
       ref={rootRef}
       className={cn(
-        "pointer-events-none absolute top-1.5 right-[calc(var(--chat-controls-right-inset,0px)+0.75rem)] z-30 flex max-w-[calc(100%-var(--chat-controls-right-inset,0px)-1.5rem)] items-center gap-1 transition-opacity duration-150",
+        "flex items-center gap-1 transition-opacity duration-150",
+        "max-sm:relative max-sm:z-20 max-sm:w-full max-sm:justify-end max-sm:px-3 max-sm:pt-1 max-sm:opacity-100",
+        "sm:pointer-events-none sm:absolute sm:top-1.5 sm:right-[calc(var(--chat-controls-right-inset,0px)+0.75rem)] sm:z-30 sm:max-w-[calc(100%-var(--chat-controls-right-inset,0px)-1.5rem)]",
         searchOpen || vitals?.stalled
-          ? "opacity-100"
-          : "opacity-0 group-hover/conversation:opacity-100 focus-within:opacity-100",
+          ? "sm:opacity-100"
+          : "sm:opacity-0 sm:group-hover/conversation:opacity-100 sm:focus-within:opacity-100",
       )}
     >
       <div className="pointer-events-auto flex h-8 items-center gap-1 rounded-full border border-border/50 bg-background/90 px-1.5 text-micro text-muted-foreground shadow-xs backdrop-blur-md">

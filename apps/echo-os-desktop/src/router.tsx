@@ -147,6 +147,23 @@ export function PageLoading() {
     );
   }
 
+  if (pathname.startsWith("/tv")) {
+    return (
+      <div
+        data-testid="page-loading"
+        className="flex h-full min-h-[320px] w-full flex-col items-center justify-center gap-4 bg-[#0b0e14] text-[#f4f6fb]"
+        role="status"
+        aria-label="正在进入客厅娱乐模式"
+      >
+        <div className="size-10 rounded-full border-2 border-[#6fe3f0]/25 border-t-[#6fe3f0] animate-spin motion-reduce:animate-none" />
+        <span className="font-mono text-micro font-medium tracking-[0.2em] text-[#9aa3ae]">
+          ECHO OS · 娱乐模式
+        </span>
+        <span className="text-sm text-[#cbd5e1]">正在进入客厅娱乐模式…</span>
+      </div>
+    );
+  }
+
   return (
     <PanelLoading
       label={t.common.loading}

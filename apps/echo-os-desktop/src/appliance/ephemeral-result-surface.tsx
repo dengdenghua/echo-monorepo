@@ -35,6 +35,7 @@ import {
   type EphemeralSurfaceModel,
 } from "@/appliance/ephemeral-result-parser";
 import type { EchoTaskProjection } from "@/appliance/task-space";
+import { formatTaskModelName } from "@/appliance/task-space-card";
 import { cn } from "@/lib/utils";
 
 export interface EphemeralResultSurfaceProps {
@@ -286,9 +287,9 @@ export function EphemeralResultSurface({
                 <HeaderIcon className="size-3" />
                 瞬态微界面 · {model.kindLabel}
               </span>
-              {task.modelName && (
+              {formatTaskModelName(task.modelName) && (
                 <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-micro text-muted-foreground">
-                  {task.modelName}
+                  {formatTaskModelName(task.modelName)}
                 </span>
               )}
             </div>

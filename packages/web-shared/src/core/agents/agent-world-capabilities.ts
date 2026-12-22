@@ -200,6 +200,7 @@ export async function listCapabilities(
     offset?: number;
     /** 是否包含只能手动填 token 的插件(默认 false,后端已隐藏)。 */
     includeManual?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<CapabilityListResponse> {
   return looseBody(await apiGet("/api/capabilities", {
@@ -210,6 +211,7 @@ export async function listCapabilities(
       offset: opts.offset || undefined,
       include_manual: Boolean(opts.includeManual),
     },
+    signal: opts.signal,
     errorMessage: httpStatus("Capability list failed"),
   }), guards.isCapabilityListResponse);
 }

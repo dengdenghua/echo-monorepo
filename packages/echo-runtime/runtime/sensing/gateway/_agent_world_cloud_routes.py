@@ -565,7 +565,10 @@ def register_cloud_catalog_routes(
         return list_cloud_skills(cat, source=source, search=search, offset=offset, limit=limit)
 
     @router.get("/api/agent-market/cloud/installed")
-    def api_agent_market_cloud_installed(package_id: str | None = None) -> dict[str, Any]:
+    def api_agent_market_cloud_installed(
+        package_id: str | None = None,
+        scope: str | None = None,
+    ) -> dict[str, Any]:
         if package_id is not None:
             from runtime.platform.plugins.workbench_package import WorkbenchPackageStore
 
@@ -587,9 +590,20 @@ def register_cloud_catalog_routes(
         from runtime.platform.assets.skill_users import build_skill_users
 
         cat = _cloud_catalog("skills")
-        plugins = _cloud_catalog("plugins")
         rows = scan_local_skills()
         local_skills = public_skill_inventory(rows)
+        if scope == "skills":
+            return {
+                "skills": sorted(
+                    set(cat.installed_skills()) | {item["name"] for item in local_skills}
+                ),
+                "local_skills": local_skills,
+                "skill_states": skill_management_states(skill_registry, rows),
+                "skill_users": build_skill_users(_aw._list_local_agents(), skill_registry),
+                "plugins": [],
+                "plugin_states": {},
+            }
+        plugins = _cloud_catalog("plugins")
         return {
             "skills": sorted(set(cat.installed_skills()) | {item["name"] for item in local_skills}),
             "local_skills": local_skills,

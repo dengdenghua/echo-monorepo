@@ -69,9 +69,9 @@ export function useCloudSkillsCatalog(
     queryKey: CLOUD_INSTALLED_SKILLS_QUERY_KEY,
     staleTime: 60_000,
     retry: false,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        const result = await fetchCloudInstalled();
+        const result = await fetchCloudInstalled({ scope: "skills", signal });
         if (!result || !Array.isArray(result.skills)) {
           return {
             ok: false,

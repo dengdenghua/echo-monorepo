@@ -20,6 +20,7 @@ import {
   taskStatusView,
 } from "@/appliance/task-presentation";
 import type { EchoTaskProjection } from "@/appliance/task-space";
+import { formatTaskModelName } from "@/appliance/task-space-card";
 import { analyzeTaskSentinel } from "@/core/ambient";
 import { formatTimeAgo } from "@/core/utils/datetime";
 import { cn } from "@/lib/utils";
@@ -270,7 +271,9 @@ export function IntentTaskCard({
       <footer className="flex flex-col gap-2 border-t border-black/5 px-5 py-2.5 text-xs">
         <span className="min-w-0 truncate text-muted-foreground">
           {updated ? `更新于 ${formatTimeAgo(updated, "zh-CN")}` : ""}
-          {task.modelName ? ` · ${task.modelName}` : ""}
+          {formatTaskModelName(task.modelName)
+            ? ` · ${formatTaskModelName(task.modelName)}`
+            : ""}
         </span>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {task.threadId && onHandoffTaskToTV && (

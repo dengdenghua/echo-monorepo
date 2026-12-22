@@ -181,14 +181,14 @@ export function IntentDesktopSuggestions({
               example.source === "pinned"
                 ? theme === "theme-white"
                   ? "border-violet-400/50 bg-white/66 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_4px_14px_rgba(109,40,217,0.12)]"
-                  : "border-violet-300/35 bg-violet-400/[0.14] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                  : "border-violet-300/40 bg-slate-950/66 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
                 : example.source === "ambient"
                   ? theme === "theme-white"
                     ? "border-core/40 bg-white/62 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_4px_14px_rgba(37,99,235,0.12)]"
-                    : "border-cyan-300/30 bg-cyan-400/[0.12] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                    : "border-cyan-300/38 bg-slate-950/66 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
                   : theme === "theme-white"
                     ? "border-white/55 bg-white/58 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_4px_14px_rgba(12,28,52,0.08)]"
-                    : "border-white/14 bg-white/[0.08] text-foreground/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]",
+                    : "border-white/20 bg-slate-950/62 text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]",
             )}
           >
             <button

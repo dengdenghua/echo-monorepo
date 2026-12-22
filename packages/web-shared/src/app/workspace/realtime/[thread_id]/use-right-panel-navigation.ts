@@ -18,6 +18,7 @@ import {
   type OpenArtifactDetail,
 } from "@/core/artifacts/open-artifact";
 import { normalizeWorkspaceArtifactRef } from "@/core/artifacts/utils";
+import { dedupeArtifactRefs } from "@/core/artifacts/workspace-outputs";
 import { rememberWorkbenchTab } from "@/core/workspace/workbench-preferences";
 
 import type { StateSetter } from "./realtime-page-types";
@@ -198,8 +199,8 @@ export function useWorkbenchPanelOpeners({
       closeSpecialUtilityPanels();
       const normalizedPath = normalizeWorkspaceArtifactRef(path, threadId);
       if (path) {
-        if (!normalizedPath.startsWith("file-reference:") && !artifacts.includes(normalizedPath)) {
-          setArtifacts((prev) => [...prev, normalizedPath]);
+        if (!normalizedPath.startsWith("file-reference:")) {
+          setArtifacts((prev) => dedupeArtifactRefs(prev, [normalizedPath], threadId));
         }
         selectArtifact(normalizedPath, true, lines);
       }

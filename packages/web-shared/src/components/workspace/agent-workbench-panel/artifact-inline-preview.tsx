@@ -24,8 +24,10 @@ import {
   artifactDisplayPath,
   isLocalFilesystemPath,
   normalizeWorkspaceArtifactRef,
+  parseWorkspaceOutputRef,
   urlOfArtifact,
 } from "@/core/artifacts/utils";
+import { canonicalArtifactKey } from "@/core/artifacts/workspace-outputs";
 import { externalFetch } from "@/core/api/request";
 import { authHeaders } from "@/core/auth/api";
 import {
@@ -218,8 +220,9 @@ export function ArtifactInlinePreviewEmbedded({
   }, [currentTurnEntries, threadId]);
 
   const currentTurnSet = useMemo(
-    () => new Set(currentTurnRefs.map(normalizePathKey)),
-    [currentTurnRefs],
+    () =>
+      new Set(currentTurnRefs.map((ref) => canonicalArtifactKey(ref, workDir))),
+    [currentTurnRefs, workDir],
   );
 
   const writtenSnapshots = useMemo(
@@ -230,14 +233,24 @@ export function ArtifactInlinePreviewEmbedded({
   // Single flat list: current-turn first (in their natural order), then history.
   const allFiles = useMemo(() => {
     const seen = new Set<string>();
+    const seenWorkspaceKeys = new Set<string>();
     const cur: string[] = [];
     const hist: string[] = [];
     const add = (raw: string) => {
       const trimmed = raw.trim();
       if (!trimmed || trimmed.startsWith("file-reference:")) return;
-      const key = normalizePathKey(trimmed);
-      if (seen.has(key)) return;
+      const key = canonicalArtifactKey(trimmed, workDir);
+      if (!key || seen.has(key)) return;
+      const isWorkspaceRef = Boolean(parseWorkspaceOutputRef(trimmed));
+      if (
+        !isWorkspaceRef &&
+        seenWorkspaceKeys.size > 0 &&
+        Array.from(seenWorkspaceKeys).some((wsKey) => key.endsWith(`/${wsKey}`))
+      ) {
+        return;
+      }
       seen.add(key);
+      if (isWorkspaceRef) seenWorkspaceKeys.add(key);
       if (currentTurnSet.has(key)) cur.push(trimmed);
       else hist.push(trimmed);
     };
@@ -251,6 +264,7 @@ export function ArtifactInlinePreviewEmbedded({
     currentTurnRefs,
     currentTurnSet,
     externalSelected,
+    workDir,
     writtenSnapshots.paths,
   ]);
 

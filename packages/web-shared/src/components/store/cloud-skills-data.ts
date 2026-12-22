@@ -32,6 +32,62 @@ export const SKILL_NAMES: Record<string, string> = {
   "auto-hypothesis-test": "统计假设检验",
   "auto-stat-test": "自动统计检验",
   "backend-building": "后端开发",
+  "brand-name-forge": "品牌命名工坊",
+  "browse": "网页浏览自动化",
+  "browser-testing-with-devtools": "DevTools 浏览器测试",
+  "browser-use": "浏览器自动化操控",
+  "business-copy-expert": "商业营销文案",
+  "business-plan-ppt": "商业计划书 PPT",
+  "capability-evolver": "能力进化助手",
+  "chart-gen": "数据图表生成",
+  "chart-image": "科研图表绘制",
+  "cn-finance-data": "中国金融数据查询",
+  "code-arch-optimizer": "代码架构优化",
+  "code-mentor": "AI 编程导师",
+  "code-quality": "代码质量审查",
+  "code-safety-audit": "代码安全审计",
+  "code-vuln-audit": "代码漏洞扫描",
+  "competitive-seo-intel": "竞品 SEO 情报分析",
+  "content-writing": "通用内容创作",
+  "creative-3d-animation": "3D 动画短片策划",
+  "creative-anime-pv": "动画 PV 策划",
+  "creative-anime-style-forge": "原创动画风格工坊",
+  "creative-audiobook": "多角色有声书制作",
+  "creative-beat-sync-edit": "音乐卡点剪辑策划",
+  "creative-brand-film": "品牌宣传片制作",
+  "creative-brand-flow-mg": "品牌流线 MG 动效",
+  "creative-broll-planner": "B-roll 镜头规划",
+  "creative-character-performance": "角色微表情表演设计",
+  "creative-cinematic-shot-cards": "电影镜头卡生成",
+  "creative-cinematic-style-extractor": "影视风格规则提炼",
+  "creative-comfyui-workflow": "ComfyUI 工作流编排",
+  "creative-course-landing-page": "课程详情页设计",
+  "creative-digital-product-film": "数字产品宣传片",
+  "creative-director-stage": "3D 导演台分镜预演",
+  "creative-documentary": "纪录片策划编排",
+  "creative-dodge-game-video": "躲闪游戏挑战视频",
+  "creative-dotmatrix-brand-motion": "点阵品牌动态字效",
+  "creative-dreamcore-space": "梦核空间场景设计",
+  "creative-dual-player-intro": "双人游戏开场策划",
+  "creative-dynamic-poster": "一镜到底动态海报",
+  "creative-ecommerce-images": "电商主图与场景规划",
+  "creative-editor-export": "剪辑工程交付打包",
+  "creative-education-video": "科普教学视频脚本",
+  "algorithmic-art": "算法艺术生成",
+  "brand-guidelines": "品牌视觉规范",
+  "canvas-design": "画布海报设计",
+  "doc-coauthoring": "文档协同撰写",
+  "docx": "Word 文档处理",
+  "frontend-design": "前端界面设计",
+  "internal-comms": "内部沟通写作",
+  "mcp-builder": "MCP 服务构建",
+  "pdf": "PDF 文档处理",
+  "pptx": "PPT 演示文稿",
+  "slack-gif-creator": "GIF 动图制作",
+  "theme-factory": "主题风格工厂",
+  "web-artifacts-builder": "网页制品构建",
+  "webapp-testing": "Web 应用测试",
+  "xlsx": "Excel 表格处理",
 };
 
 const namesByLocale: Record<Locale, Record<string, string>> = {
@@ -98,18 +154,20 @@ const namesByLocale: Record<Locale, Record<string, string>> = {
 export function skillDisplayName(entry: SkillEntry, locale: Locale) {
   const names = namesByLocale[locale];
   const explicit = entry.cloud?.display_name?.trim();
+  const mapped =
+    names[entry.name] ||
+    entry.cloud?.aliases?.map((alias) => names[alias]).find(Boolean);
   const localNames: Partial<Record<Locale, string | undefined>> = {
     "zh-CN": entry.local?.name_zh,
   };
   const localName = localNames[locale]?.trim();
   if (localName) return localName;
+  if (locale === "zh-CN" && mapped) {
+    if (explicit && /[\u4e00-\u9fff]/.test(explicit)) return explicit;
+    return mapped;
+  }
   if (explicit && explicit !== entry.name) return explicit;
-  return (
-    names[entry.name] ||
-    entry.cloud?.aliases?.map((alias) => names[alias]).find(Boolean) ||
-    explicit ||
-    entry.name.replace(/[-_]+/g, " ")
-  );
+  return mapped || explicit || entry.name.replace(/[-_]+/g, " ");
 }
 
 export function normalizeSkillName(value: string) {

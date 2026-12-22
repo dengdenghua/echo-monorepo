@@ -126,6 +126,43 @@ export function executionEngineLabel(engine: string | null | undefined): string 
   return ENGINE_LABELS[trimmed.toLowerCase()] ?? trimmed;
 }
 
+const CUSTOM_MODEL_REF_RE = /^echo-custom-model:v\d+:/i;
+const ENGINE_PREFIX_RE = /^(?:antigravity|codebuddy|dsh|acp|opencode)\//i;
+
+export function formatTaskModelName(
+  modelName: string | null | undefined,
+): string | null {
+  const trimmed = modelName?.trim();
+  if (!trimmed) return null;
+  if (CUSTOM_MODEL_REF_RE.test(trimmed)) {
+    const sep = trimmed.indexOf("::");
+    if (sep !== -1) {
+      const suffix = trimmed.slice(sep + 2).trim();
+      if (suffix) return suffix;
+    }
+    return "自定义模型";
+  }
+  return trimmed.replace(ENGINE_PREFIX_RE, "");
+}
+
+export function formatTaskSummaryText(raw: string): string {
+  const lines = raw
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/\[([^\]]+)\]\(file:\/\/\/[^)]+\)/gi, "$1")
+        .replace(/file:\/\/\/\S+/gi, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[*_`~]{1,3}/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim(),
+    )
+    .filter(Boolean);
+  return lines.join("\n") || plainSummaryLine(raw) || raw.trim();
+}
+
 export function matchesTaskFilter(task: EchoTaskProjection, filter: TaskFilter) {
   if (filter === "all") return true;
   if (filter === "active") {
@@ -175,7 +212,7 @@ export function TaskCard({
       )}
     >
       <div className="flex items-start gap-3">
-        <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+        <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-core/25 bg-core/15 text-core shadow-sm dark:border-core/30 dark:bg-core/20">
           <BotIcon className="size-5" />
         </div>
         <div className="min-w-0 flex-1">
@@ -211,7 +248,7 @@ export function TaskCard({
               task.executionEngine
                 ? executionEngineLabel(task.executionEngine)
                 : null,
-              task.modelName,
+              formatTaskModelName(task.modelName),
               task.mode,
               relativeTime(task.updatedAt || task.startedAt),
             ]

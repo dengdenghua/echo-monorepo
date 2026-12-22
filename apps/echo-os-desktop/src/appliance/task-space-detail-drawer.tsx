@@ -25,6 +25,8 @@ import {
   LEASE_STATE_LABELS,
   RECOVERY_ACTION_LABELS,
   executionEngineLabel,
+  formatTaskModelName,
+  formatTaskSummaryText,
   statusMeta,
 } from "./task-space-card";
 import type { EchoTaskProjection } from "@/appliance/task-space";
@@ -104,8 +106,8 @@ export function TaskDetailDrawer({
               <div className="text-[12px] font-semibold uppercase text-muted-foreground">
                 任务目标
               </div>
-              <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                {task.summary}
+              <p className="mt-1.5 whitespace-pre-line text-xs leading-5 text-muted-foreground">
+                {formatTaskSummaryText(task.summary)}
               </p>
             </section>
           )}
@@ -127,7 +129,7 @@ export function TaskDetailDrawer({
             {[
               ["Agent", task.agentId || "未记录"],
               ["引擎", executionEngineLabel(task.executionEngine)],
-              ["模型", task.modelName || "自动选择"],
+              ["模型", formatTaskModelName(task.modelName) || "自动选择"],
               ["模式", task.mode || "默认"],
               ["类型", task.kind || "task"],
               ["线程", task.threadId ? task.threadId.slice(0, 8) : "未关联"],

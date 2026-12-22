@@ -1,6 +1,7 @@
 import { EchoAPIError, apiGet } from "@/core/api/request";
 
 import {
+  normalizeWorkspaceArtifactRef,
   parseWorkspaceOutputRef,
   type WorkspaceOutputArea,
   workspaceOutputRef,
@@ -77,6 +78,63 @@ async function listWorkspaceOutputArea(
   return data.files ?? [];
 }
 
+export function canonicalArtifactKey(
+  rawPath: string,
+  workDir?: string | null,
+): string {
+  const workspaceOutput = parseWorkspaceOutputRef(rawPath);
+  if (workspaceOutput) {
+    return workspaceOutput.relativePath
+      .replaceAll("\\", "/")
+      .replace(/^\/+/, "")
+      .toLowerCase();
+  }
+  let key = rawPath.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  if (!key) return "";
+  const normalizedWorkDir = workDir
+    ? workDir.trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
+    : "";
+  if (normalizedWorkDir && key.toLowerCase().startsWith(`${normalizedWorkDir}/`)) {
+    key = key.slice(normalizedWorkDir.length + 1);
+  }
+  key = key
+    .replace(/^\/mnt\/user-data\/outputs\//i, "")
+    .replace(/^output\/(?:final|stages|deploy|upload)\//i, "")
+    .replace(/^output\//i, "")
+    .replace(/^\/+/, "");
+  return key.toLowerCase();
+}
+
+export function dedupeArtifactRefs(
+  primary: readonly string[],
+  fallback: readonly string[] = [],
+  threadId?: string,
+): string[] {
+  const merged: string[] = [];
+  const seenKeys = new Set<string>();
+  const seenWorkspaceKeys = new Set<string>();
+  for (const rawArtifact of [...primary, ...fallback]) {
+    const trimmed = rawArtifact.trim();
+    if (!trimmed) continue;
+    const normalized = normalizeWorkspaceArtifactRef(trimmed, threadId);
+    if (isInternalArtifactRef(normalized)) continue;
+    const key = canonicalArtifactKey(normalized);
+    if (!key || seenKeys.has(key)) continue;
+    const isWorkspaceRef = Boolean(parseWorkspaceOutputRef(normalized));
+    if (
+      !isWorkspaceRef &&
+      seenWorkspaceKeys.size > 0 &&
+      Array.from(seenWorkspaceKeys).some((wsKey) => key.endsWith(`/${wsKey}`))
+    ) {
+      continue;
+    }
+    seenKeys.add(key);
+    if (isWorkspaceRef) seenWorkspaceKeys.add(key);
+    merged.push(normalized);
+  }
+  return merged;
+}
+
 export async function listWorkspaceArtifactRefs(
   threadId: string,
   signal?: AbortSignal,
@@ -97,7 +155,10 @@ export async function listWorkspaceArtifactRefs(
         area: file.area,
         relativePath: file.relative_path,
       });
-      const key = `${file.path || file.area}:${file.relative_path}`;
+      const key = file.relative_path
+        .replaceAll("\\", "/")
+        .replace(/^\/+/, "")
+        .toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
       refs.push(ref);

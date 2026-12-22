@@ -8,7 +8,7 @@ import {
   workspaceArtifactsQueryKey,
 } from "@/core/artifacts/use-workspace-artifacts";
 import { normalizeWorkspaceArtifactRef } from "@/core/artifacts/utils";
-import { isInternalArtifactRef } from "@/core/artifacts/workspace-outputs";
+import { dedupeArtifactRefs } from "@/core/artifacts/workspace-outputs";
 import { streamPhaseOf } from "@/core/realtime/stream-vitals";
 import { cn } from "@/lib/utils";
 
@@ -199,16 +199,7 @@ function mergeArtifacts(
   fallback: string[],
   threadId: string,
 ) {
-  const merged: string[] = [];
-  const seen = new Set<string>();
-  for (const rawArtifact of [...primary, ...fallback]) {
-    const artifact = normalizeWorkspaceArtifactRef(rawArtifact, threadId);
-    if (isInternalArtifactRef(artifact)) continue;
-    if (seen.has(artifact)) continue;
-    seen.add(artifact);
-    merged.push(artifact);
-  }
-  return merged;
+  return dedupeArtifactRefs(primary, fallback, threadId);
 }
 
 function artifactsEqual(left: string[], right: string[]) {

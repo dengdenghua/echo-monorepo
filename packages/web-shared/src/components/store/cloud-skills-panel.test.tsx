@@ -369,7 +369,7 @@ describe("CloudSkillsPanel", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByText("已安装 1 · 当前目录 1")).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: /^pdf/ }),
+      screen.getByRole("button", { name: /^PDF 文档处理/ }),
     );
     const dialog = screen.getByRole("dialog");
     const select = within(dialog).getByRole("combobox", { name: "来源版本" });
@@ -667,7 +667,7 @@ describe("CloudSkillsPanel", () => {
       ),
     ).toBeVisible();
     expect(screen.getByText("已安装 2 · 当前目录 3")).toBeVisible();
-    expect(screen.getByText("pdf")).toBeVisible();
+    expect(screen.getByText("PDF 文档处理")).toBeVisible();
     expect(screen.queryByText("android.tap")).not.toBeInTheDocument();
     expect(screen.queryByText(/HTTP 404/)).not.toBeInTheDocument();
   });

@@ -214,11 +214,9 @@ export function useWorkbenchAutoBehaviour({
       !agentRunSettled ||
       !hasCurrentTurnAgentResponse ||
       hasRenderableAgentWorkbench ||
-      // A user-opened artifact is valid workbench content even when this
-      // historical turn has no replayable agent events. Without this guard,
-      // the empty-workbench cleanup closes the panel in the same render batch
-      // that a markdown Office/PDF link opens it.
-      (agentWorkbenchTab === "artifacts" && artifacts.length > 0) ||
+      // Never close an open workbench that already owns thread artifacts,
+      // even if a follow-up turn produces only plain text without new tools.
+      artifacts.length > 0 ||
       artifactsOpen ||
       showAgentPlan ||
       previewBlocks ||
@@ -253,11 +251,15 @@ export function useWorkbenchAutoBehaviour({
   ]);
 
   useEffect(() => {
-    if (isLoading) {
+    if (isLoading && !(agentWorkbenchManuallyOpened && agentWorkbenchTabTouched)) {
       setAgentWorkbenchTabTouched(false);
-
     }
-  }, [isLoading, setAgentWorkbenchTabTouched]);
+  }, [
+    agentWorkbenchManuallyOpened,
+    agentWorkbenchTabTouched,
+    isLoading,
+    setAgentWorkbenchTabTouched,
+  ]);
 
   useEffect(() => {
     if (

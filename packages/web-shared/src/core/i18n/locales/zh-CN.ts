@@ -9335,7 +9335,7 @@ export const zhCN: Translations = {
       offline: "离线",
       reconnecting: "连接中",
       reconnect: "重新连接",
-      searchPlaceholder: "文件名、正文、OCR、路径或应用",
+      searchPlaceholder: "搜索文件名、正文或路径",
       searchAria: "搜索",
       searchIn: "在 {label} 中搜索：",
       scopeFilterAria: "搜索范围筛选",

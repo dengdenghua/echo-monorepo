@@ -16,6 +16,7 @@ import re
 import shutil
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -640,24 +641,28 @@ class CloudCatalog(
         require_trusted = not (_support.REPO / ".git").exists()
         statuses: dict[str, dict[str, Any]] = {}
         requested_package_id = package_id
+        candidate_items: list[tuple[str, dict[str, Any]]] = []
         for item in self._status_items(installed, local_only=local_only):
             item_package_id = str(item.get("plugin") or item.get("id") or "").strip()
             if requested_package_id is not None and item_package_id != requested_package_id:
                 continue
             if not item_package_id:
                 continue
+            candidate_items.append((item_package_id, item))
+
+        def _evaluate(entry: tuple[str, dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+            item_package_id, item = entry
             catalog_id = str(item.get("id") or item_package_id)
             kind = str(item.get("kind") or "connector")
             if bool(item.get("factory_seed")) and activation_store.is_factory(item_package_id):
-                statuses[item_package_id] = build_factory_seed_status(
+                return item_package_id, build_factory_seed_status(
                     package_id=item_package_id,
                     catalog_id=catalog_id,
                     kind=kind,
                     item=item,
                     activation_store=activation_store,
                 )
-                continue
-            statuses[item_package_id] = build_cloud_plugin_status(
+            return item_package_id, build_cloud_plugin_status(
                 self,
                 package_id=item_package_id,
                 catalog_id=catalog_id,
@@ -670,6 +675,15 @@ class CloudCatalog(
                 workbench_package_store_cls=WorkbenchPackageStore,
                 verify_marketplace_package_trust_fn=verify_marketplace_package_trust,
             )
+
+        if requested_package_id is None and len(candidate_items) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(candidate_items))) as pool:
+                for item_package_id, payload in pool.map(_evaluate, candidate_items):
+                    statuses[item_package_id] = payload
+        else:
+            for entry in candidate_items:
+                item_package_id, payload = _evaluate(entry)
+                statuses[item_package_id] = payload
         return statuses
 
     def set_workbench_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:

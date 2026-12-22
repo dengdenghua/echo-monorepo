@@ -6,7 +6,8 @@ import { taskWorkspaceRoute } from "@/core/router/task-workspace-route";
 import { worktreeCopy } from "@/core/i18n/locales/worktrees";
 import { sessionStatusCopy } from "@/core/i18n/locales/session-status";
 import { registerSessionStatusMenu } from "@/core/realtime/session-status-menu";
-import { artifactDisplayPath } from "@/core/artifacts/utils";
+import { artifactDisplayPath, parseWorkspaceOutputRef } from "@/core/artifacts/utils";
+import { canonicalArtifactKey } from "@/core/artifacts/workspace-outputs";
 import { getFileIcon, getFileName } from "@/core/utils/files";
 import { useOptionalArtifacts } from "./artifacts/context";
 import {
@@ -339,19 +340,33 @@ export function WorkspaceContextMenu({
   const outputs = useMemo(() => {
     const merged: string[] = [];
     const seen = new Set<string>();
-    const append = (rawPath: string) => {
+    const seenWorkspaceKeys = new Set<string>();
+    const seenBasenames = new Set<string>();
+    const append = (rawPath: string, fromContext: boolean) => {
       const trimmed = rawPath.trim();
       if (!trimmed) return;
-      const key = trimmed.replace(/\\/g, "/");
-      if (seen.has(key)) return;
+      const key = canonicalArtifactKey(trimmed, workDir);
+      const basename = getFileName(trimmed).trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      const isWorkspaceRef = Boolean(parseWorkspaceOutputRef(trimmed));
+      if (
+        !isWorkspaceRef &&
+        seenWorkspaceKeys.size > 0 &&
+        Array.from(seenWorkspaceKeys).some((wsKey) => key.endsWith(`/${wsKey}`))
+      ) {
+        return;
+      }
+      if (!fromContext && basename && seenBasenames.has(basename)) return;
       seen.add(key);
+      if (isWorkspaceRef) seenWorkspaceKeys.add(key);
+      if (basename) seenBasenames.add(basename);
       merged.push(trimmed);
     };
-    for (const file of contextArtifacts ?? []) append(file);
+    for (const file of contextArtifacts ?? []) append(file, true);
     for (const file of extractOutputPathsFromEvents(allEvents ?? events))
-      append(file);
+      append(file, false);
     return merged;
-  }, [contextArtifacts, events, allEvents]);
+  }, [contextArtifacts, events, allEvents, workDir]);
   const backgroundRows = useSessionBackgroundTasks(
     context || environment ? threadId : undefined,
     events,

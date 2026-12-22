@@ -468,6 +468,14 @@ export function IntentDesktopSurface({
       return;
     }
     if (
+      typeof document !== "undefined" &&
+      document.querySelector(
+        '[data-testid="skydive-mini-pill"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]',
+      )
+    ) {
+      return;
+    }
+    if (
       target.closest(
         "button, a, input, select, textarea, [role='button'], [role='tab'], [role='dialog'], [data-desktop-interactive], [data-task-card]",
       )
