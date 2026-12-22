@@ -46,6 +46,27 @@ export function approvalForTurn(
   );
 }
 
+/** First meaningful answer line as plain text for the one-line sticker. */
+export function plainSummaryLine(text: string | undefined): string {
+  if (!text) return "";
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || /^(?:[-*_]{3,}|`{3}.*|\|.*)$/.test(line)) continue;
+    const plain = line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*|__|~~/g, "")
+      .trim();
+    if (plain) return plain;
+  }
+  return "";
+}
+
 export function EchoTaskSticker({
   locale,
   turn,
@@ -125,7 +146,7 @@ export function EchoTaskSticker({
   const detail = waiting
     ? String(waiting.params.tool || waiting.params.command || "")
     : done
-      ? answer?.split("\n")[0] || files[0]?.title || title
+      ? plainSummaryLine(answer) || files[0]?.title || title
       : "";
   const face = (
     <>

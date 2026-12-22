@@ -430,6 +430,9 @@ def _serve_output_file(
         allow_scripts=True,
         stat_result=stat,
         headers={"X-Echo-Modified-Us": str(stat.st_mtime_ns // 1000)},
+        # Only page loads (preview iframe / new tab) get the Web Storage
+        # stand-in; fetch() reads for editing keep the exact bytes on disk.
+        storage_shim=request.headers.get("sec-fetch-dest") in {"document", "iframe", "frame"},
     )
 
 

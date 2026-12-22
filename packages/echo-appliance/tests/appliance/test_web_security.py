@@ -30,6 +30,21 @@ def _app(
     def read_state():
         return {"ok": True}
 
+    @app.get("/api/threads/demo/outputs/dashboard.html")
+    def read_artifact_html():
+        from fastapi.responses import Response
+
+        return Response(
+            "<h1>demo</h1>",
+            media_type="text/html",
+            headers={
+                "Content-Security-Policy": (
+                    "sandbox allow-scripts allow-forms allow-popups allow-modals; "
+                    "frame-ancestors 'self'"
+                ),
+            },
+        )
+
     @app.post("/api/state")
     def change_state():
         return {"ok": True}
@@ -71,6 +86,19 @@ def test_every_http_response_gets_a_strict_browser_policy() -> None:
     assert response.headers["x-frame-options"] == "SAMEORIGIN"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["referrer-policy"] == "no-referrer"
+
+
+def test_route_level_sandbox_csp_is_preserved() -> None:
+    with TestClient(_app()) as client:
+        response = client.get("/api/threads/demo/outputs/dashboard.html")
+
+    assert response.status_code == 200
+    assert (
+        response.headers["content-security-policy"]
+        == "sandbox allow-scripts allow-forms allow-popups allow-modals; frame-ancestors 'self'"
+    )
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
 
 
 def test_explicit_frame_and_connect_origins_are_exactly_allowlisted() -> None:

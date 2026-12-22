@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/test/harness";
 
 import type { PendingApproval, Turn } from "@/core/realtime/items";
-import { EchoTaskSticker } from "./echo-task-sticker";
+import { EchoTaskSticker, plainSummaryLine } from "./echo-task-sticker";
 
 const turn: Turn = {
   id: "turn-1",
@@ -104,6 +104,17 @@ describe("EchoTaskSticker", () => {
     };
     rerender(<EchoTaskSticker {...props} turn={refused} completed />);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("strips markdown markers from the sticker summary line", () => {
+    expect(
+      plainSummaryLine(
+        "---\n**结论：本次巡检在 `e:\\AGENT\\echo-monorepo` 处拦截**\n后续",
+      ),
+    ).toBe("结论：本次巡检在 e:\\AGENT\\echo-monorepo 处拦截");
+    expect(plainSummaryLine("### [报告](https://example.com) 已就绪")).toBe(
+      "报告 已就绪",
+    );
   });
 
   it("reviews the matching request and opens the completed turn's own answer", () => {

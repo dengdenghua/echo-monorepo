@@ -145,6 +145,27 @@ export interface DesktopSystemAppContentProps {
  * Keeps `DesktopShell` focused on window management while preserving lazy
  * chunk boundaries for heavy panels.
  */
+export function WindowLoadingFallback({ label = "正在加载…" }: { label?: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="system-app-loading-fallback"
+      className="flex size-full min-h-[240px] flex-col gap-4 p-6"
+    >
+      <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+        <span className="size-4 animate-spin rounded-full border-2 border-foreground/15 border-t-foreground/60" />
+        <span>{label}</span>
+      </div>
+      <div className="space-y-2.5">
+        <div className="h-4 w-1/3 animate-pulse rounded-lg bg-foreground/[0.06]" />
+        <div className="h-16 w-full animate-pulse rounded-2xl bg-foreground/[0.05]" />
+        <div className="h-16 w-full animate-pulse rounded-2xl bg-foreground/[0.04]" />
+      </div>
+    </div>
+  );
+}
+
 export function DesktopSystemAppContent({
   app,
   user,
@@ -187,7 +208,7 @@ export function DesktopSystemAppContent({
         user?.actor_id ||
         undefined;
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开设置…" />}>
           <AccountSecurityPanel
             open={settings.open}
             onBusyChange={settings.onBusyChange}
@@ -214,7 +235,7 @@ export function DesktopSystemAppContent({
 
     case "activity-monitor":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开活动监视器…" />}>
           <ActivityMonitorPanel
             onClose={activityMonitor.onClose}
             visible={activityMonitor.visible}
@@ -224,7 +245,7 @@ export function DesktopSystemAppContent({
 
     case "files":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开文件…" />}>
           <FileManager
             initialShowTrash={files.initialShowTrash}
             onAskAgent={(context) => {
@@ -247,7 +268,7 @@ export function DesktopSystemAppContent({
 
     case "photos":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开照片…" />}>
           <PhotosPanel
             open
             searchRequest={photos.searchRequest}
@@ -263,7 +284,7 @@ export function DesktopSystemAppContent({
 
     case "hub":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开应用中心…" />}>
           <HubPanel
             open
             canManageDevice={isDeviceOperator}
@@ -287,7 +308,7 @@ export function DesktopSystemAppContent({
 
     case "storage-center":
       return isDeviceOperator ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开存储中心…" />}>
           <StorageCenterPanel
             open
             onClose={storageCenter.onClose}
@@ -298,7 +319,7 @@ export function DesktopSystemAppContent({
 
     case "device-link":
       return isDeviceOperator ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开设备互联…" />}>
           <DeviceLinkPanel
             open
             intent={deviceLink.intent}
@@ -310,7 +331,7 @@ export function DesktopSystemAppContent({
 
     case "task-space":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开任务空间…" />}>
           <TaskSpacePanel
             open
             focusTaskRequest={taskSpace.focusTaskRequest}
@@ -344,7 +365,7 @@ export function DesktopSystemAppContent({
 
     case "decision-inbox":
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WindowLoadingFallback label="正在打开审批收件箱…" />}>
           <DecisionInbox
             projection={taskSpace.projection}
             loading={taskSpace.loading}

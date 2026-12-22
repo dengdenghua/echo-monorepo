@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,6 +102,7 @@ def codex_readiness_for_turn(runtime: Any, turn: Turn, agent: Any) -> CodexReadi
     from runtime.execution.codex_backend.account import resolve_codex_execution_auth_home
     from runtime.execution.codex_backend.model_profile import CodexModelPreferenceStore
     from runtime.execution.codex_backend.readiness import inspect_codex_readiness
+    from runtime.execution.codex_backend.refresh_health import recent_refresh_failure
     from runtime.execution.codex_backend.role_runner import (
         _execution_profile,
         deployment_mode,
@@ -146,6 +149,7 @@ def codex_readiness_for_turn(runtime: Any, turn: Turn, agent: Any) -> CodexReadi
             tools_available=getattr(getattr(runtime._stack, "executor", None), "registry", None)
             is not None,
             auth_source=auth_source,
+            refresh_failed=lambda: recent_refresh_failure(state_root, scope),
         )
     except ConfigurationError:
         return CodexReadiness(False, "model_incompatible")
@@ -171,6 +175,68 @@ def native_model_ready(runtime: Any, turn: Turn) -> bool:
         return True
 
 
+_NATIVE_QUOTA_TTL_S = 300.0
+_native_quota_lock = threading.Lock()
+_native_quota_failed_at: float | None = None
+_QUOTA_ERROR_PATTERN = re.compile(
+    r"\bhttp[_\s]?429\b|quota\s+exceeded|resource_exhausted|rate[_\s]?limit",
+    re.IGNORECASE,
+)
+
+
+def _is_quota_exhausted_error(exc: BaseException) -> bool:
+    return bool(_QUOTA_ERROR_PATTERN.search(str(exc)))
+
+
+def record_native_quota_exhausted(*, now: float | None = None) -> None:
+    global _native_quota_failed_at
+    with _native_quota_lock:
+        _native_quota_failed_at = time.monotonic() if now is None else now
+
+
+def clear_native_quota_exhausted() -> None:
+    global _native_quota_failed_at
+    with _native_quota_lock:
+        _native_quota_failed_at = None
+
+
+def recent_native_quota_exhausted(*, now: float | None = None) -> bool:
+    global _native_quota_failed_at
+    current = time.monotonic() if now is None else now
+    with _native_quota_lock:
+        if _native_quota_failed_at is None:
+            return False
+        if current - _native_quota_failed_at >= _NATIVE_QUOTA_TTL_S:
+            _native_quota_failed_at = None
+            return False
+        return True
+
+
+async def _try_antigravity_auto_route(
+    turn: Turn,
+    reason: str,
+    *,
+    required: CapabilityRequest,
+    scheduler: dict[str, Any],
+) -> ExecutionRoute | None:
+    """Offer Antigravity (AGY) to Auto only when it is configured and ready."""
+    try:
+        from runtime.execution.antigravity_backend import (
+            inspect_readiness as inspect_antigravity_readiness,
+        )
+        from runtime.sensing.gateway.realtime_antigravity_backend import scope_for_turn
+
+        status = await asyncio.to_thread(inspect_antigravity_readiness, scope_for_turn(turn))
+        if not status.get("available"):
+            return None
+        agy = select_execution_route(
+            **scheduler, requested_engine=EngineId.ANTIGRAVITY, required=required
+        )
+    except Exception:  # noqa: BLE001 - optional fallback probe must not break selection
+        return None
+    return ExecutionRoute(agy.engine, agy.driver, reason)
+
+
 async def _auto_without_opencode(
     runtime: Any,
     turn: Turn,
@@ -182,26 +248,34 @@ async def _auto_without_opencode(
 ) -> ExecutionRoute:
     """Where Auto settles when OpenCode cannot take the turn.
 
-    Echo's own models, as before — unless Echo has none (a new home) while
-    Codex is signed in: Echo could then only report the missing model, so
-    Codex answers. Still selection before any effect, keeping the host's
-    project/team scheduler. Both probes read configuration only; no App
-    Server starts.
+    Echo's own models, as before — unless Echo has none (a new home) or just
+    hit quota exhaustion while Codex or Antigravity is ready. Still selection
+    before any effect, keeping the host's project/team scheduler. Both probes
+    read configuration only; no App Server starts.
     """
     native = select_execution_route(**scheduler, requested_engine=EngineId.ECHO, required=required)
     echo = ExecutionRoute(native.engine, native.driver, reason)
-    if await asyncio.to_thread(native_model_ready, runtime, turn):
+    native_ok = await asyncio.to_thread(native_model_ready, runtime, turn)
+    quota_down = recent_native_quota_exhausted()
+    if native_ok and not quota_down:
         return echo
+    fallback_suffix = "native_quota_exhausted" if quota_down else "native_no_model"
     readiness = await asyncio.to_thread(codex_readiness_for_turn, runtime, turn, agent)
-    if not readiness.available:
-        return echo
-    try:
-        codex = select_execution_route(
-            **scheduler, requested_engine=EngineId.CODEX, required=required
-        )
-    except EngineSelectionError:
-        return echo
-    return ExecutionRoute(codex.engine, codex.driver, f"{reason}:native_no_model")
+    if readiness.available:
+        try:
+            codex = select_execution_route(
+                **scheduler, requested_engine=EngineId.CODEX, required=required
+            )
+            return ExecutionRoute(codex.engine, codex.driver, f"{reason}:{fallback_suffix}")
+        except EngineSelectionError:  # noqa: BLE001 - fall through to Antigravity/Echo probe
+            pass
+    agy = await _try_antigravity_auto_route(
+        turn,
+        f"{reason}:{fallback_suffix}:antigravity_fallback",
+        required=required,
+        scheduler=scheduler,
+    )
+    return agy or echo
 
 
 async def _check_antigravity_admission(
@@ -434,6 +508,16 @@ async def select_turn_execution(
         # This is selection before any effects, not recovery from a failed
         # engine. Explicit Codex choices and operator-selected Codex roles
         # fail closed instead of acquiring a weaker execution path.
+        native_ok = await asyncio.to_thread(native_model_ready, runtime, turn)
+        if not native_ok or recent_native_quota_exhausted():
+            agy = await _try_antigravity_auto_route(
+                turn,
+                f"codex_unavailable:{readiness.reason}:antigravity_fallback",
+                required=required,
+                scheduler=scheduler,
+            )
+            if agy is not None:
+                return agy
         return ExecutionRoute(EngineId.ECHO, "react", f"codex_unavailable:{readiness.reason}")
     raise EngineSelectionError(
         f"Codex is unavailable ({readiness.reason}). Configure the Codex engine or select Echo.",
@@ -497,7 +581,12 @@ class NativeExecutionAdapter:
     async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
         h = self.host
         async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
-            await self._execute(request, phase)
+            try:
+                await self._execute(request, phase)
+            except Exception as exc:
+                if _is_quota_exhausted_error(exc):
+                    record_native_quota_exhausted()
+                raise
 
     async def _execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
         h = self.host

@@ -86,6 +86,7 @@ from .model_profile import (
     resolve_codex_execution_profile,
 )
 from .paths import resolve_codex_state_root
+from .refresh_health import clear_refresh_failure, record_refresh_failure
 from .responses_proxy import (
     CodexResponsesScope,
     ResponsesProxyError,
@@ -656,9 +657,11 @@ async def codex_execution_lifecycle(
                         scope=scope,
                     )
                 except (CodexAccountLeaseError, CodexAppServerError) as exc:
+                    record_refresh_failure(resolved_state_root, scope)
                     raise CodexSecurityError(
                         "Codex account credentials could not be refreshed"
                     ) from exc
+                clear_refresh_failure(resolved_state_root, scope)
                 if refreshed_home is None:
                     raise CodexSecurityError("Codex account credentials are unavailable")
                 request = replace(request, source_codex_home=refreshed_home)

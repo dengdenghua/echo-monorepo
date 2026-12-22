@@ -22,11 +22,9 @@ become documents, so they only get ``nosniff``.
 from __future__ import annotations
 
 import mimetypes
+import re
 from os import PathLike
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from fastapi.responses import FileResponse
+from typing import Any
 
 # Same-origin framing stays allowed (the workspace previews iframe these
 # URLs); cross-origin clickjacking stays blocked, matching the app-wide
@@ -163,9 +161,15 @@ def untrusted_file_response(
     media_type: str | None = None,
     allow_scripts: bool = False,
     headers: dict[str, str] | None = None,
+    storage_shim: bool = False,
     **kwargs: Any,
-) -> FileResponse:
-    """``FileResponse`` for user/agent-generated content with sandbox headers."""
+) -> Any:
+    """``FileResponse`` for user/agent-generated content with sandbox headers.
+
+    ``storage_shim`` (documents only) prepends :data:`SANDBOX_STORAGE_SHIM` to
+    scripted HTML so pages that read ``localStorage`` keep working inside the
+    opaque origin instead of dying on the first ``SecurityError``.
+    """
     from fastapi.responses import FileResponse
 
     resolved_type = media_type or guess_media_type(filename or path)
@@ -177,6 +181,13 @@ def untrusted_file_response(
             download=download,
         )
     )
+    if storage_shim and allow_scripts and not download and is_html_media_type(resolved_type):
+        shimmed = _read_with_storage_shim(path)
+        if shimmed is not None:
+            from fastapi.responses import Response
+
+            merged.setdefault("Cache-Control", "no-store")
+            return Response(shimmed, media_type=resolved_type, headers=merged)
     return FileResponse(
         path,
         media_type=resolved_type,
@@ -186,10 +197,56 @@ def untrusted_file_response(
     )
 
 
+#: Opaque-origin documents throw ``SecurityError`` on Web Storage access.
+#: Agent-built pages commonly persist a theme or tab in ``localStorage`` at
+#: start-up; without this in-memory stand-in the whole script aborts and the
+#: page renders with empty charts and dead buttons. Nothing is persisted and
+#: no origin privilege is granted.
+SANDBOX_STORAGE_SHIM = (
+    "<script>(function(){function m(){var d=new Map();return{get length(){return d.size},"
+    "key:function(i){return Array.from(d.keys())[i]||null},"
+    "getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},"
+    "setItem:function(k,v){d.set(String(k),String(v))},"
+    "removeItem:function(k){d.delete(String(k))},clear:function(){d.clear()}}}"
+    '["localStorage","sessionStorage"].forEach(function(n){try{window[n].getItem("_")}'
+    "catch(e){try{Object.defineProperty(window,n,{configurable:true,value:m()})}catch(_){}}})})();"
+    "</script>"
+)
+
+_SHIM_MAX_BYTES = 8 * 1024 * 1024
+_HEAD_OPEN = re.compile(rb"<head(?:\s[^>]*)?>", re.IGNORECASE)
+_HTML_OPEN = re.compile(rb"<html(?:\s[^>]*)?>", re.IGNORECASE)
+_DOCTYPE = re.compile(rb"^\s*<!doctype[^>]*>", re.IGNORECASE)
+
+
+def inject_storage_shim(document: bytes) -> bytes:
+    """Insert :data:`SANDBOX_STORAGE_SHIM` before any page script runs."""
+    shim = SANDBOX_STORAGE_SHIM.encode()
+    for pattern in (_HEAD_OPEN, _HTML_OPEN, _DOCTYPE):
+        match = pattern.search(document)
+        if match:
+            return document[: match.end()] + shim + document[match.end() :]
+    return shim + document
+
+
+def _read_with_storage_shim(path: str | PathLike[str]) -> bytes | None:
+    from pathlib import Path
+
+    try:
+        target = Path(path)
+        if target.stat().st_size > _SHIM_MAX_BYTES:
+            return None
+        return inject_storage_shim(target.read_bytes())
+    except OSError:
+        return None
+
+
 __all__ = [
     "SANDBOX_CSP",
     "SANDBOX_SCRIPTS_CSP",
+    "SANDBOX_STORAGE_SHIM",
     "guess_media_type",
+    "inject_storage_shim",
     "is_html_media_type",
     "untrusted_content_headers",
     "untrusted_file_response",

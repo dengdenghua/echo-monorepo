@@ -1,0 +1,140 @@
+"""Regression tests for Codex refresh cooldown, HTML storage shim, and AGY auto-fallback."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from runtime.execution.codex_backend.readiness import inspect_codex_readiness
+from runtime.execution.codex_backend.refresh_health import (
+    REFRESH_FAILURE_TTL_S,
+    clear_refresh_failure,
+    recent_refresh_failure,
+    record_refresh_failure,
+)
+from runtime.execution.engines import EngineId
+from runtime.platform.models import ParsedIntent
+from runtime.sensing.gateway import realtime_execution
+from runtime.sensing.gateway._untrusted_content import (
+    SANDBOX_SCRIPTS_CSP,
+    SANDBOX_STORAGE_SHIM,
+)
+from runtime.sensing.gateway.workspaces_router import create_workspaces_router
+
+
+def test_codex_refresh_failure_cooldown_roundtrip(tmp_path: Path, monkeypatch: Any) -> None:
+    scope = SimpleNamespace(tenant_id="local", actor_id="owner")
+    clear_refresh_failure(tmp_path, scope)
+    record_refresh_failure(tmp_path, scope, now=100.0)
+    assert recent_refresh_failure(tmp_path, scope, now=101.0) is True
+    assert recent_refresh_failure(tmp_path, scope, now=100.0 + REFRESH_FAILURE_TTL_S) is False
+
+    record_refresh_failure(tmp_path, scope, now=200.0)
+    profile = SimpleNamespace(compatible=True, proxy_required=False)
+    monkeypatch.setattr(
+        "runtime.execution.codex_backend.readiness.resolve_codex_app_server_command",
+        lambda: ["codex", "app-server"],
+    )
+    monkeypatch.setattr(
+        "runtime.execution.codex_backend.role_runner.require_codex_backend_enabled",
+        lambda: None,
+    )
+    res = inspect_codex_readiness(
+        profile,
+        auth_source=lambda: tmp_path,
+        tools_available=True,
+        refresh_failed=lambda: recent_refresh_failure(tmp_path, scope, now=201.0),
+    )
+    assert res.available is False
+    assert res.reason == "account_refresh_failed"
+
+    clear_refresh_failure(tmp_path, scope)
+    assert recent_refresh_failure(tmp_path, scope, now=201.0) is False
+
+
+def test_workspace_html_storage_shim_only_on_document_loads(tmp_path: Path) -> None:
+    app = FastAPI()
+    app.include_router(create_workspaces_router(workspace_root=tmp_path))
+    client = TestClient(app)
+
+    client.get("/api/workspaces/th-shim")
+    raw_html = "<!doctype html><html><head></head><body><script>localStorage.getItem('t')</script></body></html>"
+    (tmp_path.resolve() / "th-shim" / "output" / "dash.html").write_text(raw_html, encoding="utf-8")
+
+    iframe_resp = client.get(
+        "/api/threads/th-shim/outputs/dash.html",
+        headers={"Sec-Fetch-Dest": "iframe"},
+    )
+    assert iframe_resp.status_code == 200
+    assert iframe_resp.headers["content-security-policy"] == SANDBOX_SCRIPTS_CSP
+    assert SANDBOX_STORAGE_SHIM in iframe_resp.text
+    assert iframe_resp.text.index(SANDBOX_STORAGE_SHIM) < iframe_resp.text.index(
+        "localStorage.getItem"
+    )
+
+    fetch_resp = client.get(
+        "/api/threads/th-shim/outputs/dash.html",
+        headers={"Sec-Fetch-Dest": "empty"},
+    )
+    assert fetch_resp.status_code == 200
+    assert fetch_resp.text == raw_html
+
+
+def test_auto_routing_falls_back_to_antigravity_when_codex_and_native_down(
+    monkeypatch: Any,
+) -> None:
+    from runtime.protocol import Turn, TurnParams
+
+    turn = Turn(
+        threadId="thread-agy",
+        executionWorkspacePath=".",
+        params=TurnParams(threadId="thread-agy", executionEngine="auto"),
+    )
+    intent = ParsedIntent(
+        raw="implement a python helper",
+        normalized_goal="implement a python helper",
+        intent_type="refactor",
+        user_context={"mode": "code"},
+    )
+    monkeypatch.setattr(
+        realtime_execution,
+        "codex_readiness_for_turn",
+        lambda _rt, _t, _a: SimpleNamespace(available=False, reason="account_refresh_failed"),
+    )
+    monkeypatch.setattr(
+        realtime_execution,
+        "native_model_ready",
+        lambda _rt, _t: True,
+    )
+    monkeypatch.setattr(
+        "runtime.execution.antigravity_backend.inspect_readiness",
+        lambda _scope: {"available": True, "reason": None},
+    )
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_antigravity_backend.scope_for_turn",
+        lambda _turn: None,
+    )
+    realtime_execution.record_native_quota_exhausted()
+    try:
+        route = asyncio.run(
+            realtime_execution.select_turn_execution(
+                SimpleNamespace(_stack=None),
+                turn,
+                SimpleNamespace(capabilities={}),
+                intent,
+                project_command=False,
+                group_fanout=False,
+                topology_id=None,
+                codex_partner=False,
+                reflection_fast_path=False,
+            )
+        )
+    finally:
+        realtime_execution.clear_native_quota_exhausted()
+    assert route.engine is EngineId.ANTIGRAVITY
+    assert "antigravity_fallback" in route.reason

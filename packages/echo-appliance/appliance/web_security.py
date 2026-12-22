@@ -281,25 +281,34 @@ class ApplianceWebSecurityMiddleware:
         is_embed_proxy_fetch = str(scope.get("path") or "").startswith(
             "/api/appliance/embed-proxy/fetch"
         )
-        security_headers: dict[bytes, bytes] = {
+        base_headers: dict[bytes, bytes] = {
             b"referrer-policy": b"no-referrer",
             b"x-content-type-options": b"nosniff",
             b"x-frame-options": b"SAMEORIGIN",
         }
-        if not is_embed_proxy_fetch:
-            security_headers[b"content-security-policy"] = self._content_security_policy(
-                scope, host_header
-            ).encode("ascii")
+        default_csp = (
+            None
+            if is_embed_proxy_fetch
+            else self._content_security_policy(scope, host_header).encode("ascii")
+        )
 
         async def _send(message: dict[str, Any]) -> None:
             if message.get("type") == "http.response.start":
                 original = list(message.get("headers") or ())
+                # Preserve stricter or sandboxed route-level CSP headers (such as
+                # untrusted HTML artifact previews served in an opaque origin).
+                has_route_csp = any(
+                    key.lower() == b"content-security-policy" for key, _ in original
+                )
                 original = [
-                    (key, value) for key, value in original if key.lower() not in security_headers
+                    (key, value) for key, value in original if key.lower() not in base_headers
                 ]
+                extra = list(base_headers.items())
+                if default_csp is not None and not has_route_csp:
+                    extra.append((b"content-security-policy", default_csp))
                 message = {
                     **message,
-                    "headers": [*original, *security_headers.items()],
+                    "headers": [*original, *extra],
                 }
             await send(message)
 

@@ -295,17 +295,26 @@ export function useIntentComposerState({
         : basePrompt;
     const agentName = selectedAgent?.name ?? "Echo";
     if (intent === "dispatch" && onDispatchIntent) {
+      const toastId = toast.loading(`正在提交给 ${agentName}…`);
       const dispatchPromise =
         files.length > 0
           ? onDispatchIntent(effectivePrompt, selectedAgent?.id, files)
           : onDispatchIntent(effectivePrompt, selectedAgent?.id);
-      void dispatchPromise.then((accepted) => {
-        if (!accepted) return;
-        toast.success(`已交给 ${agentName}，在后台执行`, {
-          description:
-            "进展会出现在桌面卡片和 Dock 任务轨上；需要授权时会停在任务空间等你批准。",
+      void dispatchPromise
+        .then((accepted) => {
+          if (!accepted) {
+            toast.dismiss(toastId);
+            return;
+          }
+          toast.success(`已交给 ${agentName}，在后台执行`, {
+            id: toastId,
+            description:
+              "进展会出现在桌面卡片和 Dock 任务轨上；需要授权时会停在任务空间等你批准。",
+          });
+        })
+        .catch(() => {
+          toast.error(`提交给 ${agentName} 失败，请稍后重试`, { id: toastId });
         });
-      });
     } else if (onOpenWorkbench) {
       if (files.length > 0) {
         onOpenWorkbench(effectivePrompt, selectedAgent?.id, files);

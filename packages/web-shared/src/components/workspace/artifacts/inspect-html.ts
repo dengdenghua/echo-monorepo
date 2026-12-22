@@ -1,5 +1,21 @@
 import { inspectInjectedScript } from "./inspect-injected-script";
 
+/**
+ * Previews run in an opaque-origin sandbox, where touching `localStorage` or
+ * `sessionStorage` throws. Agent-built pages often persist a theme or tab at
+ * start-up, so that one SecurityError would abort the whole page script and
+ * leave empty charts and dead buttons. This in-memory stand-in persists
+ * nothing and grants no origin privilege. Mirrors the gateway's shim.
+ */
+export const SANDBOX_STORAGE_SHIM_SCRIPT =
+  "(function(){function m(){var d=new Map();return{get length(){return d.size}," +
+  "key:function(i){return Array.from(d.keys())[i]||null}," +
+  "getItem:function(k){k=String(k);return d.has(k)?d.get(k):null}," +
+  "setItem:function(k,v){d.set(String(k),String(v))}," +
+  "removeItem:function(k){d.delete(String(k))},clear:function(){d.clear()}}}" +
+  '["localStorage","sessionStorage"].forEach(function(n){try{window[n].getItem("_")}' +
+  "catch(e){try{Object.defineProperty(window,n,{configurable:true,value:m()})}catch(_){}}})})();";
+
 export type HtmlEditSelection = {
   selector: string;
   tagName: string;
@@ -62,7 +78,7 @@ export function buildInspectableHtml(
     }
   }
 
-  const bridge = `${baseTag}<script>${inspectInjectedScript(bridgeToken)}</script>`;
+  const bridge = `${baseTag}<script>${SANDBOX_STORAGE_SHIM_SCRIPT}</script><script>${inspectInjectedScript(bridgeToken)}</script>`;
   if (/<head(?:\s[^>]*)?>/i.test(content)) {
     return content.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${bridge}`);
   }

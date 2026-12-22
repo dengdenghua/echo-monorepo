@@ -30,6 +30,7 @@ def inspect_codex_readiness(
     *,
     auth_source: Callable[[], Path | None],
     tools_available: bool = True,
+    refresh_failed: Callable[[], bool] | None = None,
 ) -> CodexReadiness:
     # Import lazily: role execution uses this helper for its own preflight.
     from .role_runner import require_codex_backend_enabled
@@ -56,4 +57,7 @@ def inspect_codex_readiness(
                 return CodexReadiness(False, "account_required")
         except (CodexSecurityError, ConfigurationError, OSError, ValueError):
             return CodexReadiness(False, "account_unavailable")
+        # A stored login whose last refresh just failed would fail again.
+        if refresh_failed is not None and refresh_failed():
+            return CodexReadiness(False, "account_refresh_failed")
     return CodexReadiness(True)

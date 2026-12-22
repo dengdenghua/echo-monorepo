@@ -177,9 +177,28 @@ body:has(.macos-desktop-root .mac-menu-bar)
 
 .mac-menu-left {
   min-width: 0;
+  /* Never slide under the centered workspace switcher: long task window
+     titles used to push the app menus on top of it. */
+  max-width: calc(50% - 112px);
   flex-shrink: 1;
   overflow: hidden;
   gap: 1px;
+}
+.mac-menu-left > [data-menu-root] {
+  flex-shrink: 0;
+}
+/* The bold app-name menu carries the active window title; keep it short. */
+.mac-menu-left > [data-menu-root]:nth-child(2) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.mac-menu-left > [data-menu-root]:nth-child(2) > .mac-menu-button {
+  display: block;
+  max-width: 168px;
+  overflow: hidden;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mac-menu-left > [data-menu-root],
 .mac-menu-center .mac-workspace-control,

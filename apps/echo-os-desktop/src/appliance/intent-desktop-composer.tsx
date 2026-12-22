@@ -252,7 +252,8 @@ export function IntentDesktopComposer({
       data-listening={voice.listening || undefined}
       data-desktop-interactive
       className={cn(
-        "group/composer echo-intent-composer-hero mt-6 w-full rounded-[24px] border p-4 backdrop-blur-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:-translate-y-0.5 focus-within:ring-2 focus-within:ring-core/30",
+        "group/composer echo-intent-composer-hero relative z-20 mt-6 w-full rounded-[24px] border p-4 backdrop-blur-2xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus-within:-translate-y-0.5 focus-within:ring-2 focus-within:ring-core/30",
+        isAgentMenuOpen && "z-30",
         mode === "workspace" && "mt-0",
         theme === "theme-white"
           ? "border-white/75 bg-white/74 text-foreground shadow-[inset_0_1px_1px_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.06),0_24px_54px_-16px_rgba(12,28,52,0.22)] focus-within:border-white focus-within:bg-white/84"
