@@ -46,6 +46,7 @@ import {
 } from "@/core/threads/reasoning-effort";
 import { useAuth } from "@/providers/AuthProvider";
 
+import { OPEN_INLINE_ENGINE_PICKER_EVENT } from "./messages/model-setup-actions";
 import { ModelPicker, type PickerModel } from "./model-picker";
 import { isFreePickerModel, modelMatchesValue } from "./model-picker-selection";
 import {
@@ -136,6 +137,23 @@ export function UnifiedModelControl({
   const keys = coderQueryKeys(principal);
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onOpenInlineEnginePicker = (event: Event) => {
+      if (disabled || renderTrigger || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener(
+      OPEN_INLINE_ENGINE_PICKER_EVENT,
+      onOpenInlineEnginePicker,
+    );
+    return () => {
+      window.removeEventListener(
+        OPEN_INLINE_ENGINE_PICKER_EVENT,
+        onOpenInlineEnginePicker,
+      );
+    };
+  }, [disabled, renderTrigger]);
   const [sourceFilter, setSourceFilter] = useState<ModelEngine>(() =>
     visibleEngines.includes(engine) ? engine : "codebuddy",
   );

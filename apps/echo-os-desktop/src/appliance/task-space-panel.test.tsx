@@ -234,6 +234,43 @@ describe("Echo task space", () => {
     );
   });
 
+  it("renders human-readable labels for antigravity and opencode engines", async () => {
+    const user = userEvent.setup();
+    const agyTask = {
+      ...projection.tasks[0]!,
+      id: "task-agy",
+      title: "隐私优势总结",
+      executionEngine: "antigravity",
+    };
+    const opencodeTask = {
+      ...projection.tasks[1]!,
+      id: "task-opencode",
+      title: "代码重构",
+      executionEngine: "opencode",
+    };
+    render(
+      <TaskSpacePanel
+        open
+        projection={{ ...projection, tasks: [agyTask, opencodeTask] }}
+        loading={false}
+        error={null}
+        onClose={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenWorkspace={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "查看任务：隐私优势总结" }),
+    );
+    expect(screen.getByText("AGY")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "收起任务详情" }));
+    await user.click(
+      screen.getByRole("button", { name: "查看任务：代码重构" }),
+    );
+    expect(screen.getByText("OpenCode")).toBeInTheDocument();
+  });
+
   it("words a bare approval by its tool on the card", () => {
     const bare = {
       ...projection.tasks[0]!,

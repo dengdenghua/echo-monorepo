@@ -2,6 +2,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AIMessage, Message, ToolMessage } from "@/core/api/types";
+import { eventBus } from "@/core/events/event-bus";
 import { renderWithProviders } from "@/test/harness";
 
 import { MessageOutputSummary } from "./message-output-summary";
@@ -473,6 +474,21 @@ it('quota exhaustion offers engine switching without retry',()=>{
  expect(screen.getByRole('button',{name:'切换引擎'})).toBeTruthy();
  expect(screen.queryByRole('button',{name:'重试'})).toBeNull();
  expect(retry).not.toHaveBeenCalled();
+});
+it('switch engine prefers inline picker event and falls back to settings',()=>{
+ const settingsSpy=vi.fn();
+ const inlineSpy=vi.fn((event:Event)=>{event.preventDefault();});
+ const offSettings=eventBus.on('ui:open-settings',settingsSpy);
+ window.addEventListener('echo:open-inline-engine-picker',inlineSpy);
+ renderWithProviders(<MessageOutputSummary messages={[{id:'quota-inline',type:'human',content:'你好'}]} failure={{kind:'quota-exhausted',detail:'usageLimitExceeded',message:'引擎额度已耗尽'}} onRetryTask={vi.fn()}/>,{locale:'zh-CN'});
+ fireEvent.click(screen.getByRole('button',{name:'切换引擎'}));
+ expect(inlineSpy).toHaveBeenCalledTimes(1);
+ expect(settingsSpy).not.toHaveBeenCalled();
+ window.removeEventListener('echo:open-inline-engine-picker',inlineSpy);
+ fireEvent.click(screen.getByRole('button',{name:'切换引擎'}));
+ expect(settingsSpy).toHaveBeenCalledTimes(1);
+ expect(settingsSpy).toHaveBeenCalledWith({tab:'models'});
+ offSettings();
 });
 it('raw quota failure renders actual reset time',()=>{
  const detail=JSON.stringify({codexErrorInfo:'usageLimitExceeded',message:'Please try again at Nov 14th, 2026 8:33 AM.'});

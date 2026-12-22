@@ -409,3 +409,58 @@ def test_non_raising_geo_error_emits_deferred_error_item_when_agy_unavailable(
 
     assert host.turn.status is TurnStatus.FAILED
     assert any(isinstance(i, ErrorItem) for i in host.turn.items)
+
+
+def test_dispatch_router_warns_once_per_unrouted_pair(caplog: Any) -> None:
+    import logging
+
+    from runtime.sensing.model_router import Message, ModelRequest
+    from runtime.sensing.model_router.dispatch_router import ModelDispatchRouter
+
+    class _Fallback:
+        default_model = "gemini-4-carbon"
+
+    router = ModelDispatchRouter(fallback=_Fallback())  # type: ignore[arg-type]
+    req = ModelRequest(model="octopus-agent", messages=[Message(role="user", content="hi")])
+    with caplog.at_level(logging.DEBUG, logger="runtime.sensing.model_router.dispatch"):
+        r1 = router._rewrite_unrouted(req)
+        r2 = router._rewrite_unrouted(req)
+
+    assert r1.model == "gemini-4-carbon"
+    assert r2.model == "gemini-4-carbon"
+    warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING]
+    debugs = [rec for rec in caplog.records if rec.levelno == logging.DEBUG]
+    assert len(warnings) == 1
+    assert len(debugs) == 1
+
+
+def test_auto_title_skips_on_cooldown_and_records_geo_block() -> None:
+    from runtime.sensing.gateway._thread_state_auto_title import build_auto_title_service
+
+    class _FakeStore:
+        pass
+
+    calls = 0
+
+    class _GeoFailingRouter:
+        default_model = "gemini-3.5-flash-lite"
+
+        def call(self, _req: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("http_400 FAILED_PRECONDITION User location is not supported")
+
+    service = build_auto_title_service(_FakeStore(), model_router=_GeoFailingRouter())
+    assert service is not None
+    provider = service._providers["llm"][0]
+    thread = {"values": {"messages": [{"type": "human", "content": "测试标题生成"}]}}
+
+    realtime_execution.clear_native_quota_exhausted()
+    try:
+        assert provider(thread) is None
+        assert calls == 1
+        assert realtime_execution.recent_native_quota_exhausted() is True
+        assert provider(thread) is None
+        assert calls == 1
+    finally:
+        realtime_execution.clear_native_quota_exhausted()

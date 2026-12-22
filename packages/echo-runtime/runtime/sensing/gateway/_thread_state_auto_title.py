@@ -78,6 +78,15 @@ def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
                 "starts with this user message:\n\n"
                 f"{first_human['content'].strip()[:400]}"
             )
+            from runtime.sensing.gateway.realtime_execution import (
+                is_quota_exhausted_text,
+                recent_native_quota_exhausted,
+                record_native_quota_exhausted,
+            )
+
+            if recent_native_quota_exhausted():
+                _logger.debug("skipping llm auto-title: native provider in cooldown")
+                return None
             try:
                 title_model = _resolve_title_model(model_router, thread, _TITLE_MODEL)
                 response = model_router.call(
@@ -88,11 +97,22 @@ def build_auto_title_service(store: Any, *, model_router: Any = None) -> Any:
                         temperature=0.2,
                     )
                 )
-            except RuntimeError as exc:
-                if "no LLM model configured" in str(exc) or (
-                    exc.__cause__ is not None and "no LLM model configured" in str(exc.__cause__)
+            except Exception as exc:
+                if isinstance(exc, RuntimeError) and (
+                    "no LLM model configured" in str(exc)
+                    or (
+                        exc.__cause__ is not None
+                        and "no LLM model configured" in str(exc.__cause__)
+                    )
                 ):
                     _logger.debug("skipping llm auto-title: no native LLM model configured")
+                    return None
+                if is_quota_exhausted_text(str(exc)):
+                    record_native_quota_exhausted()
+                    _logger.debug(
+                        "skipping llm auto-title: native provider unavailable (%s)",
+                        type(exc).__name__,
+                    )
                     return None
                 raise
             return response.text or None

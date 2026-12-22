@@ -168,6 +168,9 @@ export function ModelSetupButtons({
   );
 }
 
+export const OPEN_INLINE_ENGINE_PICKER_EVENT =
+  "echo:open-inline-engine-picker";
+
 export function ModelSetupActions({
   noModel,
   quota = false,
@@ -194,11 +197,23 @@ export function ModelSetupActions({
     return (
       <button
         type="button"
-        onClick={() =>
-          isDirectAuth
-            ? openEngineAccountSetup(authEngine)
-            : emitOpenSettings("models")
-        }
+        onClick={() => {
+          if (isDirectAuth) {
+            openEngineAccountSetup(authEngine);
+            return;
+          }
+          if (quota) {
+            const event = new CustomEvent(OPEN_INLINE_ENGINE_PICKER_EVENT, {
+              cancelable: true,
+            });
+            window.dispatchEvent(event);
+            if (!event.defaultPrevented) {
+              emitOpenSettings("models");
+            }
+            return;
+          }
+          emitOpenSettings("models");
+        }}
         title={label}
         className={cn(
           BUTTON,

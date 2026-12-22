@@ -37,6 +37,7 @@ class ModelDispatchRouter(ModelRouter):
         self._fallback = fallback
         self._routes: dict[str, ModelRouter] = dict(routes or {})
         self._lock = threading.RLock()
+        self._warned_unrouted: set[tuple[str, str]] = set()
 
     # ─── public registry API ──────────────────────────────────
 
@@ -359,7 +360,13 @@ class ModelDispatchRouter(ModelRouter):
         default = getattr(self._fallback, "default_model", None)
         if not default or default == request.model:
             return request
-        _LOG.warning(
+        key = (request.model, str(default))
+        with self._lock:
+            first = key not in self._warned_unrouted
+            if first:
+                self._warned_unrouted.add(key)
+        log_fn = _LOG.warning if first else _LOG.debug
+        log_fn(
             "model '%s' is not routed by any provider; falling back to default '%s'",
             request.model,
             default,

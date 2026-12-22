@@ -110,10 +110,20 @@ export function statusMeta(status: EchoTaskStatus) {
   return STATUS[status] ?? UNKNOWN_STATUS;
 }
 
+const ENGINE_LABELS: Record<string, string> = {
+  codex: "Codex",
+  echo: "Echo 原生",
+  antigravity: "AGY",
+  opencode: "OpenCode",
+  codebuddy: "CodeBuddy",
+  dsh: "DSH",
+  acp: "ACP",
+};
+
 export function executionEngineLabel(engine: string | null | undefined): string {
-  if (engine === "codex") return "Codex";
-  if (engine === "echo") return "Echo 原生";
-  return "未记录";
+  const trimmed = engine?.trim();
+  if (!trimmed) return "未记录";
+  return ENGINE_LABELS[trimmed.toLowerCase()] ?? trimmed;
 }
 
 export function matchesTaskFilter(task: EchoTaskProjection, filter: TaskFilter) {
