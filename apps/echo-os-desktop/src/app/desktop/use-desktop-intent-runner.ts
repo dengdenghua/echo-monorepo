@@ -155,14 +155,19 @@ export function useDesktopIntentRunner({
     ) ?? null;
 
   const dispatchDesktopIntent = useCallback(
-    (prompt: string, agentId?: string, files?: File[]) =>
+    (
+      prompt: string,
+      agentId?: string,
+      files?: File[],
+      engine?: import("@/core/realtime/execution-policy").ExecutionEnginePreference,
+    ) =>
       // 后台启动，不开工作台窗口。需要授权的操作由服务端挂起，停在
       // 任务空间等用户决定，不会因为没人看着而被超时拒绝。
       startEchoTask(
         prompt,
         agentId,
         useWorkComputerForDispatch,
-        undefined,
+        engine,
         undefined,
         undefined,
         boundAutomationTarget,

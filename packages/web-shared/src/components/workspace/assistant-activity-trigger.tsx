@@ -1,4 +1,5 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ActivityIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,8 @@ import {
   useAssistantActivity,
   useAssistantActivityScope,
 } from "@/core/assistant/activity";
+import { COMPANION_ACTIVITY_EVENT } from "@/core/realtime/companion-activity";
+import { PET_AGENT_MOOD_EVENT } from "@/core/pet/use-pet-agent-events";
 import { cn } from "@/lib/utils";
 
 const LazyAssistantActivityPanel = lazy(() =>
@@ -24,8 +27,24 @@ export function AssistantActivityTrigger() {
   const [open, setOpen] = useState(false);
   const [panelMounted, setPanelMounted] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const queryClient = useQueryClient();
   const { queryKey } = useAssistantActivityScope();
   const activity = useAssistantActivity(true);
+  const queryKeyString = JSON.stringify(queryKey);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey });
+    };
+    window.addEventListener(COMPANION_ACTIVITY_EVENT, refresh);
+    window.addEventListener(PET_AGENT_MOOD_EVENT, refresh);
+    return () => {
+      window.removeEventListener(COMPANION_ACTIVITY_EVENT, refresh);
+      window.removeEventListener(PET_AGENT_MOOD_EVENT, refresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryClient, queryKeyString]);
   const copy = assistantActivityCopy(locale);
   const label = copy.title;
 

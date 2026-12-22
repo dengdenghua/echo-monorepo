@@ -33,6 +33,7 @@ export interface IntentDesktopSurfaceProps {
     prompt: string,
     agentId?: string,
     files?: File[],
+    engine?: import("@/core/realtime/execution-policy").ExecutionEnginePreference,
   ) => Promise<boolean>;
   onOpenApp?: (appId: string) => void;
   onOpenPhoneMirror?: (device: LinkedDevice) => void;

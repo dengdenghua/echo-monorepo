@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authHeader } from "@/appliance/auth";
 import { currentActorId } from "@/core/auth/api";
 import type { AutomationTarget } from "@/core/computer/api";
-import type { ExecutionEngine } from "@/core/realtime/execution-policy";
+import type { ExecutionEnginePreference } from "@/core/realtime/execution-policy";
 import { getLocalSettings } from "@/core/settings/local";
 import { normalizeNetworkAccess, normalizePermissionMode } from "@/core/permissions";
 
@@ -390,7 +390,7 @@ export async function startEchoTask(
   prompt: string,
   agentId?: string,
   computer = false,
-  engine: ExecutionEngine = "codex",
+  engine: ExecutionEnginePreference = "auto",
   model?: string,
   attachments?: EchoTaskAttachment[],
   automationTarget?: AutomationTarget | null,

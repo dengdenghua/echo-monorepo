@@ -138,3 +138,48 @@ def test_auto_routing_falls_back_to_antigravity_when_codex_and_native_down(
         realtime_execution.clear_native_quota_exhausted()
     assert route.engine is EngineId.ANTIGRAVITY
     assert "antigravity_fallback" in route.reason
+
+
+def test_codex_account_timeout_enters_cooldown_and_returns_200(tmp_path: Path) -> None:
+    from runtime.execution.codex_backend.model_profile import CodexModelPreferenceStore
+    from runtime.execution.codex_backend.types import RequestTimeoutError
+    from runtime.sensing.gateway.config_router import create_config_router
+
+    calls = 0
+
+    class _TimingOutAccounts:
+        _state_root = tmp_path
+
+        def start_idle_reaper(self) -> None:
+            pass
+
+        async def close_all(self) -> None:
+            pass
+
+        async def run_on_runtime_loop(self, _scope: Any, operation: Any) -> Any:
+            return operation()
+
+        def read_account(self, _scope: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            raise RequestTimeoutError("App Server request 'initialize' timed out after 10s")
+
+    clear_refresh_failure(tmp_path, None)
+    bundle = create_config_router(
+        stack=SimpleNamespace(planner=None),
+        custom_models_path=tmp_path / "models.json",
+        codex_account_service=_TimingOutAccounts(),
+        codex_preference_store=CodexModelPreferenceStore(tmp_path / "profile.json"),
+    )
+    app = FastAPI()
+    app.include_router(bundle.router)
+    with TestClient(app) as client:
+        first = client.get("/api/coder/codex/account")
+        second = client.get("/api/coder/codex/account")
+
+    assert first.status_code == 200
+    assert first.json()["account"] is None
+    assert first.json()["requires_openai_auth"] is True
+    assert second.status_code == 200
+    assert calls == 1
+    clear_refresh_failure(tmp_path, None)

@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -9,6 +9,76 @@ import { cn } from "@/lib/utils";
 import { PermissionIndicator } from "@/components/workspace/permission-indicator";
 import type { ExecutionTrackSummary } from "@/core/ambient";
 import { normalizePermissionMode, type PermissionMode } from "@/core/permissions";
+import type { ExecutionEnginePreference } from "@/core/realtime/execution-policy";
+
+export const DESKTOP_EXECUTION_ENGINE_STORAGE_KEY =
+  "echo:desktop-execution-engine";
+
+const DESKTOP_ENGINE_OPTIONS: ReadonlyArray<{
+  id: ExecutionEnginePreference;
+  label: string;
+}> = [
+  { id: "auto", label: "自动" },
+  { id: "antigravity", label: "AGY" },
+  { id: "echo", label: "Echo" },
+  { id: "codex", label: "Codex" },
+];
+
+export function readDesktopExecutionEngine(): ExecutionEnginePreference {
+  try {
+    const raw =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem(DESKTOP_EXECUTION_ENGINE_STORAGE_KEY)
+        : null;
+    if (
+      raw === "auto" ||
+      raw === "antigravity" ||
+      raw === "echo" ||
+      raw === "codex"
+    ) {
+      return raw;
+    }
+  } catch {
+    /* Optional browser storage. */
+  }
+  return "auto";
+}
+
+function DesktopEnginePicker() {
+  const [engine, setEngine] = useState<ExecutionEnginePreference>(
+    readDesktopExecutionEngine,
+  );
+  return (
+    <select
+      data-testid="desktop-engine-selector"
+      aria-label="选择执行引擎"
+      title="选择桌面直发任务的默认执行引擎（自动模式下会在 Codex / 原生额度异常时自动回退至 AGY）"
+      value={engine}
+      onChange={(event) => {
+        const next = event.currentTarget.value as ExecutionEnginePreference;
+        setEngine(next);
+        try {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem(DESKTOP_EXECUTION_ENGINE_STORAGE_KEY, next);
+          }
+        } catch {
+          /* Optional browser storage. */
+        }
+      }}
+      className="h-6 cursor-pointer rounded-md border border-transparent bg-transparent px-1.5 text-xs font-medium text-foreground/78 outline-none transition-colors hover:bg-black/[0.05] hover:text-foreground focus-visible:border-core/40 focus-visible:ring-1 focus-visible:ring-core/30 dark:text-white/80 dark:hover:bg-white/[0.08]"
+    >
+      {DESKTOP_ENGINE_OPTIONS.map((option) => (
+        <option
+          key={option.id}
+          value={option.id}
+          className="bg-popover text-popover-foreground"
+        >
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
 import {
   DesktopAutomationTargetPicker,
   type DesktopAutomationBinding,
@@ -345,6 +415,7 @@ export function IntentComposerFooter({
       </div>
 
       <div className="flex items-center gap-1">
+        <DesktopEnginePicker />
         {onOpenMemorySentinel && (
           <button
             type="button"

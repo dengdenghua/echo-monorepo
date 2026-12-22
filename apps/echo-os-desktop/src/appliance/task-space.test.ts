@@ -143,7 +143,7 @@ describe("Echo task projection client", () => {
       },
       body: JSON.stringify({
         prompt: "整理下载文件夹",
-        execution_engine: "codex",
+        execution_engine: "auto",
         agentId: "general",
         permission_mode: "default",
         network_access: "deny",
@@ -156,7 +156,21 @@ describe("Echo task projection client", () => {
       expect.objectContaining({
         body: JSON.stringify({
           prompt: "写周报",
-          execution_engine: "codex",
+          execution_engine: "auto",
+          permission_mode: "default",
+          network_access: "deny",
+        }),
+      }),
+    );
+
+    await startEchoTask("实现模块", "kane", false, "antigravity");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/task-runs/start",
+      expect.objectContaining({
+        body: JSON.stringify({
+          prompt: "实现模块",
+          execution_engine: "antigravity",
+          agentId: "kane",
           permission_mode: "default",
           network_access: "deny",
         }),

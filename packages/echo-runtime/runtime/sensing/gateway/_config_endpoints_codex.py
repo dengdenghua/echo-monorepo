@@ -23,9 +23,15 @@ from runtime.execution.codex_backend.model_profile import (
     resolve_codex_execution_profile,
 )
 from runtime.execution.codex_backend.readiness import inspect_codex_readiness
+from runtime.execution.codex_backend.refresh_health import (
+    clear_refresh_failure,
+    recent_refresh_failure,
+    record_refresh_failure,
+)
 from runtime.execution.codex_backend.types import (
     CodexAppServerError,
     ConfigurationError,
+    RequestTimeoutError,
 )
 from runtime.safety.auth.scope import scope_from_request
 from runtime.sensing.gateway._config_models import (
@@ -60,6 +66,14 @@ def _register_codex_auth(router: Any, ctx: _ConfigCtx) -> None:
     )
     async def api_coder_codex_account(request: Request) -> dict[str, object]:
         scope = scope_from_request(request)
+        state_root = getattr(accounts, "_state_root", None)
+        if state_root is not None and recent_refresh_failure(state_root, scope):
+            return CodexAccountStatus(
+                account=None,
+                requires_openai_auth=True,
+                login_pending=False,
+                login_error="Codex account service temporarily unavailable",
+            ).to_wire()
         try:
             status = await accounts.run_on_runtime_loop(scope, lambda: accounts.read_account(scope))
         except CodexExecutableUnavailable:
@@ -67,6 +81,16 @@ def _register_codex_auth(router: Any, ctx: _ConfigCtx) -> None:
             # the device has no Codex installation. No login was attempted.
             status = CodexAccountStatus(
                 account=None, requires_openai_auth=True, login_pending=False
+            )
+        except RequestTimeoutError:
+            if state_root is not None:
+                record_refresh_failure(state_root, scope)
+            logging.getLogger(__name__).warning("codex account read timed out; entering cooldown")
+            status = CodexAccountStatus(
+                account=None,
+                requires_openai_auth=True,
+                login_pending=False,
+                login_error="Codex account service timed out",
             )
         except Exception as exc:
             raise _account_http_error(exc, operation="read") from None
@@ -118,6 +142,9 @@ def _register_codex_auth(router: Any, ctx: _ConfigCtx) -> None:
         api_key = body.api_key.get_secret_value() if body.api_key is not None else None
         try:
             scope = scope_from_request(request)
+            state_root = getattr(accounts, "_state_root", None)
+            if state_root is not None:
+                clear_refresh_failure(state_root, scope)
             return await accounts.run_on_runtime_loop(
                 scope,
                 lambda: accounts.login(
@@ -142,6 +169,9 @@ def _register_codex_auth(router: Any, ctx: _ConfigCtx) -> None:
     ) -> dict[str, object]:
         try:
             scope = scope_from_request(request)
+            state_root = getattr(accounts, "_state_root", None)
+            if state_root is not None:
+                clear_refresh_failure(state_root, scope)
             return await accounts.run_on_runtime_loop(
                 scope,
                 lambda: accounts.cancel_login(scope, login_id=login_id),
@@ -360,6 +390,9 @@ def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
     async def api_coder_codex_rate_limits(request: Request) -> dict[str, object]:
         try:
             scope = scope_from_request(request)
+            state_root = getattr(accounts, "_state_root", None)
+            if state_root is not None:
+                clear_refresh_failure(state_root, scope)
             return await accounts.run_on_runtime_loop(
                 scope, lambda: accounts.read_rate_limits(scope)
             )
@@ -374,6 +407,9 @@ def _register_coder_codex(router: Any, ctx: _ConfigCtx) -> None:
     async def api_coder_codex_usage(request: Request) -> dict[str, object]:
         try:
             scope = scope_from_request(request)
+            state_root = getattr(accounts, "_state_root", None)
+            if state_root is not None:
+                clear_refresh_failure(state_root, scope)
             return await accounts.run_on_runtime_loop(scope, lambda: accounts.read_usage(scope))
         except Exception as exc:
             raise _account_http_error(exc, operation="usage") from None

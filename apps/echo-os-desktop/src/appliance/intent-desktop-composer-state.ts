@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from "react";
 import { toast } from "sonner";
+import { readDesktopExecutionEngine } from "./intent-desktop-composer-extras";
 import { formatAutomationBindingLabel, type DesktopAutomationBinding } from "./desktop-automation-target-picker";
 import type { ContextGraphNode } from "./context-graph";
 import {
@@ -67,6 +68,7 @@ interface UseIntentComposerStateOptions {
     prompt: string,
     agentId?: string,
     files?: File[],
+    engine?: import("@/core/realtime/execution-policy").ExecutionEnginePreference,
   ) => Promise<boolean>;
   onOpenWorkbench?: (prompt?: string, agentId?: string, files?: File[]) => void;
   onExecuteInstantAction?: (action: InstantDesktopAction) => boolean | void;
@@ -295,11 +297,22 @@ export function useIntentComposerState({
         : basePrompt;
     const agentName = selectedAgent?.name ?? "Echo";
     if (intent === "dispatch" && onDispatchIntent) {
+      const selectedEngine = readDesktopExecutionEngine();
       const toastId = toast.loading(`正在提交给 ${agentName}…`);
       const dispatchPromise =
         files.length > 0
-          ? onDispatchIntent(effectivePrompt, selectedAgent?.id, files)
-          : onDispatchIntent(effectivePrompt, selectedAgent?.id);
+          ? onDispatchIntent(
+              effectivePrompt,
+              selectedAgent?.id,
+              files,
+              selectedEngine,
+            )
+          : onDispatchIntent(
+              effectivePrompt,
+              selectedAgent?.id,
+              undefined,
+              selectedEngine,
+            );
       void dispatchPromise
         .then((accepted) => {
           if (!accepted) {
