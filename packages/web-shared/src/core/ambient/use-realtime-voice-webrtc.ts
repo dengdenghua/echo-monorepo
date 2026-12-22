@@ -239,6 +239,22 @@ export async function requestRealtimeVoiceSession(options?: {
  * or ephemeral Realtime credentials are unavailable so Echo falls back cleanly
  * to Whisper STT + Neural/Browser TTS.
  */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveAudioContextCtor(): typeof AudioContext | undefined {
+  if (typeof window === "undefined") return undefined;
+  if (typeof window.AudioContext === "function") return window.AudioContext;
+  if ("webkitAudioContext" in window) {
+    const legacy = Reflect.get(window, "webkitAudioContext");
+    if (typeof legacy === "function") {
+      return legacy;
+    }
+  }
+  return undefined;
+}
+
 export function useRealtimeVoiceWebRtc(
   options: UseRealtimeVoiceWebRtcOptions = {},
 ) {
@@ -500,7 +516,7 @@ export function useRealtimeVoiceWebRtc(
           if (samples.length === 0) return;
           pushAudioSamples(samples);
           const audioBuffer = ctx.createBuffer(1, samples.length, outputSampleRateRef.current);
-          audioBuffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+          audioBuffer.getChannelData(0).set(samples);
           const source = ctx.createBufferSource();
           source.buffer = audioBuffer;
           source.connect(ctx.destination);
@@ -560,7 +576,9 @@ export function useRealtimeVoiceWebRtc(
               return;
             }
             try {
-              const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+              const parsed: unknown = JSON.parse(String(event.data));
+              if (!isPlainRecord(parsed)) return;
+              const msg = parsed;
               const kind = typeof msg.type === "string" ? msg.type : "";
               if (kind === "ready") {
                 if (typeof msg.output_sample_rate === "number" && msg.output_sample_rate > 0) {
@@ -648,12 +666,7 @@ export function useRealtimeVoiceWebRtc(
         });
         micStreamRef.current = micStream;
 
-        const AudioCtxCtor =
-          typeof window !== "undefined"
-            ? (window.AudioContext ??
-              (window as unknown as { webkitAudioContext?: typeof AudioContext })
-                .webkitAudioContext)
-            : undefined;
+        const AudioCtxCtor = resolveAudioContextCtor();
         if (AudioCtxCtor) {
           const audioCtx = new AudioCtxCtor();
           audioCtxRef.current = audioCtx;
@@ -723,12 +736,7 @@ export function useRealtimeVoiceWebRtc(
       remoteAudioRef.current = audioEl;
       let remoteAnalyser: AnalyserNode | null = null;
       let micAnalyser: AnalyserNode | null = null;
-      const WebRtcAudioCtxCtor =
-        typeof window !== "undefined"
-          ? (window.AudioContext ??
-            (window as unknown as { webkitAudioContext?: typeof AudioContext })
-              .webkitAudioContext)
-          : undefined;
+      const WebRtcAudioCtxCtor = resolveAudioContextCtor();
       const ensureWebRtcAudioCtx = () => {
         if (!WebRtcAudioCtxCtor) return null;
         if (!audioCtxRef.current) {

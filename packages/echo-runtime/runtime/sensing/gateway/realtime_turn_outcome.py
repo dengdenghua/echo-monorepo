@@ -540,6 +540,23 @@ def _record_task_run_finished(
                 "turn_id": turn.id,
                 "error": turn.error,
             }
+            eff_engine = str(
+                getattr(turn, "execution_engine", None)
+                or getattr(getattr(turn, "execution", None), "engine", None)
+                or ""
+            ).strip()
+            if eff_engine:
+                metadata["execution_engine"] = eff_engine
+            eff_agent = str(
+                getattr(turn, "execution_agent_id", None)
+                or getattr(getattr(turn, "params", None), "agent_id", None)
+                or ""
+            ).strip()
+            if eff_agent:
+                metadata["agent_id"] = eff_agent
+            eff_model = str(getattr(getattr(turn, "params", None), "model", None) or "").strip()
+            if eff_model and eff_model != "auto":
+                metadata["model_name"] = eff_model
             if status == "completed":
                 final_answer = _turn_final_answer(turn, limit=4000)
                 if final_answer:

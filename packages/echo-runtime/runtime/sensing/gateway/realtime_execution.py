@@ -9,11 +9,13 @@ execution paths.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,7 @@ from runtime.execution.engines import (
     select_execution_route,
 )
 from runtime.platform.models import ParsedIntent
-from runtime.protocol import ServerMethod, Turn
+from runtime.protocol import ErrorItem, ServerMethod, Turn, TurnStatus
 from runtime.protocol.items import ExecutionSnapshot
 from runtime.sensing.gateway.realtime_execution_context import RealtimeExecutionContext
 
@@ -65,14 +67,7 @@ def is_coding_task(intent: ParsedIntent) -> bool:
 
 
 def turn_requires_vision(turn: Turn, intent: ParsedIntent) -> bool:
-    """True when the turn carries an image the model is expected to look at.
-
-    Both sources are host-established facts, never a guess at the prompt text:
-    the pipeline's parsed modalities, and the attachment metadata the client
-    sent with the turn. Prompt wording is deliberately ignored — "look at this"
-    with no attachment is not a vision task, and an attached screenshot with no
-    words is.
-    """
+    """True when the turn carries an attached image or parsed image modality."""
     if "image" in (intent.modalities or ()):
         return True
     blocks = list(getattr(getattr(turn, "params", None), "input", None) or ())
@@ -88,13 +83,7 @@ def turn_requires_vision(turn: Turn, intent: ParsedIntent) -> bool:
 
 
 def turn_capability_request(turn: Turn, intent: ParsedIntent) -> CapabilityRequest:
-    """What this turn structurally needs from its engine.
-
-    Vision is the only signal wired today. Team orchestration is absent on
-    purpose: ``coordinated``, ``topology_id`` and ``group_fanout`` all dispatch
-    host schedulers, so they are not evidence that the *engine* must orchestrate
-    a team — deriving it here would reject the tested OpenCode coordinator path.
-    """
+    """Return structural engine capabilities required by this turn."""
     return CapabilityRequest(vision=turn_requires_vision(turn, intent))
 
 
@@ -158,13 +147,7 @@ def codex_readiness_for_turn(runtime: Any, turn: Turn, agent: Any) -> CodexReadi
 
 
 def native_model_ready(runtime: Any, turn: Turn) -> bool:
-    """Whether Echo's own path has a model for this turn.
-
-    False only when the native dispatcher would hand the turn to the "no LLM
-    model configured" router — a new home with an empty catalog. Read-only: a
-    catalog stat at most, never a provider call. A stack without such a
-    dispatcher keeps the earlier assumption that Echo can answer.
-    """
+    """False only when the native router reports no configured model."""
     router = getattr(getattr(getattr(runtime, "_stack", None), "planner", None), "router", None)
     can_answer = getattr(router, "can_answer", None)
     if not callable(can_answer):
@@ -179,13 +162,79 @@ _NATIVE_QUOTA_TTL_S = 300.0
 _native_quota_lock = threading.Lock()
 _native_quota_failed_at: float | None = None
 _QUOTA_ERROR_PATTERN = re.compile(
-    r"\bhttp[_\s]?429\b|quota\s+exceeded|resource_exhausted|rate[_\s]?limit",
-    re.IGNORECASE,
+    r"\bhttp[_\s]?(?:429|400)\b.*(?:failed_precondition|location is not supported|api_key_invalid|billing)"
+    r"|\bhttp[_\s]?429\b|quota\s+exceeded|resource_exhausted|rate[_\s]?limit"
+    r"|failed_precondition|user location is not supported|location is not supported"
+    r"|permission_denied|api_key_invalid",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
+_DEFER_AUTO_QUOTA_ERROR_ITEM: ContextVar[bool] = ContextVar(
+    "echo_defer_auto_quota_error_item", default=False
+)
+
+
+def is_quota_exhausted_text(text: str) -> bool:
+    return bool(text and _QUOTA_ERROR_PATTERN.search(text))
+
+
 def _is_quota_exhausted_error(exc: BaseException) -> bool:
-    return bool(_QUOTA_ERROR_PATTERN.search(str(exc)))
+    return is_quota_exhausted_text(str(exc))
+
+
+def should_defer_auto_quota_error_item(turn: Turn, text: str) -> bool:
+    return (
+        _DEFER_AUTO_QUOTA_ERROR_ITEM.get()
+        and not _turn_has_observable_output(turn)
+        and is_quota_exhausted_text(text)
+    )
+
+
+def _turn_failed_with_quota_exhaustion(turn: Turn) -> bool:
+    if getattr(turn, "status", None) != TurnStatus.FAILED:
+        return False
+    err = getattr(turn, "error", None)
+    parts = [str(getattr(turn, "outcome_reason", "") or "")]
+    if isinstance(err, dict):
+        parts += [str(err.get(k) or "") for k in ("message", "code", "details")]
+    parts += [
+        str(getattr(i, "message", "") or "")
+        for i in (getattr(turn, "items", None) or ())
+        if isinstance(i, ErrorItem) or getattr(i, "type", None) == "error"
+    ]
+    return is_quota_exhausted_text(" ".join(parts))
+
+
+async def _emit_deferred_error_item(h: _TurnHost) -> None:
+    items = getattr(h.turn, "items", None) or ()
+    if getattr(h.turn, "status", None) != TurnStatus.FAILED or any(
+        isinstance(i, ErrorItem) or getattr(i, "type", None) == "error" for i in items
+    ):
+        return
+    raw_err = h.turn.error if isinstance(h.turn.error, dict) else {}
+    raw_details = raw_err.get("details")
+    info = (
+        dict(raw_details)
+        if isinstance(raw_details, dict)
+        else {"code": str(raw_err.get("code") or "react_error")}
+    )
+    err_item = ErrorItem(
+        message=str(raw_err.get("message") or h.turn.outcome_reason or "react error"),
+        error_info=info,
+    )
+    h.turn.items.append(err_item)
+    payload = {
+        "threadId": h.turn.thread_id,
+        "turnId": h.turn.id,
+        "item": err_item.model_dump(by_alias=True, mode="json"),
+    }
+    for log_fn, method in (
+        (h.log.item_started, ServerMethod.ITEM_STARTED),
+        (h.log.item_completed, ServerMethod.ITEM_COMPLETED),
+    ):
+        log_fn(h.turn.thread_id, h.turn.id, err_item)
+        await h.emitter.notify(method, payload)
 
 
 def record_native_quota_exhausted(*, now: float | None = None) -> None:
@@ -421,13 +470,8 @@ async def select_turn_execution(
     except EngineSelectionError as exc:
         if requested != "auto" or exc.reason != "capability_unmet":
             raise
-        # Auto routing resolved a path this turn cannot use — typically the
-        # text-only OpenCode free path with an image attached. Rebinding here is
-        # still selection before any effect, not recovery from a failed engine;
-        # an explicit engine choice stays failed-closed above so the user learns
-        # why their pick cannot run instead of silently getting another one.
-        # Change the model engine while retaining the host's project/team
-        # scheduler. A vision fallback must not turn a group task into chat.
+        # Auto-rebind before any effect while retaining project/team scheduler;
+        # explicit engine picks stay failed-closed above.
         return await _auto_without_opencode(
             runtime,
             turn,
@@ -440,9 +484,7 @@ async def select_turn_execution(
         from runtime.execution.codebuddy_backend import (
             inspect_readiness as inspect_codebuddy_readiness,
         )
-        from runtime.execution.codebuddy_backend import (
-            resolve_model,
-        )
+        from runtime.execution.codebuddy_backend import resolve_model
         from runtime.sensing.gateway.realtime_codebuddy_backend import scope_for_turn
 
         status = await asyncio.to_thread(inspect_codebuddy_readiness, scope_for_turn(turn))
@@ -468,11 +510,20 @@ async def select_turn_execution(
     if route.engine is EngineId.ACP:
         return await _check_acp_admission(route, turn, requested_model)
     if route.engine is EngineId.ECHO:
+        if requested == "auto":
+            native_ok = await asyncio.to_thread(native_model_ready, runtime, turn)
+            if not native_ok or recent_native_quota_exhausted():
+                agy = await _try_antigravity_auto_route(
+                    turn,
+                    "native_unavailable:antigravity_fallback",
+                    required=required,
+                    scheduler=scheduler,
+                )
+                if agy is not None:
+                    return agy
         return route
     if route.engine is EngineId.OPENCODE:
-        from runtime.execution.opencode_backend import (
-            can_serve,
-        )
+        from runtime.execution.opencode_backend import can_serve
         from runtime.execution.opencode_backend import (
             inspect_readiness as inspect_opencode_readiness,
         )
@@ -486,12 +537,8 @@ async def select_turn_execution(
                 return route
             reason_code = "no_model"
         if requested == "auto" and reason_code in {"not_installed", "no_model"}:
-            # The desktop installer no longer carries OpenCode, and without a
-            # Zen/Go connection or a picked model it has nothing to run (Zen's
-            # free models answer only with an OpenCode Zen API Key). Like Codex
-            # below, Auto settles on a path this computer has before any
-            # effect (keeping the host's project/team scheduler); an explicit
-            # OpenCode choice still fails with the engine's own reason.
+            # Auto falls back to an available engine before any effect;
+            # explicit OpenCode picks still fail with OpenCode's own reason.
             return await _auto_without_opencode(
                 runtime,
                 turn,
@@ -573,6 +620,104 @@ async def _dispatch_host_driver(
     return True
 
 
+def _turn_has_observable_output(turn: Turn) -> bool:
+    for item in getattr(turn, "items", None) or ():
+        item_type = getattr(item, "type", None) or (
+            item.get("type") if isinstance(item, dict) else None
+        )
+        if item_type in {"agentMessage", "commandExecution", "fileChange", "mcpToolCall"}:
+            return True
+    return False
+
+
+async def _try_handoff_initial_to_antigravity(
+    h: _TurnHost, request: TurnExecutionRequest, phase: ExecutionPhase
+) -> bool:
+    from runtime.execution.antigravity_backend import inspect_readiness as inspect_agy
+    from runtime.sensing.gateway.realtime_antigravity_backend import (
+        drive_antigravity,
+        scope_for_turn,
+    )
+
+    try:
+        if not (await asyncio.to_thread(inspect_agy, scope_for_turn(h.turn))).get("available"):
+            return False
+    except Exception:  # noqa: BLE001 - optional fallback probe
+        return False
+    t = h.turn
+    saved = (
+        t.status,
+        t.error,
+        t.outcome_reason,
+        t.execution_engine,
+        t.execution,
+        t.params,
+        len(t.items),
+    )
+    try:
+        t.status, t.error, t.outcome_reason = TurnStatus.IN_PROGRESS, None, None
+        t.execution_engine = EngineId.ANTIGRAVITY.value
+        cur = getattr(t.params, "model", None) if t.params is not None else None
+        if (
+            t.params is not None
+            and cur not in {None, "", "auto"}
+            and not str(cur).startswith("antigravity/")
+        ):
+            t.params = t.params.model_copy(update={"model": "auto"})
+        snap = ExecutionSnapshot(
+            engine=EngineId.ANTIGRAVITY.value,
+            driver="antigravity_cli",
+            reason="native_quota_exhausted:antigravity_handoff",
+            phase=phase.value,
+            invocation=(saved[4].invocation + 1 if saved[4] is not None else 2),
+        )
+        t.execution, snap_json = snap, snap.model_dump(mode="json")
+        h.log.turn_updated(
+            t.thread_id,
+            t.id,
+            execution=snap_json,
+            durable=True,
+            execution_model={
+                "engine": EngineId.ANTIGRAVITY.value,
+                "invocation": snap.invocation,
+                "model": "auto",
+            },
+        )
+        await h.emitter.notify(
+            ServerMethod.TURN_EXECUTION_UPDATED,
+            {"threadId": t.thread_id, "turnId": t.id, "execution": snap_json},
+        )
+        from runtime.execution.request import current_execution_request, execution_request_scope
+        from runtime.platform.process.session import current_session
+
+        cur_req, sess = current_execution_request(), current_session()
+        with contextlib.ExitStack() as stack:
+            if cur_req is not None:
+                htask = replace(cur_req.task, execution_engine=EngineId.ANTIGRAVITY.value)
+                stack.enter_context(execution_request_scope(replace(cur_req, task=htask)))
+                if sess is not None and isinstance(getattr(sess, "metadata", None), dict):
+                    prev_task = sess.metadata.get("_execution_task")
+                    sess.metadata["_execution_task"] = htask
+                    stack.callback(sess.metadata.__setitem__, "_execution_task", prev_task)
+            await drive_antigravity(
+                h.runtime,
+                t,
+                h.log,
+                h.emitter,
+                request.intent,
+                h.agent,
+                h.provider,
+                text=request.text,
+            )
+        if t.status != TurnStatus.FAILED:
+            return True
+    except Exception:  # noqa: BLE001 - restore original failure state
+        pass
+    t.status, t.error, t.outcome_reason, t.execution_engine, t.execution, t.params = saved[:6]
+    del t.items[saved[6] :]
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class NativeExecutionAdapter:
     host: _TurnHost
@@ -580,13 +725,35 @@ class NativeExecutionAdapter:
 
     async def execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
         h = self.host
+        can_defer = (
+            phase is ExecutionPhase.PRIMARY
+            and getattr(h.turn.params, "execution_engine", "auto") == "auto"
+        )
         async with h.context.activate(h.runtime, h.turn, h.agent, request.intent, request.text):
+            token = _DEFER_AUTO_QUOTA_ERROR_ITEM.set(can_defer)
             try:
                 await self._execute(request, phase)
             except Exception as exc:
                 if _is_quota_exhausted_error(exc):
                     record_native_quota_exhausted()
+                    if (
+                        can_defer
+                        and not _turn_has_observable_output(h.turn)
+                        and await _try_handoff_initial_to_antigravity(h, request, phase)
+                    ):
+                        return
                 raise
+            finally:
+                _DEFER_AUTO_QUOTA_ERROR_ITEM.reset(token)
+            if _turn_failed_with_quota_exhaustion(h.turn):
+                record_native_quota_exhausted()
+                if (
+                    can_defer
+                    and not _turn_has_observable_output(h.turn)
+                    and await _try_handoff_initial_to_antigravity(h, request, phase)
+                ):
+                    return
+                await _emit_deferred_error_item(h)
 
     async def _execute(self, request: TurnExecutionRequest, phase: ExecutionPhase) -> None:
         h = self.host

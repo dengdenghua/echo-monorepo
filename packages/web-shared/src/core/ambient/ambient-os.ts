@@ -342,14 +342,17 @@ export function analyzeTaskSentinel(
     ...(task.activity ?? []),
   ];
 
-  const webSurfaceTouched =
-    groups.some((group) => WEB_TAINT_PATTERN.test(group)) ||
-    events.some(
-      (event) =>
-        WEB_TAINT_PATTERN.test(event.action) ||
-        WEB_TAINT_PATTERN.test(event.capabilityId ?? "") ||
-        /^https?:\/\//i.test(event.target),
-    );
+  // Require real observed web access (not just having a web capability granted)
+  // so ordinary local Q&A tasks do not cry wolf with taint badges.
+  const webSurfaceTouched = events.some(
+    (event) =>
+      WEB_TAINT_PATTERN.test(event.action) ||
+      WEB_TAINT_PATTERN.test(event.capabilityId ?? "") ||
+      /^https?:\/\//i.test(event.target),
+  );
+  const webCapabilityGranted = groups.some((group) =>
+    WEB_TAINT_PATTERN.test(group),
+  );
 
   const approvalHaystack = [
     task.approval?.tool ?? "",
@@ -359,7 +362,6 @@ export function analyzeTaskSentinel(
 
   const sensitiveSinkPending =
     Boolean(task.approval?.required) ||
-    Boolean(task.changeProvider) ||
     SENSITIVE_SINK_PATTERN.test(approvalHaystack) ||
     events.some(
       (event) =>
@@ -380,7 +382,7 @@ export function analyzeTaskSentinel(
     };
   }
 
-  if (sensitiveSinkPending || webSurfaceTouched) {
+  if (sensitiveSinkPending || webSurfaceTouched || webCapabilityGranted) {
     return {
       level: "guarded",
       webSurfaceTouched,

@@ -503,7 +503,7 @@ export function ComposerFooter({
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 active:scale-95"
                   : "bg-foreground text-background hover:bg-foreground/90 active:scale-95",
                 voiceIsPrimary
-                  ? "disabled:bg-transparent disabled:text-muted-foreground/45 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                  ? "disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                   : "disabled:bg-transparent disabled:text-muted-foreground disabled:cursor-not-allowed disabled:hover:bg-muted/60 disabled:hover:text-muted-foreground",
               )}
               // A disabled send button should say why it is disabled.

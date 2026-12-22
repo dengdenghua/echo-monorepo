@@ -363,7 +363,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
       const shouldStart = Boolean(
         payload &&
           typeof payload === "object" &&
-          (payload as { autoStart?: boolean }).autoStart,
+          Reflect.get(payload, "autoStart"),
       );
       if (shouldStart) {
         window.setTimeout(() => handleVoiceClickRef.current(), 0);
@@ -417,7 +417,11 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
     const onOpenEvent = (event: Event) => {
       const autoStart =
         event instanceof CustomEvent &&
-        Boolean((event.detail as { autoStart?: boolean } | null)?.autoStart);
+        Boolean(
+          event.detail &&
+            typeof event.detail === "object" &&
+            Reflect.get(event.detail, "autoStart"),
+        );
       if (!standalone && window.echo?.shell?.openVoicePill) {
         void window.echo.shell.openVoicePill({ autoStart });
         return;
@@ -529,12 +533,11 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
   const isInRealtimeWorkspace =
     !standalone && location.pathname.startsWith("/workspace/realtime/");
   const showClearMarks = activeRun !== null || hadActiveRun || isWatching;
-  const dragStyle = standalone
-    ? ({ WebkitAppRegion: "drag" } as CSSProperties)
-    : undefined;
-  const noDragStyle = standalone
-    ? ({ WebkitAppRegion: "no-drag" } as CSSProperties)
-    : undefined;
+  const dragStyle: (CSSProperties & { WebkitAppRegion?: "drag" }) | undefined =
+    standalone ? { WebkitAppRegion: "drag" } : undefined;
+  const noDragStyle:
+    | (CSSProperties & { WebkitAppRegion?: "no-drag" })
+    | undefined = standalone ? { WebkitAppRegion: "no-drag" } : undefined;
 
   const primaryLine = realtime.liveTranscript
     ? realtime.liveTranscript
@@ -650,7 +653,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
             <p className="truncate text-xs font-medium text-foreground">
               {primaryLine}
             </p>
-            <p className="truncate text-[10px] text-muted-foreground/80">
+            <p className="truncate text-xs text-muted-foreground/80">
               {statusBadge}
               {isWatching ? (isZh ? " · 原生看屏中" : " · Watching screen") : ""}
             </p>
@@ -755,7 +758,7 @@ export function SkydiveMiniPill({ standalone = false }: { standalone?: boolean }
         <div
           data-testid="skydive-mini-whisper"
           style={noDragStyle}
-          className="flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 py-1 pl-2.5 pr-1 text-[11px] text-foreground/90"
+          className="flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 py-1 pl-2.5 pr-1 text-xs text-foreground/90"
         >
           <button
             type="button"

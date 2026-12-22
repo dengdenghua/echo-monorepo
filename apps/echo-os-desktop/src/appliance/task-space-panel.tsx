@@ -288,7 +288,7 @@ export function TaskSpacePanel({
             ["待确认", counts?.waitingApproval ?? 0, "text-warning"],
             ["已暂停", counts?.paused ?? 0, "text-muted-foreground"],
             ["待恢复", counts?.recoveryNeeded ?? 0, "text-warning"],
-            ["异常", counts?.failed ?? 0, "text-breach"],
+            ["异常", Math.max(0, (counts?.failed ?? 0) - (counts?.recoveryNeeded ?? 0)), "text-breach"],
             ["完成", counts?.completed ?? 0, "text-core"],
           ] satisfies Array<[string, number, string]>
         ).map(([label, value, color]) => (

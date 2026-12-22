@@ -183,3 +183,229 @@ def test_codex_account_timeout_enters_cooldown_and_returns_200(tmp_path: Path) -
     assert second.status_code == 200
     assert calls == 1
     clear_refresh_failure(tmp_path, None)
+
+
+def test_geo_block_failed_precondition_triggers_cooldown_and_echo_auto_fallback(
+    monkeypatch: Any,
+) -> None:
+    from runtime.protocol import Turn, TurnParams
+
+    err = RuntimeError(
+        'http_400: {"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}'
+    )
+    assert realtime_execution._is_quota_exhausted_error(err) is True
+
+    turn = Turn(
+        threadId="thread-echo-geo",
+        executionWorkspacePath=".",
+        params=TurnParams(threadId="thread-echo-geo", executionEngine="auto"),
+    )
+    intent = ParsedIntent(
+        raw="写三条隐私保护亮点",
+        normalized_goal="写三条隐私保护亮点",
+        intent_type="query",
+        user_context={"mode": "chat"},
+    )
+    monkeypatch.setattr(realtime_execution, "native_model_ready", lambda _rt, _t: True)
+    monkeypatch.setattr(
+        "runtime.execution.antigravity_backend.inspect_readiness",
+        lambda _scope: {"available": True, "reason": None},
+    )
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_antigravity_backend.scope_for_turn",
+        lambda _turn: None,
+    )
+    realtime_execution.record_native_quota_exhausted()
+    try:
+        route = asyncio.run(
+            realtime_execution.select_turn_execution(
+                SimpleNamespace(_stack=None),
+                turn,
+                SimpleNamespace(capabilities={}),
+                intent,
+                project_command=False,
+                group_fanout=False,
+                topology_id=None,
+                codex_partner=False,
+                reflection_fast_path=False,
+            )
+        )
+    finally:
+        realtime_execution.clear_native_quota_exhausted()
+    assert route.engine is EngineId.ANTIGRAVITY
+
+
+def _make_non_raising_geo_host(monkeypatch: Any) -> tuple[Any, Any, list[dict[str, Any]]]:
+    from contextlib import asynccontextmanager
+
+    from runtime.execution.engines import ExecutionRoute
+    from runtime.protocol import Turn, TurnParams
+    from runtime.sensing.gateway._realtime_agent_stream_apply import _apply_react_error_event
+
+    turn = Turn(
+        threadId="thread-geo-nonraise",
+        executionWorkspacePath=".",
+        params=TurnParams(
+            threadId="thread-geo-nonraise",
+            executionEngine="auto",
+            model="gemini-3.5-flash-lite",
+        ),
+    )
+    events: list[dict[str, Any]] = []
+
+    class _FakeLog:
+        def turn_updated(self, *args: Any, **kwargs: Any) -> None:
+            events.append({"event": "turn_updated", **kwargs})
+
+        def item_started(self, *args: Any, **kwargs: Any) -> None:
+            events.append({"event": "item_started"})
+
+        def item_completed(self, *args: Any, **kwargs: Any) -> None:
+            events.append({"event": "item_completed"})
+
+    class _FakeEmitter:
+        async def notify(self, method: Any, payload: dict[str, Any]) -> None:
+            events.append({"event": str(method), "payload": payload})
+
+    class _FakeState:
+        async def flush(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    class _FakeRuntime:
+        async def _drive_react(
+            self, t: Any, log: Any, emitter: Any, *_args: Any, **_kw: Any
+        ) -> None:
+            await _apply_react_error_event(
+                t,
+                log,
+                emitter,
+                _FakeState(),
+                {
+                    "type": "react_error",
+                    "kind": "GeminiRouterError",
+                    "message": (
+                        'http_400: { "error": { "code": 400, "message": '
+                        '"User location is not supported for the API use.", '
+                        '"status": "FAILED_PRECONDITION" } }'
+                    ),
+                },
+            )
+
+    class _FakeCtx:
+        @asynccontextmanager
+        async def activate(self, *_args: Any) -> Any:
+            yield
+
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_antigravity_backend.scope_for_turn",
+        lambda _turn: None,
+    )
+    host = realtime_execution._TurnHost(
+        runtime=_FakeRuntime(),
+        turn=turn,
+        log=_FakeLog(),
+        emitter=_FakeEmitter(),
+        provider=None,
+        agent=SimpleNamespace(capabilities={}),
+        route=ExecutionRoute(EngineId.ECHO, "react", "default"),
+        topology_id=None,
+        context=_FakeCtx(),  # type: ignore[arg-type]
+    )
+    intent = ParsedIntent(
+        raw="用 15 字以内说明 Echo OS 隐私优势。",
+        normalized_goal="用 15 字以内说明 Echo OS 隐私优势。",
+        intent_type="query",
+        user_context={"mode": "chat"},
+    )
+    request = realtime_execution.TurnExecutionRequest(intent, intent.raw, "gemini-3.5-flash-lite")
+    return host, request, events
+
+
+def test_non_raising_geo_error_defers_item_and_hands_off_to_antigravity(
+    monkeypatch: Any,
+) -> None:
+    from runtime.execution.request import (
+        ExecutionRequest,
+        ExecutionResources,
+        ExecutionTask,
+        current_execution_request,
+        execution_request_scope,
+    )
+    from runtime.platform.process.scope import ExecutionScope
+    from runtime.protocol import ErrorItem, TurnStatus
+
+    host, request, _events = _make_non_raising_geo_host(monkeypatch)
+    seen_models: list[str | None] = []
+    seen_engines: list[str | None] = []
+
+    monkeypatch.setattr(
+        "runtime.execution.antigravity_backend.inspect_readiness",
+        lambda _scope: {"available": True, "reason": None},
+    )
+
+    async def _fake_drive_agy(_rt: Any, t: Any, *_args: Any, **_kw: Any) -> None:
+        seen_models.append(getattr(t.params, "model", None))
+        cur = current_execution_request()
+        seen_engines.append(cur.task.execution_engine if cur is not None else None)
+        t.status = TurnStatus.COMPLETED
+
+    monkeypatch.setattr(
+        "runtime.sensing.gateway.realtime_antigravity_backend.drive_antigravity",
+        _fake_drive_agy,
+    )
+    exec_req = ExecutionRequest(
+        task=ExecutionTask(
+            task_id=host.turn.id,
+            thread_id=host.turn.thread_id,
+            actor_id=None,
+            tenant_id=None,
+            goal=request.text,
+            execution_engine="echo",
+            permissions=ExecutionScope("chat", "chat", (), ()),
+            resources=ExecutionResources(token_target=1000, usd_target=1.0, deadline=None),
+        ),
+        instruction=request.text,
+    )
+    realtime_execution.clear_native_quota_exhausted()
+    try:
+        with execution_request_scope(exec_req):
+            asyncio.run(
+                realtime_execution.NativeExecutionAdapter(host).execute(
+                    request,
+                    realtime_execution.ExecutionPhase.PRIMARY,
+                )
+            )
+        assert realtime_execution.recent_native_quota_exhausted() is True
+    finally:
+        realtime_execution.clear_native_quota_exhausted()
+
+    assert seen_models == ["auto"]
+    assert seen_engines == ["antigravity"]
+    assert host.turn.execution_engine == "antigravity"
+    assert host.turn.status is TurnStatus.COMPLETED
+    assert not any(isinstance(i, ErrorItem) for i in host.turn.items)
+
+
+def test_non_raising_geo_error_emits_deferred_error_item_when_agy_unavailable(
+    monkeypatch: Any,
+) -> None:
+    from runtime.protocol import ErrorItem, TurnStatus
+
+    host, request, _events = _make_non_raising_geo_host(monkeypatch)
+    monkeypatch.setattr(
+        "runtime.execution.antigravity_backend.inspect_readiness",
+        lambda _scope: {"available": False, "reason": "not installed"},
+    )
+    realtime_execution.clear_native_quota_exhausted()
+    try:
+        asyncio.run(
+            realtime_execution.NativeExecutionAdapter(host).execute(
+                request,
+                realtime_execution.ExecutionPhase.PRIMARY,
+            )
+        )
+    finally:
+        realtime_execution.clear_native_quota_exhausted()
+
+    assert host.turn.status is TurnStatus.FAILED
+    assert any(isinstance(i, ErrorItem) for i in host.turn.items)

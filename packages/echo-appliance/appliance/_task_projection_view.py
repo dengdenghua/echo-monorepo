@@ -393,6 +393,7 @@ def _project_task(
     execution_engine = _optional_text(
         getattr(task, "execution_engine", None)
         or metadata.get("execution_engine")
+        or metadata.get("requested_engine")
         or metadata.get("engine"),
         limit=32,
     )
@@ -400,6 +401,53 @@ def _project_task(
         getattr(task, "model_name", None) or metadata.get("model_name") or metadata.get("model"),
         limit=160,
     )
+    agent_id = _optional_text(
+        metadata.get("agent_id") or getattr(task, "agent_id", None),
+        limit=128,
+    )
+    if (not execution_engine or not model_name) and realtime_gateway is not None:
+        thread_id = _optional_text(getattr(task, "thread_id", None), limit=128)
+        if thread_id:
+            log_for = getattr(getattr(realtime_gateway, "_runtime", None), "_log_for", None)
+            if callable(log_for):
+                try:
+                    snapshot = log_for(thread_id).snapshot()
+                    for entry in reversed(list(getattr(snapshot, "events", ()) or ())):
+                        event = entry[1] if isinstance(entry, tuple) else entry
+                        raw_name = getattr(event, "event", None)
+                        if str(getattr(raw_name, "value", raw_name) or "") != "turn_updated":
+                            continue
+                        payload = getattr(event, "payload", None)
+                        if not isinstance(payload, dict):
+                            continue
+                        exec_snap = payload.get("execution")
+                        if not execution_engine and isinstance(exec_snap, dict):
+                            execution_engine = _optional_text(exec_snap.get("engine"), limit=32)
+                        exec_model = payload.get("execution_model")
+                        if not model_name and isinstance(exec_model, dict):
+                            model_name = _optional_text(exec_model.get("model"), limit=160)
+                        if execution_engine and model_name:
+                            break
+                except Exception:  # noqa: BLE001 - optional metadata enrichment
+                    pass
+            thread_getter = getattr(realtime_gateway, "get_thread", None)
+            if (not execution_engine or not model_name) and callable(thread_getter):
+                try:
+                    thread = thread_getter(thread_id)
+                    turns = list(getattr(thread, "turns", None) or ())
+                    if turns:
+                        last_turn = turns[-1]
+                        execution_engine = execution_engine or _optional_text(
+                            getattr(last_turn, "execution_engine", None)
+                            or getattr(getattr(last_turn, "execution", None), "engine", None),
+                            limit=32,
+                        )
+                        model_name = model_name or _optional_text(
+                            getattr(getattr(last_turn, "params", None), "model", None),
+                            limit=160,
+                        )
+                except Exception:  # noqa: BLE001 - optional metadata enrichment
+                    pass
     result_summary = (
         _optional_text(metadata.get("result_summary"), limit=4000)
         if status == "completed"
@@ -412,7 +460,9 @@ def _project_task(
         "parentTaskId": _optional_text(getattr(task, "parent_task_id", None), limit=128),
         "kind": _text(getattr(task, "kind", "task"), limit=64) or "task",
         "title": title or goal or "未命名任务",
-        "summary": result_summary or goal or _optional_text(getattr(task, "terminal_reason", ""), limit=800),
+        "summary": result_summary
+        or goal
+        or _optional_text(getattr(task, "terminal_reason", ""), limit=800),
         "status": status,
         "displayStatus": display_status,
         "leaseHealth": {
@@ -425,7 +475,7 @@ def _project_task(
         },
         "progressPercent": _task_progress(metadata),
         "mode": _optional_text(getattr(task, "mode", None), limit=64),
-        "agentId": _optional_text(metadata.get("agent_id"), limit=128),
+        "agentId": agent_id,
         "executionEngine": execution_engine,
         "modelName": model_name,
         "runtimeCapabilityGroups": _runtime_groups(task),

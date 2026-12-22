@@ -10,6 +10,7 @@ import {
   KeyboardIcon,
   LayersIcon,
   LayoutGridIcon,
+  MessageSquareIcon,
   MessageSquarePlusIcon,
   MonitorSmartphoneIcon,
   PlugIcon,
@@ -52,6 +53,8 @@ import { preserveWorkbenchPresentation } from "@/core/router/desktop-workspace-r
 import { desktopCopy } from "@/core/workspace/desktop-navigation";
 import { BROWSER_WORKSPACE_ROUTE } from "@/core/workspace/sidebar-routing";
 import { isWorkbenchApplication, WORKBENCH_HOME_ROUTE } from "@/core/workspace/workbench-application";
+import { useThreads } from "@/core/threads/hooks";
+import { pathOfThread, titleOfThread } from "@/core/threads/utils";
 import { useGlobalShortcuts } from "@/hooks/use-global-shortcuts";
 import { useWorkspaceWindowFocused } from "./embedded-window-bridge";
 
@@ -72,6 +75,31 @@ export function CommandPalette({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const { data: recentThreads } = useThreads({
+    limit: 40,
+    sortBy: "updated_at",
+    sortOrder: "desc",
+    select: ["thread_id", "updated_at", "values"],
+  });
+  const searchableThreads = useMemo(
+    () =>
+      (recentThreads ?? [])
+        .map((thread) => {
+          const id = thread.thread_id;
+          if (!id) return null;
+          const title = titleOfThread(thread) || id;
+          return {
+            id,
+            title,
+            path: pathOfThread(id),
+          };
+        })
+        .filter(
+          (item): item is { id: string; title: string; path: string } =>
+            item !== null,
+        ),
+    [recentThreads],
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -359,6 +387,23 @@ export function CommandPalette({
                 );
               })}
             </CommandGroup>
+            {searchableThreads.length > 0 && (
+              <CommandGroup
+                heading={locale.startsWith("zh") ? "历史对话" : "Recent Chats"}
+              >
+                {searchableThreads.map((thread) => (
+                  <CommandItem
+                    key={`thread:${thread.id}`}
+                    data-testid={`command-palette-thread-${thread.id}`}
+                    value={`${thread.title} ${thread.id}`}
+                    onSelect={() => handleNavigate(thread.path)}
+                  >
+                    <MessageSquareIcon className="mr-2 h-4 w-4 shrink-0" />
+                    <span className="truncate">{thread.title}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
           </CommandList>
         </CommandDialog>
       )}

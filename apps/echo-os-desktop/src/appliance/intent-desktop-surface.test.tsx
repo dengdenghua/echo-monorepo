@@ -28,6 +28,8 @@ vi.mock("sonner", () => ({
     error: vi.fn(),
     info: vi.fn(),
     warning: vi.fn(),
+    loading: vi.fn(),
+    dismiss: vi.fn(),
   },
 }));
 

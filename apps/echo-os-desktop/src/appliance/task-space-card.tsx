@@ -23,6 +23,7 @@ import {
   type EchoTaskProjection,
   type EchoTaskStatus,
 } from "@/appliance/task-space";
+import { plainSummaryLine } from "@/components/companion/echo-task-sticker";
 import { cn } from "@/lib/utils";
 
 export type TaskFilter =
@@ -191,17 +192,21 @@ export function TaskCard({
           </div>
           {task.summary && (
             <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-              {task.summary}
+              {plainSummaryLine(task.summary) || task.summary}
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-            {task.agentId && <span>{task.agentId}</span>}
-            {task.executionEngine && (
-              <span>· {executionEngineLabel(task.executionEngine)}</span>
-            )}
-            {task.modelName && <span>· {task.modelName}</span>}
-            {task.mode && <span>· {task.mode}</span>}
-            <span>· {relativeTime(task.updatedAt || task.startedAt)}</span>
+            {[
+              task.agentId,
+              task.executionEngine
+                ? executionEngineLabel(task.executionEngine)
+                : null,
+              task.modelName,
+              task.mode,
+              relativeTime(task.updatedAt || task.startedAt),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
         </div>
       </div>

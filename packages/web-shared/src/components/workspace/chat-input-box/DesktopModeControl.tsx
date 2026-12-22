@@ -176,7 +176,7 @@ export function DesktopModeControl({
                   <div className="text-xs font-medium text-foreground">
                     {isZh ? option.titleZh : option.titleEn}
                   </div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                  <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
                     {isZh ? option.descZh : option.descEn}
                   </div>
                 </div>

@@ -11,6 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { plainSummaryLine } from "@/components/companion/echo-task-sticker";
 import { parseEphemeralResult } from "@/appliance/ephemeral-result-parser";
 import {
   approvalText,
@@ -60,7 +61,8 @@ export function IntentTaskCard({
 }: IntentTaskCardProps) {
   const status = taskStatusView(task);
   const progress = taskProgress(task);
-  const headline = taskHeadline(task);
+  const rawHeadline = taskHeadline(task);
+  const headline = plainSummaryLine(rawHeadline ?? undefined) || rawHeadline;
   const showHeadline = Boolean(
     headline && headline.trim() !== task.title.trim(),
   );
@@ -265,12 +267,12 @@ export function IntentTaskCard({
         )}
       </div>
 
-      <footer className="flex items-center justify-between gap-3 border-t border-black/5 px-5 py-3 text-xs ">
+      <footer className="flex flex-col gap-2 border-t border-black/5 px-5 py-2.5 text-xs">
         <span className="min-w-0 truncate text-muted-foreground">
           {updated ? `更新于 ${formatTimeAgo(updated, "zh-CN")}` : ""}
           {task.modelName ? ` · ${task.modelName}` : ""}
         </span>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           {task.threadId && onHandoffTaskToTV && (
             <button
               type="button"

@@ -301,7 +301,10 @@ export function SystemHealthCard({
         />
       </div>
 
-      {osPosture.data ? (
+      {osPosture.data?.local_first &&
+      osPosture.data?.proactive_context &&
+      osPosture.data?.desktop_copilot &&
+      osPosture.data?.system_resources ? (
         <div
           data-testid="system-health-os-posture"
           className="rounded-lg border border-border-default bg-background/50 p-3.5"
@@ -318,7 +321,7 @@ export function SystemHealthCard({
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {locale.toLowerCase().startsWith("zh") ? "端侧容灾" : "Local-First"}
               </div>
               <div className="font-medium">
@@ -336,7 +339,7 @@ export function SystemHealthCard({
               </div>
             </div>
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {locale.toLowerCase().startsWith("zh") ? "主动上下文" : "Proactive Context"}
               </div>
               <div className="font-medium">
@@ -350,7 +353,7 @@ export function SystemHealthCard({
               </div>
             </div>
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {locale.toLowerCase().startsWith("zh") ? "桌面共驾" : "Desktop Co-Pilot"}
               </div>
               <div className="font-medium">
@@ -364,7 +367,7 @@ export function SystemHealthCard({
               </div>
             </div>
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {locale.toLowerCase().startsWith("zh") ? "内存占用" : "Memory RSS"}
               </div>
               <div className="font-medium">

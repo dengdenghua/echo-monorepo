@@ -81,7 +81,7 @@ export interface RsiSnapshot {
   harness_squared?: HarnessSquaredSummary | null;
 }
 
-const HARNESS2_COMPONENTS = [
+const HARNESS2_COMPONENTS: readonly string[] = [
   "system_prompt",
   "guardrails",
   "memory",
@@ -90,7 +90,7 @@ const HARNESS2_COMPONENTS = [
   "skills",
   "scripts",
   "plugins",
-] as const;
+];
 
 const HARNESS2_COMPONENT_LABELS: Record<string, string> = {
   system_prompt: "Prompt",
@@ -405,9 +405,17 @@ export function RsiEvolutionPanel() {
           />
           <select
             value={h2Domain}
-            onChange={(e) =>
-              setH2Domain(e.target.value as "general" | "coding" | "desktop" | "office")
-            }
+            onChange={(e) => {
+              const v = e.target.value;
+              if (
+                v === "general" ||
+                v === "coding" ||
+                v === "desktop" ||
+                v === "office"
+              ) {
+                setH2Domain(v);
+              }
+            }}
             data-testid="select-harness2-domain"
             aria-label="Harness² 任务域"
             className="h-7 rounded-md border border-border/70 bg-background/90 px-2 text-xs text-foreground outline-none focus:border-primary/60"

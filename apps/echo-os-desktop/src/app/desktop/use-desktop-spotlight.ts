@@ -168,6 +168,7 @@ export function useDesktopSpotlight({
   onCreateSpace,
   onSwitchSpace,
   onOpenGuardrails,
+  onOpenSettingsSection,
   onAutoTile,
 }: {
   visibleDesktopApps: readonly DesktopApp[];
@@ -194,6 +195,9 @@ export function useDesktopSpotlight({
   onCreateSpace?: () => void;
   onSwitchSpace?: (spaceId: string) => void;
   onOpenGuardrails?: () => void;
+  onOpenSettingsSection?: (
+    section: "wallpaper" | "models" | "appearance",
+  ) => void;
   onAutoTile?: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -325,6 +329,31 @@ export function useDesktopSpotlight({
       }
     }
     commands.push(
+      ...(onOpenSettingsSection
+        ? [
+            {
+              id: "open-settings-wallpaper",
+              label: "外观与壁纸",
+              subtitle: "切换 5K 桌面壁纸、主题外观与自动昼夜切换",
+              keywords: "wallpaper theme appearance 5K 壁纸 外观 主题 浅色 深色 桌面",
+              onRun: () => onOpenSettingsSection("wallpaper"),
+            },
+            {
+              id: "open-settings-models",
+              label: "模型与执行引擎",
+              subtitle: "管理 Echo、AGY、Codex 等模型连接与 API Key",
+              keywords: "model engine agy codex gemini api key 模型 引擎 额度",
+              onRun: () => onOpenSettingsSection("models"),
+            },
+            {
+              id: "open-settings",
+              label: "系统设置",
+              subtitle: "网络、显示与声音、外观与壁纸、账号与更新",
+              keywords: "settings preferences system 系统 设置 偏好 声音 亮度",
+              onRun: () => onOpenSettingsSection("appearance"),
+            },
+          ]
+        : []),
       {
         id: "open-workbench",
         label: "新建工作台对话",
@@ -403,6 +432,7 @@ export function useDesktopSpotlight({
     onAutoTile,
     onCreateSpace,
     onOpenGuardrails,
+    onOpenSettingsSection,
     onSwitchSpace,
     setDesktopMode,
     spaces,

@@ -484,6 +484,7 @@ describe("<ChatInputBox /> cowork materials", () => {
         threadId="thread-1"
         onModeChange={onModeChange}
         showInspirationToggle
+        showWorkDirSelector
         onDeepResearch={vi.fn()}
       />,
     );
@@ -522,6 +523,7 @@ describe("<ChatInputBox /> cowork materials", () => {
         mode="chat"
         threadId="thread-1"
         showInspirationToggle
+        showWorkDirSelector
         onModeChange={vi.fn()}
       />,
     );

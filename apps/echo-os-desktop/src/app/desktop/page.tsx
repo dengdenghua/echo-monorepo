@@ -363,6 +363,8 @@ function AuthenticatedDesktopShell({
     },
     onSwitchSpace: windowActions.desktopSpaces.switchSpace,
     onOpenGuardrails: () => appLauncher.openSystemSettingsSection("guardrails"),
+    onOpenSettingsSection: (section) =>
+      appLauncher.openSystemSettingsSection(section),
     onAutoTile: windowActions.autoTileActiveSpace,
   });
 

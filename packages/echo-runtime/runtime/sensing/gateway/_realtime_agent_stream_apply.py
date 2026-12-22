@@ -476,6 +476,12 @@ async def _apply_react_error_event(
         "code": turn.outcome_reason,
         "details": err.error_info,
     }
+    from runtime.sensing.gateway.realtime_execution import (
+        should_defer_auto_quota_error_item,
+    )
+
+    if should_defer_auto_quota_error_item(turn, f"{upstream_message} {error_code}"):
+        return
     turn.items.append(err)
     log.item_started(turn.thread_id, turn.id, err)
     await emitter.notify(
