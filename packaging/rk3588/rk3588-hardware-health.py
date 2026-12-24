@@ -11,6 +11,7 @@ import shutil
 from typing import Any, Callable
 
 NAS_TOOLS = ("smbd", "mdadm", "smartctl", "hdparm", "restic", "rclone", "wg", "docker")
+MEDIA_TOOLS = ("mpv", "ffmpeg", "ffprobe", "cec-client")
 
 
 def _read_null_separated(path: Path) -> list[str]:
@@ -150,6 +151,19 @@ def probe_rk3588_hardware(
     broker_sock = run_root / "echo-storage-broker/broker.sock"
     remote_status_file = run_root / "echo-os/remote-access.json"
     tools_present = {tool: bool(resolver(tool)) for tool in NAS_TOOLS}
+    media_tools = {tool: bool(resolver(tool)) for tool in MEDIA_TOOLS}
+    cec_devs = sorted(p.name for p in dev_root.glob("cec*")) if dev_root.is_dir() else []
+    cec_ready = bool(cec_devs) and media_tools["cec-client"]
+    rkmpp_encoders = ["h264_rkmpp", "hevc_rkmpp"] if vpu_ready else []
+    hdmi_hdr_ready = False
+    if drm_class.is_dir():
+        for conn in sorted(drm_class.glob("card*-*")):
+            st_file = conn / "status"
+            hdr_file = conn / "hdr_output_metadata"
+            if st_file.is_file() and _read_text_safe(st_file) == "connected" and hdr_file.is_file():
+                hdmi_hdr_ready = True
+                break
+    shell_manifest = Path("/opt/echo-os/shell-arm64/rk3588-shell-manifest.json")
     remote_payload: dict[str, Any] | None = None
     if remote_status_file.is_file():
         try:
@@ -183,6 +197,17 @@ def probe_rk3588_hardware(
             "rga_ready": rga_ready,
             "devices": mpp_devs,
             "libraries": mpp_libs,
+            "rkmpp_encoders": rkmpp_encoders,
+            "cec_devices": cec_devs,
+            "cec_ready": cec_ready,
+            "hdmi_hdr_ready": hdmi_hdr_ready,
+            "tools": media_tools,
+        },
+        "shell_runtime": {
+            "zero_electron": True,
+            "runtime": "echo-shell",
+            "manifest_present": shell_manifest.is_file(),
+            "node_present": bool(resolver("node")),
         },
         "nas_and_remote": {
             "storage_broker_socket_present": broker_sock.exists(),

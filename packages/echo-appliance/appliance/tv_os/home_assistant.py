@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from .device_control_verify import execute_ha_action_with_readback
 from .security import (
     _HA_SERVICE_RE,
     _MAX_HA_ACTIONS_PER_SCENE,
@@ -335,10 +336,23 @@ async def execute_scene_webhooks_and_ha(
     ha_url: str,
     ha_token: str,
     client: httpx.AsyncClient | None = None,
+    max_retries: int = 2,
+    readback_timeout_s: float = 1.2,
+    poll_interval_s: float = 0.15,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Invoke a scene's custom webhook and bound Home Assistant service actions."""
+    """Invoke a scene's custom webhook and verify bound Home Assistant actions via state readback."""
     webhook_result: dict[str, Any] = {"configured": False, "ok": True}
-    ha_result: dict[str, Any] = {"configured": False, "executed": 0, "ok": True, "errors": []}
+    ha_result: dict[str, Any] = {
+        "configured": False,
+        "executed": 0,
+        "verified_count": 0,
+        "failed_count": 0,
+        "partial_failure": False,
+        "ok": True,
+        "errors": [],
+        "action_results": [],
+        "failed_actions": [],
+    }
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=6.0, follow_redirects=False)
     try:
@@ -368,7 +382,17 @@ async def execute_scene_webhooks_and_ha(
             try:
                 validated_ha = validate_smart_home_webhook_url(ha_url).rstrip("/")
             except ValueError as exc:
-                ha_result = {"configured": True, "executed": 0, "ok": False, "errors": [str(exc)]}
+                ha_result = {
+                    "configured": True,
+                    "executed": 0,
+                    "verified_count": 0,
+                    "failed_count": len(ha_actions),
+                    "partial_failure": False,
+                    "ok": False,
+                    "errors": [str(exc)],
+                    "action_results": [],
+                    "failed_actions": list(ha_actions[:_MAX_HA_ACTIONS_PER_SCENE]),
+                }
             else:
                 ha_result["configured"] = True
                 ha_headers = {
@@ -378,24 +402,31 @@ async def execute_scene_webhooks_and_ha(
                 for action in ha_actions[:_MAX_HA_ACTIONS_PER_SCENE]:
                     domain = str(action.get("domain") or "")
                     service_name = str(action.get("service") or "")
-                    entity_id = str(action.get("entity_id") or "")
                     if domain not in _SAFE_HA_DOMAINS or not _HA_SERVICE_RE.fullmatch(service_name):
                         continue
-                    payload = {"entity_id": entity_id, **(action.get("data") or {})}
-                    try:
-                        resp = await http_client.post(
-                            f"{validated_ha}/api/services/{domain}/{service_name}",
-                            json=payload,
-                            headers=ha_headers,
-                        )
-                        if resp.is_success:
-                            ha_result["executed"] += 1
-                        else:
-                            ha_result["ok"] = False
-                            ha_result["errors"].append(f"{entity_id}: HTTP {resp.status_code}")
-                    except httpx.HTTPError as exc:
+                    outcome = await execute_ha_action_with_readback(
+                        http_client,
+                        ha_url=validated_ha,
+                        ha_headers=ha_headers,
+                        action=action,
+                        max_retries=max_retries,
+                        readback_timeout_s=readback_timeout_s,
+                        poll_interval_s=poll_interval_s,
+                    )
+                    ha_result["action_results"].append(outcome)
+                    if outcome.get("sent"):
+                        ha_result["executed"] += 1
+                    if outcome.get("verified"):
+                        ha_result["verified_count"] += 1
+                    else:
                         ha_result["ok"] = False
-                        ha_result["errors"].append(f"{entity_id}: {exc}")
+                        ha_result["failed_count"] += 1
+                        if outcome.get("error"):
+                            ha_result["errors"].append(str(outcome["error"]))
+                        ha_result["failed_actions"].append(dict(action))
+                ha_result["partial_failure"] = (
+                    ha_result["verified_count"] > 0 and ha_result["failed_count"] > 0
+                )
     finally:
         if owns_client:
             await http_client.aclose()

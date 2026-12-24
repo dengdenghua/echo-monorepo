@@ -56,8 +56,11 @@ root = pathlib.Path(sys.argv[1])
 targets = [
     "usr/bin/python3",
     "opt/echo-agent/codex/bin/codex",
-    "opt/echo-os/frontend/release/linux-arm64-unpacked/echo-os-desktop",
-    "opt/echo-os/frontend/release/linux-arm64-unpacked/chrome-sandbox",
+    "opt/echo-os/shell-arm64/bin/echo_shell",
+    "usr/bin/mpv",
+    "usr/bin/ffmpeg",
+    "usr/bin/cec-client",
+    "usr/bin/node",
     "usr/sbin/smbd",
     "usr/sbin/mdadm",
     "usr/sbin/smartctl",
@@ -90,7 +93,9 @@ PY
 
 file -L "$TMP_MNT/root/usr/bin/python3" \
   "$TMP_MNT/root/opt/echo-agent/codex/bin/codex" \
-  "$TMP_MNT/root/opt/echo-os/frontend/release/linux-arm64-unpacked/echo-os-desktop"
+  "$TMP_MNT/root/opt/echo-os/shell-arm64/bin/echo_shell" \
+  "$TMP_MNT/root/usr/bin/mpv" \
+  "$TMP_MNT/root/usr/bin/ffmpeg"
 
 echo "== Checking Echo OS RK3588 configs & services inside echo-rk-root =="
 required_root_files=(
@@ -119,6 +124,8 @@ required_root_files=(
   "etc/echo-os/hdd-isolation.conf"
   "opt/echo-agent/runners/disk_idle_runner.py"
   "opt/echo-agent/rk3588-runtime.json"
+  "opt/echo-os/shell-arm64/rk3588-shell-manifest.json"
+  "opt/echo-os/shell-arm64/launch-echo-os-rk3588.sh"
 )
 for rel in "${required_root_files[@]}"; do
   [[ -s "$TMP_MNT/root/$rel" ]] || {

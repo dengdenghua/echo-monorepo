@@ -175,100 +175,223 @@ def _emby_badges_for_item(item: dict[str, Any]) -> list[str]:
     return badges
 
 
-async def emby_fetch_catalog_items(
+def _map_emby_item(source: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any] | None:
+    source_id = source["id"]
+    item_id = str(raw.get("Id") or "")
+    if not item_id:
+        return None
+    raw_type = str(raw.get("Type") or "Movie")
+    is_series = raw_type.lower() == "series"
+    media_type = "series" if is_series else "movie"
+    image_tags = raw.get("ImageTags") or {}
+    backdrop_tags = raw.get("BackdropImageTags") or []
+    poster_url = (
+        f"/api/appliance/cinema/proxy/image/{quote(source_id)}?item_id={quote(item_id)}&type=Primary"
+        if image_tags.get("Primary")
+        else None
+    )
+    backdrop_url = (
+        f"/api/appliance/cinema/proxy/image/{quote(source_id)}?item_id={quote(item_id)}&type=Backdrop"
+        if backdrop_tags
+        else poster_url
+    )
+    user_data = raw.get("UserData") or {}
+    people = raw.get("People") or []
+    directors = [str(p.get("Name")) for p in people if p.get("Type") == "Director" and p.get("Name")]
+    cast = [
+        {"name": str(p.get("Name")), "role": str(p.get("Role") or "")}
+        for p in people
+        if p.get("Type") == "Actor" and p.get("Name")
+    ][:12]
+    duration_sec = _ticks_to_seconds(raw.get("RunTimeTicks"))
+    pos_sec = _ticks_to_seconds(user_data.get("PlaybackPositionTicks"))
+    runtime_min = round(duration_sec / 60) if duration_sec else None
+    tmdb_id = (raw.get("ProviderIds") or {}).get("Tmdb")
+    return {
+        "id": f"remote:{source_id}:{item_id}",
+        "remote_item_id": item_id,
+        "source_id": source_id,
+        "source_kind": source["kind"],
+        "source_name": source["name"],
+        "media_type": media_type,
+        "structured": True,
+        "title": str(raw.get("Name") or "未命名影片"),
+        "original_title": raw.get("OriginalTitle"),
+        "overview": raw.get("Overview"),
+        "year": raw.get("ProductionYear"),
+        "rating": round(float(raw["CommunityRating"]), 1) if raw.get("CommunityRating") else None,
+        "genres": [str(g) for g in (raw.get("Genres") or [])],
+        "directors": directors,
+        "cast": cast,
+        "runtime_minutes": runtime_min,
+        "duration_seconds": duration_sec,
+        "resume_seconds": pos_sec,
+        "tmdb_id": str(tmdb_id) if tmdb_id else None,
+        "badges": _emby_badges_for_item(raw),
+        "poster_url": poster_url,
+        "backdrop_url": backdrop_url,
+        "stream_url": (
+            None
+            if is_series
+            else f"/api/appliance/cinema/proxy/stream/{quote(source_id)}?item_id={quote(item_id)}"
+        ),
+        "subtitles": [] if is_series else _emby_subtitles_for_item(source_id, raw),
+        "episode_count": int(raw.get("RecursiveItemCount") or 0) if is_series else 1,
+        "episodes": [],
+    }
+
+
+async def _emby_fetch_catalog_pages(
     source: dict[str, Any],
     client: httpx.AsyncClient,
-) -> tuple[list[dict[str, Any]], str]:
-    """Fetch movies and series from Emby/Jellyfin into unified Cinema schema."""
-    source_id = source["id"]
+    *,
+    page_size: int = 250,
+    max_items: int = 50_000,
+    since_iso: str | None = None,
+) -> tuple[list[dict[str, Any]], str, int, int]:
+    """Fetch all Emby/Jellyfin catalog pages with optional incremental ``MinDateLastSaved``."""
     base_url = validate_remote_url(source["url"])
     _, user_id, _ = await emby_authenticate(source, client)
     if not user_id:
         raise ValueError("未能从 Emby/Jellyfin 获取有效用户 ID")
 
-    resp, user_id = await emby_request_with_auth(
-        source,
-        client,
-        "GET",
-        f"{base_url}/Users/{quote(user_id)}/Items",
-        params={
+    safe_page_size = max(1, min(1000, int(page_size)))
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    start_index = 0
+    pages = 0
+    total_remote = 0
+
+    while len(results) < max_items:
+        params: dict[str, str] = {
             "IncludeItemTypes": "Movie,Series",
             "Recursive": "true",
-            "Fields": "Overview,Genres,CommunityRating,ProductionYear,RunTimeTicks,Path,MediaStreams,MediaSources,ProviderIds,ImageTags,BackdropImageTags,People,UserData",
-            "Limit": "250",
+            "Fields": (
+                "Overview,Genres,CommunityRating,ProductionYear,RunTimeTicks,Path,"
+                "MediaStreams,MediaSources,ProviderIds,ImageTags,BackdropImageTags,"
+                "People,UserData,DateCreated,DateLastSaved"
+            ),
+            "SortBy": "SortName",
+            "SortOrder": "Ascending",
+            "EnableTotalRecordCount": "true",
+            "StartIndex": str(start_index),
+            "Limit": str(safe_page_size),
+        }
+        if since_iso:
+            params["MinDateLastSaved"] = since_iso
+        resp, user_id = await emby_request_with_auth(
+            source,
+            client,
+            "GET",
+            f"{base_url}/Users/{quote(user_id)}/Items",
+            params=params,
+        )
+        resp.raise_for_status()
+        payload = resp.json() or {}
+        raw_items = payload.get("Items") or []
+        raw_total = payload.get("TotalRecordCount")
+        if isinstance(raw_total, int) and raw_total >= 0:
+            total_remote = raw_total
+        pages += 1
+        if not raw_items:
+            break
+        for raw in raw_items:
+            mapped = _map_emby_item(source, raw)
+            if mapped is None:
+                continue
+            item_id = str(mapped["remote_item_id"])
+            if item_id in seen_ids:
+                continue
+            seen_ids.add(item_id)
+            results.append(mapped)
+            if len(results) >= max_items:
+                break
+        start_index += len(raw_items)
+        if isinstance(raw_total, int) and raw_total >= 0:
+            if start_index >= raw_total:
+                break
+        elif len(raw_items) < safe_page_size:
+            break
+
+    return results, user_id, pages, total_remote or len(results)
+
+
+async def emby_fetch_catalog_items(
+    source: dict[str, Any],
+    client: httpx.AsyncClient,
+    *,
+    page_size: int = 250,
+    max_items: int = 50_000,
+    since_iso: str | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    """Fetch paginated movies and series from Emby/Jellyfin into unified Cinema schema."""
+    results, user_id, _, _ = await _emby_fetch_catalog_pages(
+        source,
+        client,
+        page_size=page_size,
+        max_items=max_items,
+        since_iso=since_iso,
+    )
+    return results, user_id
+
+
+async def emby_sync_catalog_items(
+    source: dict[str, Any],
+    client: httpx.AsyncClient,
+    sync_store: Any,
+    *,
+    page_size: int = 250,
+    max_items: int = 50_000,
+    force_full: bool = False,
+    full_reconcile_interval_seconds: float = 3600.0,
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
+    """Sync Emby/Jellyfin catalog using incremental pagination with periodic full reconciliation."""
+    from datetime import UTC, datetime
+
+    source_id = str(source["id"])
+    prev_state = sync_store.get_sync_state(source_id)
+    now_dt = datetime.now(UTC)
+    now_iso = now_dt.isoformat()
+    do_full = force_full or not prev_state or not prev_state.get("last_full_sync_at")
+    if not do_full and prev_state and prev_state.get("last_full_sync_at"):
+        try:
+            last_full = datetime.fromisoformat(str(prev_state["last_full_sync_at"]))
+            if (now_dt - last_full).total_seconds() >= full_reconcile_interval_seconds:
+                do_full = True
+        except ValueError:
+            do_full = True
+
+    since_iso = None if do_full else str(prev_state.get("last_sync_at") or "") or None
+    mode = "full" if do_full else "incremental"
+    fetched, user_id, pages, total_remote = await _emby_fetch_catalog_pages(
+        source,
+        client,
+        page_size=page_size,
+        max_items=max_items,
+        since_iso=since_iso,
+    )
+    full_reconcile = do_full and len(fetched) < max_items
+    merged = sync_store.apply_sync_batch(
+        source_id,
+        fetched,
+        full_reconcile=full_reconcile,
+        user_id=user_id,
+        total_remote_count=total_remote,
+        sync_at=now_iso,
+        mode=mode,
+        pages=pages,
+    )
+    return (
+        merged,
+        user_id,
+        {
+            "mode": mode,
+            "pages": pages,
+            "fetched": len(fetched),
+            "total_remote": total_remote,
+            "total_cached": len(merged),
         },
     )
-    resp.raise_for_status()
-    raw_items = (resp.json() or {}).get("Items") or []
-
-    results: list[dict[str, Any]] = []
-    for raw in raw_items:
-        item_id = str(raw.get("Id") or "")
-        if not item_id:
-            continue
-        raw_type = str(raw.get("Type") or "Movie")
-        is_series = raw_type.lower() == "series"
-        media_type = "series" if is_series else "movie"
-        image_tags = raw.get("ImageTags") or {}
-        backdrop_tags = raw.get("BackdropImageTags") or []
-        poster_url = (
-            f"/api/appliance/cinema/proxy/image/{quote(source_id)}?item_id={quote(item_id)}&type=Primary"
-            if image_tags.get("Primary")
-            else None
-        )
-        backdrop_url = (
-            f"/api/appliance/cinema/proxy/image/{quote(source_id)}?item_id={quote(item_id)}&type=Backdrop"
-            if backdrop_tags
-            else poster_url
-        )
-        user_data = raw.get("UserData") or {}
-        people = raw.get("People") or []
-        directors = [str(p.get("Name")) for p in people if p.get("Type") == "Director" and p.get("Name")]
-        cast = [
-            {"name": str(p.get("Name")), "role": str(p.get("Role") or "")}
-            for p in people
-            if p.get("Type") == "Actor" and p.get("Name")
-        ][:12]
-        duration_sec = _ticks_to_seconds(raw.get("RunTimeTicks"))
-        pos_sec = _ticks_to_seconds(user_data.get("PlaybackPositionTicks"))
-        runtime_min = round(duration_sec / 60) if duration_sec else None
-        tmdb_id = (raw.get("ProviderIds") or {}).get("Tmdb")
-
-        results.append(
-            {
-                "id": f"remote:{source_id}:{item_id}",
-                "remote_item_id": item_id,
-                "source_id": source_id,
-                "source_kind": source["kind"],
-                "source_name": source["name"],
-                "media_type": media_type,
-                "structured": True,
-                "title": str(raw.get("Name") or "未命名影片"),
-                "original_title": raw.get("OriginalTitle"),
-                "overview": raw.get("Overview"),
-                "year": raw.get("ProductionYear"),
-                "rating": round(float(raw["CommunityRating"]), 1) if raw.get("CommunityRating") else None,
-                "genres": [str(g) for g in (raw.get("Genres") or [])],
-                "directors": directors,
-                "cast": cast,
-                "runtime_minutes": runtime_min,
-                "duration_seconds": duration_sec,
-                "resume_seconds": pos_sec,
-                "tmdb_id": str(tmdb_id) if tmdb_id else None,
-                "badges": _emby_badges_for_item(raw),
-                "poster_url": poster_url,
-                "backdrop_url": backdrop_url,
-                "stream_url": (
-                    None
-                    if is_series
-                    else f"/api/appliance/cinema/proxy/stream/{quote(source_id)}?item_id={quote(item_id)}"
-                ),
-                "subtitles": [] if is_series else _emby_subtitles_for_item(source_id, raw),
-                "episode_count": int(raw.get("RecursiveItemCount") or 0) if is_series else 1,
-                "episodes": [],
-            }
-        )
-    return results, user_id
 
 
 async def emby_fetch_series_episodes(
@@ -437,6 +560,7 @@ __all__ = [
     "emby_fetch_series_episodes",
     "emby_report_progress",
     "emby_request_with_auth",
+    "emby_sync_catalog_items",
     "invalidate_emby_auth_cache",
     "jellyfin_quick_connect_initiate",
     "jellyfin_quick_connect_poll",

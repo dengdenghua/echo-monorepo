@@ -762,18 +762,74 @@ function _defaultWhichFn(binName) {
   return null;
 }
 
-export function probeNativeMediaTooling({ whichFn = _defaultWhichFn } = {}) {
+function _defaultProbeHwDecodeBackends({ ffmpegPath, platform = process.platform } = {}) {
+  const backends = [];
+  if (platform === "linux") {
+    try {
+      if (fs.existsSync("/dev/mpp_service")) backends.push("rkmpp");
+    } catch {}
+    try {
+      if (fs.existsSync("/dev/dri") && fs.readdirSync("/dev/dri").some((n) => n.startsWith("renderD"))) {
+        backends.push("vaapi");
+      }
+    } catch {}
+    try {
+      if (fs.readdirSync("/dev").some((n) => n.startsWith("nvidia"))) {
+        backends.push("nvdec");
+      }
+    } catch {}
+  } else if (platform === "darwin") {
+    backends.push("videotoolbox");
+  }
+  if (ffmpegPath) {
+    try {
+      const res = spawnSync(ffmpegPath, ["-hide_banner", "-hwaccels"], {
+        encoding: "utf8",
+        timeout: 2000,
+        windowsHide: true,
+      });
+      const out = `${res.stdout || ""}\n${res.stderr || ""}`.toLowerCase();
+      for (const candidate of ["rkmpp", "cuda", "nvdec", "qsv", "vaapi", "d3d11va", "dxva2", "videotoolbox"]) {
+        if (new RegExp(`\\b${candidate}\\b`).test(out) && !backends.includes(candidate)) {
+          backends.push(candidate);
+        }
+      }
+    } catch {}
+  }
+  return backends;
+}
+
+export function probeNativeMediaTooling({
+  whichFn = _defaultWhichFn,
+  probeHwDecodeFn,
+  probeHdrFn,
+  probeAudioPassthroughFn,
+} = {}) {
   const mpvPath = whichFn("mpv");
   const ffmpegPath = whichFn("ffmpeg");
   const ffprobePath = whichFn("ffprobe");
   const mpvAvailable = Boolean(mpvPath);
   const ffmpegAvailable = Boolean(ffmpegPath);
   const ffprobeAvailable = Boolean(ffprobePath);
+  const hwDecodeBackends =
+    typeof probeHwDecodeFn === "function"
+      ? probeHwDecodeFn({ mpvPath, ffmpegPath }) || []
+      : _defaultProbeHwDecodeBackends({ ffmpegPath });
+  const hwDecodeCapable = Array.isArray(hwDecodeBackends) && hwDecodeBackends.length > 0;
+  const hdrPassthroughSupported =
+    mpvAvailable && typeof probeHdrFn === "function" ? Boolean(probeHdrFn({ mpvPath })) : false;
+  const audioPassthroughSupported =
+    mpvAvailable && typeof probeAudioPassthroughFn === "function"
+      ? Boolean(probeAudioPassthroughFn({ mpvPath }))
+      : false;
   return {
     mpvAvailable,
     ffmpegAvailable,
     ffprobeAvailable,
-    hwDecodeCapable: mpvAvailable || ffmpegAvailable,
+    hwDecodeCapable,
+    hwDecodeBackends: Array.isArray(hwDecodeBackends) ? hwDecodeBackends : [],
+    hdrPassthroughSupported,
+    audioPassthroughSupported,
   };
 }
 

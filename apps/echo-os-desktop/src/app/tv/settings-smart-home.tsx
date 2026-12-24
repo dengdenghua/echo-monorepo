@@ -4,6 +4,7 @@ import type { TVPreferences } from "@/core/tv/preferences";
 import {
   discoverHomeAssistant,
   listHomeAssistantEntities,
+  retryTVSceneFailedActions,
   saveHomeAssistantConfig,
   triggerTVScene,
   updateTVScene,
@@ -12,6 +13,7 @@ import {
   type HASceneAction,
   type TVOSState,
   type TVSceneConfig,
+  type TVSceneExecutionResult,
 } from "@/core/tv/tv-os";
 import {
   DEFAULT_TV_SCENES,
@@ -42,6 +44,7 @@ export function TVSmartHomeSettings({
   const [haTokenDraft, setHaTokenDraft] = useState("");
   const [discoveredHubs, setDiscoveredHubs] = useState<HADiscoveredHub[]>([]);
   const [haEntities, setHaEntities] = useState<HAEntity[]>([]);
+  const [sceneResults, setSceneResults] = useState<Record<string, TVSceneExecutionResult>>({});
   const haConfigured = Boolean(
     tvOSData?.smart_home?.ha_url || tvOSData?.smart_home?.has_ha_token,
   );
@@ -221,6 +224,9 @@ export function TVSmartHomeSettings({
                           const res = await triggerTVScene(scene.id).catch(
                             () => null,
                           );
+                          if (res) {
+                            setSceneResults((prev) => ({ ...prev, [scene.id]: res }));
+                          }
                           if (
                             typeof scene.display_brightness === "number" &&
                             window.echo?.systemControls
@@ -238,12 +244,14 @@ export function TVSmartHomeSettings({
                             res?.home_assistant?.configured &&
                             !res.home_assistant.ok
                           ) {
+                            const verified = res.home_assistant.verified_count ?? 0;
+                            const failed = res.home_assistant.failed_count ?? 0;
                             throw new Error(
                               res.home_assistant.errors?.[0] ||
-                                "Home Assistant 实体调用失败",
+                                `设备状态回读未全部通过（已验证 ${verified}，失败 ${failed}）`,
                             );
                           }
-                        }, `已切换至${scene.name}`)
+                        }, `已切换至${scene.name}并完成设备状态核验`)
                       }
                     >
                       立即执行
@@ -268,6 +276,38 @@ export function TVSmartHomeSettings({
                 </div>
                 {(scene.ha_actions?.length ?? 0) > 0 && !isEditing && (
                   <p className="tv-muted">{`已绑定 ${scene.ha_actions!.length} 个 Home Assistant 实体`}</p>
+                )}
+                {sceneResults[scene.id]?.home_assistant?.configured && (
+                  <div className="tv-muted" role="status" data-testid={`tv-scene-verify-${scene.id}`}>
+                    {sceneResults[scene.id]!.home_assistant!.ok ? (
+                      <span>
+                        {`已验证 ${sceneResults[scene.id]!.home_assistant!.verified_count ?? sceneResults[scene.id]!.home_assistant!.executed} 台设备状态到位`}
+                      </span>
+                    ) : (
+                      <div className="tv-actions">
+                        <span>
+                          {`部分设备未确认到位（已验证 ${sceneResults[scene.id]!.home_assistant!.verified_count ?? 0}，失败 ${sceneResults[scene.id]!.home_assistant!.failed_count ?? 0}）`}
+                        </span>
+                        <button
+                          type="button"
+                          data-tv-focus
+                          onClick={() =>
+                            void action.run(async () => {
+                              const retried = await retryTVSceneFailedActions(scene.id);
+                              setSceneResults((prev) => ({ ...prev, [scene.id]: retried }));
+                              if (retried.home_assistant?.configured && !retried.home_assistant.ok) {
+                                throw new Error(
+                                  retried.home_assistant.errors?.[0] || "重试后仍有设备状态未确认",
+                                );
+                              }
+                            }, `已完成${scene.name}失败设备恢复与回读校验`)
+                          }
+                        >
+                          重试失败设备
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {isEditing && (
                   <div className="tv-scene-editor">

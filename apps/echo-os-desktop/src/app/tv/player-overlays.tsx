@@ -288,6 +288,7 @@ export function TVPlayerControlsBar({
   rate,
   onRetry,
   onEnableTranscode,
+  onDisableTranscode,
   onSeekTo,
   onSeekBy,
   onTogglePlay,
@@ -321,6 +322,7 @@ export function TVPlayerControlsBar({
   rate: number;
   onRetry: () => void;
   onEnableTranscode: () => void;
+  onDisableTranscode?: () => void;
   onSeekTo: (pos: number) => void;
   onSeekBy: (delta: number) => void;
   onTogglePlay: () => void;
@@ -351,23 +353,32 @@ export function TVPlayerControlsBar({
                 <Sparkles size={16} /> 兼容转码
               </button>
             )}
+            {useTranscode && onDisableTranscode && (
+              <button data-tv-focus onClick={onDisableTranscode}>
+                切回原画
+              </button>
+            )}
           </div>
         </div>
       ) : (
         <p role="status">
           {nativeMpvActive
             ? mpvPaused
-              ? "MPV 已暂停"
-              : "MPV 原生播放中"
+              ? "MPV 原画已暂停"
+              : "MPV 原画播放中"
             : state.status === "loading"
-              ? "正在打开视频…"
+              ? useTranscode
+                ? "正在启动兼容播放…"
+                : "正在打开原画视频…"
               : state.status === "buffering"
                 ? "正在缓冲…"
                 : state.status === "ended"
                   ? "播放结束"
                   : state.status === "paused"
                     ? "已暂停"
-                    : "正在播放"}
+                    : useTranscode
+                      ? "兼容播放中（H.264 / 双声道）"
+                      : "原画播放中"}
         </p>
       )}
       {!media.isLive && Number.isFinite(state.duration) ? (

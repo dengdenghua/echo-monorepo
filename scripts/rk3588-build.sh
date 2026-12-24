@@ -33,7 +33,7 @@ Usage: rk3588-build.sh [options]
   --bsp-source <path>       Ubuntu RK3588 rootfs directory or raw .img/.raw disk
   --board <name>            Board profile label (default: rk3588-generic)
   --agent-arm64             Cross-build Python 3.13 ARM64 Agent + Codex arm64 runtime
-  --shell-arm64             Cross-build Electron linux-arm64-unpacked shell
+  --shell-arm64             Stage zero-Electron Echo Shell ARM64 runtime for RK3588
   --image-arm64             Build Debian 13 ARM64 disk image (.raw) via mkosi + sparse ext4 on E:
   --all                     Run setup-cross + agent-arm64 + shell-arm64 + image-arm64 (+ extract-bsp if --bsp-source set)
 EOF

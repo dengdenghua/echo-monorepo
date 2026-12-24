@@ -784,3 +784,26 @@ test("buildVoicePillWindowOptions and echo-shell-host expose global always-on-to
     assert.ok(src.includes(token), `Missing voice pill wiring in echo-shell-host.mjs: ${token}`);
   }
 });
+
+test("probeNativeMediaTooling does not claim hwDecode/HDR/passthrough solely from mpv presence", () => {
+  const onlyMpv = probeNativeMediaTooling({
+    whichFn: (name) => (name === "mpv" ? "/usr/bin/mpv" : null),
+    probeHwDecodeFn: () => [],
+  });
+  assert.equal(onlyMpv.mpvAvailable, true);
+  assert.equal(onlyMpv.hwDecodeCapable, false);
+  assert.deepEqual(onlyMpv.hwDecodeBackends, []);
+  assert.equal(onlyMpv.hdrPassthroughSupported, false);
+  assert.equal(onlyMpv.audioPassthroughSupported, false);
+
+  const verified = probeNativeMediaTooling({
+    whichFn: (name) => (name === "mpv" || name === "ffmpeg" ? `/usr/bin/${name}` : null),
+    probeHwDecodeFn: () => ["rkmpp"],
+    probeHdrFn: () => true,
+    probeAudioPassthroughFn: () => true,
+  });
+  assert.equal(verified.hwDecodeCapable, true);
+  assert.deepEqual(verified.hwDecodeBackends, ["rkmpp"]);
+  assert.equal(verified.hdrPassthroughSupported, true);
+  assert.equal(verified.audioPassthroughSupported, true);
+});

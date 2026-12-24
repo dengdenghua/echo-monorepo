@@ -4,7 +4,16 @@ set -euo pipefail
 
 RK_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="${ECHO_OS_ROOT:-$(cd "$RK_DIR/../.." && pwd)}"
-BUNDLE_ROOT="$REPO_ROOT/deploy/appliance"
+if [[ -d "$REPO_ROOT/packages/echo-appliance/deploy/appliance" ]]; then
+  BUNDLE_ROOT="$REPO_ROOT/packages/echo-appliance/deploy/appliance"
+else
+  BUNDLE_ROOT="$REPO_ROOT/deploy/appliance"
+fi
+if [[ -d "$REPO_ROOT/apps/echo-os-desktop" ]]; then
+  FRONTEND_DIR="$REPO_ROOT/apps/echo-os-desktop"
+else
+  FRONTEND_DIR="$REPO_ROOT/frontend"
+fi
 OUTPUT_ROOT="$RK_DIR/mkosi.agent-runtime"
 BUNDLE_PYTHON="$BUNDLE_ROOT/bundle-python.sh"
 AGENT_BUNDLE_TOOL="$BUNDLE_ROOT/agent_bundle.py"
@@ -44,9 +53,9 @@ if [[ ! -f "$BUNDLE_ROOT/agent-bundle.json" || ! -d "$BUNDLE_ROOT/agent-dist" ]]
       --only-binary :all: \
       --no-config
   fi
-  if [[ ! -d "$REPO_ROOT/frontend/node_modules" ]]; then
+  if [[ ! -d "$FRONTEND_DIR/node_modules" ]]; then
     (
-      cd "$REPO_ROOT/frontend"
+      cd "$REPO_ROOT"
       pnpm install --frozen-lockfile
     )
   fi
@@ -102,7 +111,11 @@ ECHO_LINUX_ARCH=arm64 node "$CODEX_PREPARER"
 
 cp -a "$BUNDLE_ROOT/agent-resources" "$RUNTIME_ROOT/resources"
 cp -a "$REPO_ROOT/extras/desktop/build/codex" "$RUNTIME_ROOT/codex"
-cp "$REPO_ROOT/deploy/agent/echo-agent-native.yaml" "$RUNTIME_ROOT/native-config.yaml"
+if [[ -f "$REPO_ROOT/packages/echo-appliance/deploy/agent/echo-agent-native.yaml" ]]; then
+  cp "$REPO_ROOT/packages/echo-appliance/deploy/agent/echo-agent-native.yaml" "$RUNTIME_ROOT/native-config.yaml"
+else
+  cp "$REPO_ROOT/deploy/agent/echo-agent-native.yaml" "$RUNTIME_ROOT/native-config.yaml"
+fi
 cp "$BUNDLE_ROOT/agent-bundle.json" "$RUNTIME_ROOT/agent-bundle.json"
 cp "$BUNDLE_ROOT/agent-dist/runtime-requirements.lock" "$RUNTIME_ROOT/runtime-requirements.lock"
 cp "$BUNDLE_ROOT/agent-dist/python-dependency-lock.json" "$RUNTIME_ROOT/python-dependency-lock.json"

@@ -29,6 +29,7 @@ from .catalog_builder import (
     to_rel_posix,
 )
 from .discovery import discover_cinema_environment
+from .local_index import LocalMediaIndex
 from .open_protocols import iptv_fetch_catalog_items, stremio_fetch_catalog_items
 from .plugins import (
     CINEMA_SOURCE_PLUGINS,
@@ -36,6 +37,7 @@ from .plugins import (
     get_open_cinema_items,
     get_streaming_channels,
 )
+from .remote_sync_store import RemoteSyncStore
 from .scrape_orchestrator import (
     _MAX_AUTO_SCRAPE_ITEMS,
     _NEGATIVE_SCRAPE_TTL_SECONDS,
@@ -51,11 +53,14 @@ from .sources import (
     CinemaStateStore,
     emby_fetch_catalog_items,
     emby_report_progress,
+    emby_sync_catalog_items,
     validate_httpx_redirect_response,
     validate_remote_url,
     webdav_crawl_items,
 )
 from .state_store import source_matches_plugin
+
+_DEFAULT_EMBY_FETCH_CATALOG_ITEMS = emby_fetch_catalog_items
 
 _CATALOG_CACHE_TTL_SECONDS = 30.0
 
@@ -74,6 +79,9 @@ class CinemaLibraryService:
         self.nas_root = nas_root
         self._external_client = http_client
         self.art_cache = CinemaArtCache(store.path.parent / "art_cache")
+        self.local_index = LocalMediaIndex(store.path.parent / "cinema_local_index.db")
+        self.remote_sync_store = RemoteSyncStore(store.path.parent / "cinema_remote_sync.db")
+        self._last_local_index_stats: dict[str, Any] = {}
         self._negative_cache: dict[str, float] = {}
         self._cache_lock = threading.RLock()
         self._catalog_cache: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}
@@ -164,12 +172,17 @@ class CinemaLibraryService:
         return to_rel_posix(self.nas_root, target)
 
     def scan_local_items(self, can_read: Any | None = None) -> list[dict[str, Any]]:
-        """Scan local NAS video files, sidecars, and NFO files safely."""
-        return scan_local_media_items(
+        """Scan local NAS video files using the incremental SQLite media index."""
+        stats: dict[str, Any] = {}
+        items = scan_local_media_items(
             self.nas_root,
             ffmpeg_available=self.ffmpeg_available(),
             can_read=can_read,
+            local_index=self.local_index,
+            stats_out=stats,
         )
+        self._last_local_index_stats = stats
+        return items
 
     def _enrich_with_nfo_and_tmdb(
         self,
@@ -209,6 +222,8 @@ class CinemaLibraryService:
         can_read: Any | None = None,
         refresh_remote: bool = True,
         auto_scrape: bool = True,
+        offset: int = 0,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         """Build unified Cinema catalog across local NAS and enabled remote sources."""
         cache_key = (actor_id or "default", bool(refresh_remote))
@@ -218,6 +233,16 @@ class CinemaLibraryService:
             if cached and (now_mono - cached[0]) < _CATALOG_CACHE_TTL_SECONDS:
                 snapshot = copy.deepcopy(cached[1])
                 snapshot["scrape_status"] = self.get_scrape_status()
+                if limit is not None:
+                    full_items = snapshot["items"]
+                    paged = full_items[offset : offset + limit]
+                    snapshot["items"] = paged
+                    snapshot["pagination"] = {
+                        "total": len(full_items),
+                        "offset": offset,
+                        "limit": limit,
+                        "has_more": (offset + len(paged)) < len(full_items),
+                    }
                 return snapshot
 
         scraper_cfg = self.store.get_scraper(redacted=False)
@@ -226,6 +251,7 @@ class CinemaLibraryService:
 
         sources_raw = self.store.list_sources(redacted=False)
         emby_items: list[dict[str, Any]] = []
+        remote_sync_stats: dict[str, dict[str, Any]] = {}
         webdav_raw: list[dict[str, Any]] = []
         iptv_items: list[dict[str, Any]] = []
         stremio_items: list[dict[str, Any]] = []
@@ -240,18 +266,23 @@ class CinemaLibraryService:
 
                     async def _fetch_source(
                         src: dict[str, Any],
-                    ) -> tuple[str, str, list[dict[str, Any]], str | None, str | None]:
+                    ) -> tuple[str, str, list[dict[str, Any]], str | None, str | None, dict[str, Any] | None]:
                         kind = src["kind"]
                         sid = src["id"]
                         try:
                             if kind in {"emby", "jellyfin"}:
-                                fetched, uid = await emby_fetch_catalog_items(src, client)
-                                return sid, kind, fetched, uid, None
+                                if emby_fetch_catalog_items is not _DEFAULT_EMBY_FETCH_CATALOG_ITEMS:
+                                    fetched, uid = await emby_fetch_catalog_items(src, client)
+                                    return sid, kind, fetched, uid, None, None
+                                fetched, uid, sync_meta = await emby_sync_catalog_items(
+                                    src, client, self.remote_sync_store
+                                )
+                                return sid, kind, fetched, uid, None, sync_meta
                             if kind == "webdav":
                                 fetched_wd = await webdav_crawl_items(
                                     src, client, ffmpeg_available=ffmpeg_ok
                                 )
-                                return sid, kind, fetched_wd, None, None
+                                return sid, kind, fetched_wd, None, None, None
                             if kind == "iptv":
                                 fetched_iptv = await iptv_fetch_catalog_items(
                                     src, client, ffmpeg_available=ffmpeg_ok
@@ -262,13 +293,13 @@ class CinemaLibraryService:
                                     qs = parse_qs(urlparse(surl).query)
                                     allowed_targets.extend(qs.get("url") or [])
                                 self.register_iptv_allowed_targets(sid, allowed_targets)
-                                return sid, kind, fetched_iptv, None, None
+                                return sid, kind, fetched_iptv, None, None, None
                             if kind == "stremio":
                                 fetched_stremio = await stremio_fetch_catalog_items(src, client)
-                                return sid, kind, fetched_stremio, None, None
-                            return sid, kind, [], None, None
+                                return sid, kind, fetched_stremio, None, None, None
+                            return sid, kind, [], None, None, None
                         except Exception as exc:  # noqa: BLE001
-                            return sid, kind, [], None, str(exc)
+                            return sid, kind, [], None, str(exc), None
 
                     fetched_batches = await asyncio.gather(
                         *(_fetch_source(src) for src in enabled_sources),
@@ -279,13 +310,15 @@ class CinemaLibraryService:
                         for entry in fetched_batches:
                             if isinstance(entry, Exception):
                                 continue
-                            sid, kind, items_batch, uid, err_msg = entry
+                            sid, kind, items_batch, uid, err_msg, sync_meta = entry
                             if err_msg is not None:
                                 self.store.update_source_status(sid, last_error=err_msg)
                                 continue
                             sources_connected += 1
                             if kind in {"emby", "jellyfin"}:
                                 emby_items.extend(items_batch)
+                                if sync_meta is not None:
+                                    remote_sync_stats[sid] = sync_meta
                                 self.store.update_source_status(
                                     sid, user_id=uid, last_sync_at=sync_now, last_error=None
                                 )
@@ -341,6 +374,8 @@ class CinemaLibraryService:
                 "tmdb_configured": scraper_public["has_tmdb_api_key"],
                 "ffmpeg_available": self.ffmpeg_available(),
                 "favorites_count": sum(1 for it in combined if it.get("is_favorite")),
+                "local_index": dict(self._last_local_index_stats),
+                "remote_sync": remote_sync_stats,
             },
             "sources": self.store.list_sources(redacted=True),
             "scraper": scraper_public,
@@ -351,6 +386,18 @@ class CinemaLibraryService:
         }
         with self._cache_lock:
             self._catalog_cache[cache_key] = (time.monotonic(), copy.deepcopy(result))
+        if limit is not None:
+            out = copy.deepcopy(result)
+            full_items = out["items"]
+            paged = full_items[offset : offset + limit]
+            out["items"] = paged
+            out["pagination"] = {
+                "total": len(full_items),
+                "offset": offset,
+                "limit": limit,
+                "has_more": (offset + len(paged)) < len(full_items),
+            }
+            return out
         return result
 
     def list_enabled_channels(self) -> list[dict[str, Any]]:

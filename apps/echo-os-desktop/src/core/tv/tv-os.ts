@@ -208,13 +208,61 @@ export async function updateTVScene(
   );
 }
 
-export async function triggerTVScene(sceneId: string): Promise<{
+export interface HAActionVerificationResult {
+  entity_id: string;
+  domain: string;
+  service: string;
   ok: boolean;
+  verified: boolean;
+  sent: boolean;
+  status: string;
+  expected_state: string | null;
+  observed_state: string | null;
+  attempts: number;
+  recoverable: boolean;
+  error: string | null;
+}
+
+export interface TVSceneExecutionResult {
+  ok: boolean;
+  verified?: boolean;
+  partial_failure?: boolean;
+  retried?: boolean;
   scene: TVSceneConfig;
   webhook: { configured: boolean; ok: boolean; status_code?: number; error?: string | null };
-  home_assistant?: { configured: boolean; executed: number; ok: boolean; errors: string[] };
-}> {
+  home_assistant?: {
+    configured: boolean;
+    executed: number;
+    verified_count?: number;
+    failed_count?: number;
+    partial_failure?: boolean;
+    ok: boolean;
+    errors: string[];
+    action_results?: HAActionVerificationResult[];
+    failed_actions?: HASceneAction[];
+  };
+}
+
+export async function triggerTVScene(sceneId: string): Promise<TVSceneExecutionResult> {
   return tvRequest(`/api/appliance/tv-os/scenes/${encodeURIComponent(sceneId)}/trigger`, "POST", {});
+}
+
+export async function retryTVSceneFailedActions(sceneId: string): Promise<TVSceneExecutionResult> {
+  return tvRequest(`/api/appliance/tv-os/scenes/${encodeURIComponent(sceneId)}/retry-failed`, "POST", {});
+}
+
+export async function executeTVCECAction(
+  action: "power_on" | "standby" | "active_source" | "volume_up" | "volume_down" | "mute",
+): Promise<{
+  ok: boolean;
+  verified: boolean;
+  action: string;
+  expected_state: string | null;
+  observed_state: string | null;
+  attempts: number;
+  error: string | null;
+}> {
+  return tvRequest("/api/appliance/tv-os/devices/cec", "POST", { action });
 }
 
 export async function saveHomeAssistantConfig(body: {

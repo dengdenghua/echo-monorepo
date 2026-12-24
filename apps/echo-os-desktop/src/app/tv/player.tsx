@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SkipForward } from "lucide-react";
+import {
+  fetchCinemaPipelineCapabilities,
+  type CinemaMediaPipelineCapabilities,
+} from "@/core/tv/cinema-api";
 import type { PlaybackAdapter, PlaybackState } from "@/core/tv/playback";
 import type { TVAmbienceMode } from "@/core/tv/preferences";
 import type { TVCapturedFrame } from "@/core/tv/tv-os";
@@ -83,6 +87,7 @@ export function TVPlayer({
   const [rate, setRate] = useState<number>(1);
   const [feedback, setFeedback] = useState("");
   const [useTranscode, setUseTranscode] = useState(false);
+  const [pipelineCaps, setPipelineCaps] = useState<CinemaMediaPipelineCapabilities | null>(null);
   const [nativeMpvAvailable, setNativeMpvAvailable] = useState(false);
   const [nativeMpvActive, setNativeMpvActive] = useState(false);
   const [mpvPaused, setMpvPaused] = useState(false);
@@ -115,7 +120,15 @@ export function TVPlayer({
       ? [videoResolution]
       : []),
     ...(useStyledAss ? ["ASS 特效字幕"] : []),
-    ...(nativeMpvActive ? ["MPV 硬解接管"] : []),
+    ...(nativeMpvActive
+      ? [
+          "MPV 原画播放",
+          ...(pipelineCaps?.hdr_passthrough_supported ? ["HDR 直通"] : []),
+          ...(pipelineCaps?.audio_passthrough_supported ? ["音频直通"] : []),
+        ]
+      : useTranscode
+        ? ["兼容播放 · H.264/双声道"]
+        : ["原画播放"]),
   ];
   const hudOpen =
     hudVisible ||
@@ -221,14 +234,28 @@ export function TVPlayer({
     setNextCountdown,
   });
 
+  useEffect(() => {
+    let active = true;
+    void fetchCinemaPipelineCapabilities().then((caps) => {
+      if (active && caps) setPipelineCaps(caps);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const openNativeMpv = useCallback(async () => {
     adapter.current?.pause();
+    const hdrPassthrough = Boolean(pipelineCaps?.hdr_passthrough_supported);
+    const audioPassthrough = Boolean(pipelineCaps?.audio_passthrough_supported);
     const res = await launchNativeMpvSession({
       mediaId: media.id,
       mediaTitle: media.title,
       activeUrl,
       startSeconds: state.position || 0,
       subtitles,
+      hdrPassthrough,
+      audioPassthrough,
     });
     if (!res) return false;
     if (res.ok) {
@@ -236,7 +263,11 @@ export function TVPlayer({
       setMpvPosition(state.position || 0);
       setMpvDuration(state.duration || 0);
       setMpvPaused(false);
-      flash("已移交原生 MPV 硬件解码");
+      flash(
+        pipelineCaps?.recommended_mode === "mpv_hardware"
+          ? "已移交原生 MPV 硬件解码"
+          : "已移交原生 MPV 原画播放",
+      );
       return true;
     }
     flash(res.error || "原生 MPV 启动失败");
@@ -248,6 +279,7 @@ export function TVPlayer({
     state.position,
     state.duration,
     subtitles,
+    pipelineCaps,
     flash,
   ]);
 
@@ -657,7 +689,11 @@ export function TVPlayer({
         onRetry={retry}
         onEnableTranscode={() => {
           setUseTranscode(true);
-          flash("已切换至兼容转码播放");
+          flash("已切换至兼容播放（H.264 / 双声道）");
+        }}
+        onDisableTranscode={() => {
+          setUseTranscode(false);
+          flash("已切回原画播放");
         }}
         onSeekTo={(pos) => {
           revealHud();

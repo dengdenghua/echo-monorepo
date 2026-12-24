@@ -67,6 +67,9 @@ def test_probe_rk3588_full_hardware_tree(tmp_path: Path) -> None:
     assert report["npu"]["ready"] is True
     assert report["multimedia"]["vpu_ready"] is True
     assert report["multimedia"]["rga_ready"] is True
+    assert report["multimedia"]["rkmpp_encoders"] == ["h264_rkmpp", "hevc_rkmpp"]
+    assert report["shell_runtime"]["zero_electron"] is True
+    assert report["shell_runtime"]["runtime"] == "echo-shell"
     assert report["thermal_c"] == {"soc-thermal": 48.5}
     assert "--use-gl=egl" in report["recommended_chromium_flags"]
 

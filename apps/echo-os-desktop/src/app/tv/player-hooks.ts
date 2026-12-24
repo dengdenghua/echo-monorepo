@@ -622,12 +622,16 @@ export async function launchNativeMpvSession({
   activeUrl,
   startSeconds,
   subtitles,
+  hdrPassthrough = false,
+  audioPassthrough = false,
 }: {
   mediaId: string;
   mediaTitle: string;
   activeUrl: string;
   startSeconds: number;
   subtitles: { url: string }[];
+  hdrPassthrough?: boolean;
+  audioPassthrough?: boolean;
 }) {
   const launch = window.echo?.nativePlayer?.launch;
   if (typeof launch !== "function") return null;
@@ -643,7 +647,7 @@ export async function launchNativeMpvSession({
     startSeconds: Math.floor(startSeconds || 0),
     subtitleUrls: subUrls,
     ...(Object.keys(hdrs).length > 0 ? { httpHeaders: hdrs } : {}),
-    hdrPassthrough: true,
-    audioPassthrough: true,
+    hdrPassthrough,
+    audioPassthrough,
   });
 }

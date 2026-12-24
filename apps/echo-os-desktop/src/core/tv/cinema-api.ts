@@ -23,9 +23,69 @@ export interface CinemaMediaPipelineCapabilities {
   ffmpeg_available: boolean;
   ffprobe_available: boolean;
   hw_encoders: string[];
-  recommended_mode: "mpv_hardware" | "ffmpeg_hw_transcode" | "ffmpeg_sw_transcode" | "browser_native";
+  recommended_mode:
+    | "mpv_hardware"
+    | "mpv_software"
+    | "ffmpeg_hw_transcode"
+    | "ffmpeg_sw_transcode"
+    | "browser_native";
   active_encoder: string;
+  hw_decode?: {
+    supported: boolean;
+    backends: string[];
+    verified: boolean;
+    reason: string;
+  };
+  hdr_output?: {
+    supported: boolean;
+    formats: string[];
+    verified: boolean;
+    reason: string;
+  };
+  audio_passthrough?: {
+    supported: boolean;
+    codecs: string[];
+    verified: boolean;
+    reason: string;
+  };
+  hdr_passthrough_supported?: boolean;
+  audio_passthrough_supported?: boolean;
   webcodecs_supported_hint: boolean;
+}
+
+export interface CinemaPlaybackPlan {
+  mode: "direct_play" | "remux" | "compat_transcode";
+  quality_tier: "original" | "compatible";
+  label: string;
+  video_action: "direct" | "copy" | "transcode";
+  audio_action: "direct" | "copy" | "transcode_aac_2ch";
+  video_encoder: string;
+  hdr_preserved: boolean;
+  surround_preserved: boolean;
+  reasons: string[];
+  stream_summary?: {
+    container: string;
+    video_codec: string;
+    audio_codec: string;
+    audio_channels: number;
+    is_hdr: boolean;
+    width: number;
+    height: number;
+  };
+}
+
+export async function fetchCinemaPlaybackPlan(
+  path: string,
+  client: "browser" | "mpv" = "browser",
+): Promise<CinemaPlaybackPlan | null> {
+  try {
+    const qs = new URLSearchParams({ path, client });
+    return await tvRequest<CinemaPlaybackPlan>(
+      `/api/appliance/cinema/playback-plan?${qs.toString()}`,
+    );
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchCinemaPipelineCapabilities(): Promise<CinemaMediaPipelineCapabilities | null> {

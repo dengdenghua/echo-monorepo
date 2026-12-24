@@ -23,6 +23,7 @@ from .emby_connector import (
     emby_fetch_series_episodes,
     emby_report_progress,
     emby_request_with_auth,
+    emby_sync_catalog_items,
     invalidate_emby_auth_cache,
     jellyfin_quick_connect_initiate,
     jellyfin_quick_connect_poll,

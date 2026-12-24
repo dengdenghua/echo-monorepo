@@ -8,6 +8,11 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from .local_index import (
+    DEFAULT_LOCAL_SCAN_MAX_ITEMS,
+    LocalMediaIndex,
+    resolve_local_scan_max_items,
+)
 from .parser import (
     VIDEO_EXTENSIONS,
     discover_local_sidecars,
@@ -18,7 +23,7 @@ from .scraper import build_proxied_art_url
 from .sources import CinemaStateStore, normalize_cache_key
 
 _IGNORED_DIR_NAMES = frozenset({"@eadir", "#recycle", ".trashes", ".git", "__pycache__"})
-_MAX_LOCAL_SCAN_ITEMS = 600
+_MAX_LOCAL_SCAN_ITEMS = DEFAULT_LOCAL_SCAN_MAX_ITEMS
 
 
 def _tmdb_image_url(image_base: str, path: str | None, size: str) -> str | None:
@@ -70,16 +75,111 @@ def to_rel_posix(nas_root: Path | None, target: Path) -> str | None:
         return None
 
 
+def build_local_media_record(
+    nas_root: Path,
+    root: Path,
+    file_path: Path,
+    file_paths: list[Path],
+    parent_files: list[Path] | None,
+    *,
+    ffmpeg_available: bool,
+) -> dict[str, Any]:
+    """Parse one local video file, adjacent sidecars, and NFO metadata into a raw catalog record."""
+    rel_posix = file_path.relative_to(root).as_posix()
+    sidecars = discover_local_sidecars(file_path, file_paths, parent_files)
+    parsed = parse_media_filename(rel_posix)
+
+    nfo_meta: dict[str, Any] = {}
+    for nfo_key in ("show_nfo", "nfo", "episode_nfo"):
+        nfo_path = sidecars.get(nfo_key)
+        if isinstance(nfo_path, Path) and nfo_path.exists():
+            try:
+                nfo_parsed = parse_nfo_xml(nfo_path.read_text(encoding="utf-8", errors="replace"))
+                if nfo_parsed:
+                    nfo_meta.update({k: v for k, v in nfo_parsed.items() if v is not None and v != []})
+            except OSError:
+                pass
+
+    poster_rel = to_rel_posix(nas_root, sidecars["poster"]) if sidecars.get("poster") else None
+    backdrop_rel = to_rel_posix(nas_root, sidecars["backdrop"]) if sidecars.get("backdrop") else None
+    subtitles = []
+    for sub in sidecars.get("subtitles") or []:
+        sub_rel = to_rel_posix(nas_root, Path(sub["path"]))
+        if sub_rel:
+            sub_url = f"/api/appliance/cinema/subtitles?path={quote(sub_rel)}"
+            sub_fmt = str(sub.get("format") or "").lower()
+            sub_entry: dict[str, Any] = {
+                "id": f"local:sub:{sub_rel}",
+                "lang": sub["lang"],
+                "label": sub["label"],
+                "format": sub_fmt or "vtt",
+                "url": sub_url,
+            }
+            if sub_fmt in {"ass", "ssa"}:
+                sub_entry["styled_url"] = f"{sub_url}&format=ass-json"
+            subtitles.append(sub_entry)
+
+    fallback_stream = (
+        f"/api/appliance/cinema/local-transcode?path={quote(rel_posix)}"
+        if ffmpeg_available
+        else None
+    )
+    try:
+        stat = file_path.stat()
+        size_bytes = stat.st_size
+        mtime = stat.st_mtime
+    except OSError:
+        size_bytes = 0
+        mtime = 0.0
+
+    return {
+        "id": f"local:{rel_posix}",
+        "source_id": "local",
+        "source_kind": "local",
+        "source_name": "本地 NAS",
+        "path": rel_posix,
+        "path_encoded": quote(rel_posix),
+        "parsed": parsed.to_dict(),
+        "nfo": nfo_meta,
+        "size_bytes": size_bytes,
+        "mtime": mtime,
+        "poster_url": f"/api/appliance/cinema/local-art?path={quote(poster_rel)}" if poster_rel else None,
+        "backdrop_url": f"/api/appliance/cinema/local-art?path={quote(backdrop_rel)}" if backdrop_rel else None,
+        "stream_url": f"/api/appliance/files/download?path={quote(rel_posix)}",
+        "fallback_stream_url": fallback_stream,
+        "subtitles": subtitles,
+    }
+
+
 def scan_local_media_items(
     nas_root: Path | None,
     *,
     ffmpeg_available: bool,
     can_read: Any | None = None,
+    local_index: LocalMediaIndex | None = None,
+    max_items: int | None = None,
+    stats_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Scan local NAS video files, sidecars, and NFO files safely."""
+    """Scan local NAS video files using the incremental SQLite index when provided."""
+    if local_index is not None:
+        items, stats = local_index.incremental_scan(
+            nas_root,
+            ffmpeg_available=ffmpeg_available,
+            can_read=can_read,
+            max_items=max_items,
+            record_builder=lambda nroot, rpath, fpath, fpaths, pfiles: build_local_media_record(
+                nroot, rpath, fpath, fpaths, pfiles, ffmpeg_available=ffmpeg_available
+            ),
+        )
+        if stats_out is not None:
+            stats_out.clear()
+            stats_out.update(stats)
+        return items
+
     if nas_root is None or not nas_root.exists():
         return []
 
+    limit = resolve_local_scan_max_items(max_items)
     root = nas_root.resolve()
     discovered: list[dict[str, Any]] = []
     folder_cache: dict[Path, list[Path]] = {}
@@ -91,83 +191,22 @@ def scan_local_media_items(
         current_dir = Path(dirpath)
         file_paths = [current_dir / name for name in sorted(filenames)]
         folder_cache[current_dir] = file_paths
+        parent_files = folder_cache.get(current_dir.parent)
 
         for file_path in file_paths:
-            if len(discovered) >= _MAX_LOCAL_SCAN_ITEMS:
+            if len(discovered) >= limit:
                 break
-            ext = file_path.suffix.lower()
-            if ext not in VIDEO_EXTENSIONS:
+            if file_path.suffix.lower() not in VIDEO_EXTENSIONS:
                 continue
             rel_posix = file_path.relative_to(root).as_posix()
             if can_read is not None and not can_read(rel_posix):
                 continue
-
-            parent_files = folder_cache.get(current_dir.parent)
-            sidecars = discover_local_sidecars(file_path, file_paths, parent_files)
-            parsed = parse_media_filename(rel_posix)
-
-            nfo_meta: dict[str, Any] = {}
-            for nfo_key in ("show_nfo", "nfo", "episode_nfo"):
-                nfo_path = sidecars.get(nfo_key)
-                if isinstance(nfo_path, Path) and nfo_path.exists():
-                    try:
-                        nfo_parsed = parse_nfo_xml(nfo_path.read_text(encoding="utf-8", errors="replace"))
-                        if nfo_parsed:
-                            nfo_meta.update({k: v for k, v in nfo_parsed.items() if v is not None and v != []})
-                    except OSError:
-                        pass
-
-            poster_rel = to_rel_posix(nas_root, sidecars["poster"]) if sidecars.get("poster") else None
-            backdrop_rel = to_rel_posix(nas_root, sidecars["backdrop"]) if sidecars.get("backdrop") else None
-            subtitles = []
-            for sub in sidecars.get("subtitles") or []:
-                sub_rel = to_rel_posix(nas_root, Path(sub["path"]))
-                if sub_rel:
-                    sub_url = f"/api/appliance/cinema/subtitles?path={quote(sub_rel)}"
-                    sub_fmt = str(sub.get("format") or "").lower()
-                    sub_entry: dict[str, Any] = {
-                        "id": f"local:sub:{sub_rel}",
-                        "lang": sub["lang"],
-                        "label": sub["label"],
-                        "format": sub_fmt or "vtt",
-                        "url": sub_url,
-                    }
-                    if sub_fmt in {"ass", "ssa"}:
-                        sub_entry["styled_url"] = f"{sub_url}&format=ass-json"
-                    subtitles.append(sub_entry)
-
-            fallback_stream = (
-                f"/api/appliance/cinema/local-transcode?path={quote(rel_posix)}"
-                if ffmpeg_available
-                else None
-            )
-            try:
-                stat = file_path.stat()
-                size_bytes = stat.st_size
-                mtime = stat.st_mtime
-            except OSError:
-                size_bytes = 0
-                mtime = 0.0
-
             discovered.append(
-                {
-                    "id": f"local:{rel_posix}",
-                    "source_id": "local",
-                    "source_kind": "local",
-                    "source_name": "本地 NAS",
-                    "path": rel_posix,
-                    "parsed": parsed.to_dict(),
-                    "nfo": nfo_meta,
-                    "size_bytes": size_bytes,
-                    "mtime": mtime,
-                    "poster_url": f"/api/appliance/cinema/local-art?path={quote(poster_rel)}" if poster_rel else None,
-                    "backdrop_url": f"/api/appliance/cinema/local-art?path={quote(backdrop_rel)}" if backdrop_rel else None,
-                    "stream_url": f"/api/appliance/files/download?path={quote(rel_posix)}",
-                    "fallback_stream_url": fallback_stream,
-                    "subtitles": subtitles,
-                }
+                build_local_media_record(
+                    nas_root, root, file_path, file_paths, parent_files, ffmpeg_available=ffmpeg_available
+                )
             )
-        if len(discovered) >= _MAX_LOCAL_SCAN_ITEMS:
+        if len(discovered) >= limit:
             break
 
     return discovered

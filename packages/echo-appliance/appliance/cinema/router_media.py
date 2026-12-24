@@ -17,11 +17,21 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from ..data_access import DataAccessScope
+from .media_capabilities import (
+    _HW_ENCODER_PRIORITY,
+    probe_full_media_pipeline,
+    select_transcode_video_encoder,
+)
 from .parser import (
     IMAGE_EXTENSIONS,
     SUBTITLE_EXTENSIONS,
     convert_subtitle_to_webvtt,
     parse_ass_styled_events,
+)
+from .playback_plan import (
+    build_ffmpeg_stream_args,
+    plan_playback_strategy,
+    probe_media_streams,
 )
 from .plugins import (
     get_open_stream_url,
@@ -42,69 +52,16 @@ from .sources import (
 )
 
 
-_HW_ENCODER_PRIORITY = (
-    "h264_nvenc",
-    "h264_qsv",
-    "h264_vaapi",
-    "h264_videotoolbox",
-)
 _PIPELINE_CACHE: dict[str, Any] | None = None
 
 
-def select_transcode_video_encoder(hw_encoders: list[str] | tuple[str, ...]) -> str:
-    """Choose highest-priority hardware encoder when present, else software libx264."""
-    available = {str(enc).strip() for enc in hw_encoders}
-    for candidate in _HW_ENCODER_PRIORITY:
-        if candidate in available:
-            return candidate
-    return "libx264"
-
-
 def probe_cinema_media_pipeline(*, refresh: bool = False) -> dict[str, Any]:
-    """Detect local MPV/FFmpeg tooling and available hardware H.264 encoders."""
+    """Detect local MPV/FFmpeg tooling plus real HW decode, HDR, and audio passthrough readiness."""
     global _PIPELINE_CACHE
     if _PIPELINE_CACHE is not None and not refresh:
         return dict(_PIPELINE_CACHE)
 
-    mpv_bin = shutil.which("mpv")
-    ffmpeg_bin = shutil.which("ffmpeg")
-    ffprobe_bin = shutil.which("ffprobe")
-    hw_encoders: list[str] = []
-    if ffmpeg_bin:
-        try:
-            proc = subprocess.run(
-                [ffmpeg_bin, "-hide_banner", "-encoders"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            out = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            for enc in _HW_ENCODER_PRIORITY:
-                if enc in out:
-                    hw_encoders.append(enc)
-        except Exception:  # noqa: BLE001
-            hw_encoders = []
-
-    active_encoder = select_transcode_video_encoder(hw_encoders)
-    recommended_mode = (
-        "mpv_hardware"
-        if mpv_bin
-        else "ffmpeg_hw_transcode"
-        if hw_encoders
-        else "ffmpeg_sw_transcode"
-        if ffmpeg_bin
-        else "browser_native"
-    )
-    payload: dict[str, Any] = {
-        "mpv_available": bool(mpv_bin),
-        "ffmpeg_available": bool(ffmpeg_bin),
-        "ffprobe_available": bool(ffprobe_bin),
-        "hw_encoders": hw_encoders,
-        "recommended_mode": recommended_mode,
-        "active_encoder": active_encoder,
-        "webcodecs_supported_hint": True,
-    }
+    payload = probe_full_media_pipeline(which_fn=shutil.which, run_fn=subprocess.run)
     _PIPELINE_CACHE = dict(payload)
     return payload
 
@@ -116,8 +73,10 @@ async def spawn_ffmpeg_mp4_stream(
     input_target: str,
     start: float = 0.0,
     stdin_source: tuple[str, tuple[str, str] | None] | None = None,
+    mode: str = "auto",
+    media_probe: dict[str, Any] | None = None,
 ) -> StreamingResponse:
-    """Spawn an ffmpeg fragmented-MP4 remux/transcode stream bounded by ``ffmpeg_semaphore``."""
+    """Spawn an ffmpeg fragmented-MP4 remux (``-c:v copy``) or HW/SW compatible transcode stream."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="本机未检测到 ffmpeg，无法开启兼容转码")
@@ -131,31 +90,35 @@ async def spawn_ffmpeg_mp4_stream(
             released = True
             ffmpeg_semaphore.release()
 
-    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
-    if start > 0 and stdin_source is None:
-        cmd.extend(["-ss", f"{start:.2f}"])
-    cmd.extend(
-        [
-            "-i",
-            "pipe:0" if stdin_source is not None else input_target,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-ac",
-            "2",
-            "-movflags",
-            "frag_keyframe+empty_moov+default_base_moof",
-            "-f",
-            "mp4",
-            "pipe:1",
-        ]
+    caps = await run_in_threadpool(probe_cinema_media_pipeline)
+    if media_probe is not None:
+        probe_info = media_probe
+    elif stdin_source is None and not input_target.startswith(("http://", "https://")):
+        probe_info = await run_in_threadpool(probe_media_streams, input_target)
+    else:
+        probe_info = {"probed": False, "container": Path(input_target).suffix.lstrip(".").lower()}
+    requested_mode = mode if mode in {"auto", "remux", "compat"} else "auto"
+    plan = plan_playback_strategy(
+        probe_info,
+        client="browser",
+        requested_mode=requested_mode,
+        pipeline_caps=caps,
+    )
+    if plan["mode"] == "direct_play":
+        # Streaming route always emits fMP4; promote compatible direct_play to lossless remux.
+        plan = plan_playback_strategy(
+            probe_info,
+            client="browser",
+            requested_mode="remux",
+            pipeline_caps=caps,
+        )
+
+    cmd = build_ffmpeg_stream_args(
+        ffmpeg_bin=ffmpeg_bin,
+        input_target=input_target,
+        start=start,
+        stdin_mode=stdin_source is not None,
+        plan=plan,
     )
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -222,6 +185,12 @@ async def spawn_ffmpeg_mp4_stream(
     return StreamingResponse(
         _stream_stdout(),
         media_type="video/mp4",
+        headers={
+            "X-Echo-Playback-Mode": str(plan["mode"]),
+            "X-Echo-Quality-Tier": str(plan["quality_tier"]),
+            "X-Echo-Video-Encoder": str(plan["video_encoder"]),
+            "X-Echo-Audio-Mode": "copy" if plan["audio_action"] == "copy" else "aac_2ch",
+        },
         background=BackgroundTask(_stop_proc),
     )
 
@@ -555,10 +524,22 @@ def register_media_routes(
             background=BackgroundTask(_cleanup),
         )
 
+    @router.get("/playback-plan")
+    async def get_local_playback_plan(
+        path: str = Query(..., min_length=1),
+        client: str = Query("browser", pattern="^(browser|mpv)$"),
+        scope: DataAccessScope = Depends(access_scope),
+    ) -> dict[str, Any]:
+        target = require_local_path(scope, path)
+        caps = await run_in_threadpool(probe_cinema_media_pipeline)
+        media_info = await run_in_threadpool(probe_media_streams, str(target))
+        return plan_playback_strategy(media_info, client=client, pipeline_caps=caps)
+
     @router.get("/local-transcode")
     async def transcode_local_video(
         path: str = Query(..., min_length=1),
         start: float = Query(0.0, ge=0.0),
+        mode: str = Query("auto", pattern="^(auto|remux|compat)$"),
         scope: DataAccessScope = Depends(access_scope),
     ) -> StreamingResponse:
         target = require_local_path(scope, path)
@@ -567,6 +548,7 @@ def register_media_routes(
             ffmpeg_semaphore=ffmpeg_semaphore,
             input_target=str(target),
             start=start,
+            mode=mode,
         )
 
     @router.get("/proxy/remux/{source_id}")
@@ -574,6 +556,7 @@ def register_media_routes(
         source_id: str,
         path: str = Query(..., min_length=1),
         start: float = Query(0.0, ge=0.0),
+        mode: str = Query("auto", pattern="^(auto|remux|compat)$"),
         actor: str = Depends(require_auth),
     ) -> StreamingResponse:
         _ = actor
@@ -592,12 +575,14 @@ def register_media_routes(
                 input_target=upstream_url,
                 start=start,
                 stdin_source=(upstream_url, auth),
+                mode=mode,
             )
         return await spawn_ffmpeg_mp4_stream(
             service=service,
             ffmpeg_semaphore=ffmpeg_semaphore,
             input_target=upstream_url,
             start=start,
+            mode=mode,
         )
 
     @router.get("/open-art/{slug}")
@@ -697,11 +682,3 @@ def register_media_routes(
             media_type="image/svg+xml; charset=utf-8",
             headers={"Cache-Control": "private, max-age=300, must-revalidate"},
         )
-
-    @router.get("/pipeline/capabilities")
-    async def get_media_pipeline_capabilities(
-        refresh: bool = Query(False),
-        actor: str = Depends(require_auth),
-    ) -> dict[str, Any]:
-        _ = actor
-        return await run_in_threadpool(probe_cinema_media_pipeline, refresh=refresh)

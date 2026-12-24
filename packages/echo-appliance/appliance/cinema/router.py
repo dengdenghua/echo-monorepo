@@ -111,11 +111,15 @@ def create_cinema_router(
         actor: str = Depends(require_auth),
         scope: DataAccessScope = Depends(access_scope),
         refresh: bool = Query(True),
+        offset: int = Query(0, ge=0),
+        limit: int | None = Query(None, ge=1, le=2000),
     ) -> dict[str, Any]:
         return await service.build_catalog(
             actor_id=actor,
             can_read=scope.can_read,
             refresh_remote=refresh,
+            offset=offset,
+            limit=limit,
         )
 
     @router.get("/sources")
@@ -189,6 +193,7 @@ def create_cinema_router(
         _ = actor
         if not service.store.delete_source(source_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="媒体来源不存在")
+        service.remote_sync_store.delete_source(source_id)
         return {"ok": True, "deleted": source_id}
 
     @router.get("/scraper")
