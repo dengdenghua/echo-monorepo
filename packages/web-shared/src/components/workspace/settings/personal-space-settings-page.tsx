@@ -11,6 +11,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { SettingsSection } from "./settings-section";
+import { ProactiveAutonomyCard } from "./proactive-autonomy-card";
 
 export default function PersonalSpaceSettingsPage() {
   const { locale } = useI18n();
@@ -20,6 +21,7 @@ export default function PersonalSpaceSettingsPage() {
       <div className="space-y-6">
         <PersonalSpaceFolderSettings headingLevel="compact" />
         <PersonalWorkRulesSettings headingLevel="compact" />
+        <ProactiveAutonomyCard />
       </div>
     </SettingsSection>
   );

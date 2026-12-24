@@ -15,6 +15,24 @@ export interface HistoryContext {
   longTermBackground: ContextSection;
 }
 
+export type MemoryDomain =
+  | "identity"
+  | "preference"
+  | "relationship"
+  | "event"
+  | "project"
+  | "goal";
+
+export interface MemoryFactPermissions {
+  allow_ai_use: boolean;
+  allow_family_view: boolean;
+  allow_big_screen: boolean;
+  allowed_space_ids: string[];
+  allowed_person_ids: string[];
+  revoked: boolean;
+  revoked_at: string;
+}
+
 export interface MemoryFact {
   visibility?: MemoryVisibility;
   id: string;
@@ -37,6 +55,9 @@ export interface MemoryFact {
   valid_until?: string;
   superseded_by?: string;
   memory_type?: "semantic" | "episodic" | "procedural" | string;
+  memory_domain?: MemoryDomain | string;
+  owner_person_id?: string;
+  permissions?: MemoryFactPermissions;
   slot_key?: string;
 }
 

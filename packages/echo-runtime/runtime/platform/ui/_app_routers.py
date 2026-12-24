@@ -194,6 +194,64 @@ def _mount_assistant_activity_router(ctx: AppContext, collaboration_store: Any) 
             jwt_audience=ctx.jwt_audience,
         )
     )
+    try:
+        from runtime.sensing.gateway.cross_device_tasks_router import (
+            create_cross_device_tasks_router,
+        )
+
+        ctx.app.include_router(
+            create_cross_device_tasks_router(
+                supervisor=getattr(ctx.state, "task_supervisor", None),
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _cross_tasks_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "cross_device_tasks_router failed to mount: %s",
+            _cross_tasks_exc,
+        )
+    try:
+        from runtime.sensing.gateway.proactive_events_router import (
+            create_proactive_events_router,
+        )
+
+        ctx.app.include_router(
+            create_proactive_events_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _proactive_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "proactive_events_router failed to mount: %s",
+            _proactive_exc,
+        )
+    try:
+        from runtime.sensing.gateway.personalization_router import (
+            create_personalization_router,
+        )
+
+        ctx.app.include_router(
+            create_personalization_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _pers_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "personalization_router failed to mount: %s",
+            _pers_exc,
+        )
     from runtime.sensing.gateway.smart_team_router import create_smart_team_router
 
     ctx.app.include_router(

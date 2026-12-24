@@ -661,6 +661,64 @@ def register_app(app: Any, context: Any) -> None:
     except OSError as tv_exc:
         _alog.warning("TV OS engine not mounted: %s", tv_exc)
 
+    try:
+        from pathlib import Path as _FamilyCinemaPath
+
+        from appliance.cinema.family_cinema_orchestrator import FamilyCinemaOrchestrator
+        from appliance.cinema.family_cinema_router import create_family_cinema_router
+
+        family_cinema = FamilyCinemaOrchestrator(
+            _FamilyCinemaPath(data_dir) / "family_cinema_sessions.json",
+            cinema_service=getattr(app.state, "echo_cinema_service", None),
+            tv_os_service=getattr(app.state, "echo_tv_os_service", None),
+        )
+        app.state.echo_family_cinema = family_cinema
+        app.include_router(
+            create_family_cinema_router(
+                orchestrator=family_cinema,
+                authenticator=authenticator,
+            )
+        )
+    except Exception as _fc_exc:  # noqa: BLE001
+        _alog.warning("Family cinema orchestrator not mounted: %s", _fc_exc)
+
+    try:
+        from pathlib import Path as _FamilyHubPath
+
+        from appliance.family_hub import FamilyHubService
+        from appliance.family_hub_router import create_family_hub_router
+
+        family_hub = FamilyHubService(_FamilyHubPath(data_dir) / "family_hub.json")
+        app.state.echo_family_hub = family_hub
+        app.include_router(
+            create_family_hub_router(
+                service=family_hub,
+                authenticator=authenticator,
+            )
+        )
+    except Exception as _fh_exc:  # noqa: BLE001
+        _alog.warning("Family hub not mounted: %s", _fh_exc)
+
+    try:
+        from pathlib import Path as _SpatialPath
+
+        from appliance.spatial_intelligence import SpatialIntelligenceService
+        from appliance.spatial_intelligence_router import create_spatial_intelligence_router
+
+        spatial_service = SpatialIntelligenceService(
+            _SpatialPath(data_dir) / "spatial_intelligence.json",
+            tv_os_service=getattr(app.state, "echo_tv_os_service", None),
+        )
+        app.state.echo_spatial_intelligence = spatial_service
+        app.include_router(
+            create_spatial_intelligence_router(
+                service=spatial_service,
+                authenticator=authenticator,
+            )
+        )
+    except Exception as _sp_exc:  # noqa: BLE001
+        _alog.warning("Spatial intelligence not mounted: %s", _sp_exc)
+
     # One contract spans the current OMV provider and future native Echo
     # storage provider. Only advertise file capabilities when their concrete
     # router mounted successfully; application and storage-health providers

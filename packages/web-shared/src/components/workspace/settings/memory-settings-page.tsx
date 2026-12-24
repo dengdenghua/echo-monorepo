@@ -55,6 +55,7 @@ import {
   ImportMemoryDialog,
 } from "./memory-settings/memory-dialogs";
 import { MemoryDiagnostics } from "./memory-settings/memory-diagnostics";
+import { IdentityMemoryGovernanceCard } from "./memory-settings/identity-memory-governance-card";
 import { MemoryFactsList } from "./memory-settings/memory-facts-list";
 import {
   DEFAULT_FACT_FORM_STATE,
@@ -731,14 +732,21 @@ export default function MemorySettingsPage() {
             ) : null}
 
             {shouldRenderFactsBlock ? (
-              <MemoryFactsList
-                facts={filteredFacts}
-                emptyText={normalizedQuery ? noMatches : noFacts}
-                deleteDisabled={deleteMemoryFact.isPending}
-                onEdit={openEditFactDialog}
-                onDelete={setFactToDelete}
-                onTogglePin={(fact) => void handleTogglePinFact(fact)}
-              />
+              <>
+                <IdentityMemoryGovernanceCard
+                  facts={filteredFacts}
+                  defaultExpanded={false}
+                  onChanged={() => void refetch()}
+                />
+                <MemoryFactsList
+                  facts={filteredFacts}
+                  emptyText={normalizedQuery ? noMatches : noFacts}
+                  deleteDisabled={deleteMemoryFact.isPending}
+                  onEdit={openEditFactDialog}
+                  onDelete={setFactToDelete}
+                  onTogglePin={(fact) => void handleTogglePinFact(fact)}
+                />
+              </>
             ) : null}
           </div>
         )}

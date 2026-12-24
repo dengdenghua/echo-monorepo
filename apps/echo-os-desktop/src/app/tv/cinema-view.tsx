@@ -22,6 +22,7 @@ import {
   type CinemaStreamingChannel,
 } from "@/core/tv/cinema";
 import { TVCinemaSourcesDialog, type CinemaHubTab } from "./cinema-sources-hub";
+import { FamilyMovieNightDialog } from "./family-movie-night-dialog";
 import { TVStreamingTheater } from "./streaming-theater";
 import { TVCinemaDetailDialog } from "./cinema-view-detail";
 import {
@@ -65,6 +66,7 @@ export function TVCinemaView({
 }: TVCinemaViewProps) {
   const [detailEntry, setDetailEntry] = useState<AggregatedCinemaEntry | null>(null);
   const [sourcesHubOpen, setSourcesHubOpen] = useState(false);
+  const [movieNightOpen, setMovieNightOpen] = useState(false);
   const [sourcesHubFocusTmdb, setSourcesHubFocusTmdb] = useState(false);
   const [sourcesHubInitialTab, setSourcesHubInitialTab] = useState<CinemaHubTab>("all");
   const [sourcesHubInitialCategory, setSourcesHubInitialCategory] = useState<
@@ -535,17 +537,39 @@ export function TVCinemaView({
               <span>
                 {pipelineCaps.recommended_mode === "mpv_hardware"
                   ? "MPV 原生硬解就绪"
-                  : pipelineCaps.recommended_mode === "ffmpeg_hw_transcode"
-                    ? `FFmpeg 硬件转码 (${pipelineCaps.active_encoder})`
-                    : pipelineCaps.recommended_mode === "ffmpeg_sw_transcode"
-                      ? "FFmpeg 软解兼容"
-                      : "浏览器直出播放器"}
+                  : pipelineCaps.recommended_mode === "mpv_software"
+                    ? "MPV 软解模式"
+                    : pipelineCaps.recommended_mode === "ffmpeg_hw_transcode"
+                      ? `FFmpeg 硬件转码 (${pipelineCaps.active_encoder})`
+                      : pipelineCaps.recommended_mode === "ffmpeg_sw_transcode"
+                        ? "FFmpeg 软解兼容"
+                        : "浏览器直出播放器"}
               </span>
+              {pipelineCaps.hdr_passthrough_supported && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-micro text-amber-300">
+                  HDR 直通
+                </span>
+              )}
+              {pipelineCaps.audio_passthrough_supported && (
+                <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-micro text-cyan-200">
+                  音频直通
+                </span>
+              )}
               {Array.isArray(pipelineCaps.hw_encoders) && pipelineCaps.hw_encoders.length > 0 && (
                 <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-micro text-emerald-300">
                   GPU: {pipelineCaps.hw_encoders.slice(0, 2).join(" / ")}
                 </span>
               )}
+              <button
+                type="button"
+                data-tv-focus
+                data-testid="tv-family-cinema-open-btn"
+                onClick={() => setMovieNightOpen(true)}
+                className="ml-1 inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-micro text-cyan-200 hover:bg-cyan-500/25"
+              >
+                <Sparkles size={11} />
+                家庭影院夜
+              </button>
             </div>
           )}
 
@@ -737,6 +761,13 @@ export function TVCinemaView({
           }}
         />
       )}
+
+      <FamilyMovieNightDialog
+        open={movieNightOpen}
+        onClose={() => setMovieNightOpen(false)}
+        catalogItems={effectiveItems}
+        kidsMode={kidsMode}
+      />
     </section>
   );
 }
