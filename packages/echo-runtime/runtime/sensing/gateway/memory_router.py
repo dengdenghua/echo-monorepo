@@ -50,6 +50,10 @@ class _MemoryFactCreateBody(BaseModel):
     tags: list[str] | None = None
     pinned: bool | None = None
     memory_type: str | None = None
+    memory_domain: str | None = None
+    owner_person_id: str | None = None
+    permissions: dict[str, Any] | None = None
+    valid_until: str | None = None
     resolve_conflicts: bool | None = None
 
 
@@ -78,6 +82,10 @@ class _MemoryFactUpdateBody(BaseModel):
     confidence: float | int | str | None = None
     pinned: bool | None = None
     memory_type: str | None = None
+    memory_domain: str | None = None
+    owner_person_id: str | None = None
+    permissions: dict[str, Any] | None = None
+    valid_until: str | None = None
 
 
 class _MemoryRetrieveBody(BaseModel):
@@ -97,6 +105,39 @@ class _MemoryPinBody(BaseModel):
     if ConfigDict is not None:
         model_config = ConfigDict(extra="allow")
     pinned: bool = True
+
+
+class _MemoryPermissionsBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    permissions: dict[str, Any]
+    visibility: str | None = None
+    owner_person_id: str | None = None
+
+
+class _MemoryCorrectBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    content: str
+    reason: str = ""
+    valid_until: str = ""
+    memory_domain: str | None = None
+    permissions: dict[str, Any] | None = None
+    provenance: dict[str, Any] | None = None
+
+
+class _MemoryTraceableRecallBody(BaseModel):
+    if ConfigDict is not None:
+        model_config = ConfigDict(extra="allow")
+    query: str = ""
+    domains: list[str] | None = None
+    purpose: str = "ai_reasoning"
+    surface: str = "personal"
+    as_of: str | None = None
+    limit: int = 12
+    include_superseded: bool = False
+    person_id: str = ""
+    space_ids: list[str] | None = None
 
 
 class _MemorySyncBody(BaseModel):
@@ -232,7 +273,7 @@ def _register_fact_routes(router: APIRouter, _scope: Any) -> None:
             confidence = float(body.get("confidence", 0.8))
         except Exception:
             confidence = 0.8
-        await asyncio.to_thread(
+        created = await asyncio.to_thread(
             user_store.add_fact,
             content,
             category=str(body.get("category") or "context"),
@@ -256,7 +297,93 @@ def _register_fact_routes(router: APIRouter, _scope: Any) -> None:
             memory_type=str(body.get("memory_type") or "") or None,
             resolve_conflicts=bool(body.get("resolve_conflicts", True)),
         )
+        if created and any(k in body for k in ("memory_domain", "permissions", "owner_person_id", "valid_until")):
+            from runtime.memory.users.personal_memory_model import (
+                infer_memory_domain,
+                normalize_fact_permissions,
+            )
+
+            def _apply_extended_fields() -> None:
+                with user_store.memory_transaction(_scope(request)):
+                    mem = user_store.read_memory(_scope(request))
+                    for item in mem.get("facts", []):
+                        if str(item.get("id")) != str(created.get("id")):
+                            continue
+                        item["memory_domain"] = infer_memory_domain(
+                            str(item.get("content") or ""),
+                            str(item.get("category") or ""),
+                            body.get("memory_domain"),
+                        )
+                        if "owner_person_id" in body:
+                            item["owner_person_id"] = str(body.get("owner_person_id") or "").strip()
+                        if "valid_until" in body:
+                            item["valid_until"] = str(body.get("valid_until") or "").strip()
+                        if isinstance(body.get("permissions"), dict):
+                            item["permissions"] = normalize_fact_permissions(
+                                body["permissions"],
+                                visibility=str(item.get("visibility") or "private"),
+                                team_id=str(item.get("team_id") or ""),
+                                allowed_users=item.get("allowed_users"),
+                                allowed_roles=item.get("allowed_roles"),
+                            )
+                        user_store.write_memory(mem, scope=_scope(request))
+                        break
+
+            await asyncio.to_thread(_apply_extended_fields)
         return await asyncio.to_thread(user_store.read_memory, _scope(request))
+
+    @router.post("/api/memory/facts/{fact_id}/permissions")
+    def api_memory_update_permissions(
+        fact_id: str, request: Request, payload: _MemoryPermissionsBody
+    ) -> dict[str, Any]:
+        from runtime.memory.users.personal_memory_model import apply_fact_permissions
+
+        actor = str(getattr(request.state, "memory_actor", "local-user"))
+        with user_store.memory_transaction(_scope(request)):
+            mem = user_store.read_memory(_scope(request))
+            target = next((f for f in mem.get("facts", []) if str(f.get("id")) == fact_id), None)
+            if target is None:
+                raise HTTPException(404, "memory fact not found")
+            updated, status_code = apply_fact_permissions(
+                target,
+                actor=actor,
+                permissions=payload.permissions,
+                visibility=payload.visibility,
+                owner_person_id=payload.owner_person_id,
+            )
+            if status_code == "forbidden":
+                raise HTTPException(403, "only the memory asset owner may update permissions")
+            user_store.write_memory(mem, scope=_scope(request))
+            return updated or {}
+
+    @router.post("/api/memory/facts/{fact_id}/correct")
+    def api_memory_correct_fact(
+        fact_id: str, request: Request, payload: _MemoryCorrectBody
+    ) -> dict[str, Any]:
+        from runtime.memory.users.personal_memory_model import apply_fact_correction
+
+        actor = str(getattr(request.state, "memory_actor", "local-user"))
+        with user_store.memory_transaction(_scope(request)):
+            mem = user_store.read_memory(_scope(request))
+            new_fact, status_code = apply_fact_correction(
+                mem,
+                fact_id,
+                new_content=payload.content,
+                actor=actor,
+                reason=payload.reason,
+                valid_until=payload.valid_until,
+                permissions=payload.permissions,
+                memory_domain=payload.memory_domain,
+                provenance=payload.provenance,
+            )
+            if status_code == "invalid_content":
+                raise HTTPException(400, "content is required")
+            if status_code == "forbidden":
+                raise HTTPException(403, "only the memory asset owner may correct it")
+            if status_code == "not_found" or new_fact is None:
+                raise HTTPException(404, "memory fact not found")
+            user_store.write_memory(mem, scope=_scope(request))
+            return new_fact
 
     @router.post("/api/memory/facts/{fact_id}/pin")
     async def api_memory_pin_fact(
@@ -311,6 +438,14 @@ def _register_fact_routes(router: APIRouter, _scope: Any) -> None:
                 fact["pinned"] = bool(body["pinned"])
             if "memory_type" in body:
                 fact["memory_type"] = body["memory_type"]
+            if "memory_domain" in body:
+                fact["memory_domain"] = body["memory_domain"]
+            if "owner_person_id" in body:
+                fact["owner_person_id"] = str(body.get("owner_person_id") or "").strip()
+            if "valid_until" in body:
+                fact["valid_until"] = str(body.get("valid_until") or "").strip()
+            if "permissions" in body and isinstance(body.get("permissions"), dict):
+                fact["permissions"] = body["permissions"]
             for key in ("category", "source", "scope", "agent_id", "project"):
                 if key in body:
                     fact[key] = str(body.get(key) or "")
@@ -449,6 +584,46 @@ def create_memory_router(
             scope=_scope(request),
             record_hits=bool(payload.record_hits),
         )
+
+    @router.post("/api/memory/recall-with-citations")
+    def api_memory_recall_with_citations(
+        request: Request, payload: _MemoryTraceableRecallBody
+    ) -> dict[str, Any]:
+        from runtime.memory.users.personal_memory_model import (
+            recall_with_citations,
+            resolve_memory_viewer,
+        )
+
+        scope = _scope(request)
+        viewer = resolve_memory_viewer(
+            actor_id=str(getattr(request.state, "memory_actor", "local-user")),
+            tenant_id=scope.tenant_id if scope is not None else "",
+            require_auth=require_auth, surface=payload.surface, purpose=payload.purpose,
+            claimed_person_id=payload.person_id, claimed_space_ids=payload.space_ids,
+        )
+        facts = user_store.read_memory(scope).get("facts", [])
+        return recall_with_citations(
+            facts, payload.query, viewer=viewer, domains=payload.domains,
+            purpose=payload.purpose, surface=payload.surface,
+            as_of=payload.as_of, limit=payload.limit, include_superseded=payload.include_superseded,
+        )
+
+    @router.get("/api/memory/domains")
+    def api_memory_domains(
+        request: Request, surface: str = "personal", purpose: str = "member_view", person_id: str = "",
+    ) -> dict[str, Any]:
+        from runtime.memory.users.personal_memory_model import (
+            resolve_memory_viewer,
+            summarize_memory_domains,
+        )
+
+        scope = _scope(request)
+        viewer = resolve_memory_viewer(
+            actor_id=str(getattr(request.state, "memory_actor", "local-user")),
+            tenant_id=scope.tenant_id if scope is not None else "",
+            require_auth=require_auth, surface=surface, purpose=purpose, claimed_person_id=person_id,
+        )
+        return summarize_memory_domains(user_store.read_memory(scope).get("facts", []), viewer=viewer, surface=surface, purpose=purpose)
 
     @router.post("/api/memory/consolidate")
     async def api_memory_consolidate(request: Request) -> dict[str, Any]:

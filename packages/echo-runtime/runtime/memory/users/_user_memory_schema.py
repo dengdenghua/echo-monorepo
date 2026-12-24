@@ -9,6 +9,11 @@ from uuid import uuid4
 
 from runtime.memory.semantics import MemoryAuthor, fact_origin, normalize_origin
 from runtime.memory.users._memory_intelligence import extract_slot_key, infer_memory_type
+from runtime.memory.users.personal_memory_model import (
+    evaluate_fact_access,
+    infer_memory_domain,
+    normalize_fact_permissions,
+)
 from runtime.safety.auth.scope import TenantScope
 
 MAX_FACT_CONTENT_CHARS = 500
@@ -139,6 +144,25 @@ def normalize_memory_data(raw: Any, *, scope: TenantScope | None, max_facts: int
                 "allowed_users": _clean_string_list(item.get("allowed_users")),
                 "allowed_roles": _clean_string_list(item.get("allowed_roles")),
                 "allowed_agents": _clean_string_list(item.get("allowed_agents")),
+                "memory_domain": infer_memory_domain(
+                    content,
+                    str(item.get("category") or ""),
+                    str(item.get("memory_domain") or ""),
+                ),
+                "owner_person_id": _clean_scope_value(item.get("owner_person_id")),
+                **(
+                    {
+                        "permissions": normalize_fact_permissions(
+                            item.get("permissions"),
+                            visibility=str(item.get("visibility") or "private"),
+                            team_id=_clean_scope_value(item.get("team_id")),
+                            allowed_users=_clean_string_list(item.get("allowed_users")),
+                            allowed_roles=_clean_string_list(item.get("allowed_roles")),
+                        )
+                    }
+                    if isinstance(item.get("permissions"), dict)
+                    else {}
+                ),
                 "provenance": _normalize_provenance(
                     item.get("provenance"),
                     fallback_source=item.get("source") or "manual",
@@ -332,6 +356,10 @@ class MemoryViewer:
     team_ids: frozenset[str] = field(default_factory=frozenset)
     roles: frozenset[str] = field(default_factory=frozenset)
     is_admin: bool = False
+    person_id: str = ""
+    space_ids: frozenset[str] = field(default_factory=frozenset)
+    surface: str = "personal"
+    purpose: str = "member_view"
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> MemoryViewer:
@@ -341,53 +369,18 @@ class MemoryViewer:
             team_ids=frozenset(str(t) for t in (raw.get("team_ids") or []) if t),
             roles=frozenset(str(r) for r in (raw.get("roles") or []) if r),
             is_admin=bool(raw.get("is_admin", False)),
+            person_id=str(raw.get("person_id") or ""),
+            space_ids=frozenset(str(s) for s in (raw.get("space_ids") or []) if s),
+            surface=str(raw.get("surface") or "personal"),
+            purpose=str(raw.get("purpose") or "member_view"),
         )
 
 
 def fact_visible_to(fact: dict[str, Any], viewer: MemoryViewer | None) -> bool:
     """判定一条 fact 是否对 ``viewer`` 可见（纯函数，绝不抛出）。
 
-    规则（默认最小暴露）：
-
-    * ``viewer`` 为 None——视为不启用身份过滤，返回 True（旧路径语义）；
-    * 租户不一致（fact.tenant_id 非空且 != viewer.tenant_id）——不可见；
-    * owner 本人——总是可见（private 也只属于 owner）；
-    * ``private``——仅 owner；
-    * ``team``——查看者属于 fact.team_id 所指团队（或组织管理员）；
-    * ``restricted``——命中 allowed_users / allowed_roles / allowed_agents
-      任一（或组织管理员）；
-    * ``agent``——绑定的 agent 身份（fact.agent_id）或 allowed_agents 命中；
-    * 其它/缺失 visibility——按 private 保守处理（仅 owner）。
+    委托 ``evaluate_fact_access`` 统一执行 tenant + legacy ACL + 3D 授权矩阵
+    （``allow_ai_use`` / ``allow_family_view`` / ``allow_big_screen`` / ``revoked``）。
+    ``viewer=None`` 时返回 True（保持既有调用路径向后兼容）。
     """
-    if viewer is None:
-        return True
-    try:
-        fact_owner = str(fact.get("owner") or "").strip()
-        tenant_id = str(fact.get("tenant_id") or "").strip()
-        if tenant_id and tenant_id != viewer.tenant_id:
-            return False
-        if fact_owner and fact_owner == viewer.actor_id:
-            return True
-        visibility = str(fact.get("visibility") or "private").strip().lower()
-        if visibility == "private":
-            return False
-        if visibility == "team":
-            team_id = str(fact.get("team_id") or "").strip()
-            return bool(team_id) and (team_id in viewer.team_ids or viewer.is_admin)
-        if visibility == "agent":
-            agent_id = str(fact.get("agent_id") or "").strip()
-            if agent_id and agent_id == viewer.actor_id:
-                return True
-            return viewer.actor_id in _clean_string_list(fact.get("allowed_agents"))
-        if visibility == "restricted":
-            if viewer.is_admin:
-                return True
-            if viewer.actor_id in _clean_string_list(fact.get("allowed_users")):
-                return True
-            allowed_roles = frozenset(_clean_string_list(fact.get("allowed_roles")))
-            if allowed_roles and allowed_roles & viewer.roles:
-                return True
-            return viewer.actor_id in _clean_string_list(fact.get("allowed_agents"))
-        return False
-    except Exception:  # noqa: BLE001 - visibility check must never break memory read
-        return False
+    return bool(evaluate_fact_access(fact, viewer)["allowed"])

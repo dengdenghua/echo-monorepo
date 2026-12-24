@@ -73,20 +73,76 @@ public actor EchoHostClient {
         return (try? JSONDecoder().decode([EchoDutyItem].self, from: data)) ?? []
     }
 
-    public func sendQuickCommand(profile: EchoHostProfile, prompt: String) async throws -> String {
-        let payload = try JSONSerialization.data(withJSONObject: ["message": prompt])
+    public func sendQuickCommand(
+        profile: EchoHostProfile,
+        prompt: String,
+        idempotencyKey: String = UUID().uuidString,
+        approvalPolicy: String = "auto_readonly"
+    ) async throws -> EchoDispatchResponse {
+        let payload = try JSONSerialization.data(
+            withJSONObject: [
+                "message": prompt,
+                "idempotency_key": idempotencyKey,
+                "source_device": "ios",
+                "approval_policy": approvalPolicy,
+            ]
+        )
         let data = try await requestWithFailover(
             profile: profile,
             path: "/api/assistant/dispatch",
             method: "POST",
             body: payload
         )
+        if let decoded = try? JSONDecoder().decode(EchoDispatchResponse.self, from: data) {
+            return decoded
+        }
+        // Older host fallback: never report unverified ACK as completed.
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let reply = json["reply"] as? String ?? json["status"] as? String
         {
-            return reply
+            return EchoDispatchResponse(
+                status: "dispatched_unverified",
+                verified: false,
+                reply: reply
+            )
         }
-        return "Dispatched to \(profile.hostName)"
+        return EchoDispatchResponse(
+            status: "dispatched_unverified",
+            verified: false,
+            reply: "Dispatched to \(profile.hostName)"
+        )
+    }
+
+    public func fetchTaskRun(profile: EchoHostProfile, taskId: String) async throws -> EchoTaskRun {
+        let data = try await requestWithFailover(
+            profile: profile,
+            path: "/api/assistant/tasks/\(taskId)",
+            method: "GET",
+            body: nil
+        )
+        struct Wrapper: Decodable {
+            let task: EchoTaskRun
+        }
+        if let wrapped = try? JSONDecoder().decode(Wrapper.self, from: data) {
+            return wrapped.task
+        }
+        return try JSONDecoder().decode(EchoTaskRun.self, from: data)
+    }
+
+    public func fetchTasks(profile: EchoHostProfile, limit: Int = 20) async throws -> [EchoTaskRun] {
+        let data = try await requestWithFailover(
+            profile: profile,
+            path: "/api/assistant/tasks?limit=\(limit)",
+            method: "GET",
+            body: nil
+        )
+        struct Wrapper: Decodable {
+            let items: [EchoTaskRun]?
+        }
+        if let wrapped = try? JSONDecoder().decode(Wrapper.self, from: data) {
+            return wrapped.items ?? []
+        }
+        return (try? JSONDecoder().decode([EchoTaskRun].self, from: data)) ?? []
     }
 
     private func requestWithFailover(

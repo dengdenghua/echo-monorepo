@@ -91,6 +91,95 @@ public struct EchoDutyItem: Codable, Equatable, Identifiable {
     }
 }
 
+public struct EchoTaskRun: Codable, Equatable, Identifiable {
+    public var id: String { taskId }
+    public let taskId: String
+    public let status: String
+    public let stage: String
+    public let title: String
+    public let progress: Double
+    public let verified: Bool
+    public let error: String
+    public let recoveryAction: String
+    public let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case status
+        case stage
+        case title
+        case progress
+        case verified
+        case error
+        case recoveryAction = "recovery_action"
+        case updatedAt = "updated_at"
+    }
+
+    public var isTerminal: Bool {
+        ["completed", "failed", "cancelled", "disconnected"].contains(status)
+    }
+
+    public var isVerifiedComplete: Bool {
+        status == "completed" && verified
+    }
+
+    public init(
+        taskId: String,
+        status: String,
+        stage: String = "received",
+        title: String = "",
+        progress: Double = 0.0,
+        verified: Bool = false,
+        error: String = "",
+        recoveryAction: String = "",
+        updatedAt: String = ""
+    ) {
+        self.taskId = taskId
+        self.status = status
+        self.stage = stage
+        self.title = title
+        self.progress = progress
+        self.verified = verified
+        self.error = error
+        self.recoveryAction = recoveryAction
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct EchoDispatchResponse: Codable, Equatable {
+    public let taskId: String
+    public let status: String
+    public let verified: Bool
+    public let deduplicated: Bool
+    public let reply: String
+    public let task: EchoTaskRun?
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+        case status
+        case verified
+        case deduplicated
+        case reply
+        case task
+    }
+
+    public init(
+        taskId: String = "",
+        status: String = "dispatched_unverified",
+        verified: Bool = false,
+        deduplicated: Bool = false,
+        reply: String = "",
+        task: EchoTaskRun? = nil
+    ) {
+        self.taskId = taskId
+        self.status = status
+        self.verified = verified
+        self.deduplicated = deduplicated
+        self.reply = reply
+        self.task = task
+    }
+}
+
 public struct EchoVaultManifest: Codable, Equatable {
     public let schema: String?
     public let hostName: String?

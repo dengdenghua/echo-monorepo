@@ -37,6 +37,12 @@ class TVParentVerifyPayload(BaseModel):
     pin: str = Field(..., min_length=1, max_length=12)
 
 
+class TVCecActionPayload(BaseModel):
+    """Allowlisted HDMI-CEC hardware action with state readback."""
+
+    action: str = Field(..., min_length=1, max_length=32)
+
+
 class TVAutomationsUpdatePayload(BaseModel):
     """Update proactive living-room automation policies."""
 
@@ -121,6 +127,17 @@ class TVRemoteSessionRequest(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
 
 
+class TVCommandStatusPayload(BaseModel):
+    """Update cross-screen command execution & verification status."""
+
+    status: str = Field(..., pattern="^(queued|accepted|executing|verifying|completed|failed)$")
+    progress: float | None = Field(None, ge=0.0, le=1.0)
+    verified: bool | None = None
+    result: dict[str, Any] | None = None
+    error: str = Field("", max_length=400)
+    note: str = Field("", max_length=240)
+
+
 def create_tv_transport_router(
     *,
     service: TVOSService,
@@ -187,6 +204,51 @@ def create_tv_transport_router(
             )
         response.headers["Cache-Control"] = "no-store"
         return {"ok": True, "received": received}
+
+    @router.get("/commands/{command_id}")
+    async def get_command_lifecycle(
+        command_id: str,
+        response: Response,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        task = service.get_command_task(actor=actor, command_id=command_id)
+        if task is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="command task not found",
+                headers={"Cache-Control": "no-store"},
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, "task": task}
+
+    @router.post("/commands/{command_id}/status")
+    async def update_command_lifecycle(
+        command_id: str,
+        body: TVCommandStatusPayload,
+        response: Response,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        try:
+            task = service.update_command_status(
+                actor=actor,
+                command_id=command_id,
+                status=body.status,
+                progress=body.progress,
+                verified=body.verified,
+                result=body.result,
+                error=body.error,
+                note=body.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        if task is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="command task not found",
+                headers={"Cache-Control": "no-store"},
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return {"ok": True, "task": task}
 
     @router.get("/events")
     async def stream_tv_events(
@@ -335,6 +397,25 @@ def create_tv_os_router(
             return await service.trigger_scene(scene_id)
         except KeyError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @router.post("/scenes/{scene_id}/retry-failed")
+    async def retry_tv_scene_failed(
+        scene_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        try:
+            return await service.retry_scene_failed_actions(scene_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @router.post("/devices/cec")
+    async def run_tv_cec_action(
+        body: TVCecActionPayload,
+        actor: str = Depends(require_operator),
+    ) -> dict[str, Any]:
+        _ = actor
+        return await asyncio.to_thread(service.execute_cec_action, body.action)
 
     @router.put("/smart-home/ha/config")
     async def update_ha_config(

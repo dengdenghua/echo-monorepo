@@ -229,6 +229,24 @@ def mount_trace_memory_and_topology_routers(
         )
     )
 
+    try:
+        from runtime.sensing.gateway.echo_identity_router import create_echo_identity_router
+
+        app.include_router(
+            create_echo_identity_router(
+                identity_store=ctx.identity_store,
+                require_auth=ctx.require_auth,
+                jwt_secret=ctx.jwt_secret,
+                jwt_issuer=ctx.jwt_issuer,
+                jwt_audience=ctx.jwt_audience,
+            )
+        )
+    except Exception as _identity_exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "echo_identity_router failed to mount: %s",
+            _identity_exc,
+        )
+
     # Cron settings compatibility API. Keep it before the broad stub router
     # so /api/cron/* is backed by the real local settings store.
     from runtime.sensing.gateway.cron_router import create_cron_router

@@ -8,6 +8,8 @@ public final class EchoHostStore: ObservableObject {
     @Published public var selectedTheme: EchoFamilyTheme = .aurora
     @Published public var approvals: [EchoApprovalItem] = []
     @Published public var duties: [EchoDutyItem] = []
+    @Published public var activeTask: EchoTaskRun?
+    @Published public var recentTasks: [EchoTaskRun] = []
     @Published public var lastReply: String = ""
     @Published public var statusBanner: String = "尚未配对主机"
     @Published public var isBusy: Bool = false
@@ -67,6 +69,9 @@ public final class EchoHostStore: ObservableObject {
             async let d = client.fetchDuties(profile: profile)
             approvals = try await a
             duties = try await d
+            if let tasks = try? await client.fetchTasks(profile: profile, limit: 20) {
+                recentTasks = tasks
+            }
             statusBanner = "已同步 \(profile.hostName)"
             await updateLiveActivity(taskTitle: "Echo 待命与值守", status: "在线", progress: 1.0)
         } catch {
@@ -95,13 +100,69 @@ public final class EchoHostStore: ObservableObject {
         guard !trimmed.isEmpty, let profile = hostProfile else { return }
         isBusy = true
         defer { isBusy = false }
-        await updateLiveActivity(taskTitle: trimmed, status: "执行中…", progress: 0.45)
+        let idempotencyKey = UUID().uuidString
+        await updateLiveActivity(taskTitle: trimmed, status: "受理与执行中…", progress: 0.25)
         do {
-            lastReply = try await client.sendQuickCommand(profile: profile, prompt: trimmed)
-            statusBanner = "指令已送达 \(profile.hostName)"
-            await updateLiveActivity(taskTitle: trimmed, status: "已完成", progress: 1.0)
+            let dispatched = try await client.sendQuickCommand(
+                profile: profile,
+                prompt: trimmed,
+                idempotencyKey: idempotencyKey
+            )
+            lastReply = dispatched.reply
+            var currentTask = dispatched.task ?? EchoTaskRun(
+                taskId: dispatched.taskId,
+                status: dispatched.status,
+                stage: dispatched.verified ? "delivered" : "received",
+                title: trimmed,
+                progress: dispatched.verified ? 1.0 : 0.25,
+                verified: dispatched.verified
+            )
+            activeTask = currentTask
+
+            if currentTask.status == "waiting_approval" {
+                statusBanner = "等待审批：\(trimmed)"
+                await updateLiveActivity(taskTitle: trimmed, status: "等待审批", progress: 0.35)
+                if let latestApprovals = try? await client.fetchApprovals(profile: profile) {
+                    approvals = latestApprovals
+                }
+                return
+            }
+
+            if !currentTask.taskId.isEmpty && !currentTask.isTerminal && currentTask.status != "dispatched_unverified" {
+                for _ in 0..<10 {
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    if let polled = try? await client.fetchTaskRun(profile: profile, taskId: currentTask.taskId) {
+                        currentTask = polled
+                        activeTask = polled
+                        await updateLiveActivity(
+                            taskTitle: trimmed,
+                            status: polled.isVerifiedComplete ? "已验证完成" : "执行中（\(polled.stage)）",
+                            progress: polled.progress
+                        )
+                        if polled.isTerminal {
+                            break
+                        }
+                    }
+                }
+            }
+
+            if currentTask.isVerifiedComplete {
+                statusBanner = "已验证完成：\(trimmed)"
+                await updateLiveActivity(taskTitle: trimmed, status: "已验证完成", progress: 1.0)
+            } else if currentTask.isTerminal || currentTask.status == "failed" || currentTask.status == "cancelled" {
+                let reason = currentTask.error.isEmpty ? currentTask.status : currentTask.error
+                statusBanner = "执行未通过验证：\(reason)"
+                await updateLiveActivity(taskTitle: trimmed, status: "需恢复/重试", progress: 0.9)
+            } else if currentTask.status == "dispatched_unverified" {
+                statusBanner = "指令已送达（主机暂未返回核验状态）"
+                await updateLiveActivity(taskTitle: trimmed, status: "待核验", progress: 0.6)
+            } else {
+                statusBanner = "后台持续执行中：\(trimmed)"
+                await updateLiveActivity(taskTitle: trimmed, status: "后台执行中", progress: max(currentTask.progress, 0.5))
+            }
         } catch {
             statusBanner = "发送失败：\(error.localizedDescription)"
+            await updateLiveActivity(taskTitle: trimmed, status: "发送失败", progress: 0.1)
         }
     }
 

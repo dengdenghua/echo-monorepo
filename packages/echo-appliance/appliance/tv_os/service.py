@@ -17,6 +17,8 @@ from typing import Annotated, Any, Self
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .device_control_verify import verify_cec_action_with_readback
+from .handoff_tracker import TVHandoffTracker
 from .home_assistant import (
     _DEFAULT_AUTOMATIONS,
     build_default_tv_os_state,
@@ -90,6 +92,8 @@ class TVOSService:
             tuple[str, asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]
         ] = []
         self._whisper_model: Any = None
+        self._last_scene_results: dict[str, dict[str, Any]] = {}
+        self._handoff_tracker = TVHandoffTracker(self.data_dir / "tv_handoff_tasks.json")
         self._state = self._load_or_init_state()
 
     def _default_state(self) -> dict[str, Any]:
@@ -402,12 +406,76 @@ class TVOSService:
             ha_token=ha_token,
             client=client,
         )
-        return {
-            "ok": True,
+        overall_ok = bool(webhook_result.get("ok", True) and ha_result.get("ok", True))
+        result = {
+            "ok": overall_ok,
+            "verified": overall_ok,
+            "partial_failure": bool(ha_result.get("partial_failure")),
             "scene": sanitized,
             "webhook": webhook_result,
             "home_assistant": ha_result,
         }
+        with self._lock:
+            self._last_scene_results[scene_id] = deepcopy(result)
+        return result
+
+    async def retry_scene_failed_actions(
+        self,
+        scene_id: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        """Re-execute and readback-verify only the failed HA actions from the latest scene run."""
+        with self._lock:
+            scene = self._state["scenes"].get(scene_id)
+            if not scene:
+                raise KeyError(f"未知场景: {scene_id}")
+            last_res = deepcopy(self._last_scene_results.get(scene_id) or {})
+            failed_actions = list(
+                (last_res.get("home_assistant") or {}).get("failed_actions")
+                or (scene.get("ha_actions") if isinstance(scene.get("ha_actions"), list) else [])
+            )
+            sh = self._state.get("smart_home") or {}
+            ha_url = str(sh.get("ha_url") or "").strip().rstrip("/")
+            ha_token = str(sh.get("ha_token") or "").strip()
+            sanitized = _sanitize_scene(scene)
+
+        _, ha_result = await execute_scene_webhooks_and_ha(
+            raw_url="",
+            method="POST",
+            token="",
+            body={},
+            ha_actions=failed_actions,
+            ha_url=ha_url,
+            ha_token=ha_token,
+            client=client,
+        )
+        webhook_result = last_res.get("webhook") or {"configured": False, "ok": True}
+        overall_ok = bool(webhook_result.get("ok", True) and ha_result.get("ok", True))
+        result = {
+            "ok": overall_ok,
+            "verified": overall_ok,
+            "partial_failure": bool(ha_result.get("partial_failure")),
+            "retried": True,
+            "scene": sanitized,
+            "webhook": webhook_result,
+            "home_assistant": ha_result,
+        }
+        with self._lock:
+            self._last_scene_results[scene_id] = deepcopy(result)
+        return result
+
+    def execute_cec_action(
+        self,
+        action: str,
+        *,
+        run_fn: Any | None = None,
+    ) -> dict[str, Any]:
+        """Execute an allowlisted HDMI-CEC action with power-state readback when applicable."""
+        cec_path = shutil.which("cec-client")
+        if run_fn is not None:
+            return verify_cec_action_with_readback(action, cec_client_path=cec_path, run_fn=run_fn)
+        return verify_cec_action_with_readback(action, cec_client_path=cec_path)
 
     def _prune_commands_locked(self, now: float) -> None:
         self._commands = [
@@ -425,17 +493,48 @@ class TVOSService:
             raise ValueError("workspace handoffs require the dedicated endpoint")
         return self._queue_command(actor=actor, action_type=action_type, payload=payload)
 
-    def enqueue_handoff(self, *, actor: str, handoff: WorkspaceHandoff) -> dict[str, Any]:
+    def enqueue_handoff(
+        self,
+        *,
+        actor: str,
+        handoff: WorkspaceHandoff,
+        person_id: str = "",
+        deadline_at: str = "",
+    ) -> dict[str, Any]:
         if not actor.strip() or actor == "*":
             raise ValueError("workspace handoffs require an individual actor")
+        existing = self._handoff_tracker.find_by_idempotency_key(actor, handoff.handoff_id)
+        if existing is not None:
+            with self._lock:
+                for cmd in self._commands:
+                    if cmd["id"] == existing["command_id"] and cmd["actor"] == actor:
+                        return deepcopy(cmd)
+            return {
+                "seq": existing["seq"],
+                "id": existing["command_id"],
+                "actor": existing["actor"],
+                "type": existing["type"],
+                "payload": handoff.model_dump(by_alias=True, exclude_unset=True),
+                "created_at": time.time(),
+            }
         return self._queue_command(
             actor=actor,
             action_type=WORKSPACE_HANDOFF,
             payload=handoff.model_dump(by_alias=True, exclude_unset=True),
+            idempotency_key=handoff.handoff_id,
+            person_id=person_id,
+            deadline_at=deadline_at,
         )
 
     def _queue_command(
-        self, *, actor: str, action_type: str, payload: dict[str, Any] | None
+        self,
+        *,
+        actor: str,
+        action_type: str,
+        payload: dict[str, Any] | None,
+        idempotency_key: str = "",
+        person_id: str = "",
+        deadline_at: str = "",
     ) -> dict[str, Any]:
         with self._lock:
             now = time.time()
@@ -452,6 +551,12 @@ class TVOSService:
             self._commands.append(entry)
             self._commands = self._commands[-_MAX_COMMANDS:]
             result = deepcopy(entry)
+        self._handoff_tracker.register_command(
+            result,
+            idempotency_key=idempotency_key,
+            person_id=person_id,
+            deadline_at=deadline_at,
+        )
         target_actor = None if actor == "*" else actor
         self._publish_event(
             target_actor, "command", {"command": result, "latest_seq": result["seq"]}
@@ -486,8 +591,44 @@ class TVOSService:
                     if acknowledge:
                         cmd["received"] = True
                         cmd.pop("payload", None)
+                        self._handoff_tracker.acknowledge(actor, command_id)
                     return bool(cmd.get("received"))
         return None
+
+    def get_command_task(self, *, actor: str, command_id: str) -> dict[str, Any] | None:
+        return self._handoff_tracker.get_task(actor, command_id)
+
+    def list_command_tasks(self, *, actor: str, limit: int = 50) -> list[dict[str, Any]]:
+        return self._handoff_tracker.list_tasks(actor, limit=limit)
+
+    def update_command_status(
+        self,
+        *,
+        actor: str,
+        command_id: str,
+        status: str,
+        progress: float | None = None,
+        verified: bool | None = None,
+        result: dict[str, Any] | None = None,
+        error: str = "",
+        note: str = "",
+    ) -> dict[str, Any] | None:
+        updated = self._handoff_tracker.update_status(
+            actor,
+            command_id,
+            status=status,
+            progress=progress,
+            verified=verified,
+            result=result,
+            error=error,
+            note=note,
+        )
+        if updated is not None:
+            self._publish_event(actor, "command_status", {"task": updated})
+        return updated
+
+    def recover_interrupted_commands(self) -> dict[str, Any]:
+        return self._handoff_tracker.recover_interrupted()
 
     def _prune_remote_sessions_locked(self, now: float) -> None:
         self._remote_sessions = {

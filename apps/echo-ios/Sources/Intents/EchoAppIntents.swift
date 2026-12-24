@@ -17,8 +17,16 @@ public struct AskEchoIntent: AppIntent {
             return .result(dialog: "请先在 Echo App 中扫码或粘贴链接配对主机。")
         }
         let client = EchoHostClient()
-        let reply = try await client.sendQuickCommand(profile: profile, prompt: prompt)
-        return .result(dialog: IntentDialog(stringLiteral: reply))
+        let dispatched = try await client.sendQuickCommand(profile: profile, prompt: prompt)
+        let summary: String
+        if dispatched.verified {
+            summary = dispatched.reply
+        } else if dispatched.status == "waiting_approval" {
+            summary = "已创建任务 \(dispatched.taskId)，等待审批后执行。"
+        } else {
+            summary = "任务已受理（\(dispatched.status)）：\(dispatched.reply)"
+        }
+        return .result(dialog: IntentDialog(stringLiteral: summary))
     }
 }
 
