@@ -37,6 +37,7 @@ import {
   type TVCinemaViewProps,
 } from "./cinema-view-shared";
 import { TVCinemaSidebar } from "./cinema-view-sidebar";
+import "./tv-overlay-glass.css";
 import "./cinema.css";
 
 export type { CinemaFilter };
@@ -527,51 +528,55 @@ export function TVCinemaView({
             </div>
           )}
 
-          {pipelineCaps && (
-            <div
-              className="mb-3 inline-flex w-fit self-start flex-wrap items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-micro text-white/80 backdrop-blur-sm"
-              role="status"
-              data-testid="tv-cinema-pipeline-posture"
-            >
-              <Cpu size={13} className="text-cyan-300" />
-              <span>
-                {pipelineCaps.recommended_mode === "mpv_hardware"
-                  ? "MPV 原生硬解就绪"
-                  : pipelineCaps.recommended_mode === "mpv_software"
-                    ? "MPV 软解模式"
-                    : pipelineCaps.recommended_mode === "ffmpeg_hw_transcode"
-                      ? `FFmpeg 硬件转码 (${pipelineCaps.active_encoder})`
-                      : pipelineCaps.recommended_mode === "ffmpeg_sw_transcode"
-                        ? "FFmpeg 软解兼容"
-                        : "浏览器直出播放器"}
-              </span>
-              {pipelineCaps.hdr_passthrough_supported && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-micro text-amber-300">
-                  HDR 直通
-                </span>
-              )}
-              {pipelineCaps.audio_passthrough_supported && (
-                <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-micro text-cyan-200">
-                  音频直通
-                </span>
-              )}
-              {Array.isArray(pipelineCaps.hw_encoders) && pipelineCaps.hw_encoders.length > 0 && (
-                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-micro text-emerald-300">
-                  GPU: {pipelineCaps.hw_encoders.slice(0, 2).join(" / ")}
-                </span>
-              )}
-              <button
-                type="button"
-                data-tv-focus
-                data-testid="tv-family-cinema-open-btn"
-                onClick={() => setMovieNightOpen(true)}
-                className="ml-1 inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-micro text-cyan-200 hover:bg-cyan-500/25"
+          <div className="tv-cinema-action-bar">
+            {pipelineCaps ? (
+              <div
+                className="inline-flex w-fit flex-wrap items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-micro text-white/80 backdrop-blur-sm"
+                role="status"
+                data-testid="tv-cinema-pipeline-posture"
               >
-                <Sparkles size={11} />
-                家庭影院夜
-              </button>
-            </div>
-          )}
+                <Cpu size={13} className="text-cyan-300" />
+                <span>
+                  {pipelineCaps.recommended_mode === "mpv_hardware"
+                    ? "MPV 原生硬解就绪"
+                    : pipelineCaps.recommended_mode === "mpv_software"
+                      ? "MPV 软解模式"
+                      : pipelineCaps.recommended_mode === "ffmpeg_hw_transcode"
+                        ? `FFmpeg 硬件转码 (${pipelineCaps.active_encoder})`
+                        : pipelineCaps.recommended_mode === "ffmpeg_sw_transcode"
+                          ? "FFmpeg 软解兼容"
+                          : "浏览器直出播放器"}
+                </span>
+                {pipelineCaps.hdr_passthrough_supported && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-micro text-amber-300">
+                    HDR 直通
+                  </span>
+                )}
+                {pipelineCaps.audio_passthrough_supported && (
+                  <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-micro text-cyan-200">
+                    音频直通
+                  </span>
+                )}
+                {Array.isArray(pipelineCaps.hw_encoders) && pipelineCaps.hw_encoders.length > 0 && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-micro text-emerald-300">
+                    GPU: {pipelineCaps.hw_encoders.slice(0, 2).join(" / ")}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              data-tv-focus
+              data-testid="tv-family-cinema-open-btn"
+              onClick={() => setMovieNightOpen(true)}
+              className="tv-cinema-movie-night-cta"
+            >
+              <Sparkles size={14} />
+              家庭影院夜
+            </button>
+          </div>
 
           {(scrapeStatus?.running || scrapeNotice) && (
             <div className="tv-scrape-live-bar" role="status">

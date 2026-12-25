@@ -141,6 +141,7 @@ function TVWorkspace({ actor }: { actor: string }) {
   }, [castNotice]);
 
   const [screensaverVisible, setScreensaverVisible] = useState(false);
+  const [quickControlOpen, setQuickControlOpen] = useState(false);
   const [hasParentPin, setHasParentPin] = useState(false);
   const [voiceRuntime, setVoiceRuntime] = useState<TVVoiceStatus | null>(null);
   const [automations, setAutomations] = useState<TVAutomationConfig>({
@@ -813,6 +814,7 @@ function TVWorkspace({ actor }: { actor: string }) {
           onReceiveReport={receiveReport}
           onToggleVoice={voiceAssistant.togglePushToTalk}
           onCyclePicturePreset={handleCyclePicturePreset}
+          onOpenQuickControl={() => setQuickControlOpen(true)}
           onOpenDesktopMode={openDesktopMode}
         />
         <TVWorkspaceMain
@@ -903,6 +905,8 @@ function TVWorkspace({ actor }: { actor: string }) {
         selectThread={selectThread}
         remotePairOpen={remotePairOpen}
         setRemotePairOpen={setRemotePairOpen}
+        quickControlOpen={quickControlOpen}
+        setQuickControlOpen={setQuickControlOpen}
         screensaverVisible={screensaverVisible}
         setScreensaverVisible={setScreensaverVisible}
         screensaverSlides={screensaverSlides}

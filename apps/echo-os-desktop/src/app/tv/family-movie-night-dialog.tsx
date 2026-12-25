@@ -6,7 +6,9 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import type { CinemaItem } from "@/core/tv/cinema";
+import { uniformCardBackdrop } from "@/core/tv/circadian-ambience";
 import {
   createFamilyMovieNight,
   finishFamilyMovieNight,
@@ -15,6 +17,7 @@ import {
   startFamilyMovieNight,
   type FamilyCinemaSession,
 } from "@/core/tv/family-cinema-api";
+import "./tv-overlay-glass.css";
 
 const GENRE_OPTIONS = ["科幻", "动画", "剧情", "动作"];
 
@@ -161,56 +164,58 @@ export function FamilyMovieNightDialog({
     }
   };
 
-  return (
+  const dialog = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="tv-mn-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="家庭影院夜"
       data-testid="family-movie-night-dialog"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/15 bg-neutral-950/95 p-6 text-white shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Film size={18} className="text-cyan-300" />
-            <h2 className="text-base font-semibold">AI 私人影院 · 家庭影院夜</h2>
-          </div>
+      <div className="tv-mn-modal">
+        <div className="tv-overlay-head">
+          <h2 className="tv-overlay-title">
+            <Film size={20} />
+            AI 私人影院 · 家庭影院夜
+          </h2>
           <button
             type="button"
+            data-tv-focus
             onClick={onClose}
             aria-label="关闭"
-            className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+            className="tv-overlay-close"
           >
             <X size={16} />
           </button>
         </div>
 
         {error && (
-          <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+          <div className="tv-mn-banner tv-mn-banner-err" role="alert">
             {error}
           </div>
         )}
 
         {!session ? (
-          <div className="space-y-4">
+          <div className="flex flex-col gap-4">
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               rows={2}
               aria-label="观影需求"
-              className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+              className="tv-mn-input"
             />
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               {GENRE_OPTIONS.map((g) => (
                 <button
                   key={g}
                   type="button"
+                  data-tv-focus
+                  data-active={genre === g ? "true" : "false"}
                   onClick={() => setGenre(g)}
-                  className={`rounded-full border px-3 py-1 text-xs ${
-                    genre === g
-                      ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-200"
-                      : "border-white/15 text-white/70 hover:bg-white/10"
-                  }`}
+                  className="tv-qc-tile"
                 >
                   {g}
                 </button>
@@ -219,10 +224,11 @@ export function FamilyMovieNightDialog({
                 value={scheduledFor}
                 onChange={(e) => setScheduledFor(e.target.value)}
                 aria-label="计划时间"
-                className="ml-auto w-24 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-xs text-white"
+                className="tv-mn-input"
+                style={{ width: "7.5rem", marginLeft: "auto", padding: "0.55rem 0.85rem" }}
               />
             </div>
-            <label className="flex items-center gap-2 text-xs text-white/80">
+            <label className="flex items-center gap-2.5" style={{ opacity: 0.9 }}>
               <input
                 type="checkbox"
                 checked={includeKids}
@@ -232,110 +238,116 @@ export function FamilyMovieNightDialog({
             </label>
             <button
               type="button"
+              data-tv-focus
               disabled={busy}
               onClick={() => void handleCreate()}
               data-testid="btn-create-movie-night"
-              className="inline-flex items-center gap-2 rounded-full bg-cyan-500 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-cyan-400 disabled:opacity-60"
+              className="tv-qc-primary-cta"
+              style={{ marginTop: 0, width: "fit-content" }}
             >
-              <Sparkles size={15} />
+              <Sparkles size={16} />
               生成隐私安全片单
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="flex flex-col gap-4">
             <div
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+              className="tv-mn-banner tv-mn-banner-ok"
               data-testid="movie-night-privacy-audit"
+              style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: "0.6rem" }}
             >
-              <ShieldCheck size={14} />
+              <ShieldCheck size={16} />
               <span>
                 已参考 {session.privacy_audit.facts_consulted} 条授权记忆 · 脱敏保护{" "}
                 {session.privacy_audit.redacted_private_facts} 条私密记录 · 0 泄露
               </span>
               {session.privacy_audit.kids_filter_applied && (
-                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
-                  已启用儿童分级过滤
-                </span>
+                <span className="tv-mn-tag">已启用儿童分级过滤</span>
               )}
-              <span className="ml-auto rounded bg-white/10 px-2 py-0.5 text-white/90">
+              <span className="tv-mn-tag" style={{ marginLeft: "auto" }}>
                 状态：{session.status}
               </span>
             </div>
 
-            <div className="grid gap-2">
-              {session.candidates.map((cand) => (
-                <div
-                  key={cand.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/12 bg-white/5 px-3 py-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium">{cand.title}</span>
-                      {cand.is_hdr && (
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                          HDR
-                        </span>
-                      )}
-                      {cand.rating && (
-                        <span className="text-[11px] text-white/60">{cand.rating}</span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-white/65">{cand.reason}</p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy || session.status === "cancelled" || session.status === "finished"}
-                    onClick={() => void handleConfirm(cand.id)}
-                    className="rounded-full border border-cyan-400/50 bg-cyan-500/15 px-3 py-1 text-xs text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+            <div className="flex flex-col gap-2.5">
+              {session.candidates.map((cand) => {
+                const art = uniformCardBackdrop(cand.title);
+                return (
+                  <div
+                    key={cand.id}
+                    className="tv-mn-card"
+                    style={{ background: art.background }}
                   >
-                    确认选择
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="tv-mn-card-title">{cand.title}</span>
+                        {cand.is_hdr && <span className="tv-mn-tag">HDR</span>}
+                        {cand.rating && <span className="tv-mn-tag">{cand.rating}</span>}
+                      </div>
+                      <p className="tv-mn-card-reason">{cand.reason}</p>
+                    </div>
+                    <button
+                      type="button"
+                      data-tv-focus
+                      disabled={busy || session.status === "cancelled" || session.status === "finished"}
+                      onClick={() => void handleConfirm(cand.id)}
+                      className="tv-qc-tile"
+                    >
+                      确认选择
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                data-tv-focus
                 disabled={busy}
                 onClick={() => void handleReschedule()}
-                className="rounded-full border border-white/20 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+                className="tv-qc-tile"
               >
                 改期 21:30
               </button>
               <button
                 type="button"
+                data-tv-focus
                 disabled={busy}
                 onClick={() => void handleCancel()}
-                className="rounded-full border border-white/20 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
+                className="tv-qc-tile"
               >
                 取消
               </button>
               <button
                 type="button"
+                data-tv-focus
                 disabled={busy || (session.status !== "confirmed" && session.status !== "preflight_ready")}
                 onClick={() => void handlePreflight()}
                 data-testid="btn-movie-preflight"
-                className="rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                className="tv-qc-tile"
               >
                 硬件与画质预检
               </button>
               <button
                 type="button"
+                data-tv-focus
                 disabled={busy || (session.status !== "confirmed" && session.status !== "preflight_ready")}
                 onClick={() => void handleStart()}
                 data-testid="btn-movie-start"
-                className="rounded-full bg-cyan-500 px-3.5 py-1.5 text-xs font-medium text-neutral-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="tv-qc-primary-cta"
+                style={{ marginTop: 0, minHeight: "3.1rem" }}
               >
                 联动影院环境并起播
               </button>
               {session.status === "playing" && (
                 <button
                   type="button"
+                  data-tv-focus
                   disabled={busy}
                   onClick={() => void handleFinish()}
                   data-testid="btn-movie-finish"
-                  className="rounded-full border border-emerald-400/50 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/25"
+                  className="tv-qc-tile"
                 >
                   观影结束恢复客厅
                 </button>
@@ -344,7 +356,7 @@ export function FamilyMovieNightDialog({
 
             {session.preflight_report && (
               <div
-                className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+                className="tv-mn-banner tv-mn-banner-warn"
                 data-testid="movie-night-preflight-report"
               >
                 预检画质方案：{session.preflight_report.picture_profile} ·{" "}
@@ -355,22 +367,23 @@ export function FamilyMovieNightDialog({
 
             {session.showtime_verified === true && (
               <div
-                className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200"
+                className="tv-mn-banner tv-mn-banner-ok"
                 data-testid="movie-night-verified-playing"
+                style={{ flexDirection: "row", alignItems: "center", gap: "0.5rem" }}
               >
-                <CheckCircle2 size={14} />
+                <CheckCircle2 size={16} />
                 <span>已验证影院环境联动并进入播放状态</span>
               </div>
             )}
 
             {session.showtime_verified === false && (
-              <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              <div className="tv-mn-banner tv-mn-banner-err">
                 起播核验未通过：{session.showtime_error || "设备状态未确认"}（未标记为播放成功）
               </div>
             )}
 
             {session.status === "finished" && (
-              <div className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/90">
+              <div className="tv-mn-banner">
                 观影已结束，客厅环境已恢复。
               </div>
             )}
@@ -379,4 +392,8 @@ export function FamilyMovieNightDialog({
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") return dialog;
+  const portalTarget = document.querySelector(".echo-tv") ?? document.body;
+  return createPortal(dialog, portalTarget);
 }

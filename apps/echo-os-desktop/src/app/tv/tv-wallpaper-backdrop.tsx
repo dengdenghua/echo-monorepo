@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  echoArtworkSrcSet,
   isWallpaperDecoded,
   preloadWallpaperImage,
 } from "@/appliance/desktop-wallpaper";
@@ -7,6 +8,7 @@ import {
 /**
  * Double-buffered full-bleed backdrop for Echo TV: pre-decodes the next
  * wallpaper before starting the 600ms crossfade so switches never flash black.
+ * Uses responsive <img> with srcSet so high-DPI / 4K displays fetch true 4K/5K masters.
  */
 export function TVWallpaperBackdrop({
   url,
@@ -63,23 +65,39 @@ export function TVWallpaperBackdrop({
 
   if (!displayedUrl && !prevUrl) return null;
 
+  const prevSrcSet = prevUrl ? echoArtworkSrcSet(prevUrl) : undefined;
+  const activeSrcSet = displayedUrl ? echoArtworkSrcSet(displayedUrl) : undefined;
+
   return (
     <div className="tv-wallpaper-stage" aria-hidden="true">
       {prevUrl && (
-        <div
+        <img
           className="tv-wallpaper-layer"
-          style={{ backgroundImage: `url("${prevUrl}")` }}
+          src={prevUrl}
+          srcSet={prevSrcSet}
+          sizes={prevSrcSet ? "100vw" : undefined}
+          decoding="async"
+          alt=""
         />
       )}
       {displayedUrl && (
-        <div
+        <img
           key={displayedUrl}
           className={
             prevUrl
               ? "tv-wallpaper-layer tv-wallpaper-layer-in"
               : "tv-wallpaper-layer"
           }
-          style={{ backgroundImage: `url("${displayedUrl}")` }}
+          src={displayedUrl}
+          srcSet={activeSrcSet}
+          sizes={activeSrcSet ? "100vw" : undefined}
+          decoding="async"
+          fetchPriority="high"
+          onError={(event) => {
+            const image = event.currentTarget;
+            if (image.srcset) image.removeAttribute("srcset");
+          }}
+          alt=""
         />
       )}
     </div>

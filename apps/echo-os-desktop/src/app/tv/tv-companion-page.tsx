@@ -28,8 +28,9 @@ import {
 } from "@/core/tv/cinema";
 import type { CinemaSourcePlugin } from "@/core/tv/cinema-types";
 import { FALLBACK_PLUGINS } from "./cinema-sources-catalog";
+import { TVCompanionLivingRoomPanel } from "./tv-companion-living-room-panel";
 
-type CompanionMode = "configure" | "offline";
+type CompanionMode = "configure" | "offline" | "living-room";
 
 /**
  * Mobile-responsive landing page opened when scanning a QR code from Echo OS TV.
@@ -235,7 +236,7 @@ export default function TVCompanionPage() {
   const isCapabilityTarget = kind === "capability" || kind === "local";
 
   return (
-    <div className="min-h-screen bg-background px-4 py-6 text-foreground">
+    <div className="min-h-screen bg-background px-4 pt-6 pb-28 text-foreground">
       <div className="mx-auto max-w-xl space-y-5">
         <header className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card/85 px-4 py-3.5 shadow-sm">
           <div className="flex items-center gap-2.5">
@@ -285,34 +286,49 @@ export default function TVCompanionPage() {
           </span>
         </div>
 
-        <div className="flex gap-2 rounded-2xl border border-border bg-card/60 p-1.5" role="tablist">
+        <div className="flex gap-1.5 rounded-2xl border border-border bg-card/60 p-1.5" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={mode === "configure"}
             onClick={() => setMode("configure")}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            className={`flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
               mode === "configure"
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            <ServerIcon className="size-3.5" />
-            片源与账号配置
+            <ServerIcon className="size-3.5 shrink-0" />
+            片源配置
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={mode === "offline"}
             onClick={() => setMode("offline")}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            className={`flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
               mode === "offline"
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            <PackagePlusIcon className="size-3.5" />
-            推送离线包到电视
+            <PackagePlusIcon className="size-3.5 shrink-0" />
+            离线包
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "living-room"}
+            onClick={() => setMode("living-room")}
+            data-testid="tab-companion-living-room"
+            className={`flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
+              mode === "living-room"
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <TvIcon className="size-3.5 shrink-0" />
+            客厅遥控
           </button>
         </div>
 
@@ -563,6 +579,8 @@ export default function TVCompanionPage() {
             </div>
           </section>
         )}
+
+        {mode === "living-room" && <TVCompanionLivingRoomPanel />}
       </div>
     </div>
   );

@@ -15,8 +15,8 @@ const ALLOWED_WALLPAPER_MIME = new Set([
 ]);
 
 const MAX_INPUT_BYTES = 15 * 1024 * 1024;
-const MAX_DIMENSION = 2560;
-const MAX_DATA_URL_CHARS = 1_600_000;
+const MAX_DIMENSION = 3840;
+const MAX_DATA_URL_CHARS = 3_200_000;
 
 function clampByte(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
@@ -250,19 +250,23 @@ export async function compressWallpaperFile(
           resolve({ ok: true, wallpaper: { url: dataUrl, label, accent, luminance } });
           return;
         }
+        outCtx.imageSmoothingEnabled = true;
+        outCtx.imageSmoothingQuality = "high";
         outCtx.drawImage(img, 0, 0, outW, outH);
 
-        let encoded = outCanvas.toDataURL("image/webp", 0.84);
+        let encoded = outCanvas.toDataURL("image/webp", 0.9);
         if (!encoded.startsWith("data:image/webp")) {
-          encoded = outCanvas.toDataURL("image/jpeg", 0.84);
+          encoded = outCanvas.toDataURL("image/jpeg", 0.9);
         }
         if (encoded.length > MAX_DATA_URL_CHARS) {
-          const smallerW = Math.min(outW, 1920);
+          const smallerW = Math.min(outW, 2560);
           const smallerH = Math.max(1, Math.round((outH * smallerW) / outW));
           outCanvas.width = smallerW;
           outCanvas.height = smallerH;
+          outCtx.imageSmoothingEnabled = true;
+          outCtx.imageSmoothingQuality = "high";
           outCtx.drawImage(img, 0, 0, smallerW, smallerH);
-          encoded = outCanvas.toDataURL("image/webp", 0.78);
+          encoded = outCanvas.toDataURL("image/webp", 0.84);
         }
         resolve({
           ok: true,

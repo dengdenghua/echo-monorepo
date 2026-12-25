@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import { ArrowLeft, AudioLines, Shield, SlidersHorizontal, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
+import { ArrowLeft, AudioLines, LayoutGrid, Shield, SlidersHorizontal, Smartphone, Film, Grid2X2, Home, Mic, Monitor, Search, Settings } from "lucide-react";
 import { chooseShellMode } from "@/core/router/shell-mode";
 import type { OSComponentId, useOSProfile } from "@/core/appliance/profile";
 import type { CrossScreenHandoff } from "@/core/ambient";
@@ -35,6 +35,7 @@ import { TVPluginStore, type StoreTab, type TVBuiltinAppItem } from "./plugin-st
 import { TVRecentPhotos, type RecentPhoto } from "./recent-photos";
 import { TVRemotePairModal } from "./remote-pair-modal";
 import { TVReceiveButton } from "./report-inbox";
+import { TVQuickControlDrawer } from "./tv-quick-control-drawer";
 import { TVScreensaver, type TVScreensaverSlide } from "./screensaver";
 import { TVSettings, type TVSettingsSection } from "./settings";
 import { TVConfirm } from "./settings-shared";
@@ -79,6 +80,7 @@ export function TVWorkspaceHeader({
   onReceiveReport,
   onToggleVoice,
   onCyclePicturePreset,
+  onOpenQuickControl,
   onOpenDesktopMode,
 }: {
   section: TVSection;
@@ -94,6 +96,7 @@ export function TVWorkspaceHeader({
   onReceiveReport?: () => void;
   onToggleVoice: () => void;
   onCyclePicturePreset?: () => void;
+  onOpenQuickControl?: () => void;
   onOpenDesktopMode: () => void;
 }) {
   return (
@@ -209,6 +212,19 @@ export function TVWorkspaceHeader({
           <Monitor aria-hidden="true" />
           <span className="tv-mode-label">切到工作模式</span>
         </button>
+        {onOpenQuickControl && (
+          <button
+            type="button"
+            data-tv-focus
+            data-testid="tv-header-quick-control"
+            className="tv-header-voice-btn"
+            aria-label="快速控制中心"
+            title="打开快速控制中心（场景 / CEC / 屏保）"
+            onClick={onOpenQuickControl}
+          >
+            <LayoutGrid aria-hidden="true" />
+          </button>
+        )}
         {onCyclePicturePreset && (
           <button
             type="button"
@@ -273,6 +289,8 @@ export function TVWorkspaceOverlays({
   selectThread,
   remotePairOpen,
   setRemotePairOpen,
+  quickControlOpen = false,
+  setQuickControlOpen,
   screensaverVisible,
   setScreensaverVisible,
   screensaverSlides,
@@ -342,6 +360,8 @@ export function TVWorkspaceOverlays({
   selectThread: (id: string | null) => void;
   remotePairOpen: boolean;
   setRemotePairOpen: Dispatch<SetStateAction<boolean>>;
+  quickControlOpen?: boolean;
+  setQuickControlOpen?: Dispatch<SetStateAction<boolean>>;
   screensaverVisible: boolean;
   setScreensaverVisible: Dispatch<SetStateAction<boolean>>;
   screensaverSlides: TVScreensaverSlide[];
@@ -533,6 +553,29 @@ export function TVWorkspaceOverlays({
       )}
       {remotePairOpen && (
         <TVRemotePairModal onClose={() => setRemotePairOpen(false)} />
+      )}
+      {quickControlOpen && setQuickControlOpen && (
+        <TVQuickControlDrawer
+          open={quickControlOpen}
+          onClose={() => setQuickControlOpen(false)}
+          profile={preferences.profile ?? "owner"}
+          picturePreset={normalizeTVPicture(preferences.picture).preset}
+          onSelectPicturePreset={(preset) => {
+            const next = {
+              ...preferences,
+              picture: { ...normalizeTVPicture(preferences.picture), preset },
+            };
+            saveTVPreferences(next);
+            setPreferences(next);
+          }}
+          onSwitchProfile={(nextProfile) => {
+            const next = { ...preferences, profile: nextProfile };
+            saveTVPreferences(next);
+            setPreferences(next);
+            void updateTVProfile({ profile_id: nextProfile }).catch(() => undefined);
+          }}
+          onStartScreensaver={() => setScreensaverVisible(true)}
+        />
       )}
       {screensaverVisible && (
         <TVScreensaver

@@ -47,11 +47,11 @@
 
 /* The wallpaper and the selected panel theme can have opposite luminance. */
 [data-wallpaper-brightness="light"] .intent-stage {
-  --intent-wall-title: #102443;
-  --intent-wall-text: #122f50;
-  --intent-wall-icon: color-mix(in srgb, var(--echo-wallpaper-accent, #0851ad) 88%, #102443);
-  --intent-wall-shadow: rgb(255 255 255 / 92%);
-  --intent-wall-hover: rgb(255 255 255 / 58%);
+  --intent-wall-title: #0d1f3a;
+  --intent-wall-text: #0f2744;
+  --intent-wall-icon: color-mix(in srgb, var(--echo-wallpaper-accent, #0851ad) 48%, #0d1f3a);
+  --intent-wall-shadow: rgb(255 255 255 / 95%);
+  --intent-wall-hover: rgb(255 255 255 / 72%);
 }
 
 [data-wallpaper-brightness="dark"] .intent-stage {
@@ -76,11 +76,10 @@
   );
 }
 
-:where(.intent-greeting),
-[data-wallpaper-brightness="light"] .intent-greeting {
-  --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #124ba4) 84%, #102443);
-  --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #006371) 62%, #006371);
-  --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #00778e) 75%, white);
+:where(.intent-greeting) {
+  --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #124ba4) 44%, #0d1f3a);
+  --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #006371) 40%, #094452);
+  --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #00778e) 55%, #0d1f3a);
 }
 
 .intent-greeting {
@@ -100,6 +99,12 @@
   --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #a2d8ff) 78%, white);
   --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #67f5dd) 52%, #9df6ff);
   --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #65e7ff) 70%, white);
+}
+
+[data-wallpaper-brightness="light"] .intent-greeting {
+  --echo-ice: color-mix(in srgb, var(--echo-wallpaper-accent, #124ba4) 44%, #0d1f3a);
+  --echo-teal: color-mix(in srgb, var(--echo-wallpaper-accent, #006371) 40%, #094452);
+  --echo-glint: color-mix(in srgb, var(--echo-wallpaper-accent, #00778e) 55%, #0d1f3a);
 }
 
 .intent-greeting > span,
@@ -297,6 +302,14 @@
   text-shadow:
     0 1px 4px var(--intent-wall-shadow),
     0 1px 10px var(--intent-wall-shadow);
+}
+
+[data-wallpaper-brightness="light"] .intent-stage .intent-starter {
+  background: rgb(255 255 255 / 56%);
+  border-radius: 999px;
+  padding-inline-end: 8px;
+  box-shadow: 0 2px 10px rgb(13 31 58 / 8%);
+  backdrop-filter: blur(8px);
 }
 
 .intent-stage .intent-starter button,

@@ -303,6 +303,25 @@ export function displayArtwork(
   return url.replace("-2560.", width <= 3840 ? "-3840." : "-5120.");
 }
 
+/** Return a responsive srcSet for bundled multi-width Echo wallpaper sets. */
+export function echoArtworkSrcSet(url: string): string | undefined {
+  const threeWidth = url.match(
+    /^(\/echo\/wallpaper-(?:origin(?:-snow)?|living|universe|nature|glass|serenity))-(?:2560|3840|5120)\.webp$/,
+  );
+  if (threeWidth) {
+    const base = threeWidth[1];
+    return `${base}-2560.webp 2560w, ${base}-3840.webp 3840w, ${base}-5120.webp 5120w`;
+  }
+  const twoWidth = url.match(
+    /^(\/echo\/wallpaper-(?:aurora|sunset|midnight|echo)(?:-snow)?)-(?:2560|3840)\.webp$/,
+  );
+  if (twoWidth) {
+    const base = twoWidth[1];
+    return `${base}-2560.webp 2560w, ${base}-3840.webp 3840w`;
+  }
+  return undefined;
+}
+
 export function wallpaperAdaptiveCssVariables(
   variant: DesktopWallpaperVariant = LANDSCAPE.id,
   tone: DesktopWallpaperTone = "graphite",

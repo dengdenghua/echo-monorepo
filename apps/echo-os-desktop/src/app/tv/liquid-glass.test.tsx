@@ -210,5 +210,5 @@ it("retires the TV wallpaper buffer if motion is disabled during a fade", () => 
   expect(container.querySelectorAll(".tv-wallpaper-layer")).toHaveLength(2);
   rerender(<TVWallpaperBackdrop url="/two.webp" reduceMotion/>);
   expect(container.querySelectorAll(".tv-wallpaper-layer")).toHaveLength(1);
-  expect(container.querySelector<HTMLElement>(".tv-wallpaper-layer")?.style.backgroundImage).toContain("two.webp");
+  expect(container.querySelector<HTMLImageElement>(".tv-wallpaper-layer")).toHaveAttribute("src", "/two.webp");
 });

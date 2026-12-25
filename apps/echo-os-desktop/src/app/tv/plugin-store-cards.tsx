@@ -14,6 +14,7 @@ import { EchoEntityIcon } from "@/core/icons/echo-entity-icon";
 import type { HubLifecycleAction } from "@/core/plugins/api";
 import type { HubPluginInfo } from "@/core/plugins/types";
 import type { CinemaSourcePlugin } from "@/core/tv/cinema";
+import { uniformCardBackdrop } from "@/core/tv/circadian-ambience";
 import {
   TVCapabilityIcon,
   capabilityNeedsWorkbenchAuth,
@@ -51,12 +52,17 @@ export function TVCinemaPluginCard({
       ? "一键启用"
       : "扫码接入";
 
+  const backdrop = uniformCardBackdrop(plugin.id);
+
   return (
     <button
       type="button"
       data-tv-focus
       data-testid={`tv-store-cinema-${plugin.id}`}
       className="tv-store-card"
+      style={{
+        backgroundImage: `linear-gradient(155deg, ${backdrop.glow} 0%, transparent 48%)`,
+      }}
       onFocus={() => onSpotlight?.(`cinema:${plugin.id}`)}
       onPointerEnter={() => onSpotlight?.(`cinema:${plugin.id}`)}
       onClick={() => onSelect(plugin.id)}

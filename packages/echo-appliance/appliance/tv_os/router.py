@@ -127,6 +127,21 @@ class TVRemoteSessionRequest(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
 
 
+class AndroidTVPairCodePayload(BaseModel):
+    host_url: str = ""
+    space_id: str = "space_home"
+    profile_id: str = "owner"
+
+
+class AndroidTVRegisterPayload(BaseModel):
+    code: str = Field(..., min_length=4, max_length=12)
+    device_name: str = Field(..., min_length=1, max_length=120)
+    model: str = ""
+    vendor: str = "generic"
+    android_version: str = ""
+    capabilities: dict[str, Any] | None = None
+
+
 class TVCommandStatusPayload(BaseModel):
     """Update cross-screen command execution & verification status."""
 
@@ -619,5 +634,61 @@ def create_tv_os_router(
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return {"ok": True, "command": entry}
+
+    @router.post("/clients/pair-code")
+    async def create_android_tv_pair_code(
+        body: AndroidTVPairCodePayload | None = None,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        req = body or AndroidTVPairCodePayload()
+        return service.create_android_tv_pair_code(
+            host_url=req.host_url,
+            space_id=req.space_id,
+            profile_id=req.profile_id,
+            actor=actor,
+        )
+
+    @router.post("/clients/register")
+    async def register_android_tv_client(
+        body: AndroidTVRegisterPayload,
+    ) -> dict[str, Any]:
+        try:
+            return service.register_android_tv_client(
+                code=body.code,
+                device_name=body.device_name,
+                model=body.model,
+                vendor=body.vendor,
+                android_version=body.android_version,
+                capabilities=body.capabilities,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    @router.get("/clients")
+    async def list_android_tv_clients(actor: str = Depends(require_auth)) -> dict[str, Any]:
+        _ = actor
+        items = service.list_android_tv_clients()
+        return {"ok": True, "items": items, "count": len(items)}
+
+    @router.get("/clients/{client_id}/bootstrap")
+    async def get_android_tv_client_bootstrap(
+        client_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        boot = service.get_android_tv_bootstrap(client_id)
+        if boot is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="client not found")
+        return boot
+
+    @router.delete("/clients/{client_id}")
+    async def revoke_android_tv_client(
+        client_id: str,
+        actor: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        _ = actor
+        if not service.revoke_android_tv_client(client_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="client not found")
+        return {"ok": True, "client_id": client_id}
 
     return router

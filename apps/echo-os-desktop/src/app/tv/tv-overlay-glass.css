@@ -1,0 +1,305 @@
+/* Shared Apple-tvOS Liquid Glass surfaces for Echo OS TV overlays & sheets.
+   Uses 10-foot clamp typography, frosted glass depth, specular edge highlights,
+   and crisp focus scale instead of small web-admin Tailwind utilities. */
+
+.tv-qc-backdrop,
+.tv-mn-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  background: rgba(5, 8, 16, 0.56);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+}
+
+.tv-qc-backdrop {
+  justify-content: flex-end;
+}
+
+.tv-mn-backdrop {
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 3vw, 40px);
+}
+
+.tv-qc-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  width: min(30rem, 92vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: clamp(20px, 2.4vw, 34px);
+  color: var(--tv-text, #f5f7fc);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 22%, rgba(8, 12, 24, 0.16) 100%),
+    rgba(12, 18, 30, 0.72);
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 255, 255, 0.18),
+    -24px 0 64px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(30px) saturate(165%);
+  -webkit-backdrop-filter: blur(30px) saturate(165%);
+  font-size: clamp(14px, 0.96rem, 18px);
+}
+
+.tv-mn-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: min(49rem, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: clamp(22px, 2.6vw, 36px);
+  border-radius: 26px;
+  color: var(--tv-text, #f5f7fc);
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.025) 28%, rgba(8, 12, 24, 0.2) 100%),
+    rgba(12, 17, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.28),
+    0 32px 84px rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(32px) saturate(165%);
+  -webkit-backdrop-filter: blur(32px) saturate(165%);
+  font-size: clamp(14px, 0.98rem, 18px);
+}
+
+.tv-overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.tv-overlay-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  font-size: clamp(18px, 1.28rem, 24px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #f7f9ff;
+}
+
+.tv-overlay-close {
+  width: 2.6rem;
+  height: 2.6rem;
+  min-height: 2.6rem !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: rgba(245, 248, 255, 0.88) !important;
+}
+
+.tv-overlay-close:hover,
+.tv-overlay-close:focus {
+  transform: scale(1.06);
+  background: rgba(255, 255, 255, 0.2) !important;
+}
+
+.tv-qc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.09);
+  font-size: clamp(13px, 0.86rem, 16px);
+  color: rgba(245, 248, 255, 0.92);
+}
+
+.tv-qc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.tv-qc-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: clamp(13px, 0.86rem, 16px);
+  font-weight: 500;
+  color: rgba(226, 232, 245, 0.72);
+  letter-spacing: 0.01em;
+}
+
+.tv-qc-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.tv-qc-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.tv-qc-tile {
+  min-height: 3.1rem !important;
+  padding: 0.6rem 0.7rem !important;
+  border-radius: 14px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.075) !important;
+  color: rgba(245, 248, 255, 0.9) !important;
+  font-size: clamp(13px, 0.9rem, 17px) !important;
+  font-weight: 500;
+  transition: transform 160ms ease, background 160ms ease, border-color 160ms ease !important;
+}
+
+.tv-qc-tile:hover,
+.tv-qc-tile:focus {
+  transform: scale(1.04);
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+.tv-qc-tile[data-active="true"] {
+  background: rgba(244, 248, 255, 0.92) !important;
+  color: #0b1220 !important;
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.tv-qc-status,
+.tv-mn-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem 1rem;
+  border-radius: 16px;
+  font-size: clamp(13px, 0.88rem, 16px);
+  line-height: 1.45;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tv-qc-status-ok,
+.tv-mn-banner-ok {
+  border-color: rgba(110, 231, 183, 0.42);
+  background: rgba(16, 185, 129, 0.14);
+  color: #d1fae5;
+}
+
+.tv-qc-status-warn,
+.tv-mn-banner-warn {
+  border-color: rgba(252, 211, 77, 0.46);
+  background: rgba(245, 158, 11, 0.15);
+  color: #fef3c7;
+}
+
+.tv-mn-banner-err {
+  border-color: rgba(251, 113, 133, 0.48);
+  background: rgba(244, 63, 94, 0.16);
+  color: #ffe4e6;
+}
+
+.tv-qc-primary-cta {
+  margin-top: auto;
+  min-height: 3.3rem !important;
+  padding: 0.75rem 1.35rem !important;
+  border-radius: 16px !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  background: rgba(246, 249, 255, 0.94) !important;
+  color: #0b1220 !important;
+  font-size: clamp(15px, 0.96rem, 18px) !important;
+  font-weight: 600;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+}
+
+.tv-qc-primary-cta:hover,
+.tv-qc-primary-cta:focus {
+  transform: scale(1.025);
+  background: #ffffff !important;
+}
+
+.tv-mn-input {
+  width: 100%;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  padding: 0.85rem 1rem;
+  color: #f7f9ff;
+  font-size: clamp(15px, 0.98rem, 18px);
+  line-height: 1.5;
+  outline: none;
+}
+
+.tv-mn-input:focus {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.tv-mn-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 0.95rem 1.15rem;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.tv-mn-card-title {
+  font-size: clamp(16px, 1.05rem, 20px);
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.tv-mn-card-reason {
+  margin: 0.25rem 0 0;
+  font-size: clamp(13px, 0.85rem, 15px);
+  color: rgba(235, 240, 250, 0.78);
+}
+
+.tv-mn-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: clamp(12px, 0.76rem, 14px);
+  color: rgba(248, 250, 255, 0.92);
+}
+
+.tv-cinema-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.95rem;
+}
+
+.tv-cinema-movie-night-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.35rem !important;
+  padding: 0.45rem 1.05rem !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f8fafc !important;
+  font-size: clamp(13px, 0.86rem, 16px) !important;
+  font-weight: 500;
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+.tv-cinema-movie-night-cta:hover,
+.tv-cinema-movie-night-cta:focus {
+  transform: scale(1.04);
+  background: rgba(248, 250, 255, 0.92) !important;
+  color: #0b1220 !important;
+}

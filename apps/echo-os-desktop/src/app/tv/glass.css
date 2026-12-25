@@ -1471,8 +1471,9 @@
   color: var(--tv-accent, #bae6fd);
 }
 .tv-screensaver-hint {
-  color: rgba(248, 250, 252, 0.62);
+  color: rgba(248, 250, 255, 0.92);
   font-size: 0.82em;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.88), 0 0 2px rgba(0, 0, 0, 0.72);
 }
 
 /* Live non-destructive TV picture & colour grading layers (never filter `.tv-settings`). */

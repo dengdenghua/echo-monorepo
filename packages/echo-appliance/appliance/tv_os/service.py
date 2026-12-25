@@ -17,6 +17,7 @@ from typing import Annotated, Any, Self
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .android_tv_client import AndroidTVClientBridge
 from .device_control_verify import verify_cec_action_with_readback
 from .handoff_tracker import TVHandoffTracker
 from .home_assistant import (
@@ -94,6 +95,7 @@ class TVOSService:
         self._whisper_model: Any = None
         self._last_scene_results: dict[str, dict[str, Any]] = {}
         self._handoff_tracker = TVHandoffTracker(self.data_dir / "tv_handoff_tasks.json")
+        self._android_tv_clients = AndroidTVClientBridge(self.data_dir / "android_tv_clients.json")
         self._state = self._load_or_init_state()
 
     def _default_state(self) -> dict[str, Any]:
@@ -629,6 +631,46 @@ class TVOSService:
 
     def recover_interrupted_commands(self) -> dict[str, Any]:
         return self._handoff_tracker.recover_interrupted()
+
+    def create_android_tv_pair_code(
+        self,
+        *,
+        host_url: str = "",
+        space_id: str = "space_home",
+        profile_id: str = "owner",
+        actor: str = "local-user",
+    ) -> dict[str, Any]:
+        return self._android_tv_clients.create_pairing_code(
+            host_url=host_url, space_id=space_id, profile_id=profile_id, actor=actor
+        )
+
+    def register_android_tv_client(
+        self,
+        *,
+        code: str,
+        device_name: str,
+        model: str = "",
+        vendor: str = "generic",
+        android_version: str = "",
+        capabilities: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self._android_tv_clients.register_client(
+            code=code,
+            device_name=device_name,
+            model=model,
+            vendor=vendor,
+            android_version=android_version,
+            capabilities=capabilities,
+        )
+
+    def list_android_tv_clients(self) -> list[dict[str, Any]]:
+        return self._android_tv_clients.list_clients()
+
+    def get_android_tv_bootstrap(self, client_id: str) -> dict[str, Any] | None:
+        return self._android_tv_clients.get_client_bootstrap(client_id)
+
+    def revoke_android_tv_client(self, client_id: str) -> bool:
+        return self._android_tv_clients.revoke_client(client_id)
 
     def _prune_remote_sessions_locked(self, now: float) -> None:
         self._remote_sessions = {
